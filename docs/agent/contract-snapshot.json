@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "3.4.0",
+  "agent_api_version": "3.5.0",
   "capabilities": [
     {
       "behavior_version": "3",
@@ -13085,20 +13085,22 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
+        "bbox": "body",
         "negative": "body",
         "positive": "body",
         "project_id": "path",
-        "slide_id": "path"
+        "slide_id": "path",
+        "text_prompt": "body"
       },
       "cli_command": "mask smart-select",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e16f40df36f6730ef8246d8a",
-      "description": "Generate an exact single-object mask from positive/negative point prompts via the SAM2 backend; the route returns 503 when no segmentation backend is available.",
+      "contract_revision": "c483c51cd968b1e9e6d7b4de",
+      "description": "Generate an exact single-object mask from positive/negative points, optional bbox, and/or concept text prompt via SAM 3.1 / SAM 2 backend; returns 503 when no segmentation backend is available.",
       "destructive": false,
       "domain": "mask",
       "id": "mask.smart_selection",
@@ -13131,6 +13133,21 @@
         },
         "additionalProperties": false,
         "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "可选框选区域 [x1, y1, x2, y2] 像素坐标（SAM 3.1 原生支持）"
+          },
           "negative": {
             "description": "负点（背景），可选",
             "items": {
@@ -13139,7 +13156,7 @@
             "type": "array"
           },
           "positive": {
-            "description": "正点（前景），至少一个",
+            "description": "正点（前景），与 bbox/text_prompt 至少提供一项",
             "items": {
               "$ref": "#/$defs/MaskPoint"
             },
@@ -13154,10 +13171,14 @@
             "description": "The slide ID.",
             "minLength": 1,
             "type": "string"
+          },
+          "text_prompt": {
+            "default": "",
+            "description": "可选概念提示词（SAM 3.1 开放词汇分割）",
+            "type": "string"
           }
         },
         "required": [
-          "positive",
           "project_id",
           "slide_id"
         ],
@@ -13178,7 +13199,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -19018,5 +19039,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "e9cdfe8908008bff"
+  "contract_hash": "084b466bf21b845d"
 }

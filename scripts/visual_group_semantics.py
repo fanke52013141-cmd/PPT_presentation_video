@@ -22,19 +22,21 @@ _INDEPENDENCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "left_and_right_visual_islands",
         re.compile(
-            r"(?:左侧|左边|left).{0,120}(?:视觉岛|独立(?:场景|卡片|面板)|visual\s+island|independent\s+(?:scene|card|panel))"
-            r".{0,260}(?:右侧|右边|right).{0,120}(?:视觉岛|独立(?:场景|卡片|面板)|visual\s+island|independent\s+(?:scene|card|panel))",
+            r"(?:左侧|左边|left).{0,120}(?:视觉岛|独立(?:场景|卡片|面板)|示例|画面|示意|场景|卡片|面板|区域|对比|方案|visual\s+island|independent\s+(?:scene|card|panel))"
+            r".{0,260}(?:右侧|右边|right).{0,120}(?:视觉岛|独立(?:场景|卡片|面板)|示例|画面|示意|场景|卡片|面板|区域|对比|方案|visual\s+island|independent\s+(?:scene|card|panel))|"
+            r"左右分(?:两|2|多)?组",
             flags=re.IGNORECASE | re.DOTALL,
         ),
     ),
     (
         "multiple_independent_units",
         re.compile(
-            r"(?:[二三四五六七八九十]|[2-9]|多个|若干)个(?:彼此|相互)?独立(?:的)?"
-            r"(?:视觉岛|卡片|场景|环节|步骤|对象|模块|面板|区域|标签|插图|信息标签)|"
-            r"\b(?:two|three|four|five|six|seven|eight|nine|multiple|several)\s+independent\s+"
+            r"(?<!第)(?:[二两三四五六七八九十]|[2-9]|多个|若干)(?:个|张|组)(?:彼此|相互)?(?:独立|并列)(?:的)?"
+            r"(?:视觉岛|卡片|场景|示例|环节|步骤|对象|模块|面板|区域|标签|插图|信息标签|方案)|"
+            r"第一(?:张|个|组)(?:为|是).{0,120}第二(?:张|个|组)(?:为|是)|"
+            r"\b(?:two|three|four|five|six|seven|eight|nine|multiple|several)\s+(?:independent|parallel)\s+"
             r"(?:visual\s+islands?|cards?|scenes?|steps?|objects?|modules?|panels?|regions?|labels?|illustrations?)\b",
-            flags=re.IGNORECASE,
+            flags=re.IGNORECASE | re.DOTALL,
         ),
     ),
     (

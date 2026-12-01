@@ -116,14 +116,45 @@ def save_ai_mask_settings(payload: dict[str, Any] | None) -> dict[str, Any]:
     if output_structure:
         updates[PROMPT_OUTPUT_KEY] = output_structure
     update_settings(updates)
+    if any(
+        key in submitted
+        for key in (
+            "comfyui_base_url",
+            "segmentation_device_mode",
+            "sam2_tier",
+            "sam2_workflow_path",
+            "sam3_checkpoint",
+            "sam3_workflow_path",
+        )
+    ):
+        from ai_mask_segmentation_backend import reset_backend_state
+        reset_backend_state()
     return settings
 
 
 def ai_mask_config_payload() -> dict[str, Any]:
+    from ai_mask_segmentation_backend import (
+        DEVICE_MODE_CPU,
+        ENGINE_DETERMINISTIC,
+        probe_backend,
+    )
+
     methodology, output_structure = read_ai_mask_prompts()
+    settings = get_ai_mask_settings()
+    if settings.get("segmentation_device_mode") == DEVICE_MODE_CPU:
+        backend_status = {
+            "status": "cpu_forced",
+            "engine": ENGINE_DETERMINISTIC,
+            "base_url": None,
+            "device_name": "CPU",
+            "reason": "已手动指定纯 CPU 像素吸附模式",
+        }
+    else:
+        backend_status = probe_backend(settings)
     return {
         "success": True,
-        "settings": get_ai_mask_settings(),
+        "settings": settings,
+        "segmentation_backend": backend_status,
         "prompts": {
             "methodology": methodology,
             "output_structure": output_structure,

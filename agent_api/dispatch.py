@@ -160,6 +160,7 @@ HANDLERS = {
     "mask.draft.update": "agent_api.domain_routes.mask:agent_update_mask_draft",
     "mask.result.update": "agent_api.domain_routes.mask:agent_update_mask_result",
     "mask.preview.build": "agent_api.domain_routes.mask:agent_build_mask_preview",
+    "mask.smart_selection": "agent_api.domain_routes.mask:agent_smart_selection",
     "annotation.summary.get": "agent_api.domain_routes.annotations:agent_get_annotation_summary",
     "annotation.settings.update": "agent_api.domain_routes.annotations:agent_update_annotation_settings",
     "annotation.slide.get": "agent_api.domain_routes.annotations:agent_get_annotation_slide",

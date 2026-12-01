@@ -182,13 +182,30 @@ def agent_smart_selection(
 
     project = _project_or_404(db, project_id)
     master = Path(project.run_dir) / "slides" / slide_id / "visual_draft.png"
-    image_path = resolve_mask_source_master(master)
+    image_path = resolve_mask_source_master(master) or master
     if not image_path or not Path(image_path).exists():
         raise agent_http_error(404, "当前页原图不存在")
     positive = [point.model_dump() for point in payload.positive]
     negative = [point.model_dump() for point in payload.negative]
+    bbox: list[int] | None = None
+    if payload.bbox is not None and len(payload.bbox) == 4:
+        x1, y1, x2, y2 = (int(v) for v in payload.bbox)
+        if x2 < x1:
+            x1, x2 = x2, x1
+        if y2 < y1:
+            y1, y2 = y2, y1
+        if x1 >= 0 and y1 >= 0 and (x2 - x1) >= 4 and (y2 - y1) >= 4:
+            bbox = [x1, y1, x2, y2]
+    text_prompt = str(payload.text_prompt or "").strip()[:120]
+    if not positive and bbox is None and not text_prompt:
+        raise agent_http_error(400, "至少需要提供正点、框选区域或概念提示词之一")
     result = run_smart_selection(
-        Path(image_path), positive, negative, get_ai_mask_settings()
+        Path(image_path),
+        positive,
+        negative,
+        get_ai_mask_settings(),
+        bbox=bbox,
+        text_prompt=text_prompt,
     )
     if not result.get("success"):
         raise agent_http_error(

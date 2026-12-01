@@ -12773,7 +12773,22 @@ body.workspace-open #step-panel-5 .workspace-split {
 }
 .step5-smart-bar[hidden] { display: none; }
 .step5-smart-count { color: #444; font-weight: 600; white-space: nowrap; }
-.step5-smart-actions { display: flex; gap: 0.4rem; }
+.step5-smart-concept {
+  width: 210px;
+  max-width: 32vw;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.8rem;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 8px;
+  background: #fff;
+  color: #222;
+}
+.step5-smart-concept:focus {
+  outline: none;
+  border-color: #ee5d36;
+  box-shadow: 0 0 0 2px rgba(238, 93, 54, 0.16);
+}
+.step5-smart-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 .step5-smart-actions button {
   padding: 0.32rem 0.7rem;
   font-size: 0.82rem;
@@ -12781,11 +12796,36 @@ body.workspace-open #step-panel-5 .workspace-split {
   cursor: pointer;
 }
 .step5-smart-actions button.active {
-  background: #f46a38;
+  background: #ee5d36;
   color: #fff;
-  border-color: #f46a38;
+  border-color: #ee5d36;
 }
 .step5-smart-actions button:disabled { opacity: 0.55; cursor: not-allowed; }
+.ai-mask-engine-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin: 0.6rem 0 0.8rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid rgba(238, 93, 54, 0.22);
+  background: #fff5f0;
+  font-size: 0.84rem;
+  color: #333;
+}
+.ai-mask-engine-banner.gpu-ready {
+  border-color: rgba(27, 153, 139, 0.32);
+  background: #eefaf7;
+}
+.ai-mask-engine-banner .engine-badge {
+  font-weight: 700;
+  color: #ee5d36;
+}
+.ai-mask-engine-banner.gpu-ready .engine-badge {
+  color: #147a6f;
+}
 @media (max-width: 900px) {
   .step5-smart-bar { flex-direction: column; gap: 0.4rem; align-items: stretch; }
+  .step5-smart-concept { width: 100%; max-width: none; }
 }

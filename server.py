@@ -186,10 +186,12 @@ LEGACY_STEP2_PROMPT_HASHES = {
     "visual_system": {
         "2cd1d2c659883ccb641743d2db0a3b255036c4ebc67e34075ffb918e102647f3",
         "578fd18c3fd65e287e515e35a228c493ca8779dff38dcd6724e4591dc9f441d3",
+        "1cee1d76bd4207ba73e393867c7eebc33ae97bf660049fe981aa136b5c697a98",
     },
     "visual_output_example": {
         "d61dc2dfdd60cddd4be3bc13cfe4848ee5b119964ad726ec8ff214840cd7e9fa",
         "38a958b1fbaf27e878904c96ad317b3ca007009196f65e9c8e2eeb4f6a83d494",
+        "8339a3a5fdd0263db9527e8b332fb38f53b563ea6437bb0febaa57ab18d28f1f",
     },
 }
 LEGACY_INTERVIEW_SCRIPT_PROMPT_HASH = "7e6f9fbd452f9c94bc02b3c5226edcde21a4bb69d87d5ede8089eb8b28f7bef9"

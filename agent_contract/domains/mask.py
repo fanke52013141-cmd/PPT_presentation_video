@@ -26,8 +26,10 @@ class MaskPoint(BaseModel):
 
 
 class MaskSmartSelectionRequest(BaseModel):
-    positive: list[MaskPoint] = Field(..., description="正点（前景），至少一个")
+    positive: list[MaskPoint] = Field(default_factory=list, description="正点（前景），与 bbox/text_prompt 至少提供一项")
     negative: list[MaskPoint] = Field(default_factory=list, description="负点（背景），可选")
+    bbox: Optional[list[int]] = Field(None, description="可选框选区域 [x1, y1, x2, y2] 像素坐标（SAM 3.1 原生支持）")
+    text_prompt: str = Field("", description="可选概念提示词（SAM 3.1 开放词汇分割）")
 
 
 CAPABILITIES = [
@@ -125,9 +127,9 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     AgentCapability(
-        id="mask.smart_selection", version="1.0", behavior_version="1",
+        id="mask.smart_selection", version="1.1", behavior_version="2",
         status=CapabilityStatus.stable,
-        description="Generate an exact single-object mask from positive/negative point prompts via the SAM2 backend; the route returns 503 when no segmentation backend is available.",
+        description="Generate an exact single-object mask from positive/negative points, optional bbox, and/or concept text prompt via SAM 3.1 / SAM 2 backend; returns 503 when no segmentation backend is available.",
         request_model=MaskSmartSelectionRequest, response_model=BaseModel,
         agent_api_method="POST",
         agent_api_path="/api/agent/v1/projects/{project_id}/mask/slides/{slide_id}/smart-selection",

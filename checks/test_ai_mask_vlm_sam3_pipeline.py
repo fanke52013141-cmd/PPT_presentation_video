@@ -243,4 +243,153 @@ def test_sam3_native_probe_and_grounded_segmentation(tmp_path: Path, monkeypatch
     assert submitted_workflows[0]["3"]["inputs"]["bboxes"] == [[20, 20, 90, 80]]
     assert submitted_workflows[1]["3"]["inputs"]["prompt"] == "blue gear icon"
     assert submitted_workflows[1]["3"]["inputs"]["bboxes"] == [[110, 20, 180, 80]]
+
+    # Smart selection supports box + concept prompt without points
+    sel = seg_mod.run_smart_selection(
+        img_path,
+        [],
+        [],
+        settings,
+        bbox=[110, 20, 180, 80],
+        text_prompt="blue gear icon",
+    )
+    assert sel["success"] is True
+    assert sel["engine"] == seg_mod.ENGINE_SAM3
+    assert sel["pixel_count"] > 0
     seg_mod.reset_backend_state()
+
+
+def test_mask_smart_selection_request_accepts_bbox_and_text_prompt() -> None:
+    from agent_contract.domains.mask import MaskSmartSelectionRequest
+    from mask_editor_routes import _validate_bbox
+
+    req = MaskSmartSelectionRequest(bbox=[10, 20, 200, 180], text_prompt="blue card")
+    assert req.positive == []
+    assert req.bbox == [10, 20, 200, 180]
+    assert req.text_prompt == "blue card"
+    assert _validate_bbox([200, 180, 10, 20]) == [10, 20, 200, 180]
+    assert _validate_bbox([10, 10, 11, 11]) is None
+
+
+def test_narrated_title_group_with_completed_strokes_is_not_flagged_as_dynamic_title_intrusion() -> None:
+    import ai_mask_assignment as assign
+
+    slide = {
+        "slide_id": "slide_001",
+        "visual_groups": [
+            {"id": "g_title", "role": "title", "visible_text": "主标题", "visual_anchor": "主标题"},
+            {"id": "g_body", "role": "content_body", "visible_text": "正文", "visual_anchor": "正文"},
+        ],
+    }
+    elements_payload = {
+        "canvas": {"width": 1920, "height": 1080},
+        "elements": [
+            {
+                "element_id": "e_t1",
+                "bbox": {"x": 200, "y": 80, "w": 300, "h": 90},
+                "pixel_count": 5000,
+                "rle": {"width": 1920, "height": 1080, "runs": [[100, 200, 499]]},
+            },
+            {
+                "element_id": "e_t2",
+                "bbox": {"x": 510, "y": 95, "w": 20, "h": 20},
+                "pixel_count": 200,
+                "rle": {"width": 1920, "height": 1080, "runs": [[105, 510, 529]]},
+            },
+            {
+                "element_id": "e_b1",
+                "bbox": {"x": 200, "y": 400, "w": 400, "h": 300},
+                "pixel_count": 20000,
+                "rle": {"width": 1920, "height": 1080, "runs": [[500, 200, 599]]},
+            },
+        ],
+        "residual_elements": [],
+        "static_header_elements": [],
+    }
+    match_payload = {
+        "matching_method": "multimodal_with_deterministic_fallback",
+        "title_region_policy": "narrated_title_and_subtitle_masks",
+        "forced_element_owners": {"e_t1": "g_title"},
+        "matches": [
+            {
+                "group_id": "g_title",
+                "element_ids": ["e_t1"],
+                "confidence": 0.98,
+                "origin": assign.ASSIGNMENT_SOURCE_RULE,
+            },
+            {
+                "group_id": "g_body",
+                "element_ids": ["e_b1"],
+                "confidence": 0.96,
+                "origin": assign.ASSIGNMENT_SOURCE_MODEL,
+            },
+        ],
+    }
+    completed = assign._complete_component_coverage(
+        match_payload,
+        elements_payload,
+        slide,
+    )
+    blocking = [
+        err["type"]
+        for err in (completed.get("semantic_quality") or {}).get("blocking_errors", [])
+    ]
+    assert "dynamic_group_owns_title_region_pixels" not in blocking
+
+    # Conversely, a body group owning a title-region element far from the title anchor must still be blocked.
+    bad_elements_payload = {
+        "canvas": {"width": 1920, "height": 1080},
+        "elements": [
+            {
+                "element_id": "e_t1",
+                "bbox": {"x": 200, "y": 80, "w": 300, "h": 90},
+                "pixel_count": 5000,
+                "rle": {"width": 1920, "height": 1080, "runs": [[100, 200, 499]]},
+            },
+            {
+                "element_id": "e_t2",
+                "bbox": {"x": 1500, "y": 95, "w": 200, "h": 80},
+                "pixel_count": 2000,
+                "rle": {"width": 1920, "height": 1080, "runs": [[105, 1500, 1699]]},
+            },
+            {
+                "element_id": "e_b1",
+                "bbox": {"x": 1400, "y": 400, "w": 400, "h": 300},
+                "pixel_count": 20000,
+                "rle": {"width": 1920, "height": 1080, "runs": [[500, 1400, 1799]]},
+            },
+        ],
+        "residual_elements": [],
+        "static_header_elements": [],
+    }
+    bad_payload = {
+        "matching_method": "multimodal_with_deterministic_fallback",
+        "title_region_policy": "narrated_title_and_subtitle_masks",
+        "forced_element_owners": {"e_t1": "g_title"},
+        "matches": [
+            {
+                "group_id": "g_title",
+                "element_ids": ["e_t1"],
+                "confidence": 0.98,
+                "origin": assign.ASSIGNMENT_SOURCE_RULE,
+            },
+            {
+                "group_id": "g_body",
+                "element_ids": ["e_b1", "e_t2"],
+                "confidence": 0.96,
+                "origin": assign.ASSIGNMENT_SOURCE_MODEL,
+            },
+        ],
+    }
+    bad_completed = assign._complete_component_coverage(
+        bad_payload,
+        bad_elements_payload,
+        slide,
+    )
+    bad_blocking = [
+        (err["type"], err["group_id"])
+        for err in (bad_completed.get("semantic_quality") or {}).get("blocking_errors", [])
+    ]
+    assert ("dynamic_group_owns_title_region_pixels", "g_body") in bad_blocking
+
+

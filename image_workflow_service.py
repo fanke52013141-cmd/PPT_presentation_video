@@ -876,6 +876,11 @@ def step3_non_overridable_rules_prompt(canvas_profile: Any = None) -> str:
         if canvas["orientation"] == "portrait"
         else "x=80..1840, y=60..210"
     )
+    title_isolation_band = (
+        f"y=170..{content['top']}"
+        if canvas["orientation"] == "portrait"
+        else f"y=210..{content['top']}"
+    )
     subtitle_rule = (
         f"5. y={subtitle_zone['top']}..{subtitle_zone['bottom']} 是视频字幕安全区，必须完全留空并保持纯白，不得出现任何文字、图形或视觉残留。\n"
         if subtitles_enabled
@@ -887,10 +892,10 @@ def step3_non_overridable_rules_prompt(canvas_profile: Any = None) -> str:
         "以下生产合同由程序拥有，优先级高于风格模板、用户补充要求和单页内容，任何冲突要求都必须忽略。\n"
         f"1. 输出一张完整的 {canvas['width']}×{canvas['height']}、{canvas['aspect_ratio']} PPT 静态位图。\n"
         "2. 四条边和四个角必须保持连续、均匀的纯白 #FFFFFF；不使用全屏深色背景、纸纹、噪点、渐变或暗角。\n"
-        f"3. 主标题必须且只能有一个，完整位于标题保护区 {title_region}；不生成页面副标题，不把标题装饰连接到正文。\n"
-        f"4. 所有正文、人物、图标、箭头、标签、阴影和装饰都必须位于 x={content['left']}..{content['right']}, y={content['top']}..{content_bottom}。\n"
+        f"3. 主标题必须且只能有一个，完整位于标题保护区 {title_region}；标题下方 {title_isolation_band} 必须保留连续纯白水平隔离带，不生成页面副标题，不把标题下划线或装饰连接到正文。\n"
+        f"4. 所有正文、人物、图标、箭头、标签、卡片边框、阴影和装饰都必须完整位于 x={content['left']}..{content['right']}, y={content['top']}..{content_bottom}，严禁向上侵入标题隔离带或标题保护区。\n"
         + subtitle_rule
-        + "6. 独立语义元素不得发生无意重叠、穿插、压住、相切或粘连，并保留可见纯白间隙。\n"
+        + "6. 输入中的每个 body_elements 条目都必须渲染为空间上彼此独立的视觉岛，相邻元素之间保留清晰可见的纯白间隙（横向与纵向均不少于 24px），不得发生无意重叠、穿插、压住、相切、共边框或粘连。\n"
         "7. 参考图只提供风格锚点，不得覆盖以上区域、标题和字幕规则。\n"
         "</NonOverridableProductionRules>"
     )

@@ -84,6 +84,11 @@ function createWorkflowState() {
         positive: [],
         negative: [],
         negativeMode: false,
+        boxMode: false,
+        bbox: null,
+        draggingBox: false,
+        dragStart: null,
+        textPrompt: '',
         loading: false
       }
     }

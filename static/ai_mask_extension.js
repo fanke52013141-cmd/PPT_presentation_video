@@ -4,14 +4,62 @@
   const MODAL_ID = 'modal-ai-mask-settings';
   const AUTO_STATE = window.createAiMaskAutoState?.();
   const USER_SETTING_KEYS = new Set([
+    'grounding_mode',
+    'segmentation_device_mode',
+    'comfyui_base_url',
+    'sam3_checkpoint',
+    'sam2_tier',
+    'background_mode',
     'white_threshold',
     'color_tolerance',
-    'background_mode',
     'min_element_area',
     'component_padding_px'
   ]);
 
   const PARAMS = [
+    {
+      key: 'grounding_mode', label: '语义定位模式', type: 'select', default: 'auto',
+      options: [
+        ['auto', '自动（推荐：VLM 语义定位 + 像素吸附，失败回退）'],
+        ['grounding', '强制 VLM 语义定位 + 像素吸附'],
+        ['legacy', '旧版切图批处理']
+      ],
+      usual: '推荐使用“自动”',
+      help: '新模式每页仅发 1 张完整原图做 Top-down 语义定位，速度更快、超时清零；若无可用结果会自动回退旧模式。'
+    },
+    {
+      key: 'segmentation_device_mode', label: '分割算力引擎', type: 'select', default: 'auto',
+      options: [
+        ['auto', '自动探测（ComfyUI SAM 3.1 → SAM 2 → CPU）'],
+        ['cpu', '纯 CPU 像素证据吸附（零 GPU 依赖）'],
+        ['cuda', '要求 GPU 后端（不可用时回退 CPU）']
+      ],
+      usual: '默认“自动探测”',
+      help: '优先使用局域网或本机 ComfyUI 原生 SAM 3.1，其次兼容 SAM 2，未连接时无缝走纯 CPU 像素吸附。'
+    },
+    {
+      key: 'comfyui_base_url', label: 'ComfyUI 服务地址', type: 'text', default: '',
+      placeholder: '如 http://192.168.1.20:8188（留空探测本机）',
+      usual: '可逗号分隔多个候选地址',
+      help: '填写部署了 SAM 3.1 / SAM 2 的 GPU 机器 ComfyUI 地址；保存后立即重新探测，无需重启服务。'
+    },
+    {
+      key: 'sam3_checkpoint', label: 'SAM 3.1 权重文件', type: 'text', default: 'sam3.1_multiplex_fp16.safetensors',
+      placeholder: 'sam3.1_multiplex_fp16.safetensors',
+      usual: '放置于 ComfyUI/models/checkpoints/',
+      help: 'ComfyUI 官方内核原生 SAM 3.1 节点使用的 checkpoint 文件名。'
+    },
+    {
+      key: 'sam2_tier', label: 'SAM 2 兼容档位', type: 'select', default: 'large',
+      options: [
+        ['large', 'large（精度最高，建议 8GB+ 显存）'],
+        ['base_plus', 'base_plus（均衡，6-8GB 显存）'],
+        ['small', 'small（轻量，4-6GB 显存）'],
+        ['tiny', 'tiny（最快）']
+      ],
+      usual: '仅回退 SAM 2 时生效',
+      help: '当 ComfyUI 未安装 SAM 3.1 而仅安装 SAM 2 节点时，按此档位加载权重。'
+    },
     {
       key: 'background_mode', label: '背景色模式', type: 'select', default: 'auto',
       options: [
@@ -323,7 +371,56 @@
       ).join('');
       return `<select class="ai-mask-setting-input" data-key="${def.key}">${options}</select>`;
     }
+    if (def.type === 'text') {
+      return `<input class="ai-mask-setting-input" data-key="${def.key}" type="text" spellcheck="false" placeholder="${escapeAttr(def.placeholder || '')}" value="${escapeAttr(value ?? '')}">`;
+    }
     return `<input class="ai-mask-setting-input" data-key="${def.key}" type="number" min="${def.min}" max="${def.max}" step="${def.step}" value="${escapeAttr(value)}">`;
+  }
+
+  function formatBackendBanner(backend) {
+    if (!backend || typeof backend !== 'object') {
+      return { ready: false, html: '<span class="engine-badge">当前分割引擎：纯 CPU 像素证据吸附</span><span>自动降级模式</span>' };
+    }
+    const engine = String(backend.engine || 'deterministic').toLowerCase();
+    const status = String(backend.status || 'unavailable').toLowerCase();
+    if (status === 'available' && engine === 'sam3') {
+      const dev = escapeAttr(backend.device_name || 'GPU');
+      const ckpt = escapeAttr(backend.checkpoint || 'sam3.1_multiplex_fp16.safetensors');
+      return {
+        ready: true,
+        html: `<span class="engine-badge">● 当前分割引擎：ComfyUI 原生 SAM 3.1</span><span>${dev} · ${ckpt}</span>`
+      };
+    }
+    if (status === 'available' && engine === 'sam2') {
+      const dev = escapeAttr(backend.device_name || 'GPU');
+      const tier = escapeAttr(backend.tier || 'large');
+      return {
+        ready: true,
+        html: `<span class="engine-badge">● 当前分割引擎：ComfyUI SAM 2（${tier}）</span><span>${dev}</span>`
+      };
+    }
+    const reason = escapeAttr(backend.reason || '未连接 ComfyUI，自动使用纯 CPU 像素吸附');
+    return {
+      ready: false,
+      html: `<span class="engine-badge">○ 当前分割引擎：纯 CPU 像素证据吸附</span><span>${reason}</span>`
+    };
+  }
+
+  function summarizeAnnotationRun(result) {
+    const slides = Array.isArray(result?.slides) ? result.slides : [];
+    const engines = new Set(slides.map(s => String(s?.segmentation_engine || 'deterministic').toLowerCase()));
+    const engineLabel = engines.has('sam3')
+      ? 'SAM 3.1'
+      : engines.has('sam2')
+        ? 'SAM 2'
+        : 'CPU 像素吸附';
+    const usedGrounding = slides.some(s => String(s?.matching_method || '').includes('vlm_grounding'));
+    const modeLabel = usedGrounding ? 'VLM 语义定位' : '多模态匹配';
+    const timing = result?.timing_ms || {};
+    const totalMs = ['foreground', 'components', 'vision', 'assignment', 'apply']
+      .reduce((acc, k) => acc + Number(timing[k] || 0), 0);
+    const secText = totalMs > 0 ? `（${(totalMs / 1000).toFixed(1)}s）` : '';
+    return `AI 标注完成 · ${modeLabel} + ${engineLabel}${secText}`;
   }
 
   function paramRow(def, settings) {
@@ -352,8 +449,9 @@
             <h3 class="highlight-title">AI Mask 自动标注设置</h3>
             <button class="prompt-help-button" type="button" data-prompt-help="ai-mask" aria-label="查看 AI Mask 的输入输出示例">?</button>
           </div>
-          <p class="config-editor-note">只保留常用 Mask 参数。大模型匹配参数使用系统默认值；日常只需要调整识别、合并和覆盖策略。</p>
-          <div class="ai-mask-section-title"><h4 style="margin:0">Mask 参数</h4><span class="config-editor-note" style="margin:0">悬停问号查看说明</span></div>
+          <p class="config-editor-note">支持 Top-down VLM 语义定位 + ComfyUI 原生 SAM 3.1 / SAM 2 / 纯 CPU 像素证据吸附自动级联。</p>
+          <div id="ai-mask-engine-banner" class="ai-mask-engine-banner"></div>
+          <div class="ai-mask-section-title"><h4 style="margin:0">引擎与 Mask 参数</h4><span class="config-editor-note" style="margin:0">悬停问号查看说明</span></div>
           <div id="ai-mask-settings-grid" class="ai-mask-compact-grid"></div>
           <div class="config-editor-note" style="margin-top:.75rem">最终手动抠图固定使用“Mask 边界连通近白色剔除”，保留被内容包围的内部白色，并执行抗锯齿白边去污染。以上白底参数用于自动元素检测。</div>
           <div class="ai-mask-prompt-block">
@@ -406,6 +504,12 @@
     try {
       const data = await apiGet('/api/settings/ai-mask');
       const settings = data.settings || {};
+      const bannerEl = modal.querySelector('#ai-mask-engine-banner');
+      if (bannerEl) {
+        const info = formatBackendBanner(data.segmentation_backend);
+        bannerEl.classList.toggle('gpu-ready', !!info.ready);
+        bannerEl.innerHTML = info.html;
+      }
       grid.innerHTML = PARAMS.map(def => paramRow(def, settings)).join('');
       modal.querySelector('#ai-mask-methodology').value = data.prompts?.methodology || '';
       modal.querySelector('#ai-mask-output-structure').value = data.prompts?.output_structure || '';
@@ -497,7 +601,7 @@
         error.retryable = false;
         throw error;
       }
-      setInlineStatus('AI 标注完成', true, false);
+      setInlineStatus(summarizeAnnotationRun(result), true, false);
       const qualityStatus = String(result.quality_status || 'passed');
       if (typeof window.loadStep5Data === 'function') await window.loadStep5Data();
       else if (typeof loadStep5Data === 'function') await loadStep5Data();

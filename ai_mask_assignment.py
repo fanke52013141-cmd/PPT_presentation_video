@@ -1359,6 +1359,7 @@ def _complete_component_coverage(
                 height,
             ) == "title"
         ]
+        item_origins = item.get("element_origins") if isinstance(item.get("element_origins"), dict) else {}
         narrated_title_ownership = (
             match_payload.get("title_region_policy") == "narrated_title_and_subtitle_masks"
             and title_element_ids
@@ -1366,6 +1367,18 @@ def _complete_component_coverage(
             and (
                 all(forced_owners.get(element_id) == group_id for element_id in title_element_ids)
                 or _declared_origin(item) == ASSIGNMENT_SOURCE_MODEL
+                or (
+                    any(
+                        forced_owners.get(element_id) == group_id
+                        or item_origins.get(element_id) == ASSIGNMENT_SOURCE_MODEL
+                        for element_id in title_element_ids
+                    )
+                    and all(
+                        forced_owners.get(element_id) == group_id
+                        or item_origins.get(element_id) in {ASSIGNMENT_SOURCE_MODEL, ASSIGNMENT_SOURCE_COMPLETION}
+                        for element_id in title_element_ids
+                    )
+                )
             )
         )
         if "title" in regions and not narrated_title_ownership:

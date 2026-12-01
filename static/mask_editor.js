@@ -275,7 +275,7 @@ function updateMaskToolCursor(event) {
 
 function beginMaskStroke(event, canvas) {
   if (state.canvasState.smartSelect.active) {
-    handleSmartPoint(event, canvas);
+    handleSmartPointerDown(event, canvas);
     return;
   }
   if (!state.canvasState.paintMode || state.canvasState.paintingBoxIndex < 0) return;
@@ -312,6 +312,10 @@ function scheduleLiveMaskRedraw() {
 
 function continueMaskStroke(event, canvas) {
   updateMaskToolCursor(event);
+  if (state.canvasState.smartSelect.active && state.canvasState.smartSelect.draggingBox) {
+    handleSmartPointerMove(event, canvas);
+    return;
+  }
   if (!state.canvasState.isPainting || !state.canvasState.currentStroke) return;
   event.preventDefault();
   const points = state.canvasState.currentStroke.points;
@@ -331,6 +335,10 @@ function continueMaskStroke(event, canvas) {
 }
 
 function finishMaskStroke(event, canvas) {
+  if (state.canvasState.smartSelect.active && state.canvasState.smartSelect.draggingBox) {
+    handleSmartPointerUp(event, canvas);
+    return;
+  }
   if (!state.canvasState.isPainting) return;
   state.canvasState.isPainting = false;
   state.canvasState.currentStroke = null;
@@ -1077,7 +1085,7 @@ window.PPTStudio = Object.assign(window.PPTStudio || {}, {
 });
 
 // ---------------------------------------------------------------------------
-// 智能选区（SAM2 点提示）：点击放置正/负点，生成精确 mask 写入当前语块
+// 智能选区（SAM 3.1 / SAM 2：支持点提示、拖拽框选与概念词提示）
 // ---------------------------------------------------------------------------
 
 function smartSelectState() {
@@ -1097,12 +1105,17 @@ function startSmartSelection(idx) {
     positive: [],
     negative: [],
     negativeMode: false,
+    boxMode: false,
+    bbox: null,
+    draggingBox: false,
+    dragStart: null,
+    textPrompt: '',
     loading: false,
   };
   selectStep5MaskBox(idx);
   ensureSmartActionBar();
   redrawCanvas();
-  Toast.show('点击画面放置正点，Alt/右键放负点，然后生成选区', 'info');
+  Toast.show('点击放正点（Alt/右键负点），也可切换“框选模式”拖拽或填概念词', 'info');
 }
 
 function cancelSmartSelection() {
@@ -1112,20 +1125,64 @@ function cancelSmartSelection() {
   smart.positive = [];
   smart.negative = [];
   smart.negativeMode = false;
+  smart.boxMode = false;
+  smart.bbox = null;
+  smart.draggingBox = false;
+  smart.dragStart = null;
+  smart.textPrompt = '';
   smart.loading = false;
+  const conceptInput = document.getElementById('step5-smart-concept');
+  if (conceptInput) conceptInput.value = '';
   removeSmartActionBar();
   redrawCanvas();
 }
 
-function handleSmartPoint(event, canvas) {
+function handleSmartPointerDown(event, canvas) {
   event.preventDefault();
   const smart = smartSelectState();
   if (smart.loading) return;
   const isNegative = event.button === 2 || event.altKey || smart.negativeMode;
   const point = getCanvasCoords(event, canvas);
   const rounded = { x: Math.round(point.x), y: Math.round(point.y) };
+  if (smart.boxMode && !isNegative && event.button === 0) {
+    smart.draggingBox = true;
+    smart.dragStart = rounded;
+    smart.bbox = { x1: rounded.x, y1: rounded.y, x2: rounded.x, y2: rounded.y };
+    canvas.setPointerCapture?.(event.pointerId);
+    redrawCanvas();
+    return;
+  }
   if (isNegative) smart.negative.push(rounded);
   else smart.positive.push(rounded);
+  updateSmartActionBar();
+  redrawCanvas();
+}
+
+function handleSmartPointerMove(event, canvas) {
+  const smart = smartSelectState();
+  if (!smart.draggingBox || !smart.dragStart) return;
+  event.preventDefault();
+  const point = getCanvasCoords(event, canvas);
+  const rx = Math.round(point.x);
+  const ry = Math.round(point.y);
+  smart.bbox = {
+    x1: Math.min(smart.dragStart.x, rx),
+    y1: Math.min(smart.dragStart.y, ry),
+    x2: Math.max(smart.dragStart.x, rx),
+    y2: Math.max(smart.dragStart.y, ry),
+  };
+  redrawCanvas();
+}
+
+function handleSmartPointerUp(event, canvas) {
+  const smart = smartSelectState();
+  if (!smart.draggingBox) return;
+  smart.draggingBox = false;
+  if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture?.(event.pointerId);
+  if (smart.bbox && (smart.bbox.x2 - smart.bbox.x1 < 6 || smart.bbox.y2 - smart.bbox.y1 < 6)) {
+    smart.bbox = null;
+  }
+  smart.dragStart = null;
   updateSmartActionBar();
   redrawCanvas();
 }
@@ -1134,6 +1191,12 @@ function clearSmartPoints() {
   const smart = smartSelectState();
   smart.positive = [];
   smart.negative = [];
+  smart.bbox = null;
+  smart.draggingBox = false;
+  smart.dragStart = null;
+  smart.textPrompt = '';
+  const conceptInput = document.getElementById('step5-smart-concept');
+  if (conceptInput) conceptInput.value = '';
   updateSmartActionBar();
   redrawCanvas();
 }
@@ -1141,13 +1204,24 @@ function clearSmartPoints() {
 function toggleSmartNegative() {
   const smart = smartSelectState();
   smart.negativeMode = !smart.negativeMode;
+  if (smart.negativeMode) smart.boxMode = false;
+  updateSmartActionBar();
+}
+
+function toggleSmartBoxMode() {
+  const smart = smartSelectState();
+  smart.boxMode = !smart.boxMode;
+  if (smart.boxMode) smart.negativeMode = false;
   updateSmartActionBar();
 }
 
 async function generateSmartSelection() {
   const smart = smartSelectState();
-  if (!smart.positive.length) {
-    Toast.show('请至少放置一个正点', 'warning');
+  const conceptInput = document.getElementById('step5-smart-concept');
+  if (conceptInput) smart.textPrompt = String(conceptInput.value || '').trim();
+  const hasBox = !!(smart.bbox && (smart.bbox.x2 - smart.bbox.x1) >= 4 && (smart.bbox.y2 - smart.bbox.y1) >= 4);
+  if (!smart.positive.length && !hasBox && !smart.textPrompt) {
+    Toast.show('请至少放置正点、拖拽框选区域或输入概念提示词', 'warning');
     return;
   }
   const project = state.currentProject;
@@ -1159,9 +1233,19 @@ async function generateSmartSelection() {
   smart.loading = true;
   updateSmartActionBar();
   try {
+    const body = {
+      positive: smart.positive,
+      negative: smart.negative,
+    };
+    if (hasBox) {
+      body.bbox = [smart.bbox.x1, smart.bbox.y1, smart.bbox.x2, smart.bbox.y2];
+    }
+    if (smart.textPrompt) {
+      body.text_prompt = smart.textPrompt;
+    }
     const result = await API.post(
       `/api/projects/${project.id}/steps/5/slides/${slide.slide_id}/smart-selection`,
-      { positive: smart.positive, negative: smart.negative }
+      body
     );
     const idx = smart.boxIndex;
     const box = state.canvasState.boxes[idx];
@@ -1172,7 +1256,8 @@ async function generateSmartSelection() {
       cancelSmartSelection();
       selectStep5MaskBox(idx);
       scheduleStep5Autosave();
-      Toast.show(`智能选区完成，约 ${result.pixel_count} 像素`, 'success');
+      const engineName = result.engine === 'sam3' ? 'SAM 3.1' : result.engine === 'sam2' ? 'SAM 2' : '智能分割';
+      Toast.show(`智能选区完成（${engineName}），约 ${result.pixel_count} 像素`, 'success');
     } else {
       smart.loading = false;
       updateSmartActionBar();
@@ -1188,6 +1273,22 @@ async function generateSmartSelection() {
 function renderSmartPoints(ctx) {
   const smart = smartSelectState();
   if (!smart.active) return;
+  if (smart.bbox && (smart.bbox.x2 > smart.bbox.x1) && (smart.bbox.y2 > smart.bbox.y1)) {
+    const { x1, y1, x2, y2 } = smart.bbox;
+    ctx.save();
+    ctx.fillStyle = 'rgba(238, 93, 54, 0.12)';
+    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.strokeStyle = '#ee5d36';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 6]);
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ee5d36';
+    [[x1, y1], [x2, y1], [x1, y2], [x2, y2]].forEach(([cx, cy]) => {
+      ctx.fillRect(cx - 5, cy - 5, 10, 10);
+    });
+    ctx.restore();
+  }
   const drawOne = (point, positive) => {
     ctx.beginPath();
     ctx.arc(point.x, point.y, 12, 0, Math.PI * 2);
@@ -1213,10 +1314,14 @@ function ensureSmartActionBar() {
     bar.hidden = false;
     updateSmartActionBar();
     if (bar.dataset.bound) return;
+    document.getElementById('step5-smart-box-mode')?.addEventListener('click', toggleSmartBoxMode);
     document.getElementById('step5-smart-negative')?.addEventListener('click', toggleSmartNegative);
     document.getElementById('step5-smart-clear')?.addEventListener('click', clearSmartPoints);
     document.getElementById('step5-smart-generate')?.addEventListener('click', generateSmartSelection);
     document.getElementById('step5-smart-cancel')?.addEventListener('click', cancelSmartSelection);
+    document.getElementById('step5-smart-concept')?.addEventListener('input', (event) => {
+      smartSelectState().textPrompt = String(event.target.value || '').trim();
+    });
     bar.dataset.bound = '1';
     return;
   }
@@ -1233,7 +1338,10 @@ function updateSmartActionBar() {
   const bar = document.getElementById('step5-smart-bar');
   if (!bar) return;
   const count = document.getElementById('step5-smart-count');
-  if (count) count.textContent = `正点 ${smart.positive.length} · 负点 ${smart.negative.length}`;
+  const boxTag = smart.bbox ? ' · 已框选' : '';
+  if (count) count.textContent = `正点 ${smart.positive.length} · 负点 ${smart.negative.length}${boxTag}`;
+  const boxButton = document.getElementById('step5-smart-box-mode');
+  if (boxButton) boxButton.classList.toggle('active', !!smart.boxMode);
   const negativeButton = document.getElementById('step5-smart-negative');
   if (negativeButton) negativeButton.classList.toggle('active', smart.negativeMode);
   const generateButton = document.getElementById('step5-smart-generate');
@@ -1241,8 +1349,13 @@ function updateSmartActionBar() {
     generateButton.disabled = smart.loading;
     generateButton.textContent = smart.loading ? '生成中…' : '生成选区';
   }
-  [negativeButton, document.getElementById('step5-smart-clear'), document.getElementById('step5-smart-cancel')]
-    .forEach(button => { if (button) button.disabled = smart.loading; });
+  [
+    boxButton,
+    negativeButton,
+    document.getElementById('step5-smart-clear'),
+    document.getElementById('step5-smart-cancel'),
+    document.getElementById('step5-smart-concept'),
+  ].forEach(el => { if (el) el.disabled = smart.loading; });
 }
 
 window.startSmartSelection = startSmartSelection;

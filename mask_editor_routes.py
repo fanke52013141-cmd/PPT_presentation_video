@@ -162,6 +162,23 @@ def _validate_points(raw: Any, limit: int = 30) -> list[dict[str, int]]:
     return points
 
 
+def _validate_bbox(raw: Any) -> list[int] | None:
+    """校验并归一化边界框提示为 [x1, y1, x2, y2]。"""
+    if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+        return None
+    try:
+        x1, y1, x2, y2 = (int(round(float(v))) for v in raw)
+    except (TypeError, ValueError):
+        return None
+    if x2 < x1:
+        x1, x2 = x2, x1
+    if y2 < y1:
+        y1, y2 = y2, y1
+    if x1 < 0 or y1 < 0 or (x2 - x1) < 4 or (y2 - y1) < 4:
+        return None
+    return [x1, y1, x2, y2]
+
+
 @router.post("/api/projects/{project_id}/steps/5/slides/{slide_id}/smart-selection")
 def post_step5_smart_selection(
     project_id: str,
@@ -171,16 +188,26 @@ def post_step5_smart_selection(
 ) -> Dict[str, Any]:
     project = _project_or_404(db, project_id)
     master = Path(project.run_dir) / "slides" / slide_id / "visual_draft.png"
-    image_path = resolve_mask_source_master(master)
+    image_path = resolve_mask_source_master(master) or master
     if not image_path or not Path(image_path).exists():
         raise HTTPException(status_code=404, detail="当前页原图不存在")
 
-    positive = _validate_points((payload or {}).get("positive"))
-    negative = _validate_points((payload or {}).get("negative"))
-    if not positive:
-        raise HTTPException(status_code=400, detail="至少需要一个有效的正点")
+    body = payload or {}
+    positive = _validate_points(body.get("positive"))
+    negative = _validate_points(body.get("negative"))
+    bbox = _validate_bbox(body.get("bbox"))
+    text_prompt = str(body.get("text_prompt") or "").strip()[:120]
+    if not positive and bbox is None and not text_prompt:
+        raise HTTPException(status_code=400, detail="至少需要提供正点、框选区域或概念提示词之一")
 
-    result = run_smart_selection(Path(image_path), positive, negative, get_ai_mask_settings())
+    result = run_smart_selection(
+        Path(image_path),
+        positive,
+        negative,
+        get_ai_mask_settings(),
+        bbox=bbox,
+        text_prompt=text_prompt,
+    )
     if not result.get("success"):
         raise HTTPException(
             status_code=503, detail=result.get("reason") or "智能分割后端不可用"

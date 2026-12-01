@@ -160,3 +160,33 @@ def test_step2_prompt_compatibility_detects_legacy_field_dependencies() -> None:
         "visual_prompt_legacy": False,
         "compatible": True,
     }
+
+
+def test_atomicity_catches_left_right_and_parallel_card_collapses() -> None:
+    contract_lr = make_contract()
+    contract_lr["slides"][0]["visual_groups"][1]["visual_anchor"] = (
+        "左右分两组对比展示：左侧为中文示例，右侧为英文示例。"
+    )
+    with pytest.raises(ContractError, match="describes multiple independent visual islands"):
+        validate_contract(contract_lr, 1, 10, read_pipeline_profile())
+
+    contract_cards = make_contract()
+    contract_cards["slides"][0]["visual_groups"][1]["visual_anchor"] = (
+        "三个并列场景卡片：第一张为计算机网络，第二张为区块链，第三张为英文本义。"
+    )
+    with pytest.raises(ContractError, match="describes multiple independent visual islands"):
+        validate_contract(contract_cards, 1, 10, read_pipeline_profile())
+
+
+def test_step3_production_rules_enforce_title_isolation_and_island_gap() -> None:
+    from image_workflow_service import step3_non_overridable_rules_prompt
+
+    landscape_rules = step3_non_overridable_rules_prompt("16:9")
+    assert "y=210..235" in landscape_rules
+    assert "纯白水平隔离带" in landscape_rules
+    assert "body_elements" in landscape_rules and "24px" in landscape_rules
+
+    portrait_rules = step3_non_overridable_rules_prompt("9:16")
+    assert "y=170..180" in portrait_rules
+    assert "纯白水平隔离带" in portrait_rules
+

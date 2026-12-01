@@ -259,9 +259,28 @@ def _rle_bounds(rle: dict[str, Any]) -> dict[str, int] | None:
 
 
 def _morph_dilate(mask: np.ndarray, kernel: np.ndarray) -> np.ndarray:
-    """Binary dilation without scipy/skimage (pure numpy)."""
+    """Binary dilation without scipy/skimage (O(H*W) separable prefix-sum fast path)."""
     kh, kw = kernel.shape
     ph, pw = kh // 2, kw // 2
+    if (
+        kernel.ndim == 2
+        and mask.ndim == 2
+        and bool(np.all(kernel > 0))
+        and not bool(np.any((mask != 0) & (mask != 255)))
+    ):
+        h, w = mask.shape
+        b = (mask > 0).astype(np.int32)
+        pad_x = np.pad(b, ((0, 0), (pw, kw - 1 - pw)), mode="constant", constant_values=0)
+        cs_x = np.empty((h, pad_x.shape[1] + 1), dtype=np.int32)
+        cs_x[:, 0] = 0
+        np.cumsum(pad_x, axis=1, out=cs_x[:, 1:])
+        horiz = (cs_x[:, kw:] - cs_x[:, :-kw] > 0).astype(np.int32)
+        pad_y = np.pad(horiz, ((ph, kh - 1 - ph), (0, 0)), mode="constant", constant_values=0)
+        cs_y = np.empty((pad_y.shape[0] + 1, w), dtype=np.int32)
+        cs_y[0, :] = 0
+        np.cumsum(pad_y, axis=0, out=cs_y[1:, :])
+        return ((cs_y[kh:, :] - cs_y[:-kh, :]) > 0).astype(np.uint8) * 255
+
     padded = np.pad(mask, ((ph, ph), (pw, pw)), mode="constant", constant_values=0)
     result = np.zeros_like(mask)
     for dy in range(kh):
@@ -272,9 +291,28 @@ def _morph_dilate(mask: np.ndarray, kernel: np.ndarray) -> np.ndarray:
 
 
 def _morph_erode(mask: np.ndarray, kernel: np.ndarray) -> np.ndarray:
-    """Binary erosion without scipy/skimage (pure numpy)."""
+    """Binary erosion without scipy/skimage (O(H*W) separable prefix-sum fast path)."""
     kh, kw = kernel.shape
     ph, pw = kh // 2, kw // 2
+    if (
+        kernel.ndim == 2
+        and mask.ndim == 2
+        and bool(np.all(kernel > 0))
+        and not bool(np.any((mask != 0) & (mask != 255)))
+    ):
+        h, w = mask.shape
+        b = (mask > 0).astype(np.int32)
+        pad_x = np.pad(b, ((0, 0), (pw, kw - 1 - pw)), mode="constant", constant_values=0)
+        cs_x = np.empty((h, pad_x.shape[1] + 1), dtype=np.int32)
+        cs_x[:, 0] = 0
+        np.cumsum(pad_x, axis=1, out=cs_x[:, 1:])
+        horiz = (cs_x[:, kw:] - cs_x[:, :-kw] == kw).astype(np.int32)
+        pad_y = np.pad(horiz, ((ph, kh - 1 - ph), (0, 0)), mode="constant", constant_values=0)
+        cs_y = np.empty((pad_y.shape[0] + 1, w), dtype=np.int32)
+        cs_y[0, :] = 0
+        np.cumsum(pad_y, axis=0, out=cs_y[1:, :])
+        return ((cs_y[kh:, :] - cs_y[:-kh, :]) == kh).astype(np.uint8) * 255
+
     padded = np.pad(mask, ((ph, ph), (pw, pw)), mode="constant", constant_values=0)
     result = np.full_like(mask, 255)
     for dy in range(kh):
@@ -284,33 +322,171 @@ def _morph_erode(mask: np.ndarray, kernel: np.ndarray) -> np.ndarray:
     return result
 
 
+def _extract_scanline_runs(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Extract all horizontal True runs (y, x0, x1) in vectorized NumPy."""
+    h, w = mask.shape
+    padded = np.zeros((h, w + 2), dtype=np.int8)
+    padded[:, 1:-1] = mask
+    diffs = np.diff(padded, axis=1)
+    sy, sx = np.nonzero(diffs == 1)
+    _, ex = np.nonzero(diffs == -1)
+    return sy, sx, ex
+
+
+def _union_scanline_runs(
+    sy: np.ndarray,
+    sx: np.ndarray,
+    ex: np.ndarray,
+    h: int,
+    eight_connected: bool,
+) -> list[int]:
+    """Two-pointer scanline union-find across adjacent rows; returns parent array."""
+    n = int(sy.size)
+    if n == 0:
+        return []
+    parent = list(range(n))
+
+    # Row index bounds into the sorted run arrays
+    row_starts = np.searchsorted(sy, np.arange(h), side="left").tolist()
+    row_ends = np.searchsorted(sy, np.arange(h), side="right").tolist()
+    sx_list = sx.tolist()
+    ex_list = ex.tolist()
+
+    for y in range(1, h):
+        p0, p1 = row_starts[y - 1], row_ends[y - 1]
+        c0, c1 = row_starts[y], row_ends[y]
+        if p0 == p1 or c0 == c1:
+            continue
+        i, j = p0, c0
+        if eight_connected:
+            while i < p1 and j < c1:
+                if sx_list[i] <= ex_list[j] and sx_list[j] <= ex_list[i]:
+                    ra, rb = i, j
+                    while parent[ra] != ra:
+                        parent[ra] = parent[parent[ra]]
+                        ra = parent[ra]
+                    while parent[rb] != rb:
+                        parent[rb] = parent[parent[rb]]
+                        rb = parent[rb]
+                    if ra != rb:
+                        if ra < rb:
+                            parent[rb] = ra
+                        else:
+                            parent[ra] = rb
+                if ex_list[i] < ex_list[j]:
+                    i += 1
+                else:
+                    j += 1
+        else:
+            while i < p1 and j < c1:
+                if sx_list[i] < ex_list[j] and sx_list[j] < ex_list[i]:
+                    ra, rb = i, j
+                    while parent[ra] != ra:
+                        parent[ra] = parent[parent[ra]]
+                        ra = parent[ra]
+                    while parent[rb] != rb:
+                        parent[rb] = parent[parent[rb]]
+                        rb = parent[rb]
+                    if ra != rb:
+                        if ra < rb:
+                            parent[rb] = ra
+                        else:
+                            parent[ra] = rb
+                if ex_list[i] < ex_list[j]:
+                    i += 1
+                else:
+                    j += 1
+    return parent
+
+
+def _border_flood_fill(white: np.ndarray, nbrs: tuple[tuple[int, int], ...]) -> np.ndarray:
+    """Bit-identical border-connected background flood-fill via scanline union-find."""
+    h, w = white.shape
+    bg = np.zeros((h, w), dtype=bool)
+    sy, sx, ex = _extract_scanline_runs(white)
+    n = int(sy.size)
+    if n == 0:
+        return bg
+    parent = _union_scanline_runs(sy, sx, ex, h, eight_connected=(len(nbrs) == 8))
+    sy_list = sy.tolist()
+    sx_list = sx.tolist()
+    ex_list = ex.tolist()
+
+    # Path-compress all roots once
+    for i in range(n):
+        r = i
+        while parent[r] != r:
+            r = parent[r]
+        parent[i] = r
+
+    border_roots: set[int] = set()
+    h_last = h - 1
+    for i in range(n):
+        y = sy_list[i]
+        if y == 0 or y == h_last or sx_list[i] == 0 or ex_list[i] == w:
+            border_roots.add(parent[i])
+
+    if not border_roots:
+        return bg
+    for i in range(n):
+        if parent[i] in border_roots:
+            bg[sy_list[i], sx_list[i]:ex_list[i]] = True
+    return bg
+
+
+def _label_components_runs(
+    mask: np.ndarray,
+    nbrs: tuple[tuple[int, int], ...],
+    *,
+    collect_runs: bool = True,
+) -> tuple[np.ndarray, list[list[tuple[int, int, int]]]]:
+    """8/4-connectivity scanline labeling returning (label_map, per_label_runs)."""
+    h, w = mask.shape
+    labels = np.zeros((h, w), dtype=np.int32)
+    sy, sx, ex = _extract_scanline_runs(mask)
+    n = int(sy.size)
+    if n == 0:
+        return labels, []
+    parent = _union_scanline_runs(sy, sx, ex, h, eight_connected=(len(nbrs) == 8))
+    sy_list = sy.tolist()
+    sx_list = sx.tolist()
+    ex_list = ex.tolist()
+
+    root_to_id: dict[int, int] = {}
+    comp_runs: list[list[tuple[int, int, int]]] = []
+    next_id = 1
+    for i in range(n):
+        r = i
+        while parent[r] != r:
+            r = parent[r]
+        parent[i] = r
+        cid = root_to_id.get(r)
+        if cid is None:
+            cid = next_id
+            next_id += 1
+            root_to_id[r] = cid
+            if collect_runs:
+                comp_runs.append([])
+        y = sy_list[i]
+        x0 = sx_list[i]
+        x1 = ex_list[i]
+        labels[y, x0:x1] = cid
+        if collect_runs:
+            comp_runs[cid - 1].append((y, x0, x1))
+    return labels, comp_runs
+
+
+def _runs_to_coords(runs: list[tuple[int, int, int]]) -> list[tuple[int, int]]:
+    return [(x, y) for y, x0, x1 in runs for x in range(x0, x1)]
+
+
 def _label_components_bfs(
     mask: np.ndarray,
     nbrs: tuple[tuple[int, int], ...],
 ) -> tuple[np.ndarray, list[list[tuple[int, int]]]]:
     """8/4-connectivity labeling returning a label map and per-label coords."""
-    h, w = mask.shape
-    labels = np.zeros((h, w), dtype=np.int32)
-    groups: list[list[tuple[int, int]]] = []
-    next_id = 1
-    start_ys, start_xs = np.nonzero(mask)
-    for sy, sx in zip(start_ys.tolist(), start_xs.tolist()):
-        if labels[sy, sx]:
-            continue
-        queue: deque[tuple[int, int]] = deque([(sx, sy)])
-        labels[sy, sx] = next_id
-        coords: list[tuple[int, int]] = []
-        while queue:
-            x, y = queue.popleft()
-            coords.append((x, y))
-            for dx, dy in nbrs:
-                nx, ny = x + dx, y + dy
-                if 0 <= nx < w and 0 <= ny < h and mask[ny, nx] and labels[ny, nx] == 0:
-                    labels[ny, nx] = next_id
-                    queue.append((nx, ny))
-        groups.append(coords)
-        next_id += 1
-    return labels, groups
+    labels, comp_runs = _label_components_runs(mask, nbrs, collect_runs=True)
+    return labels, [_runs_to_coords(runs) for runs in comp_runs]
 
 
 def _wavefront_fill_region(
@@ -318,39 +494,122 @@ def _wavefront_fill_region(
     support: np.ndarray,
     nbrs: tuple[tuple[int, int], ...],
 ) -> tuple[int, int]:
-    """Propagate component labels from seeds into one support region.
+    """Propagate component labels from seeds into one connected support region.
 
-    Waves advance one pixel per round simultaneously. A support pixel reached
-    by two different components in the same round is a conflict: it is given
-    the smallest colliding label deterministically (never by processing
-    order) and counted so the ambiguous seam is visible as a review metric.
-    Pixel ownership still never overlaps, and support the waves cannot reach
-    stays unassigned instead of being swallowed by the nearest group.
+    Exact, bit-identical fast implementation:
+      1. Find all seed pixels directly adjacent to ``support`` (the initial
+         frontier). If 0 distinct seeds touch ``support``, return immediately.
+      2. If exactly 1 distinct seed touches this connected ``support`` region,
+         every pixel in ``support & (labels == 0)`` is mathematically guaranteed
+         to receive that single label with 0 conflicts — assign in one shot.
+      3. If >= 2 distinct seeds compete, run exact synchronous sparse-frontier
+         wavefront expansion (O(|support|) instead of O(rounds * H * W)):
+         each round expands only newly reached pixels, resolves simultaneous
+         collisions deterministically by smallest label, and counts exact
+         conflict pixels.
     """
-    maxint = int(np.iinfo(np.int32).max)
     h, w = labels.shape
-    rounds = 0
-    conflicts = 0
-    while True:
-        neighbor_max = np.zeros((h, w), dtype=np.int32)
-        neighbor_min = np.full((h, w), maxint, dtype=np.int32)
-        for dx, dy in nbrs:
-            shifted = np.zeros((h, w), dtype=np.int32)
-            sy0, sy1 = max(0, dy), min(h, h + dy)
-            sx0, sx1 = max(0, dx), min(w, w + dx)
-            dy0, dx0 = max(0, -dy), max(0, -dx)
-            shifted[dy0:dy0 + (sy1 - sy0), dx0:dx0 + (sx1 - sx0)] = labels[sy0:sy1, sx0:sx1]
-            np.maximum(neighbor_max, shifted, out=neighbor_max)
-            np.minimum(neighbor_min, np.where(shifted > 0, shifted, maxint), out=neighbor_min)
-        reached = support & (labels == 0) & (neighbor_max > 0)
-        assign = reached & (neighbor_min == neighbor_max)
-        conflict = reached & (neighbor_min != neighbor_max)
-        if not bool(assign.any()) and not bool(conflict.any()):
-            return rounds, conflicts
-        labels[assign] = neighbor_min[assign]
-        labels[conflict] = neighbor_min[conflict]
-        conflicts += int(np.count_nonzero(conflict))
+    unlabeled_support = support & (labels == 0)
+    if not bool(unlabeled_support.any()):
+        return 0, 0
+
+    # Collect initial frontier: unlabeled support pixels adjacent to any non-zero seed.
+    # Use vectorized shifted slices on the small local ROI.
+    maxint = int(np.iinfo(np.int32).max)
+    n_max = np.zeros((h, w), dtype=np.int32)
+    n_min = np.full((h, w), maxint, dtype=np.int32)
+    for dx, dy in nbrs:
+        sy0, sy1 = max(0, dy), min(h, h + dy)
+        sx0, sx1 = max(0, dx), min(w, w + dx)
+        dy0, dx0 = max(0, -dy), max(0, -dx)
+        src = labels[sy0:sy1, sx0:sx1]
+        dst_max = n_max[dy0:dy0 + (sy1 - sy0), dx0:dx0 + (sx1 - sx0)]
+        dst_min = n_min[dy0:dy0 + (sy1 - sy0), dx0:dx0 + (sx1 - sx0)]
+        np.maximum(dst_max, src, out=dst_max)
+        pos = src > 0
+        if bool(pos.any()):
+            dst_min[pos] = np.minimum(dst_min[pos], src[pos])
+
+    reached = unlabeled_support & (n_max > 0)
+    if not bool(reached.any()):
+        return 0, 0
+
+    # Check how many distinct seed labels touch this connected support region.
+    r_max = n_max[reached]
+    r_min = n_min[reached]
+    first_label = int(r_min[0])
+    if bool(np.all(r_min == first_label)) and bool(np.all(r_max == first_label)):
+        # Single-seed fast path: every pixel in this connected support component
+        # is reachable from ``first_label`` with zero possible collisions.
+        labels[unlabeled_support] = first_label
+        return 1, 0
+
+    # Multi-seed competing region: exact synchronous sparse-frontier wavefront.
+    conflicts = int(np.count_nonzero(r_min != r_max))
+    labels[reached] = r_min
+    fy, fx = np.nonzero(reached)
+    f_flat = (fy.astype(np.int64) * w + fx.astype(np.int64))
+    f_lbl = r_min.astype(np.int32)
+    rounds = 1
+
+    # Pre-flatten views for O(frontier) neighbor lookups with 1-px border guard
+    # (pad labels & support by 1px on all sides so neighbor offsets never wrap!)
+    ph, pw = h + 2, w + 2
+    pad_labels = np.zeros((ph, pw), dtype=np.int32)
+    pad_labels[1:-1, 1:-1] = labels
+    pad_support = np.zeros((ph, pw), dtype=bool)
+    pad_support[1:-1, 1:-1] = support
+    flat_labels = pad_labels.ravel()
+    flat_support = pad_support.ravel()
+
+    f_pad = (fy.astype(np.int64) + 1) * pw + (fx.astype(np.int64) + 1)
+    offsets = [dy * pw + dx for dx, dy in nbrs]
+
+    while f_pad.size > 0:
+        cand_idx_parts: list[np.ndarray] = []
+        cand_lbl_parts: list[np.ndarray] = []
+        for off in offsets:
+            ni = f_pad + off
+            valid = flat_support[ni] & (flat_labels[ni] == 0)
+            if bool(valid.any()):
+                cand_idx_parts.append(ni[valid])
+                cand_lbl_parts.append(f_lbl[valid])
+        if not cand_idx_parts:
+            break
+        all_idx = np.concatenate(cand_idx_parts) if len(cand_idx_parts) > 1 else cand_idx_parts[0]
+        all_lbl = np.concatenate(cand_lbl_parts) if len(cand_lbl_parts) > 1 else cand_lbl_parts[0]
+
+        # Sort by (pixel_index, label) so first occurrence is min label and
+        # last occurrence is max label for every reached pixel in this round.
+        order = np.lexsort((all_lbl, all_idx))
+        s_idx = all_idx[order]
+        s_lbl = all_lbl[order]
+        # Unique pixel start/end positions
+        if s_idx.size == 1:
+            u_idx = s_idx
+            min_lbl = s_lbl
+            max_lbl = s_lbl
+        else:
+            diff_mask = s_idx[1:] != s_idx[:-1]
+            change_pos = np.flatnonzero(diff_mask)
+            starts = np.empty(change_pos.size + 1, dtype=np.intp)
+            ends = np.empty(change_pos.size + 1, dtype=np.intp)
+            starts[0] = 0
+            starts[1:] = change_pos + 1
+            ends[:-1] = change_pos
+            ends[-1] = s_idx.size - 1
+            u_idx = s_idx[starts]
+            min_lbl = s_lbl[starts]
+            max_lbl = s_lbl[ends]
+
+        conflicts += int(np.count_nonzero(min_lbl != max_lbl))
+        flat_labels[u_idx] = min_lbl
+        f_pad = u_idx
+        f_lbl = min_lbl
         rounds += 1
+
+    labels[:, :] = pad_labels[1:-1, 1:-1]
+    return rounds, conflicts
 
 
 def _build_fine_grained_component(
@@ -396,6 +655,84 @@ def _build_fine_grained_component(
     }
 
 
+def _arrays_to_row_runs(
+    gy: np.ndarray,
+    gx: np.ndarray,
+    border: int,
+    ow: int,
+    oh: int,
+) -> list[list[int]]:
+    """Convert sorted (gy, gx) pixel arrays into exact row_runs_v1 without Python tuples."""
+    sy = gy - border
+    sx = gx - border
+    valid = (sy >= 0) & (sy < oh) & (sx >= 0) & (sx < ow)
+    if not bool(valid.all()):
+        sy = sy[valid]
+        sx = sx[valid]
+    n = int(sy.size)
+    if n == 0:
+        return []
+    # Ensure (y, x) lex order (already sorted from np.nonzero + stable argsort)
+    if n == 1:
+        return [[int(sy[0]), int(sx[0]), int(sx[0]) + 1]]
+    breaks = np.flatnonzero((sy[1:] != sy[:-1]) | (sx[1:] != sx[:-1] + 1))
+    starts = np.empty(breaks.size + 1, dtype=np.intp)
+    ends = np.empty(breaks.size + 1, dtype=np.intp)
+    starts[0] = 0
+    starts[1:] = breaks + 1
+    ends[:-1] = breaks
+    ends[-1] = n - 1
+    y_vals = sy[starts].tolist()
+    x0_vals = sx[starts].tolist()
+    x1_vals = (sx[ends] + 1).tolist()
+    return [[y, x0, x1] for y, x0, x1 in zip(y_vals, x0_vals, x1_vals)]
+
+
+def _build_fine_grained_component_from_arrays(
+    gy: np.ndarray,
+    gx: np.ndarray,
+    source_foreground: np.ndarray,
+    border: int,
+    ow: int,
+    oh: int,
+    settings: dict[str, Any],
+) -> dict[str, Any] | None:
+    area = int(gy.size)
+    if area == 0:
+        return None
+    min_x, max_x = int(gx.min()), int(gx.max())
+    min_y, max_y = int(gy.min()), int(gy.max())
+    raw = {
+        "x": max(0, min_x - border),
+        "y": max(0, min_y - border),
+        "w": min(ow, max_x + 1 - min_x),
+        "h": min(oh, max_y + 1 - min_y),
+    }
+    if raw["w"] <= 0 or raw["h"] <= 0:
+        return None
+    box = _pad_box(raw, ow, oh, int(settings["component_padding_px"]))
+    cx, cy = box["x"] + box["w"] / 2, box["y"] + box["h"] / 2
+    source_runs = _arrays_to_row_runs(gy, gx, border, ow, oh)
+    component_runs = _solidify_planar_component(source_runs, raw, area)
+    component_runs = _protect_other_foreground(component_runs, source_runs, source_foreground)
+    return {
+        "element_id": "",
+        "bbox": box,
+        "raw_bbox": raw,
+        "center": {"x": round(cx, 2), "y": round(cy, 2)},
+        "area": area,
+        "mask_pixel_count": sum(run[2] - run[1] for run in component_runs),
+        "position": _position(cx, cy, ow, oh),
+        "ocr_text": "",
+        "mask_rle": {
+            "encoding": "row_runs_v1",
+            "width": ow,
+            "height": oh,
+            "runs": component_runs,
+        },
+    }
+
+
 def _detect_fine_grained_components(
     white: np.ndarray,
     lo: np.ndarray,
@@ -424,73 +761,85 @@ def _detect_fine_grained_components(
     min_element_area = int(settings["min_element_area"])
 
     content = ~white
-    _seed_labels, seed_groups = _label_components_bfs(content, nbrs)
+    _seed_labels, seed_runs_list = _label_components_runs(content, nbrs, collect_runs=True)
     timings["seed_labeling_sec"] = round(time.perf_counter() - stage, 3)
 
     stage = time.perf_counter()
     labels = np.zeros((h, w), dtype=np.int32)
-    owned_groups: list[list[tuple[int, int]]] = []
-    for coords in seed_groups:
-        for seg_coords, _raw in _projection_split(coords, border, ow, oh, canvas_area):
-            if not seg_coords:
-                continue
-            owned_groups.append(seg_coords)
-            comp_id = len(owned_groups)
-            for x, y in seg_coords:
-                labels[y, x] = comp_id
+    owned_sizes: list[int] = []
+    for runs in seed_runs_list:
+        min_x = min(r[1] for r in runs)
+        max_x = max(r[2] for r in runs) - 1
+        min_y = runs[0][0]
+        max_y = runs[-1][0]
+        bw = min(ow, max_x + 1 - min_x)
+        bh = min(oh, max_y + 1 - min_y)
+        bbox_area = bw * bh
+        aspect = max(bw, bh) / max(1, min(bw, bh))
+        if bbox_area >= canvas_area * 0.15 and aspect > 1.5 and min(bw, bh) >= 24:
+            coords = _runs_to_coords(runs)
+            for seg_coords, _raw in _projection_split(coords, border, ow, oh, canvas_area):
+                if not seg_coords:
+                    continue
+                owned_sizes.append(len(seg_coords))
+                comp_id = len(owned_sizes)
+                for x, y in seg_coords:
+                    labels[y, x] = comp_id
+        else:
+            area = sum(r[2] - r[1] for r in runs)
+            owned_sizes.append(area)
+            comp_id = len(owned_sizes)
+            for y, x0, x1 in runs:
+                labels[y, x0:x1] = comp_id
     timings["projection_split_sec"] = round(time.perf_counter() - stage, 3)
 
     stage = time.perf_counter()
     if exclude_background_from_pale:
-        # Adaptive non-white backgrounds: the background itself satisfies the
-        # pale predicate, so without this guard the whole canvas would become
-        # support and the waves would swallow every component boundary.
         pale = white & ~bg & (lo < pale_threshold)
     else:
         pale = white & (lo < pale_threshold)
     enclosed = white & ~bg
     if edge_ring_support is not None:
-        # Adaptive anti-alias ring: background-colored pixels that still differ
-        # from the estimated background and hug content directly.  Ground truth
-        # scores any difference as foreground, so without this ring every glyph
-        # edge loses its 1-2px blend shell.  The 1px dilation keeps the band
-        # out of the uniform background sea by construction.
         enclosed = enclosed | edge_ring_support
-    _enclosed_labels, enclosed_groups = _label_components_bfs(enclosed, nbrs)
+    _enclosed_labels, enclosed_runs_list = _label_components_runs(enclosed, nbrs, collect_runs=True)
     excluded = np.zeros((h, w), dtype=bool)
     review_regions: list[dict[str, Any]] = []
-    for coords in enclosed_groups:
-        if len(coords) <= enclosed_cap:
+    for runs in enclosed_runs_list:
+        area = sum(r[2] - r[1] for r in runs)
+        if area <= enclosed_cap:
             continue
-        xs = [c[0] for c in coords]
-        ys = [c[1] for c in coords]
+        min_x = min(r[1] for r in runs)
+        max_x = max(r[2] for r in runs) - 1
+        min_y = runs[0][0]
+        max_y = runs[-1][0]
         raw = {
-            "x": max(0, min(xs) - border),
-            "y": max(0, min(ys) - border),
-            "w": min(ow, max(xs) + 1 - min(xs)),
-            "h": min(oh, max(ys) + 1 - min(ys)),
+            "x": max(0, min_x - border),
+            "y": max(0, min_y - border),
+            "w": min(ow, max_x + 1 - min_x),
+            "h": min(oh, max_y + 1 - min_y),
         }
-        review_regions.append({"bbox": raw, "area": len(coords)})
-        for x, y in coords:
-            excluded[y, x] = True
+        review_regions.append({"bbox": raw, "area": area})
+        for y, x0, x1 in runs:
+            excluded[y, x0:x1] = True
     support = pale | (enclosed & ~excluded)
     timings["support_layer_sec"] = round(time.perf_counter() - stage, 3)
 
     stage = time.perf_counter()
     wave_rounds = 0
     conflict_pixels = 0
-    _support_labels, support_groups = _label_components_bfs(support, nbrs)
-    for coords in support_groups:
-        xs = np.fromiter((c[0] for c in coords), dtype=np.int32, count=len(coords))
-        ys = np.fromiter((c[1] for c in coords), dtype=np.int32, count=len(coords))
-        # Expand the slice by one pixel on each side so seeds and earlier
-        # waves that touch this region from outside are visible inside it.
-        x1 = max(0, int(xs.min()) - 1)
-        x2 = min(w, int(xs.max()) + 2)
-        y1 = max(0, int(ys.min()) - 1)
-        y2 = min(h, int(ys.max()) + 2)
+    _support_labels, support_runs_list = _label_components_runs(support, nbrs, collect_runs=True)
+    for runs in support_runs_list:
+        min_x = min(r[1] for r in runs)
+        max_x = max(r[2] for r in runs) - 1
+        min_y = runs[0][0]
+        max_y = runs[-1][0]
+        x1 = max(0, min_x - 1)
+        x2 = min(w, max_x + 2)
+        y1 = max(0, min_y - 1)
+        y2 = min(h, max_y + 2)
         sub_support = np.zeros((y2 - y1, x2 - x1), dtype=bool)
-        sub_support[ys - y1, xs - x1] = True
+        for y, rx0, rx1 in runs:
+            sub_support[y - y1, rx0 - x1:rx1 - x1] = True
         sub_labels = labels[y1:y2, x1:x2].astype(np.int32, copy=True)
         region_rounds, region_conflicts = _wavefront_fill_region(sub_labels, sub_support, nbrs)
         wave_rounds += region_rounds
@@ -503,24 +852,23 @@ def _detect_fine_grained_components(
 
     stage = time.perf_counter()
     merge_candidates: dict[str, Any] = {}
+    content_u8 = content.astype(np.uint8) * 255
+    owned_mask = (labels > 0) & content
+    oy_owned, ox_owned = np.nonzero(owned_mask)
+    owned_comp_ids = labels[oy_owned, ox_owned]
+    owned_comp_ids_i64 = owned_comp_ids.astype(np.int64)
+    sizes = {int(comp_id): area for comp_id, area in enumerate(owned_sizes, 1)}
     for radius in (2, 6):
         kernel = np.ones((radius * 2 + 1, radius * 2 + 1), dtype=np.uint8)
-        closed = _morph_erode(_morph_dilate(content.astype(np.uint8) * 255, kernel), kernel) > 0
-        closed_labels, _closed_groups = _label_components_bfs(closed, nbrs)
-        owned = (labels > 0) & content
-        oy, ox = np.nonzero(owned)
-        pairs = np.stack([closed_labels[oy, ox], labels[oy, ox]], axis=1)
-        pairs = np.unique(pairs, axis=0)
+        closed = _morph_erode(_morph_dilate(content_u8, kernel), kernel) > 0
+        closed_labels, _ = _label_components_runs(closed, nbrs, collect_runs=False)
+        packed = (closed_labels[oy_owned, ox_owned].astype(np.int64) << 32) | owned_comp_ids_i64
+        uniq = np.unique(packed)
+        closed_ids = (uniq >> 32).tolist()
+        comp_ids_u = (uniq & 0xFFFFFFFF).tolist()
         groups_by_closed: dict[int, list[int]] = {}
-        for closed_id, comp_id in pairs.tolist():
+        for closed_id, comp_id in zip(closed_ids, comp_ids_u):
             groups_by_closed.setdefault(int(closed_id), []).append(int(comp_id))
-        sizes = {
-            int(comp_id): len(coords)
-            for comp_id, coords in enumerate(owned_groups, 1)
-        }
-        # Drop the closed CC containing the unscored white canvas border; it
-        # is a background artifact and its members are mostly sub-threshold
-        # anti-alias fragments that would only add noise.
         border_closed_id = 0
         for probe_y, probe_x in ((0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)):
             value = int(closed_labels[probe_y, probe_x])
@@ -548,25 +896,25 @@ def _detect_fine_grained_components(
     order = np.argsort(comp_ids, kind="stable")
     sorted_comp = comp_ids[order]
     boundaries = np.flatnonzero(np.diff(sorted_comp)) + 1
-    groups: list[tuple[int, np.ndarray, np.ndarray]] = []
-    start = 0
-    for stop in list(boundaries) + [len(sorted_comp)]:
-        idx = order[start:stop]
-        groups.append((int(sorted_comp[start]), oy[idx], ox[idx]))
-        start = stop
     candidates: list[dict[str, Any]] = []
     residual: list[dict[str, Any]] = []
     id_to_element: dict[int, dict[str, Any]] = {}
-    for comp_id, gy, gx in groups:
-        coords = list(zip(gx.tolist(), gy.tolist()))
-        component = _build_fine_grained_component(coords, source_foreground, border, ow, oh, settings)
-        if component is None:
-            continue
-        id_to_element[comp_id] = component
-        if component["area"] >= min_element_area:
-            candidates.append(component)
-        else:
-            residual.append(component)
+    if len(sorted_comp):
+        start = 0
+        for stop in list(boundaries) + [len(sorted_comp)]:
+            idx = order[start:stop]
+            comp_id = int(sorted_comp[start])
+            component = _build_fine_grained_component_from_arrays(
+                oy[idx], ox[idx], source_foreground, border, ow, oh, settings
+            )
+            start = stop
+            if component is None:
+                continue
+            id_to_element[comp_id] = component
+            if component["area"] >= min_element_area:
+                candidates.append(component)
+            else:
+                residual.append(component)
     candidates.sort(key=lambda e: (e["bbox"]["y"], e["bbox"]["x"]))
     residual.sort(key=lambda e: (e["bbox"]["y"], e["bbox"]["x"]))
     timings["component_build_sec"] = round(time.perf_counter() - stage, 3)
@@ -578,14 +926,13 @@ def _detect_fine_grained_components(
         "fine_grained": {
             "pale_support_threshold": pale_threshold,
             "enclosed_support_max_area_px": enclosed_cap,
-            "seed_component_count": len(seed_groups),
-            "split_component_count": len(owned_groups),
+            "seed_component_count": len(seed_runs_list),
+            "split_component_count": len(owned_sizes),
             "conflict_pixel_count": conflict_pixels,
             "unassigned_support_pixel_count": unassigned_support,
             "excluded_enclosed_regions": review_regions,
             "merge_candidates": merge_candidates,
         },
-        # Popped and resolved to element_ids by detect_elements once IDs exist.
         "_component_id_map": id_to_element,
     }
     return candidates, residual, source_foreground, meta
@@ -1055,28 +1402,8 @@ def detect_elements(
     else:
         white = (lo >= white_threshold) & ((hi - lo) <= color_tolerance)
         edge_ring = None
-    bg = np.zeros((h, w), dtype=bool)
-    q: deque[tuple[int, int]] = deque()
-
-    def seed(x: int, y: int) -> None:
-        if white[y, x] and not bg[y, x]:
-            bg[y, x] = True
-            q.append((x, y))
-
-    for x in range(w):
-        seed(x, 0)
-        seed(x, h - 1)
-    for y in range(h):
-        seed(0, y)
-        seed(w - 1, y)
     nbrs = _neighbors(int(settings["connectivity"]))
-    while q:
-        x, y = q.popleft()
-        for dx, dy in nbrs:
-            nx, ny = x + dx, y + dy
-            if 0 <= nx < w and 0 <= ny < h and white[ny, nx] and not bg[ny, nx]:
-                bg[ny, nx] = True
-                q.append((nx, ny))
+    bg = _border_flood_fill(white, nbrs)
 
     # ``ink_foreground`` is the pixel evidence: what the source bitmap actually
     # paints.  ``grouping_mask`` is the assumption layer built on top of it.
@@ -1135,6 +1462,7 @@ def detect_elements(
             ink_foreground[border:border + oh, border:border + ow] if border else ink_foreground
         )
         visited = np.zeros((h, w), dtype=bool)
+        q: deque[tuple[int, int]] = deque()
         ys, xs = np.nonzero(grouping_mask)
         # Binding v2 owns ink at the atomic level, so the connected islands inside a
         # closing group are only recovered when layout boxes are actually present.

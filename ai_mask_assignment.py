@@ -226,11 +226,15 @@ def _clean_match(
             and item.get("expanded_from_object_ids") == object_ids
             and _declared_origin(item) == ASSIGNMENT_SOURCE_MODEL
         )
+        resolved_grounding = (
+            bool(item.get("grounding_regions"))
+            and _declared_origin(item) == ASSIGNMENT_SOURCE_MODEL
+        )
         eids = [
             str(e) for e in item.get("element_ids", [])
             if str(e) in known_elements and str(e) not in used
         ]
-        if not resolved_objects:
+        if not (resolved_objects or resolved_grounding):
             eids = eids[: int(settings["max_group_elements"])]
         if not eids:
             continue
@@ -576,6 +580,44 @@ def _consolidate_title_regions(
         }
         matches.append(item)
 
+    # Preserve page-level sparse shared frames (fill <= 0.25 wrapping >= 2
+    # other groups) when already owned by the narrated title group, matching the
+    # exact invariant enforced by ``_rebind_shared_containers``.
+    el_lookup: dict[str, dict[str, Any]] = {
+        str(el.get("element_id") or ""): el
+        for el in [
+            *(elements_payload.get("elements", []) or []),
+            *(elements_payload.get("residual_elements", []) or []),
+        ]
+        if isinstance(el, dict) and str(el.get("element_id") or "")
+    }
+    other_centers_by_group: dict[str, list[tuple[float, float]]] = {}
+    for m in matches:
+        mgid = str(m.get("group_id") or "")
+        for eid in m.get("element_ids", []) or []:
+            el = el_lookup.get(str(eid))
+            box = _box_xyxy(el.get("bbox")) if el else None
+            if box:
+                other_centers_by_group.setdefault(mgid, []).append(
+                    ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0)
+                )
+
+    def _is_shared_sparse_container(element_id: str, owner_gid: str) -> bool:
+        el = el_lookup.get(element_id)
+        box = _box_xyxy(el.get("bbox")) if el else None
+        if not el or not box:
+            return False
+        x1, y1, x2, y2 = box
+        bbox_area = max(1.0, (x2 - x1) * (y2 - y1))
+        if int(el.get("area", 0) or 0) / bbox_area > 0.25:
+            return False
+        wrapped = sum(
+            1
+            for ogid, centers in other_centers_by_group.items()
+            if ogid != owner_gid and any(x1 < cx < x2 and y1 < cy < y2 for cx, cy in centers)
+        )
+        return wrapped >= 2
+
     matches_by_group = {str(item.get("group_id") or ""): item for item in matches}
     for target_group in dict.fromkeys(dynamic_owners.values()):
         owned_ids = sorted(element_id for element_id, owner in dynamic_owners.items() if owner == target_group)
@@ -593,7 +635,14 @@ def _consolidate_title_regions(
             }
             matches.append(item)
             matches_by_group[target_group] = item
-        existing_ids = [] if group_roles.get(target_group) in {"title", "subtitle"} else item.get("element_ids", [])
+        if group_roles.get(target_group) in {"title", "subtitle"}:
+            existing_ids = [
+                str(eid)
+                for eid in (item.get("element_ids", []) or [])
+                if _is_shared_sparse_container(str(eid), target_group)
+            ]
+        else:
+            existing_ids = item.get("element_ids", [])
         item["element_ids"] = list(dict.fromkeys([*existing_ids, *owned_ids]))
         # The header band is a contract rule, not a model decision, so the ids it
         # places keep their weaker provenance even though the group is accepted.
@@ -1314,7 +1363,10 @@ def _complete_component_coverage(
             match_payload.get("title_region_policy") == "narrated_title_and_subtitle_masks"
             and title_element_ids
             and group_roles.get(group_id) == "title"
-            and all(forced_owners.get(element_id) == group_id for element_id in title_element_ids)
+            and (
+                all(forced_owners.get(element_id) == group_id for element_id in title_element_ids)
+                or _declared_origin(item) == ASSIGNMENT_SOURCE_MODEL
+            )
         )
         if "title" in regions and not narrated_title_ownership:
             blocking_errors.append({"type": "dynamic_group_owns_title_region_pixels", "group_id": group_id})

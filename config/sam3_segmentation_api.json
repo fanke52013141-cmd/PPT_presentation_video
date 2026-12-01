@@ -1,0 +1,41 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+      "ckpt_name": "sam3.1_multiplex_fp16.safetensors"
+    }
+  },
+  "2": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "placeholder.png"
+    }
+  },
+  "3": {
+    "class_type": "SAM3_Detect",
+    "inputs": {
+      "sam3_model": ["1", 0],
+      "image": ["2", 0],
+      "prompt": "",
+      "bboxes": [],
+      "positive_coords": "[]",
+      "negative_coords": "[]",
+      "threshold": 0.45,
+      "refine_iterations": 2,
+      "individual_masks": false
+    }
+  },
+  "4": {
+    "class_type": "Mask To Image",
+    "inputs": {
+      "mask": ["3", 0]
+    }
+  },
+  "5": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": ["4", 0],
+      "filename_prefix": "ppt_sam3"
+    }
+  }
+}

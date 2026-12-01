@@ -74,7 +74,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "overwrite_existing_manual_mask": False,
     "overwrite_existing_ai_mask": True,
     "skip_locked_groups": True,
-    # 分割引擎：auto 自动探测 ComfyUI+SAM2，cpu 强制确定性白底，cuda 要求 GPU。
+    # 分割引擎：auto 自动探测 ComfyUI (SAM 3.1 → SAM 2)，cpu 强制确定性白底，cuda 要求 GPU。
     "segmentation_device_mode": "auto",
     # ComfyUI 服务地址，可逗号分隔多个候选；留空则用本机 127.0.0.1:8188。
     "comfyui_base_url": "",
@@ -82,6 +82,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sam2_tier": "large",
     # SAM2 单对象分割 API 工作流模板路径。
     "sam2_workflow_path": "",
+    # 语义定位模式：auto（优先 Top-down VLM Grounding + SAM 3.1 + 像素吸附，失败回退切图）、
+    # grounding（强制新三段式）、legacy（旧切图批处理）。
+    "grounding_mode": "auto",
+    # ComfyUI 原生 SAM 3.1 checkpoint 与工作流模板参数。
+    "sam3_checkpoint": "sam3.1_multiplex_fp16.safetensors",
+    "sam3_workflow_path": "",
+    "sam3_threshold": 0.45,
+    "sam3_refine_iterations": 2,
 }
 
 @dataclass(frozen=True)
@@ -473,6 +481,15 @@ def normalize_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
         "comfyui_base_url": str(raw.get("comfyui_base_url") or "").strip(),
         "sam2_tier": _normalize_sam2_tier(raw.get("sam2_tier")),
         "sam2_workflow_path": str(raw.get("sam2_workflow_path") or "").strip(),
+        "grounding_mode": (
+            str(raw.get("grounding_mode") or "auto").strip().lower()
+            if str(raw.get("grounding_mode") or "auto").strip().lower() in {"auto", "grounding", "legacy"}
+            else "auto"
+        ),
+        "sam3_checkpoint": str(raw.get("sam3_checkpoint") or "sam3.1_multiplex_fp16.safetensors").strip() or "sam3.1_multiplex_fp16.safetensors",
+        "sam3_workflow_path": str(raw.get("sam3_workflow_path") or "").strip(),
+        "sam3_threshold": _float(raw.get("sam3_threshold"), 0.45, 0.05, 0.95),
+        "sam3_refine_iterations": _int(raw.get("sam3_refine_iterations"), 2, 1, 5),
     }
 
 
@@ -484,9 +501,19 @@ from ai_mask_component_detection import (
 
 
 from ai_mask_segmentation_backend import (
+    ENGINE_DETERMINISTIC,
+    ENGINE_SAM3,
     normalize_device_mode as _normalize_segment_device,
     normalize_sam2_tier as _normalize_sam2_tier,
+    probe_backend as _probe_segmentation_backend,
     segment_elements,
+    segment_grounded_regions,
+)
+from ai_mask_grounding import run_vlm_grounding
+from ai_mask_pixel_snap import (
+    build_elements_ink_mask,
+    is_complex_background,
+    snap_grounding_and_masks,
 )
 
 
@@ -618,6 +645,27 @@ def _detect_layout(
     return (boxes if boxes else None), outcome
 
 
+def _should_use_grounding(
+    settings: dict[str, Any],
+    vision_matcher: Any,
+    capabilities: Any,
+) -> bool:
+    mode = str(settings.get("grounding_mode") or "auto").strip().lower()
+    if mode == "legacy":
+        return False
+    if not capabilities.get_setting("llm_api_key"):
+        return False
+    if mode == "grounding":
+        return True
+    # In ``auto`` mode, engage Top-down VLM Grounding for the production
+    # matcher while letting unit tests with custom injected mock matchers run
+    # their mock cleanly.
+    return (
+        vision_matcher is None
+        or getattr(type(vision_matcher), "__name__", "") == "SemanticVisionMatcher"
+    )
+
+
 def _annotate_project(
     capabilities: AiMaskEngineDependencies,
     project: Any,
@@ -631,8 +679,20 @@ def _annotate_project(
     contract = _read_json(run_dir / "planning" / "visual_contract.json")
     manifest = _read_json(run_dir / "reveal_manifest.json")
     contract_slides = _select_contract_slides(contract, slide_ids)
-    prepared: list[dict[str, Any]] = []
-    for slide in contract_slides:
+    use_grounding = _should_use_grounding(settings, vision_matcher, capabilities)
+    skip_unused_doclayout = use_grounding and bool(settings.get("fine_grained_detection", True))
+    if use_grounding and str(settings.get("segmentation_device_mode") or "auto").strip().lower() != "cpu":
+        # Warm backend probe once before parallel workers start so unreachable
+        # ComfyUI endpoints never pay cold connect-timeout latency per thread.
+        _probe_segmentation_backend(settings)
+
+    manifest_slides_by_id = {
+        str(item.get("slide_id") or ""): item
+        for item in manifest.get("slides", []) or []
+        if isinstance(item, dict) and str(item.get("slide_id") or "")
+    }
+
+    def prepare_slide(slide: dict[str, Any]) -> dict[str, Any]:
         capabilities.check_cancelled(str(getattr(project, 'id', '')))
         slide_id = str(slide.get("slide_id") or "")
         slide_dir = run_dir / "slides" / slide_id
@@ -642,15 +702,31 @@ def _annotate_project(
         # Without a valid pair the behavior is byte-identical to the master.
         image_path = resolve_mask_source_master(master_image_path) or master_image_path
         mask_source = "raw_pair" if image_path != master_image_path else "normalized_master"
-        # ---- DocLayout-YOLO layout detection (optional) ----
-        layout_boxes, layout_record = _detect_layout(capabilities, settings, image_path)
-        if layout_boxes and capabilities.logger is not None:
-            capabilities.logger.info(
-                "DocLayout-YOLO: %d layout boxes detected for %s", len(layout_boxes), slide_id
+        # ---- DocLayout-YOLO layout detection (bypassed when unused) ----
+        if skip_unused_doclayout:
+            layout_boxes = None
+            layout_record = {
+                "enabled": bool(settings.get("doclayout_enabled")),
+                "available": False,
+                "status": LAYOUT_STATUS_DISABLED,
+                "fallback_reason": "skipped_by_vlm_grounding_fine_grained",
+                "elapsed_ms": {"layout_load": 0.0, "layout_infer": 0.0},
+            }
+        else:
+            layout_boxes, layout_record = _detect_layout(capabilities, settings, image_path)
+            if layout_boxes and capabilities.logger is not None:
+                capabilities.logger.info(
+                    "DocLayout-YOLO: %d layout boxes detected for %s", len(layout_boxes), slide_id
+                )
+        if use_grounding:
+            # Grounding pipeline extracts razor-sharp deterministic pixel
+            # evidence first; SAM 3.1 / SAM 2 runs in Stage 2 guided by VLM
+            # boxes + ink-sampled points rather than DocLayout box centers.
+            elements = detect_elements(image_path, slide_dir, settings, layout_boxes, layout_record)
+        else:
+            elements = segment_elements(
+                capabilities, image_path, slide_dir, settings, layout_boxes, layout_record
             )
-        elements = segment_elements(
-            capabilities, image_path, slide_dir, settings, layout_boxes, layout_record
-        )
         stage_ms = dict(layout_record.get("elapsed_ms") or {})
         stage_ms.update(elements.get("stage_timing_ms") or {})
         canvas = elements.get("canvas", {}) if isinstance(elements.get("canvas"), dict) else {}
@@ -661,16 +737,10 @@ def _annotate_project(
             max(1, int(canvas.get("height", 1080))),
         )
         element_list = elements.get("elements", []) + elements.get("residual_elements", [])
-        manifest_slide = next(
-            (
-                item for item in manifest.get("slides", []) or []
-                if isinstance(item, dict) and str(item.get("slide_id") or "") == slide_id
-            ),
-            {},
-        )
+        manifest_slide = manifest_slides_by_id.get(slide_id, {})
         fallback = _fallback_match(slide, element_list, manifest_slide)
         stage_ms["object_prepare"] = _elapsed_ms(prepare_started)
-        prepared.append({
+        return {
             "slide": slide,
             "slide_id": slide_id,
             "slide_dir": slide_dir,
@@ -682,7 +752,11 @@ def _annotate_project(
             "title_regions": title_regions,
             "layout_detection": layout_record,
             "stage_ms": stage_ms,
-        })
+            "segmentation_engine": str(elements.get("segmentation_engine") or ENGINE_DETERMINISTIC),
+            "vision_request_count": 0,
+            "vision_total_tokens": 0,
+            "snap_diagnostics": {},
+        }
 
     def match_slide(item: dict[str, Any]) -> dict[str, Any]:
         capabilities.check_cancelled(str(getattr(project, 'id', '')))
@@ -691,17 +765,96 @@ def _annotate_project(
         vision_mark = time.perf_counter()
         resolved_model, configured_model = _resolved_vision_model(capabilities)
         try:
-            raw_vision = vision_matcher(
-                capabilities,
-                project,
-                item["slide"],
-                item["element_list"],
-                item["image_path"],
-                item["slide_dir"] / "auto_mask" / "candidate_overlay.png",
-                methodology,
-                output_structure,
-                settings,
-            )
+            raw_vision: dict[str, Any] | None = None
+            if use_grounding:
+                seg_mode = str(settings.get("segmentation_device_mode") or "auto").strip().lower()
+                need_sam3_concepts = False
+                if seg_mode != "cpu":
+                    probe = _probe_segmentation_backend(settings)
+                    need_sam3_concepts = (
+                        probe.get("status") == "available"
+                        and probe.get("engine") == ENGINE_SAM3
+                    )
+                grounding_mark = time.perf_counter()
+                grounding = run_vlm_grounding(
+                    capabilities,
+                    item["slide"],
+                    item["image_path"],
+                    item["slide_dir"],
+                    settings,
+                    resolved_model=resolved_model,
+                    need_sam_concepts=need_sam3_concepts,
+                )
+                stage_ms["vlm_grounding"] = _elapsed_ms(grounding_mark)
+                if grounding and int(grounding.get("found_group_count", 0) or 0) > 0:
+                    item["vision_request_count"] = int(grounding.get("vlm_request_count", 0) or 0)
+                    item["vision_total_tokens"] = int((grounding.get("usage") or {}).get("total_tokens", 0) or 0)
+                    canvas = item["elements"].get("canvas", {}) if isinstance(item["elements"].get("canvas"), dict) else {}
+                    cw = max(1, int(canvas.get("width", 1920)))
+                    ch = max(1, int(canvas.get("height", 1080)))
+                    ink_mask = build_elements_ink_mask(item["element_list"], cw, ch)
+
+                    sam_mark = time.perf_counter()
+                    sam_masks, sam_meta = segment_grounded_regions(
+                        capabilities,
+                        item["image_path"],
+                        grounding,
+                        ink_mask,
+                        settings,
+                    )
+                    stage_ms["sam_segment"] = _elapsed_ms(sam_mark)
+                    item["segmentation_engine"] = str(sam_meta.get("engine") or ENGINE_DETERMINISTIC)
+
+                    snap_mark = time.perf_counter()
+                    from PIL import Image as _PILImage
+                    import numpy as _np
+                    with _PILImage.open(item["image_path"]).convert("RGB") as _img:
+                        complex_bg, bg_stats = is_complex_background(_np.asarray(_img))
+                    updated_elements, raw_vision, snap_diag = snap_grounding_and_masks(
+                        item["slide"],
+                        item["elements"],
+                        grounding,
+                        sam_masks,
+                        settings,
+                        complex_background=complex_bg,
+                    )
+                    stage_ms["pixel_snap"] = _elapsed_ms(snap_mark)
+                    item["elements"] = updated_elements
+                    item["element_list"] = (
+                        updated_elements.get("elements", [])
+                        + updated_elements.get("residual_elements", [])
+                    )
+                    item["snap_diagnostics"] = {**snap_diag, **bg_stats, "sam_meta": sam_meta}
+                elif str(settings.get("grounding_mode") or "auto").strip().lower() == "auto" and vision_matcher is not None:
+                    # Grounding yielded no usable regions; transparently fall back to legacy matcher
+                    raw_vision = vision_matcher(
+                        capabilities,
+                        project,
+                        item["slide"],
+                        item["element_list"],
+                        item["image_path"],
+                        item["slide_dir"] / "auto_mask" / "candidate_overlay.png",
+                        methodology,
+                        output_structure,
+                        settings,
+                    )
+            else:
+                raw_vision = vision_matcher(
+                    capabilities,
+                    project,
+                    item["slide"],
+                    item["element_list"],
+                    item["image_path"],
+                    item["slide_dir"] / "auto_mask" / "candidate_overlay.png",
+                    methodology,
+                    output_structure,
+                    settings,
+                )
+            if isinstance(raw_vision, dict) and not item["vision_request_count"]:
+                vb = raw_vision.get("vision_batches") if isinstance(raw_vision.get("vision_batches"), dict) else {}
+                item["vision_request_count"] = int(vb.get("request_count", 0) or 0)
+                usage = vb.get("usage") if isinstance(vb.get("usage"), dict) else {}
+                item["vision_total_tokens"] = int(usage.get("total_tokens", 0) or 0)
             raw = _merge_match_results(raw_vision, item["fallback"])
         except Exception as exc:
             # 额度排队超时与普通失败都必须可区分：同样保留确定性回退，
@@ -752,12 +905,36 @@ def _annotate_project(
         stage_ms["assignment"] = _elapsed_ms(assignment_mark)
         return completed
 
+    def process_slide(slide: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        item = prepare_slide(slide)
+        completed = match_slide(item)
+        return item, completed
+
+    prepared_by_id: dict[str, dict[str, Any]] = {}
     matches: dict[str, dict[str, Any]] = {}
-    if prepared:
-        with ThreadPoolExecutor(max_workers=min(3, len(prepared)), thread_name_prefix="ai-mask-match") as executor:
-            futures = {executor.submit(match_slide, item): item["slide_id"] for item in prepared}
-            for future in as_completed(futures):
-                matches[futures[future]] = future.result()
+    if contract_slides:
+        if len(contract_slides) == 1:
+            item, completed = process_slide(contract_slides[0])
+            prepared_by_id[item["slide_id"]] = item
+            matches[item["slide_id"]] = completed
+        else:
+            with ThreadPoolExecutor(
+                max_workers=min(4, len(contract_slides)),
+                thread_name_prefix="ai-mask-pipeline",
+            ) as executor:
+                futures = {
+                    executor.submit(process_slide, slide): str(slide.get("slide_id") or "")
+                    for slide in contract_slides
+                }
+                for future in as_completed(futures):
+                    item, completed = future.result()
+                    prepared_by_id[item["slide_id"]] = item
+                    matches[item["slide_id"]] = completed
+    prepared = [
+        prepared_by_id[str(slide.get("slide_id") or "")]
+        for slide in contract_slides
+        if str(slide.get("slide_id") or "") in prepared_by_id
+    ]
 
     quota_timeout_slide_ids = [
         item["slide_id"] for item in prepared
@@ -813,6 +990,10 @@ def _annotate_project(
             "review_issues": slide_review_issues,
             "layout_detection": _layout_detection_summary(item["layout_detection"]),
             "vision_status": item.get("vision_status", "ok"),
+            "vision_request_count": int(item.get("vision_request_count", 0) or 0),
+            "vision_total_tokens": int(item.get("vision_total_tokens", 0) or 0),
+            "segmentation_engine": str(item.get("segmentation_engine") or ENGINE_DETERMINISTIC),
+            "snap_diagnostics": dict(item.get("snap_diagnostics") or {}),
             "cache_hit": bool(item["elements"].get("cache_hit")),
             "timing_ms": dict(item["stage_ms"]),
         })

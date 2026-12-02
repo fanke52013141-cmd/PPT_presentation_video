@@ -121,10 +121,22 @@ class AnnotationPlanner:
             ],
         )
         suggestions = [replace(item, inputs=replace(item.inputs, image_hash=image_hash, narration_hash=narration_hash)) for item in suggestions]
+        from annotation_spatial import snap_polygons_to_ink
         from annotation_visual_quality import readable_ai_style
         from project_storage import slide_file
         image_path = slide_file(run_dir, slide_id, "visual_draft.png")
-        suggestions = [replace(item, style=readable_ai_style(image_path, item.target.polygons, item.style)) for item in suggestions]
+        snapped_suggestions: List[AnnotationItem] = []
+        for item in suggestions:
+            tight_polys = snap_polygons_to_ink(image_path, item.target.polygons)
+            tight_target = replace(item.target, polygons=tight_polys)
+            snapped_suggestions.append(
+                replace(
+                    item,
+                    target=tight_target,
+                    style=readable_ai_style(image_path, tight_polys, item.style),
+                )
+            )
+        suggestions = snapped_suggestions
         snapshot.update(image_hash=image_hash, narration_hash=narration_hash)
         return suggestions, snapshot, issues
 
@@ -180,6 +192,7 @@ class AnnotationPlanner:
             issues.append(Issue("output", "unexpected_fields", f"模型输出包含未定义字段: {', '.join(sorted(unexpected))}"))
             return []
         beat_map = {str(b.get("beat_id")): str(b.get("spoken_text") or "") for b in beats}
+        beat_meta = {str(b.get("beat_id")): b for b in beats}
         candidate_map = {str(c.get("token_id")): c for c in candidates}
         token_order = {str(c.get("token_id")): index for index, c in enumerate(candidates)}
         existing_target_sets = {frozenset(ids) for ids in existing_targets if ids}
@@ -252,15 +265,34 @@ class AnnotationPlanner:
             if not isinstance(quote, str) or not quote:
                 issues.append(Issue(f"{path}.quote", "bad_quote", "quote 必须是非空字符串"))
                 continue
-            if end - start > MAX_RANGE_CODEPOINTS:
+            if end - start > MAX_RANGE_CODEPOINTS or len(quote) > MAX_RANGE_CODEPOINTS:
                 issues.append(Issue(f"{path}.range", "too_long", f"锚点范围超过 {MAX_RANGE_CODEPOINTS} 个码点"))
                 continue
-            if start < 0 or end > len(spoken) or not anchor_quote_matches(spoken, AnnotationAnchor(
-                beat_id=str(beat_id), range_start=start, range_end=end, quote=quote,
-                occurrence=1, context_before="", context_after="",
-            )):
-                issues.append(Issue(f"{path}.quote", "quote_mismatch", "quote 与讲稿码点切片不一致"))
-                continue
+            range_valid = (
+                0 <= start < end <= len(spoken)
+                and anchor_quote_matches(spoken, AnnotationAnchor(
+                    beat_id=str(beat_id), range_start=start, range_end=end, quote=quote,
+                    occurrence=1, context_before="", context_after="",
+                ))
+            )
+            if not range_valid:
+                # LLMs frequently miscount Unicode codepoint offsets by 1-2 chars
+                # even when `quote` is an exact verbatim substring of `spoken`.
+                # Snap deterministically to the nearest exact occurrence; reject
+                # whenever `quote` is not literally present in `spoken`.
+                matches_pos: List[int] = []
+                search_from = 0
+                while True:
+                    pos = spoken.find(quote, search_from)
+                    if pos < 0:
+                        break
+                    matches_pos.append(pos)
+                    search_from = pos + 1
+                if not matches_pos:
+                    issues.append(Issue(f"{path}.quote", "quote_mismatch", "quote 与讲稿码点切片不一致"))
+                    continue
+                best_pos = min(matches_pos, key=lambda p: abs(p - start))
+                start, end = best_pos, best_pos + len(quote)
 
             token_ids_raw = suggestion.get("target_candidate_ids")
             if not isinstance(token_ids_raw, list) or not token_ids_raw or not all(isinstance(token_id, str) and token_id for token_id in token_ids_raw):
@@ -295,6 +327,38 @@ class AnnotationPlanner:
                 ))
                 continue
             polygons = [candidate_map[token_id].get("polygon") or [] for token_id in token_ids]
+            # Step 4 Mask spatial ownership guard (when candidates carry group metadata)
+            selected_group_ids: List[str] = []
+            selected_group_roles: List[str] = []
+            selected_reveal_orders: List[int] = []
+            for tid in token_ids:
+                cand = candidate_map[tid]
+                cgid = str(cand.get("group_id") or "").strip()
+                if cgid and cgid not in selected_group_ids:
+                    selected_group_ids.append(cgid)
+                crole = str(cand.get("group_role") or "").strip().lower()
+                if crole:
+                    selected_group_roles.append(crole)
+                if isinstance(cand.get("reveal_order"), int):
+                    selected_reveal_orders.append(cand["reveal_order"])
+            beat_info = beat_meta.get(str(beat_id), {})
+            beat_role = str(beat_info.get("group_role") or "").strip().lower()
+            beat_order = beat_info.get("reveal_order") if isinstance(beat_info.get("reveal_order"), int) else None
+            if selected_group_roles and beat_role and beat_role != "title" and all(r == "title" for r in selected_group_roles):
+                issues.append(Issue(
+                    f"{path}.target_candidate_ids",
+                    "title_target_for_body_beat",
+                    "正文语块不得勾画主标题区域文字",
+                ))
+                continue
+            if beat_order is not None and selected_reveal_orders and min(selected_reveal_orders) > beat_order:
+                issues.append(Issue(
+                    f"{path}.target_candidate_ids",
+                    "future_mask_group_target",
+                    "目标文字属于尚未出现的后续视觉组，已拦截",
+                ))
+                continue
+
             canonical_target = frozenset(token_ids)
             if canonical_target in existing_target_sets or (str(beat_id), quote) in protected_beat_quotes:
                 continue
@@ -328,7 +392,7 @@ class AnnotationPlanner:
                         polygons=tuple(tuple((p[0], p[1]) for p in poly) for poly in polygons if len(poly) == 4),
                         quote=screen_quote,
                         granularity=granularity,
-                        mask_group_ids=(),
+                        mask_group_ids=tuple(selected_group_ids),
                     ),
                     anchor=AnnotationAnchor(
                         beat_id=str(beat_id),

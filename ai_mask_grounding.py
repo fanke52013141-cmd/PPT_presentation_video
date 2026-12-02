@@ -463,6 +463,128 @@ def _call_grounding_once(
     return value, total_usage, request_count
 
 
+def _box_iou_px(a: dict[str, int], b: dict[str, int]) -> float:
+    ix1 = max(int(a["x1"]), int(b["x1"]))
+    iy1 = max(int(a["y1"]), int(b["y1"]))
+    ix2 = min(int(a["x2"]), int(b["x2"]))
+    iy2 = min(int(a["y2"]), int(b["y2"]))
+    if ix2 <= ix1 or iy2 <= iy1:
+        return 0.0
+    inter = float((ix2 - ix1) * (iy2 - iy1))
+    area_a = float(max(1, (int(a["x2"]) - int(a["x1"])) * (int(a["y2"]) - int(a["y1"]))))
+    area_b = float(max(1, (int(b["x2"]) - int(b["x1"])) * (int(b["y2"]) - int(b["y1"]))))
+    return inter / max(1.0, area_a + area_b - inter)
+
+
+def _detect_grounding_conflicts(
+    normalized: dict[str, Any],
+    expected_groups: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Detect high-signal round-1 grounding conflicts worth a 1-shot SoM refine."""
+    role_by_gid = {str(g["group_id"]): str(g.get("role") or "body").lower() for g in expected_groups}
+    missing_body_ids: list[str] = []
+    body_union: dict[str, dict[str, int]] = {}
+    for g in normalized.get("groups", []) or []:
+        gid = str(g.get("group_id") or "")
+        if role_by_gid.get(gid) == "title":
+            continue
+        regions = g.get("regions") or []
+        if g.get("status") == "missing" or not regions:
+            missing_body_ids.append(gid)
+            continue
+        x1 = min(int(r["bbox_px"]["x1"]) for r in regions if isinstance(r.get("bbox_px"), dict))
+        y1 = min(int(r["bbox_px"]["y1"]) for r in regions if isinstance(r.get("bbox_px"), dict))
+        x2 = max(int(r["bbox_px"]["x2"]) for r in regions if isinstance(r.get("bbox_px"), dict))
+        y2 = max(int(r["bbox_px"]["y2"]) for r in regions if isinstance(r.get("bbox_px"), dict))
+        body_union[gid] = {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+
+    overlap_pairs: list[tuple[str, str, float]] = []
+    gids = sorted(body_union)
+    for i in range(len(gids)):
+        for j in range(i + 1, len(gids)):
+            ga, gb = gids[i], gids[j]
+            ba, bb = body_union[ga], body_union[gb]
+            iou = _box_iou_px(ba, bb)
+            if iou < 0.55:
+                continue
+            area_a = float(max(1, (ba["x2"] - ba["x1"]) * (ba["y2"] - ba["y1"])))
+            area_b = float(max(1, (bb["x2"] - bb["x1"]) * (bb["y2"] - bb["y1"])))
+            # Exempt genuine nested child-inside-parent layouts
+            if min(area_a, area_b) / max(area_a, area_b) <= 0.40:
+                continue
+            overlap_pairs.append((ga, gb, round(iou, 3)))
+
+    conflicted_ids = sorted(set(missing_body_ids) | {g for pair in overlap_pairs for g in pair[:2]})
+    return {
+        "has_conflict": bool(conflicted_ids),
+        "conflict_score": len(missing_body_ids) * 2 + len(overlap_pairs),
+        "missing_body_ids": missing_body_ids,
+        "overlap_pairs": overlap_pairs,
+        "conflicted_ids": conflicted_ids,
+    }
+
+
+def _render_grounding_som_overlay(
+    image_path: Path,
+    normalized: dict[str, Any],
+    max_edge: int = 1280,
+) -> tuple[bytes, str]:
+    """Draw numbered round-1 grounding boxes onto the slide for 1-shot SoM refinement."""
+    from PIL import ImageDraw
+
+    palette = [
+        (238, 93, 54),
+        (37, 99, 235),
+        (16, 185, 129),
+        (168, 85, 247),
+        (245, 158, 11),
+    ]
+    with Image.open(image_path) as img:
+        rgb = img.convert("RGB")
+        draw = ImageDraw.Draw(rgb)
+        for idx, g in enumerate(normalized.get("groups", []) or []):
+            gid = str(g.get("group_id") or "")
+            color = palette[idx % len(palette)]
+            for r in g.get("regions", []) or []:
+                b = r.get("bbox_px")
+                if not isinstance(b, dict):
+                    continue
+                x1, y1, x2, y2 = int(b["x1"]), int(b["y1"]), int(b["x2"]), int(b["y2"])
+                draw.rectangle([x1, y1, x2, y2], outline=color, width=5)
+                draw.rectangle([x1, max(0, y1 - 24), min(rgb.width, x1 + max(80, len(gid) * 10)), y1], fill=color)
+                draw.text((x1 + 4, max(0, y1 - 20)), gid, fill=(255, 255, 255))
+        w, h = rgb.size
+        scale = min(1.0, float(max_edge) / float(max(w, h)))
+        if scale < 1.0:
+            rgb = rgb.resize((max(1, int(round(w * scale))), max(1, int(round(h * scale)))), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=85, optimize=True)
+        return buf.getvalue(), "image/jpeg"
+
+
+def _merge_som_refinement(
+    base: dict[str, Any],
+    refined: dict[str, Any],
+    conflicted_ids: set[str],
+) -> dict[str, Any]:
+    refined_by_id = {
+        str(g.get("group_id") or ""): g
+        for g in (refined.get("groups") or [])
+        if isinstance(g, dict) and g.get("status") != "missing" and g.get("regions")
+    }
+    merged_groups: list[dict[str, Any]] = []
+    for g in base.get("groups", []) or []:
+        gid = str(g.get("group_id") or "")
+        if gid in conflicted_ids and gid in refined_by_id:
+            merged_groups.append(refined_by_id[gid])
+        else:
+            merged_groups.append(g)
+    out = dict(base)
+    out["groups"] = merged_groups
+    out["found_group_count"] = sum(1 for g in merged_groups if g.get("status") != "missing" and g.get("regions"))
+    return out
+
+
 def run_vlm_grounding(
     capabilities: Any,
     slide: dict[str, Any],
@@ -548,19 +670,89 @@ def run_vlm_grounding(
             user_content=user_content,
             timeout_sec=AI_MASK_VISION_TIMEOUT_SEC,
         )
+        normalized = normalize_grounding_response(
+            raw_value,
+            groups_input,
+            orig_w,
+            orig_h,
+            model=resolved_model,
+        )
+        # On-demand 1-round Set-of-Marks conflict refinement (0ms / 0 extra calls on clean slides)
+        conflicts = _detect_grounding_conflicts(normalized, groups_input)
+        som_meta: dict[str, Any] = {
+            "triggered": False,
+            "applied": False,
+            "missing_body_ids": conflicts["missing_body_ids"],
+            "overlap_pairs": conflicts["overlap_pairs"],
+        }
+        if conflicts["has_conflict"]:
+            som_meta["triggered"] = True
+            try:
+                som_bytes, som_mime = _render_grounding_som_overlay(image_path, normalized)
+                refine_groups = [
+                    g for g in prompt_groups if str(g.get("group_id") or "") in set(conflicts["conflicted_ids"])
+                ]
+                refine_payload = {
+                    "canvas": [orig_w, orig_h],
+                    "task": "refine_conflicted_boxes_only",
+                    "missing_group_ids": conflicts["missing_body_ids"],
+                    "overlapping_pairs": [[a, b] for a, b, _ in conflicts["overlap_pairs"]],
+                    "visual_groups": refine_groups,
+                }
+                refine_content: list[dict[str, Any]] = [
+                    {
+                        "type": "text",
+                        "text": (
+                            "图中已画出第一轮定位框并标注了 group_id。请只修正以下漏框或严重重叠的语块，"
+                            "确保每个语块对应画面上独立且不与其它语块大面积重叠的准确边界框：\n"
+                            + json.dumps(refine_payload, ensure_ascii=False, separators=(",", ":"))
+                        ),
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{som_mime};base64," + base64.b64encode(som_bytes).decode("ascii")
+                        },
+                    },
+                ]
+                ref_raw, ref_usage, ref_reqs = _call_grounding_once(
+                    capabilities,
+                    client,
+                    model=resolved_model,
+                    temperature=temperature,
+                    vendor_options=vendor_options,
+                    base_url=base_url,
+                    system_prompt=system_prompt,
+                    user_content=refine_content,
+                    timeout_sec=AI_MASK_VISION_TIMEOUT_SEC,
+                )
+                request_count += ref_reqs
+                for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                    usage[k] = int(usage.get(k, 0)) + int(ref_usage.get(k, 0))
+                ref_norm = normalize_grounding_response(
+                    ref_raw,
+                    groups_input,
+                    orig_w,
+                    orig_h,
+                    model=resolved_model,
+                )
+                candidate_merged = _merge_som_refinement(
+                    normalized, ref_norm, set(conflicts["conflicted_ids"])
+                )
+                after_conflicts = _detect_grounding_conflicts(candidate_merged, groups_input)
+                if after_conflicts["conflict_score"] < conflicts["conflict_score"]:
+                    normalized = candidate_merged
+                    som_meta["applied"] = True
+                    som_meta["after_conflict_score"] = after_conflicts["conflict_score"]
+            except Exception as som_exc:
+                som_meta["error"] = str(som_exc)[:200]
     finally:
         try:
             client.close()
         except Exception:
             pass
 
-    normalized = normalize_grounding_response(
-        raw_value,
-        groups_input,
-        orig_w,
-        orig_h,
-        model=resolved_model,
-    )
+    normalized["som_refinement"] = som_meta
     normalized["slide_id"] = str(slide.get("slide_id") or "")
     normalized["vision_model"] = resolved_model
     normalized["cache_fingerprint"] = fingerprint

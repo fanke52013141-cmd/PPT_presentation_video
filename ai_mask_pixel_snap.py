@@ -558,6 +558,34 @@ def snap_grounding_and_masks(
     }
     title_ginfo = next((g for g in group_infos if g["group_id"] in title_group_ids), None)
 
+    # Detect thin full/wide horizontal decorative divider lines right below the
+    # title band (e.g., y=190..245 on 1080p) so they stay with the title group
+    # instead of being split across left/right body cards.
+    divider_y_min = 0.14 * height
+    divider_y_max = 0.24 * height
+    divider_max_h = max(18.0, 32.0 * height / 1080.0)
+    divider_min_w = 0.28 * width
+    divider_bands: list[tuple[float, float]] = []
+    if title_ginfo is not None:
+        for _bkt, _at in all_atoms:
+            _rb = _at.get("raw_bbox") if isinstance(_at.get("raw_bbox"), dict) else _at.get("bbox")
+            if not isinstance(_rb, dict):
+                continue
+            _ay1 = float(_rb.get("y", 0))
+            _ah = float(_rb.get("h", 0))
+            _aw = float(_rb.get("w", 0))
+            _ay2 = _ay1 + _ah
+            if _ay1 >= divider_y_min and _ay2 <= divider_y_max and _ah <= divider_max_h and _aw >= divider_min_w:
+                divider_bands.append((_ay1 - 14.0, _ay2 + 14.0))
+
+    def _in_title_divider_band(ay1: float, ay2: float, aw: float, ah: float) -> bool:
+        if not divider_bands or ah > divider_max_h:
+            return False
+        if ay1 >= divider_y_min and ay2 <= divider_y_max and aw >= divider_min_w:
+            return True
+        acy = 0.5 * (ay1 + ay2)
+        return any(lo <= acy <= hi for lo, hi in divider_bands) and ah <= divider_max_h
+
     def _box_edge_distance(ax1: float, ay1: float, ax2: float, ay2: float, boxes: list[dict[str, int]]) -> float:
         best_d = 1e18
         for b in boxes:
@@ -659,7 +687,12 @@ def snap_grounding_and_masks(
             ax2 = ax1 + float(raw_b.get("w", 0))
             ay2 = ay1 + float(raw_b.get("h", 0))
             acy = (ay1 + ay2) / 2.0
-            if acy < title_band_y and ay2 <= title_band_y * 1.18 and (ay2 - ay1) <= title_band_y:
+            aw = ax2 - ax1
+            ah = ay2 - ay1
+            if (
+                (acy < title_band_y and ay2 <= title_band_y * 1.18 and ah <= title_band_y)
+                or _in_title_divider_band(ay1, ay2, aw, ah)
+            ):
                 gid = title_ginfo["group_id"]
                 group_eids[gid].append(eid)
                 group_origins[gid][eid] = ASSIGNMENT_SOURCE_MODEL
@@ -721,7 +754,10 @@ def snap_grounding_and_masks(
             )
             best_d, best_g = dists[0]
             second_d = dists[1][0] if len(dists) > 1 else 1e18
-            if best_d <= peripheral_pad_px and (len(dists) == 1 or best_d <= 0.55 * second_d):
+            aw = ax2 - ax1
+            ah = ay2 - ay1
+            is_boundary_micro = atom_px <= 1800 and max(aw, ah) <= 56.0 and best_d <= 14.0 and best_d < second_d
+            if is_boundary_micro or (best_d <= peripheral_pad_px and (len(dists) == 1 or best_d <= 0.55 * second_d)):
                 gid = best_g["group_id"]
                 group_eids[gid].append(eid)
                 group_origins[gid][eid] = ASSIGNMENT_SOURCE_MODEL

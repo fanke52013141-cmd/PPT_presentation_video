@@ -74,7 +74,7 @@ BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = """你是课件视频的重点识别与�
 
 
 _PREVIOUS_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
-BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
+_V2_1_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
     "PromptVersion: annotation_plan_v2.1\n" + _PREVIOUS_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
     .replace(
         "每项含 token_id、text、granularity(char=单字,line=整行)。",
@@ -89,10 +89,27 @@ BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
         "quote 必须从 spoken_text 原样摘取；range 从语块开头计数，包含空格和标点，按 [start,end) 切片后须与 quote 完全一致。无法确定范围时放弃该建议，不猜测。",
     )
 )
+BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
+    _V2_1_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
+    .replace("PromptVersion: annotation_plan_v2.1", "PromptVersion: annotation_plan_v2.2", 1)
+    .replace(
+        "数组保持 OCR 阅读顺序，line_id 标识所属文字行。",
+        "数组保持 OCR 阅读顺序，line_id 标识所属文字行；若附带 group_id 与 group_role(title/body)，表示该文字所属的画面视觉组与角色。",
+    )
+    .replace(
+        "排除:装饰性标题、重复词、孤立数字、与当前讲稿无关的文字、无法在画面中定位的事实。没有明确重点就不建议。优先选短语而非整行。",
+        "排除:装饰性标题(group_role=title 时正文语块禁止选用)、重复词、孤立数字、与当前讲稿无关的文字、无法在画面中定位的事实。若 beats 与 candidates 附带 group_id，每条建议的目标必须落在该语块自身 group_id(或此前已出现的视觉组)内，严禁勾画尚未出现的后续视觉组文字。没有明确重点就不建议。优先选短语而非整行。",
+    )
+)
+
+_KNOWN_PREVIOUS_BUILTIN_PROMPTS = {
+    _PREVIOUS_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
+    _V2_1_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
+}
 
 
 def _current_builtin_if_known(prompt: str) -> str:
-    if prompt.strip() == _PREVIOUS_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip():
+    if prompt.strip() in _KNOWN_PREVIOUS_BUILTIN_PROMPTS:
         return BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
     return prompt
 
@@ -187,13 +204,31 @@ def compose_plan_prompts(
 ) -> dict[str, str]:
     """组装最小必要的 user payload(纯函数;输入字段均已通过必要性判定)。"""
     max_suggestions = EMPHASIS_LIMITS.get(emphasis, 2)
+    def _format_beat(b: dict[str, Any]) -> dict[str, Any]:
+        entry: dict[str, Any] = {"beat_id": b.get("beat_id"), "spoken_text": b.get("spoken_text")}
+        if b.get("group_id"):
+            entry["group_id"] = b["group_id"]
+        if b.get("group_role"):
+            entry["group_role"] = b["group_role"]
+        return entry
+
+    def _format_candidate(c: dict[str, Any]) -> dict[str, Any]:
+        entry: dict[str, Any] = {
+            "token_id": c.get("token_id"),
+            "line_id": c.get("line_id"),
+            "text": c.get("text"),
+            "granularity": c.get("granularity"),
+        }
+        if c.get("group_id"):
+            entry["group_id"] = c["group_id"]
+        if c.get("group_role"):
+            entry["group_role"] = c["group_role"]
+        return entry
+
     user_payload = {
         "schema_version": ANNOTATION_PLAN_PROMPT_VERSION,
-        "beats": [{"beat_id": b.get("beat_id"), "spoken_text": b.get("spoken_text")} for b in beats],
-        "candidates": [
-            {"token_id": c.get("token_id"), "line_id": c.get("line_id"), "text": c.get("text"), "granularity": c.get("granularity")}
-            for c in candidates
-        ],
+        "beats": [_format_beat(b) for b in beats],
+        "candidates": [_format_candidate(c) for c in candidates],
         "protected_items": [
             {
                 "quote": p.get("quote"),

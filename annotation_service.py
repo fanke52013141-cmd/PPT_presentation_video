@@ -1171,6 +1171,7 @@ class AnnotationService:
 
     def _prompt_preview(self, project: Project, run_dir: str, slide_id: str, system_prompt: str) -> Dict[str, Any]:
         from annotation_prompt_templates import compose_plan_prompts
+        from annotation_spatial import enrich_candidates_with_mask_groups
         from annotation_text_layout import candidate_tokens
 
         layout = self._layout_builder.load(run_dir, slide_id) if self._layout_builder else None
@@ -1178,10 +1179,15 @@ class AnnotationService:
         # 与真实 plan 任务(annotation_jobs)一致:语块 id 映射为 beat_id,
         # 否则预览 user payload 里 beat_id 恒为 null。
         beats = [
-            {"beat_id": beat.get("id"), "spoken_text": beat.get("spoken_text")}
+            {
+                "beat_id": beat.get("id"),
+                "spoken_text": beat.get("spoken_text"),
+                **({"group_id": beat.get("group_id")} if beat.get("group_id") else {}),
+            }
             for beat in self._read_beats(project, slide_id)
             if isinstance(beat, dict)
         ]
+        beats, candidates = enrich_candidates_with_mask_groups(run_dir, slide_id, candidates, beats)
         canvas = self._canvas_for(project)
         try:
             page = self._store.read_page(run_dir, slide_id, canvas=canvas)

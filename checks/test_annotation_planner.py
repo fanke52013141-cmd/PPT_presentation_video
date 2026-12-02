@@ -538,3 +538,70 @@ def test_timeout_stops_after_second_request(tmp_path):
         _run(planner, tmp_path)
     assert caught.value.code == "llm_timeout"
     assert len(calls) == 2
+
+
+def test_exact_quote_auto_snaps_off_by_one_range(tmp_path):
+    store, _ = _store()
+    # "9月30日" is at [7, 12) in SPOKEN; LLM off-by-one [6, 11] must auto-snap cleanly.
+    planner, _ = _planner(store, {
+        "suggestions": [{
+            "beat_id": "slide_001_beat_001",
+            "range": [6, 11],
+            "quote": "9月30日",
+            "target_candidate_ids": [c["token_id"] for c in CANDIDATES],
+            "style": "ellipse",
+        }]
+    })
+    items, _, issues = _run(planner, tmp_path)
+    assert issues == []
+    assert len(items) == 1
+    assert (items[0].anchor.range_start, items[0].anchor.range_end) == (7, 12)
+
+
+def test_mask_spatial_guard_rejects_title_and_future_group_targets(tmp_path):
+    store, _ = _store()
+    beats = [
+        {"beat_id": "b_title", "spoken_text": "先看主标题", "group_id": "g_title", "group_role": "title", "reveal_order": 0},
+        {"beat_id": "b_left", "spoken_text": "左侧重点是9月30日", "group_id": "g_left", "group_role": "body", "reveal_order": 1},
+        {"beat_id": "b_right", "spoken_text": "右侧重点是结果", "group_id": "g_right", "group_role": "body", "reveal_order": 2},
+    ]
+    candidates = [
+        {"token_id": "t_title", "line_id": "l0", "text": "主", "granularity": "char", "group_id": "g_title", "group_role": "title", "reveal_order": 0, "polygon": [[100, 80], [140, 80], [140, 120], [100, 120]]},
+        {"token_id": "t_left", "line_id": "l1", "text": "9", "granularity": "char", "group_id": "g_left", "group_role": "body", "reveal_order": 1, "polygon": [[100, 300], [140, 300], [140, 340], [100, 340]]},
+        {"token_id": "t_right", "line_id": "l2", "text": "结", "granularity": "char", "group_id": "g_right", "group_role": "body", "reveal_order": 2, "polygon": [[900, 300], [940, 300], [940, 340], [900, 340]]},
+    ]
+    planner, _ = _planner(store, {
+        "suggestions": [
+            {"beat_id": "b_left", "range": [0, 2], "quote": "左侧", "target_candidate_ids": ["t_title"], "style": "ellipse", "priority": 1},
+            {"beat_id": "b_left", "range": [5, 6], "quote": "9", "target_candidate_ids": ["t_right"], "style": "ellipse", "priority": 2},
+            {"beat_id": "b_left", "range": [5, 6], "quote": "9", "target_candidate_ids": ["t_left"], "style": "ellipse", "priority": 3},
+        ]
+    })
+    items, _, issues = planner.plan_slide(
+        str(tmp_path), "slide_001", beats, candidates, None,
+        emphasis="strong", image_hash="a" * 64, narration_hash="b" * 64, now_iso="t0",
+    )
+    assert [i.code for i in issues] == ["title_target_for_body_beat", "future_mask_group_target"]
+    assert len(items) == 1
+    assert items[0].target.token_ids == ("t_left",)
+    assert items[0].target.mask_group_ids == ("g_left",)
+
+
+def test_snap_polygons_to_ink_trims_loose_ocr_whitespace(tmp_path):
+    from PIL import Image, ImageDraw
+    from annotation_spatial import snap_polygons_to_ink
+
+    img_path = tmp_path / "draft.png"
+    img = Image.new("RGB", (200, 100), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    # Glyph ink is strictly in x=40..70, y=35..65 inside a loose OCR box x=20..90, y=15..85
+    draw.rectangle([40, 35, 70, 65], fill=(20, 30, 60))
+    img.save(img_path)
+
+    loose = (((20, 15), (90, 15), (90, 85), (20, 85)),)
+    tight = snap_polygons_to_ink(img_path, loose, pad_px=1)
+    xs = [p[0] for p in tight[0]]
+    ys = [p[1] for p in tight[0]]
+    assert min(xs) >= 38 and max(xs) <= 73
+    assert min(ys) >= 33 and max(ys) <= 68
+

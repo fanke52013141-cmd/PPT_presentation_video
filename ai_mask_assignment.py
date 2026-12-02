@@ -543,6 +543,46 @@ def _consolidate_title_regions(
     subtitle_target = (narrated_subtitle_groups or [main_target])[0] if main_target else ""
 
     main_ids = set(_element_ids_in_region(elements_payload, regions["main_title"]))
+    # Include thin horizontal decorative divider lines (and inline dashes) in
+    # the title-separation band so they stay with the title group instead of
+    # being torn across left/right body cards.
+    if main_target:
+        canvas_d = elements_payload.get("canvas", {}) if isinstance(elements_payload.get("canvas"), dict) else {}
+        cw = max(1, int(canvas_d.get("width", 1920)))
+        ch = max(1, int(canvas_d.get("height", 1080)))
+        div_y_min = 0.14 * ch
+        div_y_max = 0.24 * ch
+        div_max_h = max(18.0, 32.0 * ch / 1080.0)
+        div_min_w = 0.28 * cw
+        all_pool = [
+            *(elements_payload.get("elements", []) or []),
+            *(elements_payload.get("residual_elements", []) or []),
+        ]
+        div_bands: list[tuple[float, float]] = []
+        for el in all_pool:
+            if not isinstance(el, dict):
+                continue
+            b = el.get("raw_bbox") if isinstance(el.get("raw_bbox"), dict) else el.get("bbox")
+            if not isinstance(b, dict):
+                continue
+            y1 = float(b.get("y", 0))
+            bh = float(b.get("h", 0))
+            bw = float(b.get("w", 0))
+            if y1 >= div_y_min and (y1 + bh) <= div_y_max and bh <= div_max_h and bw >= div_min_w:
+                div_bands.append((y1 - 14.0, y1 + bh + 14.0))
+        if div_bands:
+            for el in all_pool:
+                if not isinstance(el, dict):
+                    continue
+                eid = str(el.get("element_id") or "")
+                b = el.get("raw_bbox") if isinstance(el.get("raw_bbox"), dict) else el.get("bbox")
+                if not eid or not isinstance(b, dict):
+                    continue
+                y1 = float(b.get("y", 0))
+                bh = float(b.get("h", 0))
+                cy = y1 + 0.5 * bh
+                if bh <= div_max_h and any(lo <= cy <= hi for lo, hi in div_bands):
+                    main_ids.add(eid)
     subtitle_ids = (
         set(_element_ids_in_region(elements_payload, regions["subtitle"])) - main_ids
         if str(slide.get("subtitle") or "").strip()
@@ -1265,10 +1305,22 @@ def _complete_component_coverage(
     coverage = assigned_pixels / foreground_pixels if foreground_pixels else 0.0
     semantic_group_checks: list[dict[str, Any]] = []
     semantic_warnings: list[dict[str, Any]] = []
+    def _is_nontrivial_forced_candidate(entry: dict[str, Any]) -> bool:
+        if not entry.get("candidate_component"):
+            return False
+        el = by_id.get(str(entry.get("element_id") or ""))
+        area = int((el or {}).get("mask_pixel_count") or (el or {}).get("area") or 0)
+        dist = float(entry.get("distance") or 0.0)
+        # Tiny antialiased specks/dots sitting right on their anchor edge (<120px, <=18px)
+        # do not warrant blocking human review; keep real ambiguous components flagged.
+        if area < 120 and dist <= 18.0:
+            return False
+        return True
+
     forced_candidate_groups = sorted({
         str(item.get("group_id") or "")
         for item in forced_completion_assignments
-        if item.get("candidate_component") and str(item.get("group_id") or "")
+        if _is_nontrivial_forced_candidate(item) and str(item.get("group_id") or "")
     })
     for group_id in forced_candidate_groups:
         semantic_warnings.append({
@@ -1276,7 +1328,7 @@ def _complete_component_coverage(
             "group_id": group_id,
             "component_count": sum(
                 1 for item in forced_completion_assignments
-                if item.get("candidate_component") and str(item.get("group_id") or "") == group_id
+                if _is_nontrivial_forced_candidate(item) and str(item.get("group_id") or "") == group_id
             ),
         })
     provenance_records = {str(record["group_id"]): record for record in provenance["groups"]}
@@ -1384,7 +1436,7 @@ def _complete_component_coverage(
         if "title" in regions and not narrated_title_ownership:
             blocking_errors.append({"type": "dynamic_group_owns_title_region_pixels", "group_id": group_id})
         content_regions = [region for region in regions if region.startswith("content_")]
-        if "content_left" in content_regions and "content_right" in content_regions:
+        if group_roles.get(group_id) != "title" and "content_left" in content_regions and "content_right" in content_regions:
             # Wide comparisons and process diagrams legitimately span both
             # sides of a slide. Geometry alone is not strong enough evidence
             # to reject the multimodal semantic ownership, so route this to

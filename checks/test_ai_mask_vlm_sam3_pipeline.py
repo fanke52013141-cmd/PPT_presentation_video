@@ -393,3 +393,42 @@ def test_narrated_title_group_with_completed_strokes_is_not_flagged_as_dynamic_t
     assert ("dynamic_group_owns_title_region_pixels", "g_body") in bad_blocking
 
 
+def test_som_conflict_detector_skips_clean_and_flags_overlap_or_missing() -> None:
+    expected = [
+        {"group_id": "g_title", "role": "title"},
+        {"group_id": "g_left", "role": "content_body"},
+        {"group_id": "g_right", "role": "content_body"},
+    ]
+    clean = {
+        "groups": [
+            {"group_id": "g_title", "status": "found", "regions": [{"bbox_px": {"x1": 100, "y1": 60, "x2": 900, "y2": 180}}]},
+            {"group_id": "g_left", "status": "found", "regions": [{"bbox_px": {"x1": 80, "y1": 250, "x2": 900, "y2": 850}}]},
+            {"group_id": "g_right", "status": "found", "regions": [{"bbox_px": {"x1": 1000, "y1": 250, "x2": 1840, "y2": 850}}]},
+        ]
+    }
+    assert grounding_mod._detect_grounding_conflicts(clean, expected)["has_conflict"] is False
+
+    overlapping = {
+        "groups": [
+            {"group_id": "g_title", "status": "found", "regions": [{"bbox_px": {"x1": 100, "y1": 60, "x2": 900, "y2": 180}}]},
+            {"group_id": "g_left", "status": "found", "regions": [{"bbox_px": {"x1": 100, "y1": 250, "x2": 1200, "y2": 850}}]},
+            {"group_id": "g_right", "status": "found", "regions": [{"bbox_px": {"x1": 120, "y1": 260, "x2": 1220, "y2": 860}}]},
+        ]
+    }
+    res_ov = grounding_mod._detect_grounding_conflicts(overlapping, expected)
+    assert res_ov["has_conflict"] is True
+    assert set(res_ov["conflicted_ids"]) == {"g_left", "g_right"}
+
+    missing = {
+        "groups": [
+            {"group_id": "g_title", "status": "found", "regions": [{"bbox_px": {"x1": 100, "y1": 60, "x2": 900, "y2": 180}}]},
+            {"group_id": "g_left", "status": "found", "regions": [{"bbox_px": {"x1": 80, "y1": 250, "x2": 900, "y2": 850}}]},
+            {"group_id": "g_right", "status": "missing", "regions": []},
+        ]
+    }
+    res_miss = grounding_mod._detect_grounding_conflicts(missing, expected)
+    assert res_miss["has_conflict"] is True
+    assert res_miss["missing_body_ids"] == ["g_right"]
+
+
+

@@ -408,10 +408,19 @@ class AnnotationJobManager:
                 results.append({"slide_id": slide_id, "status": "skipped", "reason": "no_text_layout"})
                 continue
             beats = [
-                {"beat_id": str(b.get("id")), "spoken_text": str(b.get("spoken_text") or "")}
+                {
+                    "beat_id": str(b.get("id")),
+                    "spoken_text": str(b.get("spoken_text") or ""),
+                    **({"group_id": str(b.get("group_id"))} if b.get("group_id") else {}),
+                }
                 for b in self._read_beats(run_dir, slide_id)
             ]
+            from annotation_spatial import enrich_candidates_with_mask_groups
             from annotation_text_layout import candidate_tokens
+
+            enriched_beats, enriched_candidates = enrich_candidates_with_mask_groups(
+                run_dir, slide_id, candidate_tokens(layout), beats
+            )
 
             settings = annotation_store.read_settings(run_dir)
             configured_emphasis = settings.defaults.get("emphasis") if settings else None
@@ -420,8 +429,8 @@ class AnnotationJobManager:
                 items, snapshot, issues = planner.plan_slide(
                     run_dir,
                     slide_id,
-                    beats,
-                    candidate_tokens(layout),
+                    enriched_beats,
+                    enriched_candidates,
                     page,
                     emphasis=emphasis,
                     image_hash=image_hash,

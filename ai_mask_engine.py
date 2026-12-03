@@ -897,7 +897,18 @@ def _annotate_project(
             _write_json(item["slide_dir"] / "auto_mask" / "auto_match_before_completion.json", cleaned)
         except Exception:
             pass
-        completed = _complete_component_coverage(cleaned, item["elements"], item["slide"])
+        try:
+            from reveal_manifest_service import _project_requires_subtitle_safe_zone
+
+            subtitles_enabled = _project_requires_subtitle_safe_zone(project)
+        except Exception:
+            subtitles_enabled = True
+        completed = _complete_component_coverage(
+            cleaned,
+            item["elements"],
+            item["slide"],
+            subtitles_enabled=subtitles_enabled,
+        )
         try:
             _write_json(item["slide_dir"] / "auto_mask" / "auto_match_after_completion.json", completed)
         except Exception:

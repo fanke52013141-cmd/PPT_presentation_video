@@ -477,7 +477,11 @@ def build_step2_script_user_prompt(
     )
 
 
-def build_step2_visual_user_prompt(script_plan: Dict[str, Any]) -> str:
+def build_step2_visual_user_prompt(
+    script_plan: Dict[str, Any],
+    *,
+    canvas_profile: Any = None,
+) -> str:
     minimal_script_plan = {
         "title": str(script_plan.get("title") or "").strip(),
         "slides": [
@@ -490,13 +494,30 @@ def build_step2_visual_user_prompt(script_plan: Dict[str, Any]) -> str:
             if isinstance(slide, dict)
         ],
     }
-    return json.dumps({"slide_script_plan": minimal_script_plan}, ensure_ascii=False, indent=2)
+    base = json.dumps({"slide_script_plan": minimal_script_plan}, ensure_ascii=False, indent=2)
+    orientation = ""
+    if isinstance(canvas_profile, dict):
+        orientation = str(canvas_profile.get("orientation") or "").strip().lower()
+    elif isinstance(canvas_profile, str):
+        lowered = canvas_profile.lower()
+        orientation = "portrait" if ("portrait" in lowered or "9_16" in lowered or "9:16" in lowered) else ""
+    if orientation == "portrait":
+        base += (
+            "\n\n<CanvasLayoutHint>\n"
+            "当前画布为 9:16 竖屏（1080×1920，窄高结构）。\n"
+            "请为每个 body 规划适合纵向分层堆叠的简洁视觉单元，严禁设计横向三列并排卡片或宽幅左右对比大图；"
+            "画面短标签精炼、字号可读，避免在窄屏内塞入过多细碎节点。\n"
+            "</CanvasLayoutHint>"
+        )
+    return base
 
 
 def build_step2_visual_repair_user_prompt(
     script_plan: Dict[str, Any],
     previous_visual_plan: Dict[str, Any],
     validation_error: str,
+    *,
+    canvas_profile: Any = None,
 ) -> str:
     """Ask the planner for one bounded, full-plan repair after an atomicity failure."""
     previous_mapping = {
@@ -514,7 +535,7 @@ def build_step2_visual_repair_user_prompt(
         ]
     }
     return (
-        build_step2_visual_user_prompt(script_plan)
+        build_step2_visual_user_prompt(script_plan, canvas_profile=canvas_profile)
         + "\n\n<PreviousVisualPlan>\n"
         + json.dumps(previous_mapping, ensure_ascii=False, indent=2)
         + "\n</PreviousVisualPlan>\n"

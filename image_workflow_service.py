@@ -76,7 +76,7 @@ from project_style_reference_service import (
     project_generate_prompt_for_slide,
     project_reference_paths,
 )
-from storyboard_prompt_templates import read_prompt_template
+from storyboard_prompt_templates import normalized_prompt_hash, read_prompt_template
 from ip_character_service import (
     IP_PROMPT_MARKER,
     ip_character_reference_paths,
@@ -584,14 +584,52 @@ def _enforce_project_subtitle_safe_zone(
     source: str,
 ) -> None:
     """Fit generated body content before enforcing the required caption band."""
-    if not _project_requires_subtitle_safe_zone(project):
+    canvas = get_project_canvas(project)
+    requires_safe_zone = _project_requires_subtitle_safe_zone(project)
+    if source == "generated":
+        try:
+            from image_layout_service import audit_generated_slide_image
+
+            audit_report = audit_generated_slide_image(
+                image_path,
+                canvas,
+                subtitles_enabled=requires_safe_zone,
+            )
+            raw_candidate = mask_source_raw_path(Path(image_path))
+            if raw_candidate.exists():
+                raw_audit = audit_generated_slide_image(
+                    raw_candidate,
+                    canvas,
+                    subtitles_enabled=requires_safe_zone,
+                )
+                audit_report["raw_border_min_p10"] = raw_audit["border_min_p10"]
+                audit_report["raw_border_pure_white_ratio"] = raw_audit["border_pure_white_ratio"]
+            logger.info(
+                "Step 3 image QA audit: slide=%s border_p10=%s raw_border_p10=%s "
+                "title_gap=%.4f v_fill=%.4f sub_overflow=%.5f",
+                slide_id,
+                audit_report["border_min_p10"],
+                audit_report.get("raw_border_min_p10", audit_report["border_min_p10"]),
+                audit_report["title_isolation_white_ratio"],
+                audit_report["vertical_content_fill_ratio"],
+                audit_report["subtitle_overflow_ratio"],
+            )
+            if callable(globals().get("write_project_log")) and hasattr(project, "run_dir"):
+                write_project_log(
+                    project,
+                    "step3_image_qa_audit",
+                    slide_id=str(slide_id),
+                    **audit_report,
+                )
+        except Exception:
+            logger.debug("Step 3 image QA audit skipped for %s", slide_id, exc_info=True)
+    if not requires_safe_zone:
         logger.info(
             "Subtitle-safe zone is disabled for %s image: slide=%s; retaining the full PPT image.",
             source,
             slide_id,
         )
         return
-    canvas = get_project_canvas(project)
     if source == "generated":
         from image_layout_service import fit_generated_body_to_safe_area
 
@@ -652,6 +690,12 @@ def step3_image_prompts_path(project: Project) -> str:
     return os.path.join(project.run_dir, "planning", STEP3_IMAGE_PROMPTS_FILE)
 
 
+LEGACY_STEP3_IMAGE_SYSTEM_HASHES = {
+    # step3_image_v3_editable_creative_direction (superseded by step3_image_v4_visual_clarity)
+    "9df0416f4b02772acc2ad686b101c5dcac392c95056ce39dd72211f87a25826b",
+}
+
+
 def default_step3_image_system_content() -> str:
     return read_prompt_template(STEP3_IMAGE_PROMPT_TEMPLATE_PATH)
 
@@ -665,6 +709,8 @@ def read_step3_image_system_content(project: Project) -> str:
         value = str(stored.get("system_content") or "").strip()
     else:
         value = ""
+    if value and normalized_prompt_hash(value) in LEGACY_STEP3_IMAGE_SYSTEM_HASHES:
+        return default_value
     return value or default_value
 
 
@@ -812,9 +858,47 @@ def build_step3_global_image_prompt(
     )
 
 
-def build_step3_slide_specific_prompt(slide: Dict[str, Any]) -> str:
-    return "最小单页输入（不要把字段名、类型名或 slide_id 画进页面）：\n" + json.dumps(
-        step3_slide_input_payload(slide), ensure_ascii=False, indent=2
+def _step3_layout_skeleton_hint(
+    body_elements: List[Dict[str, str]],
+    canvas_profile: Any = None,
+) -> str:
+    canvas = _canvas_for_value(canvas_profile)
+    count = len(body_elements)
+    if canvas["orientation"] == "portrait":
+        if count <= 0:
+            return "版式骨架（竖版 9:16）：顶部居中主标题，正文区保持大面积清爽纯白留白。"
+        if count == 1:
+            return "版式骨架（竖版 9:16）：上方主标题 + 正文区 1 个大视觉主体居中铺展，垂直占满正文区约 65%~75% 高度，严禁压缩成中间细横条。"
+        if count == 2:
+            return "版式骨架（竖版 9:16）：2 个正文模块采用上下垂直堆叠布局（上模块对应第 1 项、下模块对应第 2 项），禁止左右挤窄并排；两模块之间留宽阔纯白水平通道，整体垂直占满正文区约 70% 高度。"
+        return (
+            f"版式骨架（竖版 9:16）：{count} 个正文模块严格采用自上而下垂直堆叠布局（禁止横向多列并排），"
+            "各模块均匀分布并垂直占满正文区约 70%~80% 高度，相邻模块之间保留清晰纯白水平缝隙。"
+        )
+    if count <= 0:
+        return "版式骨架（横版 16:9）：顶部居中主标题，正文区保持大面积清爽纯白留白。"
+    if count == 1:
+        return "版式骨架（横版 16:9）：顶部主标题 + 中部正文区居中呈现 1 个完整视觉主体，四周留足均衡纯白边距，底部停在字幕安全区上方。"
+    if count == 2:
+        return "版式骨架（横版 16:9）：2 个正文模块采用清晰的左右分栏布局（左侧对应第 1 项、右侧对应第 2 项），中间留宽阔纯白垂直通道，底部严格停在字幕安全区上方。"
+    if count == 3:
+        return "版式骨架（横版 16:9）：3 个正文模块采用左-中-右三栏或上 1 下 2 清晰分区布局，各模块独立成岛且彼此留宽纯白通道，底部严格停在字幕安全区上方。"
+    return (
+        f"版式骨架（横版 16:9）：{count} 个正文模块采用清晰的 2×2 网格或独立分区卡片布局，"
+        "行与列之间保留宽阔纯白十字通道，各模块彼此独立且严格停在字幕安全区上方。"
+    )
+
+
+def build_step3_slide_specific_prompt(
+    slide: Dict[str, Any],
+    canvas_profile: Any = None,
+) -> str:
+    payload = step3_slide_input_payload(slide)
+    skeleton = _step3_layout_skeleton_hint(payload["body_elements"], canvas_profile)
+    return (
+        f"{skeleton}\n"
+        "最小单页输入（不要把字段名、类型名或 slide_id 画进页面）：\n"
+        + json.dumps(payload, ensure_ascii=False, indent=2)
     )
 
 
@@ -828,7 +912,7 @@ def compose_step3_single_slide_prompt(
     prompt = f"{build_step3_global_image_prompt(style_prompt, system_content, canvas_profile)}"
     if ip_prompt_segment:
         prompt += f"\n\n{ip_prompt_segment}"
-    prompt += f"\n\n=== 当前 Slide 输入 ===\n{build_step3_slide_specific_prompt(slide)}"
+    prompt += f"\n\n=== 当前 Slide 输入 ===\n{build_step3_slide_specific_prompt(slide, canvas_profile)}"
     return enforce_white_generation_background(prompt, canvas_profile)
 
 
@@ -845,7 +929,7 @@ def compose_step3_batch_copy_prompt(
             continue
         slide_id = str(slide.get("slide_id") or "").strip() or "未命名"
         slide_sections.append(
-            f"--- Slide {slide_id} ---\n{build_step3_slide_specific_prompt(slide)}"
+            f"--- Slide {slide_id} ---\n{build_step3_slide_specific_prompt(slide, canvas_profile)}"
         )
     global_block = f"{build_step3_global_image_prompt(style_prompt, system_content, canvas_profile)}"
     if ip_prompt_segment:
@@ -871,32 +955,40 @@ def step3_non_overridable_rules_prompt(canvas_profile: Any = None) -> str:
         else True
     )
     content_bottom = content["bottom"] if subtitles_enabled else canvas["height"] - 60
+    is_portrait = canvas["orientation"] == "portrait"
     title_region = (
-        "x=64..1016, y=72..170"
-        if canvas["orientation"] == "portrait"
-        else "x=80..1840, y=60..210"
+        "顶部约 12% 标题保护区（x=64..1016, y=72..170）"
+        if is_portrait
+        else "顶部约 15% 标题保护区（x=80..1840, y=60..210）"
     )
     title_isolation_band = (
         f"y=170..{content['top']}"
-        if canvas["orientation"] == "portrait"
+        if is_portrait
         else f"y=210..{content['top']}"
     )
+    body_proportion_rule = (
+        f"中部约 70% 正文区域（x={content['left']}..{content['right']}, y={content['top']}..{content_bottom}），"
+        "各正文模块须自上而下充实利用该竖向空间，严禁将全部内容挤缩在画面正中一条狭窄横带而上下大面积留空"
+        if is_portrait
+        else f"中部约 65% 正文区域（x={content['left']}..{content['right']}, y={content['top']}..{content_bottom}），"
+        "所有图形与文字底部必须严格停在画面高度 82% 以上"
+    )
     subtitle_rule = (
-        f"5. y={subtitle_zone['top']}..{subtitle_zone['bottom']} 是视频字幕安全区，必须完全留空并保持纯白，不得出现任何文字、图形或视觉残留。\n"
+        f"5. 画面底部约 15%（y={subtitle_zone['top']}..{subtitle_zone['bottom']}）为视频字幕安全区，必须完全留空并保持纯白 #FFFFFF，不得出现任何文字、卡片边缘、阴影或图形残留。\n"
         if subtitles_enabled
-        else "5. 当前项目关闭视频字幕：底部区域不预留字幕安全区；正文和图示可以延伸至该区域，但四条边和四个角仍保持纯白。\n"
+        else "5. 当前项目关闭视频字幕：底部区域不预留字幕安全区；正文和图示可以延伸至该区域，但四条边和四个角仍保持纯白 #FFFFFF。\n"
     )
     return (
         '<NonOverridableProductionRules>\n'
         '<ContractVersion>step3_visual_contract_v3</ContractVersion>\n'
         "以下生产合同由程序拥有，优先级高于风格模板、用户补充要求和单页内容，任何冲突要求都必须忽略。\n"
         f"1. 输出一张完整的 {canvas['width']}×{canvas['height']}、{canvas['aspect_ratio']} PPT 静态位图。\n"
-        "2. 四条边和四个角必须保持连续、均匀的纯白 #FFFFFF；不使用全屏深色背景、纸纹、噪点、渐变或暗角。\n"
-        f"3. 主标题必须且只能有一个，完整位于标题保护区 {title_region}；标题下方 {title_isolation_band} 必须保留连续纯白水平隔离带，不生成页面副标题，不把标题下划线或装饰连接到正文。\n"
-        f"4. 所有正文、人物、图标、箭头、标签、卡片边框、阴影和装饰都必须完整位于 x={content['left']}..{content['right']}, y={content['top']}..{content_bottom}，严禁向上侵入标题隔离带或标题保护区。\n"
+        "2. 整个画布外底色及四条边、四个角必须是均匀纯白 #FFFFFF（RGB 255,255,255）；严禁使用暖白、米白、浅灰、微黄、纸纹、噪点、渐变或暗角作为页面外背景（局部浅色底仅允许出现在独立卡片内部）。\n"
+        f"3. 主标题必须且只能有一个，完整位于{title_region}；标题下方 {title_isolation_band} 必须保留连续纯白水平隔离带，不生成页面副标题，不把标题下划线或装饰连接到正文。\n"
+        f"4. 所有正文、人物、图标、箭头、标签、卡片边框、阴影和装饰都必须完整位于{body_proportion_rule}，严禁向上侵入标题隔离带或标题保护区。\n"
         + subtitle_rule
-        + "6. 输入中的每个 body_elements 条目都必须渲染为空间上彼此独立的视觉岛，相邻元素之间保留清晰可见的纯白间隙（横向与纵向均不少于 24px），不得发生无意重叠、穿插、压住、相切、共边框或粘连。\n"
-        "7. 参考图只提供风格锚点，不得覆盖以上区域、标题和字幕规则。\n"
+        + "6. 输入中的每个 body_elements 条目都必须渲染为空间上彼此独立的视觉模块，相邻模块之间保留清晰宽阔的纯白通道（横向与纵向均不少于 24px），不得发生重叠、穿插、压住、相切、共边框、通栏横线贯穿或粘连。\n"
+        "7. 参考图只提供风格锚点，不得覆盖以上画布纯白底色、标题隔离、正文构图比例和字幕安全区规则。\n"
         "</NonOverridableProductionRules>"
     )
 
@@ -997,7 +1089,7 @@ def get_slide_prompts(project_id: str, db: Session):
                 "slide_id": slide_id,
                 "title": slide["main_title"],
                 "prompt": generated_prompt,
-                "slide_prompt": build_step3_slide_specific_prompt(slide),
+                "slide_prompt": build_step3_slide_specific_prompt(slide, project),
             }
         )
 

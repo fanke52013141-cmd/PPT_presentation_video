@@ -288,6 +288,58 @@ def test_subtitle_safe_zone_violation_still_blocks():
     assert issues["dynamic_group_enters_subtitle_safe_zone"]["severity"] == "blocking"
 
 
+def test_subtitle_disabled_and_portrait_cards_avoid_false_alerts():
+    # 1. Subtitles disabled: bottom-region body content must not block.
+    elements = _canvas(_element("safe_body", 120, 60, 80, 60), _element("bottom_body", 120, 160, 80, 14))
+    slide = _slide("group_a", "group_b")
+    completed_no_sub = assignment._complete_component_coverage(
+        {
+            "matches": [
+                {"group_id": "group_a", "element_ids": ["safe_body"], "confidence": 0.95},
+                {"group_id": "group_b", "element_ids": ["bottom_body"], "confidence": 0.95},
+            ],
+            "unmatched_groups": [],
+        },
+        elements,
+        slide,
+        subtitles_enabled=False,
+    )
+    assert completed_no_sub["semantic_quality"]["blocking_errors"] == []
+    assert completed_no_sub["semantic_quality"]["passed"] is True
+    assert completed_no_sub["quality"]["passed"] is True
+
+    # 2. Portrait 9:16 canvas: a vertically stacked full-width card naturally spans
+    # left-to-right and must not emit a false cross-column warning.
+    portrait_elements = {
+        "canvas": {"width": 1080, "height": 1920},
+        "elements": [
+            _element("card_left", 60, 500, 220, 240),
+            _element("card_right", 780, 500, 220, 240),
+            _element("lower_card", 120, 1780, 840, 100),
+        ],
+        "residual_elements": [],
+    }
+    completed_portrait = assignment._complete_component_coverage(
+        {
+            "matches": [
+                {"group_id": "group_a", "element_ids": ["card_left", "card_right"], "confidence": 0.96},
+                {"group_id": "group_b", "element_ids": ["lower_card"], "confidence": 0.96},
+            ],
+            "unmatched_groups": [],
+        },
+        portrait_elements,
+        _slide("group_a", "group_b"),
+        subtitles_enabled=False,
+    )
+    assert completed_portrait["semantic_quality"]["blocking_errors"] == []
+    assert not any(
+        w.get("type") == "group_crosses_left_and_right_regions"
+        for w in completed_portrait["semantic_quality"]["warnings"]
+    )
+    assert completed_portrait["semantic_quality"]["passed"] is True
+    assert completed_portrait["quality"]["passed"] is True
+
+
 def test_grouping_policy_and_versions_are_stable():
     elements = _canvas(_element("only", 120, 60, 80, 60))
     completed = assignment._complete_component_coverage(

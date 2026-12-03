@@ -934,6 +934,8 @@ def _complete_component_coverage(
     match_payload: dict[str, Any],
     elements_payload: dict[str, Any],
     slide: dict[str, Any] | None = None,
+    *,
+    subtitles_enabled: bool = True,
 ) -> dict[str, Any]:
     """Assign every foreground component to exactly one accepted narration group.
 
@@ -979,6 +981,8 @@ def _complete_component_coverage(
     canvas = elements_payload.get("canvas", {}) if isinstance(elements_payload.get("canvas"), dict) else {}
     width = max(1, int(canvas.get("width", 1920)))
     height = max(1, int(canvas.get("height", 1080)))
+    is_portrait = height > width
+    subtitle_safe_y: float | None = float(height) if not subtitles_enabled else None
     group_roles = {
         str(group.get("id") or ""): str(group.get("role") or "").strip().lower()
         for group in ((slide or {}).get("visual_groups", []) or [])
@@ -1163,7 +1167,7 @@ def _complete_component_coverage(
         if has_body_groups and group_roles.get(group_id) in {"title", "subtitle"}:
             return "title"
         acx, acy = _box_center(anchor)
-        return _layout_region(acx, acy, width, height)
+        return _layout_region(acx, acy, width, height, subtitle_safe_y=subtitle_safe_y)
 
     if accepted and anchors and unassigned_residual:
         CONVERGENCE_RATIO = 1.5
@@ -1191,7 +1195,7 @@ def _complete_component_coverage(
             if not bounds:
                 continue
             cx, cy = _box_center(box)
-            element_region = _layout_region(cx, cy, width, height)
+            element_region = _layout_region(cx, cy, width, height, subtitle_safe_y=subtitle_safe_y)
 
             # Compute box-to-box distance to every accepted group anchor
             dist_list = []
@@ -1263,7 +1267,7 @@ def _complete_component_coverage(
             element = by_id[element_id]
             box = element.get("raw_bbox") if isinstance(element.get("raw_bbox"), dict) else element.get("bbox", {})
             cx, cy = _box_center(box)
-            element_region = _layout_region(cx, cy, width, height)
+            element_region = _layout_region(cx, cy, width, height, subtitle_safe_y=subtitle_safe_y)
             ranked: list[tuple[int, int, float, dict[str, Any]]] = []
             for item in accepted:
                 group_id = str(item.get("group_id") or "")
@@ -1410,7 +1414,12 @@ def _complete_component_coverage(
             for element_id in element_ids
         ]
         regions = sorted({
-            _layout_region(*_box_center(by_id[element_id].get("raw_bbox") if isinstance(by_id[element_id].get("raw_bbox"), dict) else by_id[element_id].get("bbox", {})), width, height)
+            _layout_region(
+                *_box_center(by_id[element_id].get("raw_bbox") if isinstance(by_id[element_id].get("raw_bbox"), dict) else by_id[element_id].get("bbox", {})),
+                width,
+                height,
+                subtitle_safe_y=subtitle_safe_y,
+            )
             for element_id in element_ids
         })
         residual_ratio = len(residual_ids) / max(1, len(element_ids))
@@ -1436,7 +1445,7 @@ def _complete_component_coverage(
             },
         }
         semantic_group_checks.append(check)
-        if "subtitle" in regions:
+        if subtitles_enabled and "subtitle" in regions:
             blocking_errors.append({"type": "dynamic_group_enters_subtitle_safe_zone", "group_id": group_id})
         title_element_ids = [
             element_id
@@ -1449,6 +1458,7 @@ def _complete_component_coverage(
                 ),
                 width,
                 height,
+                subtitle_safe_y=subtitle_safe_y,
             ) == "title"
         ]
         item_origins = item.get("element_origins") if isinstance(item.get("element_origins"), dict) else {}
@@ -1476,11 +1486,18 @@ def _complete_component_coverage(
         if "title" in regions and not narrated_title_ownership:
             blocking_errors.append({"type": "dynamic_group_owns_title_region_pixels", "group_id": group_id})
         content_regions = [region for region in regions if region.startswith("content_")]
-        if group_roles.get(group_id) != "title" and "content_left" in content_regions and "content_right" in content_regions:
+        if (
+            not is_portrait
+            and group_roles.get(group_id) != "title"
+            and "content_left" in content_regions
+            and "content_right" in content_regions
+        ):
             # Wide comparisons and process diagrams legitimately span both
             # sides of a slide. Geometry alone is not strong enough evidence
             # to reject the multimodal semantic ownership, so route this to
             # human review instead of failing an otherwise exact Mask.
+            # On portrait 9:16 canvases, vertically stacked full-width cards
+            # naturally span left-to-right and are not cross-column merges.
             semantic_warnings.append({"type": "group_crosses_left_and_right_regions", "group_id": group_id})
         if residual_ratio > 0.85:
             blocking_errors.append({"type": "too_many_residual_components", "group_id": group_id, "residual_ratio": round(residual_ratio, 3)})

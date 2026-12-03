@@ -189,4 +189,117 @@ def test_step3_production_rules_enforce_title_isolation_and_island_gap() -> None
     portrait_rules = step3_non_overridable_rules_prompt("9:16")
     assert "y=170..180" in portrait_rules
     assert "纯白水平隔离带" in portrait_rules
+    assert "暖白" in portrait_rules
+    assert "70%" in portrait_rules
+
+
+def test_atomicity_catches_upper_lower_visual_islands_and_portrait_canvas_hint() -> None:
+    import storyboard_planning
+
+    contract_ul = make_contract()
+    contract_ul["slides"][0]["visual_groups"][1]["visual_anchor"] = (
+        "上方是“踩坑”视觉岛：多个品牌各自孤立，标注“不能统一控制”。下方是“正确做法”视觉岛：一个统一生态图标居中连接设备。"
+    )
+    with pytest.raises(ContractError, match="describes multiple independent visual islands"):
+        validate_contract(contract_ul, 1, 10, read_pipeline_profile())
+
+    script_plan = {
+        "slides": [
+            {"slide_id": "slide_001", "slide_title": "标题", "narration": "第一句。第二句。"}
+        ]
+    }
+    landscape_user = storyboard_planning.build_step2_visual_user_prompt(script_plan, canvas_profile="16:9")
+    portrait_user = storyboard_planning.build_step2_visual_user_prompt(script_plan, canvas_profile="9:16")
+    assert "<CanvasLayoutHint>" not in landscape_user
+    assert "<CanvasLayoutHint>" in portrait_user
+    assert "9:16 竖屏" in portrait_user
+
+
+def test_step3_prompt_migration_layout_skeleton_and_image_audit(tmp_path) -> None:
+    from types import SimpleNamespace
+    from PIL import Image
+    import image_workflow_service as image_workflow
+    from image_layout_service import audit_generated_slide_image
+    from canvas_profile_service import get_canvas_profile
+    from pipeline_lifecycle import write_json_atomic
+
+    # 1. Legacy Step 3 v3 system prompt migrates to v4 while custom text stays intact.
+    proj_dir = tmp_path / "proj"
+    (proj_dir / "planning").mkdir(parents=True)
+    proj = SimpleNamespace(run_dir=str(proj_dir))
+    legacy_v3 = (
+        "<ContractVersion>step3_image_v3_editable_creative_direction</ContractVersion>\n\n"
+        "<Purpose>Generate one coherent, teaching-ready visual for the current Slide from its content, composition requirements, and selected style references.</Purpose>\n\n"
+        "# 图片生成创作指引\n\n## 目的\n\n"
+        "你是一名擅长信息可视化的 PPT 视觉设计师。根据当前 Slide 的最小内容输入和当前生效的图片风格，生成一张完整、清楚、可以直接使用的教学页面位图。\n\n"
+        "本段只控制内容表达与构图方法。画布尺寸、标题区、正文区、视频字幕开启时的字幕安全区、纯白外围画布和元素分离要求由服务端在请求末尾追加的固定生产合同控制，不能被本段或风格模板覆盖。\n\n"
+        "## 输入理解\n\n"
+        "- 只使用输入中的 `main_title` 和 `body_elements` 理解本页主题与正文，不补写未经提供的事实、结论或副标题。\n"
+        "- `type=text` 的 `content` 是必须准确呈现的正文文字。\n"
+        "- `type=picture` 的 `content` 是必须落实的可视化描述，其中明确指定的文字也必须准确呈现。\n"
+        "- `slide_id`、字段名、类型名和列表编号只用于任务识别，不得成为画面文字。\n\n"
+        "## 内容表达\n\n"
+        "- 先建立清楚的阅读顺序、视觉重点和讲述顺序，再选择适合本页的场景、概念图、对比、时间线、流程图、清单、图标组合或混合构图。\n"
+        "- 每个 `body_elements` 条目应形成边界清晰、位置独立的视觉岛，与上方标题区及相邻正文模块之间保留充足纯白留白，不把多个独立条目粘连成一整块大框。\n"
+        "- 不要机械地把所有内容做成相同尺寸的卡片，也不要堆成密集小卡片网格。\n"
+        "- 保持中文清晰、完整和容易阅读；不要旋转、拆散或随机穿插单个汉字。\n"
+        "- 避免乱码、假 UI、水印、无依据数据、不必要的三维效果和与教学内容无关的装饰。\n\n"
+        "## 风格参考\n\n"
+        "- 当前风格模板决定配色、字体气质、线条、插画、图标、强调方式和视觉密度。\n"
+        "- 附带参考图时，只参考其视觉气质、配色、线条、留白、层级和密度，不复制具体文字、内容、品牌或单页版式。\n"
+        "- 附带 IP 形象时保持其外观一致，并服从服务端固定生产合同。\n\n"
+        "## 输出\n\n"
+        "只输出一张完整 PPT 静态位图。不要输出说明文字、JSON、布局解释、备选拼图、Mockup、透明图层、Mask、边界框、分割标注或动画说明。"
+    )
+    write_json_atomic(
+        proj_dir / "planning" / image_workflow.STEP3_IMAGE_PROMPTS_FILE,
+        {"version": "step3_image_prompt_settings_v1", "system_content": legacy_v3},
+    )
+    assert "step3_image_v4_visual_clarity" in image_workflow.read_step3_image_system_content(proj)
+    write_json_atomic(
+        proj_dir / "planning" / image_workflow.STEP3_IMAGE_PROMPTS_FILE,
+        {"version": "step3_image_prompt_settings_v1", "system_content": "CUSTOM USER STEP3 PROMPT"},
+    )
+    assert image_workflow.read_step3_image_system_content(proj) == "CUSTOM USER STEP3 PROMPT"
+
+    # 2. Layout skeleton adapts to body element count and canvas orientation.
+    two_body_slide = {
+        "slide_id": "slide_002",
+        "main_title": "对比演示",
+        "visual_groups": [
+            {"role": "title", "visual_type": "text", "display_text": "对比演示"},
+            {"role": "content_body", "visual_type": "picture", "visual_anchor": "方案A"},
+            {"role": "content_body", "visual_type": "picture", "visual_anchor": "方案B"},
+        ],
+    }
+    l_prompt = image_workflow.build_step3_slide_specific_prompt(two_body_slide, "16:9")
+    p_prompt = image_workflow.build_step3_slide_specific_prompt(two_body_slide, "9:16")
+    assert "左右分栏布局" in l_prompt
+    assert "上下垂直堆叠布局" in p_prompt and "禁止左右挤窄并排" in p_prompt
+
+    # 3. Fast pure-NumPy Step 3 image QA audit detects clean vs defective images.
+    from PIL import ImageDraw
+
+    canvas = get_canvas_profile("16:9")
+    clean_img = Image.new("RGB", (1920, 1080), (255, 255, 255))
+    draw_clean = ImageDraw.Draw(clean_img)
+    draw_clean.rectangle((300, 80, 1600, 180), fill=(20, 30, 60))
+    draw_clean.rectangle((180, 280, 1740, 860), fill=(40, 80, 140))
+    clean_path = tmp_path / "clean.png"
+    clean_img.save(clean_path)
+    clean_report = audit_generated_slide_image(clean_path, canvas, subtitles_enabled=True)
+    assert clean_report["border_min_p10"] == 255
+    assert clean_report["title_isolation_white_ratio"] == 1.0
+    assert clean_report["vertical_content_fill_ratio"] > 0.8
+    assert clean_report["subtitle_overflow_ratio"] == 0.0
+
+    # Off-white warm border + subtitle overflow
+    dirty_img = Image.new("RGB", (1920, 1080), (250, 248, 240))
+    draw_dirty = ImageDraw.Draw(dirty_img)
+    draw_dirty.rectangle((400, 950, 1500, 1010), fill=(30, 30, 30))
+    dirty_path = tmp_path / "dirty.png"
+    dirty_img.save(dirty_path)
+    dirty_report = audit_generated_slide_image(dirty_path, canvas, subtitles_enabled=True)
+    assert dirty_report["border_min_p10"] <= 242
+    assert dirty_report["subtitle_overflow_ratio"] > 0.1
 

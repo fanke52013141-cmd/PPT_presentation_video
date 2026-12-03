@@ -260,7 +260,7 @@ def test_default_step2_prompts_explicitly_forbid_duplicate_narration_binding():
     script_prompt = (ROOT / "templates" / "prompts" / "step2_script_system.md").read_text(encoding="utf-8")
     visual_prompt = (ROOT / "templates" / "prompts" / "step2_visual_system.md").read_text(encoding="utf-8")
     assert "一项信息只讲一次" in script_prompt
-    assert "<ContractVersion>step2_visual_v8_mapping_only</ContractVersion>" in visual_prompt
+    assert "<ContractVersion>step2_visual_v9_canvas_atomic</ContractVersion>" in visual_prompt
 
 
 def test_mask_size_cursor_and_exact_painted_pixel_contracts():

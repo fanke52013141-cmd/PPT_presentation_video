@@ -769,6 +769,10 @@ def _execute_step2_visual_plan(
         for s in (script_plan.get("slides") or [])
         if isinstance(s, dict)
     ]
+    from canvas_profile_service import get_project_canvas
+    from scripts.visual_group_semantics import independent_visual_island_signals
+
+    project_canvas = get_project_canvas(project)
     is_targeted_repair = bool(str(repair_validation_error or "").strip())
     max_retries = 0 if is_targeted_repair else 2
     last_error: Optional[str] = None
@@ -783,9 +787,10 @@ def _execute_step2_visual_plan(
                 script_plan,
                 previous_visual_plan or {},
                 repair_validation_error,
+                canvas_profile=project_canvas,
             )
             if is_targeted_repair
-            else build_step2_visual_user_prompt(script_plan)
+            else build_step2_visual_user_prompt(script_plan, canvas_profile=project_canvas)
         )
         if attempt > 1:
             retry_issue = str(last_error or "")
@@ -823,6 +828,42 @@ def _execute_step2_visual_plan(
                 continue
             raise _planning_http_error(exc, 502)
         generation_control.checkpoint(str(getattr(project, 'id', '')), 'storyboard_visual')
+        # Catch multi-island violations directly in Step 2B (when Mask is enabled)
+        # with at most 1 bounded targeted repair instead of letting them fail at Step 4.
+        if not is_targeted_repair and bool(getattr(project, "mask_enabled", True)):
+            atomicity_errs: List[str] = []
+            for s in plan.get("slides", []) or []:
+                if not isinstance(s, dict):
+                    continue
+                sid = str(s.get("slide_id") or "")
+                for el in s.get("visual_elements", []) or []:
+                    if not isinstance(el, dict) or str(el.get("role") or "").lower() == "title":
+                        continue
+                    if str(el.get("reveal_mode") or "").lower() == "together":
+                        continue
+                    sigs = independent_visual_island_signals(el.get("visual_description"))
+                    if sigs:
+                        atomicity_errs.append(
+                            f"{sid}/{el.get('element_id')} 含多个独立视觉岛({','.join(sigs)})，"
+                            "请按原文边界拆分为多个独立 body 元素"
+                        )
+            if atomicity_errs:
+                write_project_log(
+                    project,
+                    "step2_visual_plan_atomicity_repair_triggered",
+                    trace_id=trace_id,
+                    issue_count=len(atomicity_errs),
+                    issues=atomicity_errs[:6],
+                )
+                try:
+                    return _execute_step2_visual_plan(
+                        project,
+                        script_plan,
+                        repair_validation_error="；".join(atomicity_errs),
+                        previous_visual_plan=plan,
+                    )
+                except Exception as repair_exc:
+                    logger.warning("Step 2B targeted atomicity repair fell back to initial plan: %s", repair_exc)
         plan["source_script_hash"] = _step2_script_plan_fingerprint(script_plan)
         write_json_atomic(step2_visual_plan_path(project), plan)
         write_project_log(

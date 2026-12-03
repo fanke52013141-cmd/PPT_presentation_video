@@ -13,7 +13,8 @@ except ModuleNotFoundError:  # Direct ``python scripts/...`` execution.
 
 
 _UNIFIED_STRUCTURE_PATTERN = re.compile(
-    r"(?:统一|一体化|不可分割|同一(?:个)?(?:连续|完整)?(?:外框|容器|视觉岛|场景|图表|流程|结构)|"
+    r"(?:统一(?:的)?(?:连续|完整)?(?:外框|容器|视觉岛|画面|结构|画框|单图|布局|场景|图表|流程)|"
+    r"一体化|不可分割|同一(?:个)?(?:连续|完整)?(?:外框|容器|视觉岛|场景|图表|流程|结构)|"
     r"single\s+unified|one\s+continuous|shared\s+outer\s+(?:container|boundary))",
     flags=re.IGNORECASE,
 )
@@ -52,8 +53,9 @@ _INDEPENDENCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "separate_upper_and_lower_card_regions",
         re.compile(
-            r"(?:上半部分|上方|upper).{0,180}(?:卡片|面板|cards?|panels?).{0,260}"
-            r"(?:下半部分|下方|lower).{0,180}(?:卡片|面板|cards?|panels?)",
+            r"(?:上半部分|上方|上面|upper).{0,180}(?:视觉岛|独立(?:场景|卡片|面板)|卡片|面板|区域|模块|场景|方案|visual\s+island|cards?|panels?).{0,260}"
+            r"(?:下半部分|下方|下面|lower).{0,180}(?:视觉岛|独立(?:场景|卡片|面板)|卡片|面板|区域|模块|场景|方案|visual\s+island|cards?|panels?)|"
+            r"上下分(?:两|2|多)?(?:栏|组|块)",
             flags=re.IGNORECASE | re.DOTALL,
         ),
     ),

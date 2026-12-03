@@ -659,8 +659,15 @@
 
     payload.subtitle = subtitleFromForm(payload.subtitle || payload.subtitles);
     delete payload.subtitles;
-    // Keep legacy ``mask`` data untouched. It remains part of imported and
-    // exported configuration packages, but no longer controls new projects.
+    const slideTitleEl = element('creation-config-slide-title-enabled');
+    payload.slide_title = { enabled: slideTitleEl ? !!slideTitleEl.checked : true };
+    const existingMask = objectValue(payload.mask);
+    const defaultRevealEl = element('creation-config-mask-default-reveal');
+    payload.mask = {
+      ...existingMask,
+      enabled: existingMask.enabled !== false,
+      default_reveal: defaultRevealEl?.value || existingMask.default_reveal || 'crop_fade_up',
+    };
     const pauseStep = document.querySelector('[data-creation-config-pause]:checked')?.dataset.creationConfigPause;
     const automation = objectValue(payload.automation);
     const imageConcurrency = Math.max(1, Math.min(12, Number(element('creation-config-image-concurrency')?.value) || 5));
@@ -705,6 +712,12 @@
     setStringField('creation-config-tts-rpm', String(Math.max(1, Math.min(600, Number(tts.requests_per_minute) || 10))));
     setImageStyleValue(value.image_style);
     loadSubtitleIntoForm(value.subtitle || value.subtitles);
+    const slideTitleToggle = element('creation-config-slide-title-enabled');
+    if (slideTitleToggle) slideTitleToggle.checked = objectValue(value.slide_title).enabled !== false;
+    setStringField(
+      'creation-config-mask-default-reveal',
+      objectValue(value.mask).default_reveal || 'crop_fade_up',
+    );
     const automation = objectValue(value.automation);
     const automationMode = automation.mode === 'manual' ? 'manual' : 'auto';
     const modeControl = document.querySelector(`input[name="creation-config-automation-mode"][value="${automationMode}"]`);

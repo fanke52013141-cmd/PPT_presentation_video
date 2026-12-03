@@ -16,7 +16,11 @@ from sqlalchemy.orm import Session
 
 from database import Project
 import invalidation_service
-from project_config_runtime import get_config_value, project_subtitles_enabled
+from project_config_runtime import (
+    get_config_value,
+    project_slide_title_enabled,
+    project_subtitles_enabled,
+)
 
 
 logger = logging.getLogger("PPTStudio.VisualSettings")
@@ -322,6 +326,9 @@ class VisualSettingsService:
                 payload.get("video_background")
             ),
             "subtitle_style": normalize_subtitle_style(base_subtitle),
+            "slide_title": {
+                "enabled": project_slide_title_enabled(project),
+            },
         }
 
     def write_settings(
@@ -329,9 +336,10 @@ class VisualSettingsService:
         project: Project,
         video_background: str | None = None,
         subtitle_style: dict[str, Any] | None = None,
+        slide_title: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         current = self.read_settings(project)
-        settings = {
+        settings: dict[str, Any] = {
             "generation_background": IMAGE_GENERATION_BACKGROUND,
             "video_background": normalize_hex_color(
                 video_background,
@@ -357,11 +365,24 @@ class VisualSettingsService:
                 settings["subtitle_style"] = previous_raw["subtitle_style"]
             if "subtitle_style_source" in previous_raw:
                 settings["subtitle_style_source"] = previous_raw["subtitle_style_source"]
+        if slide_title is not None:
+            if not isinstance(slide_title, dict) or not isinstance(slide_title.get("enabled"), bool):
+                raise HTTPException(
+                    status_code=400,
+                    detail="slide_title.enabled 必须是布尔值",
+                )
+            settings["slide_title"] = {"enabled": bool(slide_title["enabled"])}
+            settings["slide_title_source"] = "project"
+        else:
+            if isinstance(previous_raw.get("slide_title"), dict):
+                settings["slide_title"] = previous_raw["slide_title"]
+            if "slide_title_source" in previous_raw:
+                settings["slide_title_source"] = previous_raw["slide_title_source"]
         self.dependencies.write_json_atomic(
             project_visual_settings_path(project),
             settings,
         )
-        return settings
+        return self.read_settings(project)
 
     def update_background(
         self,
@@ -370,20 +391,27 @@ class VisualSettingsService:
         db: Session,
     ) -> dict[str, Any]:
         project = self._project(project_id, db)
-        raw_color = str(
-            payload.get("video_background") or ""
-        ).strip().upper()
-        if not re.fullmatch(r"#[0-9A-F]{6}", raw_color):
-            raise HTTPException(
-                status_code=400,
-                detail="视频背景色必须是 #RRGGBB 格式",
-            )
+        has_bg = "video_background" in payload and payload.get("video_background") is not None
+        has_title = "slide_title" in payload and payload.get("slide_title") is not None
+        raw_color: str | None = None
+        if has_bg or not has_title:
+            raw_color = str(
+                payload.get("video_background") or ""
+            ).strip().upper()
+            if not re.fullmatch(r"#[0-9A-F]{6}", raw_color):
+                raise HTTPException(
+                    status_code=400,
+                    detail="视频背景色必须是 #RRGGBB 格式",
+                )
+        slide_title_payload = payload.get("slide_title") if has_title else None
         previous = self.read_settings(project)
         settings = self.write_settings(
             project,
-            raw_color,
+            video_background=raw_color,
+            slide_title=slide_title_payload,
         )
-        self.sync_background(project)
+        if has_bg or not has_title:
+            self.sync_background(project)
         if (
             previous["video_background"]
             != settings["video_background"]

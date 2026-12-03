@@ -177,6 +177,22 @@ def bind_slide(slide_dir: Path, lead_sec: float, preserve_existing_at: bool) -> 
         event["narration_start_at"] = round(segment_by_id[linked_segment_id] + final_audio_delay, 3)
         prev_at = desired_at
 
+    # Fit scratch_reveal duration gently to each element's narration window (1.4s–2.4s)
+    # so the 45-deg marker sweeps calmly while speaking and finishes before the next element.
+    total_audio_span = float(audio_timeline.get("duration_sec") or 0.0)
+    for idx, (event, _seg_id) in enumerate(bound_events):
+        if str(event.get("action") or "") != "scratch_reveal":
+            continue
+        cur_at = float(event.get("at", 0.0))
+        if idx + 1 < len(bound_events):
+            window = max(0.6, float(bound_events[idx + 1][0].get("at", cur_at)) - cur_at)
+        else:
+            window = max(1.8, total_audio_span - cur_at) if total_audio_span > cur_at else 1.8
+        fitted = max(1.2, min(2.4, window * 0.65))
+        if window < 1.2:
+            fitted = max(0.5, window * 0.85)
+        event["duration"] = round(fitted, 2)
+
     final_audio_delay = float(audio_timeline.get("audio_start_sec", 0.0) or 0.0)
     for event in events:
         if not isinstance(event, dict):

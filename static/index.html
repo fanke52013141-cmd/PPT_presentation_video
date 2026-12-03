@@ -232,6 +232,10 @@
                 <button id="step2-btn-visual-prompt" class="secondary">
                   可视化 Prompt
                 </button>
+                <label class="step2-title-toggle" title="开启后每页生成顶部主标题并保留标题隔离带；关闭后为无标题开放画布（白底手绘科普推荐关闭）">
+                  <input id="step2-slide-title-enabled" type="checkbox" checked>
+                  <span>画面主标题</span>
+                </label>
                 <span class="workflow-titlebar-divider" aria-hidden="true"></span>
                 <button id="step2-btn-save" class="secondary" style="display: none;">
                   批量删除
@@ -1177,6 +1181,7 @@
                     <label class="creation-config-check"><input data-creation-config-output="video" type="checkbox" checked> 视频</label>
                     <label class="creation-config-check"><input data-creation-config-output="pptx" type="checkbox"> PPT</label>
                     <label class="creation-config-check"><input id="creation-config-subtitle-enabled" type="checkbox"> 字幕</label>
+                    <label class="creation-config-check" title="开启后每页生成顶部主标题；关闭后释放顶部空间为无标题开放画布（白底手绘科普推荐关闭）"><input id="creation-config-slide-title-enabled" type="checkbox" checked> 页面主标题</label>
                   </div>
                 </div>
                 <div class="creation-config-option-group creation-config-subtitle-option">
@@ -1248,6 +1253,22 @@
                         <label class="creation-config-check"><input type="radio" name="creation-config-mask-annotation" value="false" checked> 不需要</label>
                         <label class="creation-config-check"><input type="radio" name="creation-config-mask-annotation" value="true"> 需要</label>
                       </div>
+                    </div>
+                    <div>
+                      <h6>默认显现动效</h6>
+                      <label>
+                        <select id="creation-config-mask-default-reveal" aria-label="默认元素显现动效">
+                          <option value="crop_fade_up" selected>柔和淡入（PPT 默认）</option>
+                          <option value="scratch_reveal">手绘线条显现（手绘科普推荐）</option>
+                          <option value="brush_wipe_left_to_right">笔刷横向显现</option>
+                          <option value="wipe_left_to_right">从左到右显现</option>
+                          <option value="crop_slide_in_left">从左侧滑入显现</option>
+                          <option value="crop_soft_zoom_in">轻微放大显现</option>
+                          <option value="sticker_pop">贴纸粘贴出现</option>
+                          <option value="stamp_in">盖章弹出出现</option>
+                          <option value="paper_drop">纸片落下出现</option>
+                        </select>
+                      </label>
                     </div>
                     <div>
                       <h6>勾画标注</h6>

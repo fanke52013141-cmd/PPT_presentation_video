@@ -889,8 +889,29 @@ def _annotate_project(
             item["vision_status"] = "ok"
         stage_ms["vision"] = _elapsed_ms(vision_mark)
         assignment_mark = time.perf_counter()
+        slide_dict = item["slide"] if isinstance(item.get("slide"), dict) else {}
+        try:
+            from project_config_runtime import project_slide_title_enabled
+
+            project_title_enabled = project_slide_title_enabled(project)
+        except Exception:
+            project_title_enabled = True
+        slide_groups = [g for g in (slide_dict.get("visual_groups") or []) if isinstance(g, dict)]
+        if isinstance(slide_dict.get("show_title"), bool):
+            slide_has_title = slide_dict["show_title"]
+        elif any(str(g.get("role") or "").strip().lower() == "title" for g in slide_groups):
+            slide_has_title = True
+        else:
+            slide_has_title = project_title_enabled
+
         cleaned = _clean_match(raw, item["slide"], item["element_list"], settings, item["fallback"])
-        cleaned = _consolidate_title_regions(cleaned, item["elements"], item["slide"], item["title_regions"])
+        cleaned = _consolidate_title_regions(
+            cleaned,
+            item["elements"],
+            item["slide"],
+            item["title_regions"],
+            title_enabled=slide_has_title,
+        )
         cleaned = _rebind_shared_containers(cleaned, item["elements"], item["slide"])
         cleaned = _ensure_narrated_group_anchors(cleaned, item["elements"], item["slide"])
         try:
@@ -908,6 +929,7 @@ def _annotate_project(
             item["elements"],
             item["slide"],
             subtitles_enabled=subtitles_enabled,
+            has_title_region=slide_has_title,
         )
         try:
             _write_json(item["slide_dir"] / "auto_mask" / "auto_match_after_completion.json", completed)

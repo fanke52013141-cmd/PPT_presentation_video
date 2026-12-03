@@ -6,7 +6,7 @@ const DEFAULT_REVEAL_DURATION_SEC = 0.25;
 const MASK_ANIMATION_PRESETS = [
   { value: 'crop_fade_up', label: '柔和淡入', duration: 0.25 },
   { value: 'wipe_left_to_right', label: '从左到右显现', duration: 0.75 },
-  { value: 'scratch_reveal', label: '手绘线条显现', duration: 0.9, angle: 100, feather: 18 },
+  { value: 'scratch_reveal', label: '手绘线条显现', duration: 1.8, angle: 100, feather: 18 },
   { value: 'brush_wipe_left_to_right', label: '笔刷横向显现', duration: 0.85, angle: 90, feather: 24 },
   { value: 'crop_slide_in_left', label: '从左侧滑入显现', duration: 0.65 },
   { value: 'crop_soft_zoom_in', label: '轻微放大显现', duration: 0.7 },

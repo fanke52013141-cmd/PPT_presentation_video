@@ -162,6 +162,76 @@ def project_subtitles_enabled(project: Any, default: bool = True) -> bool:
     return _coerce_bool(style.get("enabled"), enabled)
 
 
+ALLOWED_REVEAL_PRESETS = frozenset(
+    {
+        "crop_fade_up",
+        "wipe_left_to_right",
+        "scratch_reveal",
+        "brush_wipe_left_to_right",
+        "crop_slide_in_left",
+        "crop_soft_zoom_in",
+        "sticker_pop",
+        "stamp_in",
+        "paper_drop",
+    }
+)
+
+
+def project_slide_title_enabled(project: Any, default: bool = True) -> bool:
+    """Return whether slides render a visible on-canvas main title.
+
+    Mirrors ``project_subtitles_enabled`` precedence:
+    1. Explicit project override in ``visual_settings.json`` (``slide_title.enabled``).
+    2. Creation configuration package default (``slide_title.enabled``).
+    3. Safe historical default (``True``) so all existing projects stay unchanged.
+    """
+    package_value = get_config_value(project, "slide_title.enabled", default)
+    enabled = _coerce_bool(package_value, default)
+    run_dir = getattr(project, "run_dir", None)
+    if not isinstance(run_dir, str) or not run_dir.strip():
+        return enabled
+    path = Path(run_dir) / PROJECT_VISUAL_SETTINGS_FILENAME
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_PROJECT_CONFIG_BYTES:
+            return enabled
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return enabled
+    if not isinstance(payload, dict):
+        return enabled
+    slide_title = payload.get("slide_title")
+    if isinstance(slide_title, dict) and "enabled" in slide_title:
+        return _coerce_bool(slide_title.get("enabled"), enabled)
+    return enabled
+
+
+REVEAL_PRESET_CONFIGS: dict[str, dict[str, Any]] = {
+    "crop_fade_up": {"type": "crop_fade_up", "duration": 0.25},
+    "wipe_left_to_right": {"type": "wipe_left_to_right", "duration": 0.75},
+    "scratch_reveal": {"type": "scratch_reveal", "duration": 1.8, "angle": 100, "feather": 18},
+    "brush_wipe_left_to_right": {"type": "brush_wipe_left_to_right", "duration": 0.85, "angle": 90, "feather": 24},
+    "crop_slide_in_left": {"type": "crop_slide_in_left", "duration": 0.65},
+    "crop_soft_zoom_in": {"type": "crop_soft_zoom_in", "duration": 0.7},
+    "sticker_pop": {"type": "sticker_pop", "duration": 0.7, "rotation": -4},
+    "stamp_in": {"type": "stamp_in", "duration": 0.6, "rotation": 2},
+    "paper_drop": {"type": "paper_drop", "duration": 0.75, "rotation": -3},
+}
+
+
+def project_default_reveal_preset(project: Any, default: str = "crop_fade_up") -> str:
+    """Return the configured default Mask reveal animation preset for a project."""
+    raw = str(get_config_value(project, "mask.default_reveal", "") or "").strip()
+    if raw in ALLOWED_REVEAL_PRESETS:
+        return raw
+    return default if default in ALLOWED_REVEAL_PRESETS else "crop_fade_up"
+
+
+def project_default_reveal_config(project: Any, default: str = "crop_fade_up") -> dict[str, Any]:
+    """Return the normalized reveal animation dict matching static/mask_reveal.js."""
+    preset = project_default_reveal_preset(project, default=default)
+    return dict(REVEAL_PRESET_CONFIGS.get(preset, REVEAL_PRESET_CONFIGS["crop_fade_up"]))
+
+
 def _coerce_bool(value: Any, fallback: bool) -> bool:
     if isinstance(value, bool):
         return value

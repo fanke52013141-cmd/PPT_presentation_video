@@ -68,7 +68,8 @@ def default_creation_config_payload() -> dict[str, Any]:
             "minimum_reference_images": 1,
         },
         "subtitle": {"enabled": True},
-        "mask": {"enabled": True},
+        "slide_title": {"enabled": True},
+        "mask": {"enabled": True, "default_reveal": "crop_fade_up"},
         "automation": {
             "mode": "auto",
             # 项目级子配额：上游额度是**网关全局**的（生图默认 500 请求/分钟），

@@ -114,6 +114,7 @@ _STAGE_TO_STEP = {
     "ai_mask": "5",
     "narration": "6",
     "tts": "7",
+    "annotation": "10",
     "render": "8",
 }
 STAGES = [
@@ -124,6 +125,7 @@ STAGES = [
     ("ai_mask", "AI Mask 标注"),
     ("narration", "生成演讲稿"),
     ("tts", "合成并确认音频"),
+    ("annotation", "勾画标注"),
     ("render", "渲染视频"),
 ]
 
@@ -470,7 +472,7 @@ _MANUAL_PAUSE_BEFORE_STAGE: dict[str, str] = {
     "ai_mask": "ai_mask",
     "narration": "narration",
     "tts": "tts",
-    "annotation": "render",
+    "annotation": "annotation",
     "digital_human": "render",
     "render": "render",
 }
@@ -601,9 +603,10 @@ def _complete(
             updated[str(step)] = "completed"
         if hasattr(project, "set_step_status"):
             project.set_step_status(updated)
-        if completed_steps and isinstance(getattr(project, "current_step", None), int):
+        core_completed_steps = [step for step in completed_steps if step <= 8]
+        if core_completed_steps and isinstance(getattr(project, "current_step", None), int):
             project.current_step = current_step_after_completion(
-                project.current_step, completed_steps[-1]
+                project.current_step, core_completed_steps[-1]
             )
         if db is not None:
             db.commit()
@@ -780,6 +783,102 @@ def _should_annotate_ai_mask(project: Any) -> bool:
     explicitly opts in to the element-reveal stage.
     """
     return get_config_value(project, "automation.ai_mask_annotation", False) is True
+
+
+def _should_annotate_handdrawn_markup(project: Any) -> bool:
+    """Whether an automatic run should execute Step 6 OCR + AI hand-drawn annotation."""
+    return get_config_value(project, "automation.annotation_annotation", False) is True
+
+
+def _poll_annotation_job_until_terminal(
+    ann_service: Any,
+    db: Any,
+    project_id: str,
+    job_id: str,
+    *,
+    timeout_sec: float = 600.0,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_sec
+    while True:
+        job = ann_service.get_job(db, project_id, job_id)
+        state = str(job.get("status") or "").strip().lower()
+        if state == "succeeded":
+            return job
+        if state in {"failed", "error", "cancelled", "interrupted"}:
+            detail = str(job.get("error") or job.get("error_detail") or state)
+            raise RuntimeError(f"勾画标注任务失败({job.get('job_type')}): {detail}")
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"勾画标注任务超时({job.get('job_type')}): {job_id}")
+        time.sleep(0.5)
+
+
+def _run_auto_annotation_stage(
+    project: Any,
+    db: Any,
+    project_id: str,
+    slide_ids: list[str],
+    *,
+    enabled: bool,
+) -> str:
+    """Execute or record skip decision for visible Step 6 (internal Step 10)."""
+    try:
+        from annotation_service import get_annotation_service
+
+        ann_service = get_annotation_service()
+    except Exception:
+        # Lightweight unit-test stubs do not configure the annotation service.
+        return "跳过勾画标注（未配置勾画服务）"
+
+    summary = ann_service.get_summary(db, project_id)
+    settings_info = summary.get("settings") if isinstance(summary.get("settings"), dict) else {}
+    current_rev = int(settings_info.get("revision", 0) or 0)
+
+    if not enabled:
+        # Record an explicit "no_annotations" decision if not already enabled by user,
+        # so visible Step 6 is cleanly decided and never blocks Step 8 export.
+        if settings_info.get("enabled") is not True and settings_info.get("decision") != "no_annotations":
+            try:
+                ann_service.update_settings(
+                    db,
+                    project_id,
+                    {"expected_revision": current_rev, "enabled": False, "decision": "no_annotations"},
+                )
+            except Exception as exc:
+                logger.debug("Auto-annotation skip decision skipped for %s: %s", project_id, exc)
+        return "已跳过勾画标注（未启用 AI 勾画标注）"
+
+    if settings_info.get("enabled") is not True:
+        updated = ann_service.update_settings(
+            db,
+            project_id,
+            {"expected_revision": current_rev, "enabled": True, "decision": "none"},
+        )
+        current_rev = int(updated.get("revision", current_rev) or current_rev)
+
+    if not slide_ids:
+        return "勾画标注完成（无页面）"
+
+    detect_sub = ann_service.submit_job(
+        db,
+        project_id,
+        {"operation": "detect_text", "slide_ids": slide_ids},
+    )
+    _poll_annotation_job_until_terminal(ann_service, db, project_id, str(detect_sub["job_id"]))
+
+    plan_sub = ann_service.submit_job(
+        db,
+        project_id,
+        {"operation": "plan", "slide_ids": slide_ids},
+    )
+    _poll_annotation_job_until_terminal(ann_service, db, project_id, str(plan_sub["job_id"]))
+
+    confirmed_pages = 0
+    for sid in slide_ids:
+        slide_data = ann_service.get_slide(db, project_id, sid)
+        rev = int(slide_data.get("revision", 0) or 0)
+        ann_service.confirm_slide(db, project_id, sid, {"expected_revision": rev})
+        confirmed_pages += 1
+    return f"AI 勾画标注已完成并确认（{confirmed_pages}/{len(slide_ids)} 页）"
 
 
 def _stage_index(stage_id: str) -> int:
@@ -1576,6 +1675,29 @@ def _run_pipeline(
             if _pause_at_stage_boundary(project, status, project_id):
                 return
             if _pause_for_requested_review(project, status, "tts"):
+                return
+
+        if _pause_for_manual_step(project, status, "annotation", should_run):
+            return
+        if should_run("annotation"):
+            auto_annotation = _should_annotate_handdrawn_markup(project)
+            _start_stage(
+                project,
+                status,
+                "annotation",
+                "执行 AI 勾画标注（OCR 识别 → 标注规划 → 自动确认）"
+                if auto_annotation
+                else "检查勾画标注开关（未启用，直接跳过）",
+            )
+            annotation_msg = _run_auto_annotation_stage(
+                project,
+                db,
+                project_id,
+                _slide_ids(project),
+                enabled=auto_annotation,
+            )
+            _finish_stage(project, status, "annotation", annotation_msg)
+            if _pause_at_stage_boundary(project, status, project_id):
                 return
 
         video = None

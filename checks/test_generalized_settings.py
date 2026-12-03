@@ -225,7 +225,7 @@ def test_legacy_checks():
             "image-style/ai-draft",
         ]:
             assert removed_token not in app_js
-        assert "<ContractVersion>step2_visual_v9_canvas_atomic</ContractVersion>" in step2_visual_prompt
+        assert "<ContractVersion>step2_visual_v10_optional_title</ContractVersion>" in step2_visual_prompt
         assert "Text/Picture" not in step2_visual_prompt or "visual_type" in step2_visual_prompt
         assert "handleStep2MapEditorInput" in event_bindings_js
         assert "handleStep2MapEditorChange" in event_bindings_js

@@ -95,7 +95,7 @@ from repository_paths import (
     STEP3_IMAGE_PROMPT_TEMPLATE_PATH,
 )
 from repository_paths import REPO_ROOT as REPO_ROOT  # noqa: F401 - public path-registry compatibility export
-from project_config_runtime import get_config_value
+from project_config_runtime import get_config_value, project_slide_title_enabled
 
 try:
     from project_config_runtime import project_subtitles_enabled
@@ -586,6 +586,7 @@ def _enforce_project_subtitle_safe_zone(
     """Fit generated body content before enforcing the required caption band."""
     canvas = get_project_canvas(project)
     requires_safe_zone = _project_requires_subtitle_safe_zone(project)
+    title_enabled = project_slide_title_enabled(project)
     if source == "generated":
         try:
             from image_layout_service import audit_generated_slide_image
@@ -594,6 +595,7 @@ def _enforce_project_subtitle_safe_zone(
                 image_path,
                 canvas,
                 subtitles_enabled=requires_safe_zone,
+                title_enabled=title_enabled,
             )
             raw_candidate = mask_source_raw_path(Path(image_path))
             if raw_candidate.exists():
@@ -601,13 +603,15 @@ def _enforce_project_subtitle_safe_zone(
                     raw_candidate,
                     canvas,
                     subtitles_enabled=requires_safe_zone,
+                    title_enabled=title_enabled,
                 )
                 audit_report["raw_border_min_p10"] = raw_audit["border_min_p10"]
                 audit_report["raw_border_pure_white_ratio"] = raw_audit["border_pure_white_ratio"]
             logger.info(
-                "Step 3 image QA audit: slide=%s border_p10=%s raw_border_p10=%s "
-                "title_gap=%.4f v_fill=%.4f sub_overflow=%.5f",
+                "Step 3 image QA audit: slide=%s title=%s border_p10=%s raw_border_p10=%s "
+                "title_gap=%s v_fill=%.4f sub_overflow=%.5f",
                 slide_id,
+                title_enabled,
                 audit_report["border_min_p10"],
                 audit_report.get("raw_border_min_p10", audit_report["border_min_p10"]),
                 audit_report["title_isolation_white_ratio"],
@@ -633,7 +637,10 @@ def _enforce_project_subtitle_safe_zone(
     if source == "generated":
         from image_layout_service import fit_generated_body_to_safe_area
 
-        if fit_generated_body_to_safe_area(image_path, canvas["content_safe_area"]):
+        fit_area = dict(canvas["content_safe_area"])
+        if not title_enabled:
+            fit_area["top"] = 64 if canvas.get("orientation") == "portrait" else 60
+        if fit_generated_body_to_safe_area(image_path, fit_area):
             logger.info("Generated bitmap fitted into safe area without clipping: slide=%s", slide_id)
     safe_zone = canvas.get("subtitle_safe_zone") or get_canvas_profile(
         getattr(project, "canvas_profile", None)
@@ -771,10 +778,28 @@ def step3_image_example_slide() -> Dict[str, Any]:
     }
 
 
+def slide_shows_title(slide: Any, project: Any = None) -> bool:
+    """Resolve whether a slide renders a visible on-canvas main title."""
+    if isinstance(slide, dict):
+        if isinstance(slide.get("show_title"), bool):
+            return slide["show_title"]
+        groups = [g for g in (slide.get("visual_groups") or []) if isinstance(g, dict)]
+        if any(str(g.get("role") or "").strip().lower() == "title" for g in groups):
+            return True
+    if project is not None and hasattr(project, "run_dir"):
+        return project_slide_title_enabled(project)
+    return True
+
+
 # 辅助生成某一页 PPT 生图的 Prompt。
-def step3_slide_input_payload(slide: Dict[str, Any]) -> Dict[str, Any]:
+def step3_slide_input_payload(
+    slide: Dict[str, Any],
+    *,
+    title_enabled: Optional[bool] = None,
+) -> Dict[str, Any]:
     slide_id = str(slide.get("slide_id") or "").strip()
     main_title = str(slide.get("main_title") or "").strip()
+    show_title = slide_shows_title(slide) if title_enabled is None else bool(title_enabled)
     body_elements: List[Dict[str, str]] = []
     for group in slide.get("visual_groups", []) or []:
         if not isinstance(group, dict):
@@ -802,11 +827,11 @@ def step3_slide_input_payload(slide: Dict[str, Any]) -> Dict[str, Any]:
             ).strip()
         if content:
             body_elements.append({"type": visual_type, "content": content})
-    return {
-        "slide_id": slide_id,
-        "main_title": main_title,
-        "body_elements": body_elements,
-    }
+    payload: Dict[str, Any] = {"slide_id": slide_id}
+    if show_title:
+        payload["main_title"] = main_title
+    payload["body_elements"] = body_elements
+    return payload
 
 
 def compact_slide_element_lines(slide: Dict[str, Any]) -> List[str]:
@@ -861,10 +886,21 @@ def build_step3_global_image_prompt(
 def _step3_layout_skeleton_hint(
     body_elements: List[Dict[str, str]],
     canvas_profile: Any = None,
+    *,
+    title_enabled: bool = True,
 ) -> str:
     canvas = _canvas_for_value(canvas_profile)
     count = len(body_elements)
     if canvas["orientation"] == "portrait":
+        if not title_enabled:
+            if count <= 1:
+                return "版式骨架（竖版 9:16 · 无标题开放画布）：无页面主标题，从顶部安全边距起居中铺展 1 个完整视觉主体，垂直占满约 75%~85% 有效画布高度，严禁缩成中间细横条。"
+            if count == 2:
+                return "版式骨架（竖版 9:16 · 无标题开放画布）：无页面主标题，2 个正文模块从顶部安全边距起上下垂直堆叠，禁止左右挤窄并排，两模块间留宽纯白水平通道，整体占满约 75%~85% 有效高度。"
+            return (
+                f"版式骨架（竖版 9:16 · 无标题开放画布）：无页面主标题，{count} 个正文模块从顶部安全边距起自上而下均匀垂直堆叠（禁止横向多列并排），"
+                "垂直占满约 80% 有效画布高度，相邻模块间保留清晰纯白水平缝隙。"
+            )
         if count <= 0:
             return "版式骨架（竖版 9:16）：顶部居中主标题，正文区保持大面积清爽纯白留白。"
         if count == 1:
@@ -874,6 +910,17 @@ def _step3_layout_skeleton_hint(
         return (
             f"版式骨架（竖版 9:16）：{count} 个正文模块严格采用自上而下垂直堆叠布局（禁止横向多列并排），"
             "各模块均匀分布并垂直占满正文区约 70%~80% 高度，相邻模块之间保留清晰纯白水平缝隙。"
+        )
+    if not title_enabled:
+        if count <= 1:
+            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，居中舒展呈现 1 个完整视觉主体，充分利用顶部与中部空间，四周留出均衡纯白边距。"
+        if count == 2:
+            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，2 个正文模块采用左右舒展分栏布局，充分利用顶部与中部空间，中间留宽阔纯白垂直通道。"
+        if count == 3:
+            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，3 个正文模块采用左-中-右三栏或上 1 下 2 清晰分区布局，充分利用顶部与中部空间，彼此留宽纯白通道。"
+        return (
+            f"版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，{count} 个正文模块采用清晰的 2×2 网格或开放分区布局，"
+            "充分利用顶部与中部空间，行与列之间保留宽阔纯白十字通道。"
         )
     if count <= 0:
         return "版式骨架（横版 16:9）：顶部居中主标题，正文区保持大面积清爽纯白留白。"
@@ -892,9 +939,20 @@ def _step3_layout_skeleton_hint(
 def build_step3_slide_specific_prompt(
     slide: Dict[str, Any],
     canvas_profile: Any = None,
+    *,
+    title_enabled: Optional[bool] = None,
 ) -> str:
-    payload = step3_slide_input_payload(slide)
-    skeleton = _step3_layout_skeleton_hint(payload["body_elements"], canvas_profile)
+    effective_title = (
+        slide_shows_title(slide, canvas_profile if hasattr(canvas_profile, "run_dir") else None)
+        if title_enabled is None
+        else bool(title_enabled)
+    )
+    payload = step3_slide_input_payload(slide, title_enabled=effective_title)
+    skeleton = _step3_layout_skeleton_hint(
+        payload["body_elements"],
+        canvas_profile,
+        title_enabled=effective_title,
+    )
     return (
         f"{skeleton}\n"
         "最小单页输入（不要把字段名、类型名或 slide_id 画进页面）：\n"
@@ -909,11 +967,15 @@ def compose_step3_single_slide_prompt(
     ip_prompt_segment: str = "",
     canvas_profile: Any = None,
 ) -> str:
+    title_enabled = slide_shows_title(
+        slide,
+        canvas_profile if hasattr(canvas_profile, "run_dir") else None,
+    )
     prompt = f"{build_step3_global_image_prompt(style_prompt, system_content, canvas_profile)}"
     if ip_prompt_segment:
         prompt += f"\n\n{ip_prompt_segment}"
-    prompt += f"\n\n=== 当前 Slide 输入 ===\n{build_step3_slide_specific_prompt(slide, canvas_profile)}"
-    return enforce_white_generation_background(prompt, canvas_profile)
+    prompt += f"\n\n=== 当前 Slide 输入 ===\n{build_step3_slide_specific_prompt(slide, canvas_profile, title_enabled=title_enabled)}"
+    return enforce_white_generation_background(prompt, canvas_profile, title_enabled=title_enabled)
 
 
 def compose_step3_batch_copy_prompt(
@@ -924,12 +986,18 @@ def compose_step3_batch_copy_prompt(
     canvas_profile: Any = None,
 ) -> str:
     slide_sections = []
+    any_title = False
     for slide in slides:
         if not isinstance(slide, dict):
             continue
+        slide_title_on = slide_shows_title(
+            slide,
+            canvas_profile if hasattr(canvas_profile, "run_dir") else None,
+        )
+        any_title = any_title or slide_title_on
         slide_id = str(slide.get("slide_id") or "").strip() or "未命名"
         slide_sections.append(
-            f"--- Slide {slide_id} ---\n{build_step3_slide_specific_prompt(slide, canvas_profile)}"
+            f"--- Slide {slide_id} ---\n{build_step3_slide_specific_prompt(slide, canvas_profile, title_enabled=slide_title_on)}"
         )
     global_block = f"{build_step3_global_image_prompt(style_prompt, system_content, canvas_profile)}"
     if ip_prompt_segment:
@@ -942,10 +1010,17 @@ def compose_step3_batch_copy_prompt(
         "=== 各 Slide 具体内容（以下每个 Slide 仅列出本页差异输入，通用规则以上方全局说明为准） ===\n\n"
         + "\n\n".join(slide_sections)
     ).strip()
-    return enforce_white_generation_background(prompt, canvas_profile)
+    batch_title_enabled = any_title if slide_sections else (
+        project_slide_title_enabled(canvas_profile) if hasattr(canvas_profile, "run_dir") else True
+    )
+    return enforce_white_generation_background(prompt, canvas_profile, title_enabled=batch_title_enabled)
 
 
-def step3_non_overridable_rules_prompt(canvas_profile: Any = None) -> str:
+def step3_non_overridable_rules_prompt(
+    canvas_profile: Any = None,
+    *,
+    title_enabled: Optional[bool] = None,
+) -> str:
     canvas = _canvas_for_value(canvas_profile)
     subtitle_zone = canvas["subtitle_safe_zone"]
     content = canvas["content_safe_area"]
@@ -954,25 +1029,52 @@ def step3_non_overridable_rules_prompt(canvas_profile: Any = None) -> str:
         if hasattr(canvas_profile, "run_dir")
         else True
     )
+    effective_title_enabled = (
+        project_slide_title_enabled(canvas_profile)
+        if title_enabled is None and hasattr(canvas_profile, "run_dir")
+        else (True if title_enabled is None else bool(title_enabled))
+    )
     content_bottom = content["bottom"] if subtitles_enabled else canvas["height"] - 60
     is_portrait = canvas["orientation"] == "portrait"
-    title_region = (
-        "顶部约 12% 标题保护区（x=64..1016, y=72..170）"
-        if is_portrait
-        else "顶部约 15% 标题保护区（x=80..1840, y=60..210）"
-    )
-    title_isolation_band = (
-        f"y=170..{content['top']}"
-        if is_portrait
-        else f"y=210..{content['top']}"
-    )
-    body_proportion_rule = (
-        f"中部约 70% 正文区域（x={content['left']}..{content['right']}, y={content['top']}..{content_bottom}），"
-        "各正文模块须自上而下充实利用该竖向空间，严禁将全部内容挤缩在画面正中一条狭窄横带而上下大面积留空"
-        if is_portrait
-        else f"中部约 65% 正文区域（x={content['left']}..{content['right']}, y={content['top']}..{content_bottom}），"
-        "所有图形与文字底部必须严格停在画面高度 82% 以上"
-    )
+    if effective_title_enabled:
+        title_region = (
+            "顶部约 12% 标题保护区（x=64..1016, y=72..170）"
+            if is_portrait
+            else "顶部约 15% 标题保护区（x=80..1840, y=60..210）"
+        )
+        title_isolation_band = (
+            f"y=170..{content['top']}"
+            if is_portrait
+            else f"y=210..{content['top']}"
+        )
+        title_rule = (
+            f"3. 主标题必须且只能有一个，完整位于{title_region}；标题下方 {title_isolation_band} 必须保留连续纯白水平隔离带，不生成页面副标题，不把标题下划线或装饰连接到正文。\n"
+        )
+        body_proportion_rule = (
+            f"中部约 70% 正文区域（x={content['left']}..{content['right']}, y={content['top']}..{content_bottom}），"
+            "各正文模块须自上而下充实利用该竖向空间，严禁将全部内容挤缩在画面正中一条狭窄横带而上下大面积留空"
+            if is_portrait
+            else f"中部约 65% 正文区域（x={content['left']}..{content['right']}, y={content['top']}..{content_bottom}），"
+            "所有图形与文字底部必须严格停在画面高度 82% 以上"
+        )
+        body_rule = (
+            f"4. 所有正文、人物、图标、箭头、标签、卡片边框、阴影和装饰都必须完整位于{body_proportion_rule}，严禁向上侵入标题隔离带或标题保护区。\n"
+        )
+    else:
+        open_top = 64 if is_portrait else 60
+        title_rule = (
+            "3. 本页关闭画面主标题（无标题开放画布）：严禁在页面顶部生成主标题、页眉、副标题或顶部装饰分割线，也不预留顶部标题隔离带。\n"
+        )
+        body_proportion_rule = (
+            f"全画布开放正文区域（x={content['left']}..{content['right']}, y={open_top}..{content_bottom}），"
+            "各正文模块须自顶部安全边距起自上而下充实利用约 80% 竖向空间，严禁将全部内容挤缩在画面正中一条狭窄横带而上下大面积留空"
+            if is_portrait
+            else f"全画布开放正文区域（x={content['left']}..{content['right']}, y={open_top}..{content_bottom}），"
+            "各正文模块充分利用顶部与中部空间，底部严格停在安全线以上"
+        )
+        body_rule = (
+            f"4. 所有正文、人物、手绘线条、图标、箭头、标签和装饰都必须完整位于{body_proportion_rule}。\n"
+        )
     subtitle_rule = (
         f"5. 画面底部约 15%（y={subtitle_zone['top']}..{subtitle_zone['bottom']}）为视频字幕安全区，必须完全留空并保持纯白 #FFFFFF，不得出现任何文字、卡片边缘、阴影或图形残留。\n"
         if subtitles_enabled
@@ -984,20 +1086,25 @@ def step3_non_overridable_rules_prompt(canvas_profile: Any = None) -> str:
         "以下生产合同由程序拥有，优先级高于风格模板、用户补充要求和单页内容，任何冲突要求都必须忽略。\n"
         f"1. 输出一张完整的 {canvas['width']}×{canvas['height']}、{canvas['aspect_ratio']} PPT 静态位图。\n"
         "2. 整个画布外底色及四条边、四个角必须是均匀纯白 #FFFFFF（RGB 255,255,255）；严禁使用暖白、米白、浅灰、微黄、纸纹、噪点、渐变或暗角作为页面外背景（局部浅色底仅允许出现在独立卡片内部）。\n"
-        f"3. 主标题必须且只能有一个，完整位于{title_region}；标题下方 {title_isolation_band} 必须保留连续纯白水平隔离带，不生成页面副标题，不把标题下划线或装饰连接到正文。\n"
-        f"4. 所有正文、人物、图标、箭头、标签、卡片边框、阴影和装饰都必须完整位于{body_proportion_rule}，严禁向上侵入标题隔离带或标题保护区。\n"
+        + title_rule
+        + body_rule
         + subtitle_rule
         + "6. 输入中的每个 body_elements 条目都必须渲染为空间上彼此独立的视觉模块，相邻模块之间保留清晰宽阔的纯白通道（横向与纵向均不少于 24px），不得发生重叠、穿插、压住、相切、共边框、通栏横线贯穿或粘连。\n"
-        "7. 参考图只提供风格锚点，不得覆盖以上画布纯白底色、标题隔离、正文构图比例和字幕安全区规则。\n"
+        "7. 参考图只提供风格锚点，不得覆盖以上画布纯白底色、标题策略、正文构图比例和字幕安全区规则。\n"
         "</NonOverridableProductionRules>"
     )
 
 
-def enforce_white_generation_background(prompt: str, canvas_profile: Any = None) -> str:
+def enforce_white_generation_background(
+    prompt: str,
+    canvas_profile: Any = None,
+    *,
+    title_enabled: Optional[bool] = None,
+) -> str:
     marker = "<NonOverridableProductionRules>"
     if marker in str(prompt or ""):
         return str(prompt or "").strip()
-    return f"{prompt.strip()}\n\n{step3_non_overridable_rules_prompt(canvas_profile)}".strip()
+    return f"{prompt.strip()}\n\n{step3_non_overridable_rules_prompt(canvas_profile, title_enabled=title_enabled)}".strip()
 
 
 def step3_prompt_settings_response(project: Project) -> Dict[str, Any]:
@@ -1257,6 +1364,70 @@ def generate_slide_image(
         release_slide_image_generation(project_id, slide_id)
 
 
+def _resolve_step3_ocr_config():
+    """Return BaiduOcrEngineConfig when Step 3 OCR QA is enabled and configured."""
+    if os.environ.get("PPT_STUDIO_STEP3_OCR_QA", "1").strip() == "0":
+        return None
+    try:
+        from annotation_ocr_baidu import BaiduOcrEngineConfig
+    except Exception:
+        return None
+    api_key = ""
+    secret_key = ""
+    try:
+        api_key = (get_setting("annotation_ocr_baidu_api_key") or "").strip()
+        secret_key = (get_setting("annotation_ocr_baidu_secret_key") or "").strip()
+    except Exception:
+        pass
+    if not api_key:
+        api_key = os.environ.get("PPT_ANNOTATION_BAIDU_OCR_KEY", "").strip()
+    if not secret_key:
+        secret_key = os.environ.get("PPT_ANNOTATION_BAIDU_OCR_SECRET", "").strip()
+    if not api_key:
+        return None
+    return BaiduOcrEngineConfig(
+        api_key=api_key,
+        secret_key=secret_key,
+        recognize_granularity="big",
+        timeout_sec=12.0,
+    )
+
+
+def _find_contract_slide_for_qa(project: Project, slide_id: str) -> Optional[Dict[str, Any]]:
+    contract_path = Path(project.run_dir) / "planning" / "visual_contract.json"
+    if not contract_path.is_file():
+        return None
+    try:
+        data = json.loads(contract_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return None
+    for slide in (data.get("slides") or []) if isinstance(data, dict) else []:
+        if isinstance(slide, dict) and str(slide.get("slide_id") or "") == str(slide_id):
+            return slide
+    return None
+
+
+def _run_step3_ocr_fidelity_audit(
+    project: Project,
+    slide_id: str,
+    image_path: str,
+    *,
+    title_enabled: bool,
+) -> Optional[Dict[str, Any]]:
+    ocr_cfg = _resolve_step3_ocr_config()
+    if ocr_cfg is None:
+        return None
+    slide = _find_contract_slide_for_qa(project, slide_id)
+    if not slide:
+        return None
+    from annotation_ocr_baidu import recognize_text_lines
+    from image_layout_service import audit_step3_ocr_text_fidelity
+
+    img_data = Path(image_path).read_bytes()
+    ocr_res = recognize_text_lines(img_data, ocr_cfg)
+    return audit_step3_ocr_text_fidelity(ocr_res.lines, slide, title_enabled=title_enabled)
+
+
 def _generate_slide_image_impl(
     project_id: str,
     slide_id: str,
@@ -1404,6 +1575,17 @@ def _generate_slide_image_impl(
     attempts = 0
     resume_task_id = ""
     failure: Optional[ImagePageFailure] = None
+    try:
+        max_qa_retries = max(
+            0,
+            min(2, int(os.environ.get("PPT_STUDIO_STEP3_QA_MAX_RETRIES", "1") or "1")),
+        )
+    except ValueError:
+        max_qa_retries = 1
+    qa_retries_used = 0
+    best_qa_candidate: Optional[Dict[str, Any]] = None
+    best_qa_path = Path(staging_dir) / "qa_best.png"
+    best_qa_raw_path = Path(staging_dir) / "qa_best.raw.png"
     while True:
         attempts += 1
         info: Optional[image_generation_errors.ImageGenerationErrorInfo] = None
@@ -1508,7 +1690,122 @@ def _generate_slide_image_impl(
         except Exception as exc:
             info = classify_image_error(exc)
 
+        if info is not None and best_qa_candidate is not None:
+            # A QA redraw failed upstream; restore the already-captured best candidate
+            # instead of turning a usable slide image into a failed generation.
+            logger.warning(
+                "Step 3 QA redraw failed for %s (%s); keeping previous best candidate (score=%.4f)",
+                slide_id,
+                info.code,
+                best_qa_candidate["score"],
+            )
+            shutil.copy2(best_qa_path, save_path)
+            if best_qa_raw_path.exists():
+                shutil.copy2(best_qa_raw_path, mask_source_raw_path(Path(save_path)))
+            img_bytes = best_qa_candidate["img_bytes"]
+            info = None
+
         if info is None:
+            # ── 轻量纯 NumPy QA 闸门：检出严重硬伤（暖白污染/严重字幕溢出/竖屏塌缩）时最多自动重绘 1 次 ──
+            if max_qa_retries > 0:
+                try:
+                    from image_layout_service import (
+                        audit_generated_slide_image,
+                        detect_severe_step3_image_defects,
+                        step3_image_qa_score,
+                    )
+
+                    qa_canvas = get_project_canvas(project)
+                    qa_subs = _project_requires_subtitle_safe_zone(project)
+                    qa_title = project_slide_title_enabled(project)
+                    qa_is_portrait = qa_canvas.get("orientation") == "portrait"
+                    qa_audit = audit_generated_slide_image(
+                        save_path,
+                        qa_canvas,
+                        subtitles_enabled=qa_subs,
+                        title_enabled=qa_title,
+                    )
+                    qa_raw_path = mask_source_raw_path(Path(save_path))
+                    if qa_raw_path.exists():
+                        qa_raw_audit = audit_generated_slide_image(
+                            qa_raw_path,
+                            qa_canvas,
+                            subtitles_enabled=qa_subs,
+                            title_enabled=qa_title,
+                        )
+                        qa_audit["raw_border_min_p10"] = qa_raw_audit["border_min_p10"]
+                        qa_audit["raw_border_pure_white_ratio"] = qa_raw_audit["border_pure_white_ratio"]
+                    qa_defects = detect_severe_step3_image_defects(
+                        qa_audit,
+                        subtitles_enabled=qa_subs,
+                        is_portrait=qa_is_portrait,
+                    )
+                    try:
+                        ocr_qa = _run_step3_ocr_fidelity_audit(
+                            project,
+                            str(slide_id),
+                            save_path,
+                            title_enabled=qa_title,
+                        )
+                        if ocr_qa and ocr_qa.get("checked"):
+                            qa_audit["ocr_text_avg_ratio"] = ocr_qa["avg_ratio"]
+                            if ocr_qa.get("severe_defect") and ocr_qa.get("defect_code"):
+                                qa_defects.append(str(ocr_qa["defect_code"]))
+                    except Exception:
+                        logger.debug("Step 3 OCR QA skipped for %s", slide_id, exc_info=True)
+                    qa_score = step3_image_qa_score(
+                        qa_audit,
+                        subtitles_enabled=qa_subs,
+                        is_portrait=qa_is_portrait,
+                    )
+                    if best_qa_candidate is None or qa_score > best_qa_candidate["score"]:
+                        shutil.copy2(save_path, best_qa_path)
+                        if qa_raw_path.exists():
+                            shutil.copy2(qa_raw_path, best_qa_raw_path)
+                        best_qa_candidate = {
+                            "score": qa_score,
+                            "img_bytes": img_bytes,
+                            "defects": qa_defects,
+                        }
+                    else:
+                        shutil.copy2(best_qa_path, save_path)
+                        if best_qa_raw_path.exists():
+                            shutil.copy2(best_qa_raw_path, qa_raw_path)
+                        img_bytes = best_qa_candidate["img_bytes"]
+                        logger.info(
+                            "Step 3 QA redraw did not beat previous candidate for %s (%.4f <= %.4f); kept best.",
+                            slide_id,
+                            qa_score,
+                            best_qa_candidate["score"],
+                        )
+                    if (
+                        qa_defects
+                        and qa_retries_used < max_qa_retries
+                        and (page_deadline - time.monotonic()) > 45.0
+                    ):
+                        qa_retries_used += 1
+                        resume_task_id = ""
+                        logger.warning(
+                            "Step 3 QA severe defect detected for %s (%s); triggering bounded redraw %d/%d",
+                            slide_id,
+                            ", ".join(qa_defects),
+                            qa_retries_used,
+                            max_qa_retries,
+                        )
+                        try:
+                            write_project_log(
+                                project,
+                                "step3_image_qa_retry_triggered",
+                                slide_id=str(slide_id),
+                                qa_retry=qa_retries_used,
+                                defects=qa_defects,
+                                score=qa_score,
+                            )
+                        except Exception:
+                            pass
+                        continue
+                except Exception:
+                    logger.debug("Step 3 QA retry gate skipped for %s", slide_id, exc_info=True)
             # ── 图片已完整写盘：本地收尾失败不得再次调用生图接口 ──
             try:
                 _enforce_project_subtitle_safe_zone(

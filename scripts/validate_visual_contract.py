@@ -176,8 +176,17 @@ def validate_slide(
         content_unit_by_group_id[group_id] = content_unit_id
         visible_text_by_id[group_id] = str(group.get("visible_text", "")).strip()
 
-    if not manual_mode and strict_one_to_one_mapping and len(title_group_ids) != 1:
-        raise ContractError(f"Expected exactly one title visual group in {slide_id}, got {len(title_group_ids)}")
+    title_policy = str(presentation_policy.get("title_policy") or "required").strip().lower()
+    slide_shows_title = slide.get("show_title")
+    title_disabled_for_slide = (title_policy == "disabled") or (slide_shows_title is False)
+    if not manual_mode and strict_one_to_one_mapping:
+        if title_disabled_for_slide:
+            if len(title_group_ids) != 0:
+                raise ContractError(
+                    f"Expected zero title visual groups in titleless slide {slide_id}, got {len(title_group_ids)}"
+                )
+        elif len(title_group_ids) != 1:
+            raise ContractError(f"Expected exactly one title visual group in {slide_id}, got {len(title_group_ids)}")
 
     beats = slide.get("narration_beats")
     if not isinstance(beats, list) or not beats:

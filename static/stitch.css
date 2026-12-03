@@ -7217,3 +7217,26 @@ body:not(.workspace-open) #page-home [data-bulk-project-id]:focus-visible {
 #step3-preview-box { position: relative; }
 .step3-repair-control { align-items: center; gap: 8px; margin-right: auto; font-size: 13px; }
 .step3-repair-selection { display: none; position: absolute; border: 2px solid #ee5d36; background: #ee5d361a; pointer-events: none; box-sizing: border-box; }
+
+/* Step 2 project-level optional slide title switch matching the 30px toolbar rhythm. */
+.step2-title-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #374151;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.step2-title-toggle input[type="checkbox"] {
+  margin: 0;
+  accent-color: #ee5d36;
+  cursor: pointer;
+}

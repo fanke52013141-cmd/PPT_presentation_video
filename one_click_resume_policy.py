@@ -18,6 +18,7 @@ STAGE_IDS = (
     "ai_mask",
     "narration",
     "tts",
+    "annotation",
     "render",
 )
 
@@ -194,6 +195,18 @@ def _validate_tts(project: Any) -> list[str]:
     return [] if status.get("confirmed") else [f"audio_not_confirmed:{status.get('reason') or 'unknown'}"]
 
 
+def _validate_annotation(project: Any) -> list[str]:
+    from project_config_runtime import get_config_value
+
+    if get_config_value(project, "automation.annotation_annotation", False) is not True:
+        return []
+    settings_path = run_dir(project) / "planning" / "annotation_settings.json"
+    settings = read_json(settings_path, {})
+    if not settings or settings.get("enabled") is not True:
+        return ["annotation_not_enabled"]
+    return []
+
+
 VALIDATORS: dict[str, Callable[[Any], list[str]]] = {
     "preflight": _validate_preflight,
     "storyboard": _validate_storyboard,
@@ -202,6 +215,7 @@ VALIDATORS: dict[str, Callable[[Any], list[str]]] = {
     "ai_mask": _validate_ai_mask,
     "narration": _validate_narration,
     "tts": _validate_tts,
+    "annotation": _validate_annotation,
 }
 
 STAGE_INTERNAL_STEP = {
@@ -212,11 +226,17 @@ STAGE_INTERNAL_STEP = {
     "ai_mask": 5,
     "narration": 6,
     "tts": 7,
+    "annotation": 10,
     "render": 8,
 }
 
 
 def _project_state_reasons(project: Any, stage_id: str) -> list[str]:
+    if stage_id == "annotation":
+        from project_config_runtime import get_config_value
+
+        if get_config_value(project, "automation.annotation_annotation", False) is not True:
+            return []
     get_status = getattr(project, "get_step_status", None)
     if not callable(get_status):
         return []

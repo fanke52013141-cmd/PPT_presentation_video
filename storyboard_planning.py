@@ -251,6 +251,8 @@ def validate_slide_visual_mapping(
     slide_id: str,
     elements: List[Dict[str, str]],
     script_slide: Optional[Dict[str, Any]] = None,
+    *,
+    require_title: bool = True,
 ) -> None:
     title_elements = [element for element in elements if element.get("role") == "title"]
     body_elements = [element for element in elements if element.get("role") == "body"]
@@ -264,12 +266,16 @@ def validate_slide_visual_mapping(
             f"{slide_id} 包含不参与一对一旁白映射的 role: {', '.join(unsupported_roles)}。"
             "系统不使用页面副标题；装饰由生图阶段处理，visual_elements 只能包含 title 和 body。"
         )
-    if len(title_elements) != 1 or not elements or elements[0].get("role") != "title":
-        raise PlanningError(f"{slide_id} 必须以且仅以一个 title 元素开头")
+    if require_title:
+        if len(title_elements) != 1 or not elements or elements[0].get("role") != "title":
+            raise PlanningError(f"{slide_id} 必须以且仅以一个 title 元素开头")
+    else:
+        if title_elements:
+            raise PlanningError(f"{slide_id} 已关闭页面主标题，不应输出 role=title 元素")
     if not body_elements:
         raise PlanningError(f"{slide_id} 至少需要一个 body 视觉元素")
-    title = title_elements[0]
-    if title.get("visual_type") != "text":
+    title = title_elements[0] if title_elements else None
+    if title is not None and title.get("visual_type") != "text":
         raise PlanningError(f"{slide_id} 的 title 必须使用 text 形式")
     for element in elements:
         if not str(element.get("narration") or "").strip():
@@ -279,7 +285,7 @@ def validate_slide_visual_mapping(
     if not isinstance(script_slide, dict):
         return
     expected_title = clean_planning_text(script_slide.get("slide_title") or "")
-    if expected_title and clean_planning_text(title.get("visual_description")) != expected_title:
+    if title is not None and expected_title and clean_planning_text(title.get("visual_description")) != expected_title:
         # LLM 偶发为标题 visual_description 添加前缀/后缀/装饰说明。
         # 自动用 expected_title 覆盖，保证后续生图/Mask 拿到的是与 slide_title
         # 严格一致的标题文字，避免整个分镜生成因此卡住。
@@ -404,6 +410,8 @@ def auto_fill_empty_narrations(
 def normalize_slide_visual_plan(
     plan: Dict[str, Any],
     script_plan: Optional[Dict[str, Any]] = None,
+    *,
+    require_title: bool = True,
 ) -> Dict[str, Any]:
     slides = plan.get("slides") if isinstance(plan, dict) else []
     if not isinstance(slides, list) or not slides:
@@ -432,7 +440,12 @@ def normalize_slide_visual_plan(
                 # 重建，保证所有元素旁白非空且拼接仍能还原原文，避免严格校验直接
                 # 500 导致整个分镜生成卡死。
                 _reassign_narrations_from_source(elements, source_narration)
-        validate_slide_visual_mapping(slide_id, elements, script_slide)
+        validate_slide_visual_mapping(
+            slide_id,
+            elements,
+            script_slide,
+            require_title=require_title,
+        )
         normalized_slides.append({"slide_id": slide_id, "visual_elements": elements})
     if not normalized_slides:
         raise PlanningError("AI 没有返回可用的 slide_visual_plan.slides")
@@ -448,12 +461,160 @@ def normalize_slide_visual_plan(
     return {"slides": normalized_slides}
 
 
+def _is_portrait_canvas(canvas_profile: Any = None) -> bool:
+    if isinstance(canvas_profile, dict):
+        return str(canvas_profile.get("orientation") or "").strip().lower() == "portrait"
+    if isinstance(canvas_profile, str):
+        lowered = canvas_profile.lower()
+        return "portrait" in lowered or "9_16" in lowered or "9:16" in lowered
+    return False
+
+
+def _narration_char_count(text: Any) -> int:
+    return len(re.sub(r"\s+", "", str(text or "")))
+
+
+def audit_slide_script_balance(
+    script_plan: Dict[str, Any],
+    *,
+    canvas_profile: Any = None,
+    target_duration_sec: Any = None,
+) -> Dict[str, Any]:
+    """Audit Step 2A per-slide narration length balance and optional duration target.
+
+    Pure deterministic check used to trigger at most one bounded rebalancing pass
+    when an LLM output produces severely overcrowded, overly fragmented, or
+    heavily imbalanced slide scripts.
+    """
+    slides = [s for s in (script_plan.get("slides") or []) if isinstance(s, dict)]
+    portrait = _is_portrait_canvas(canvas_profile)
+    rec_min, rec_max = (35, 75) if portrait else (45, 95)
+    min_hard = 20
+    max_hard = 115 if portrait else 135
+
+    slide_counts: List[Dict[str, Any]] = []
+    counts: List[int] = []
+    issues: List[Dict[str, Any]] = []
+    penalty = 0.0
+
+    for slide in slides:
+        sid = str(slide.get("slide_id") or "")
+        n_chars = _narration_char_count(slide.get("narration"))
+        counts.append(n_chars)
+        slide_counts.append({"slide_id": sid, "chars": n_chars})
+
+    if not counts:
+        return {
+            "passed": True,
+            "issues": [],
+            "penalty_score": 0.0,
+            "slide_char_counts": [],
+            "min_chars": 0,
+            "max_chars": 0,
+            "median_chars": 0.0,
+            "total_chars": 0,
+            "recommended_range": [rec_min, rec_max],
+        }
+
+    sorted_counts = sorted(counts)
+    mid = len(sorted_counts) // 2
+    median_chars = (
+        float(sorted_counts[mid])
+        if len(sorted_counts) % 2 == 1
+        else (sorted_counts[mid - 1] + sorted_counts[mid]) / 2.0
+    )
+    min_chars = sorted_counts[0]
+    max_chars = sorted_counts[-1]
+    total_chars = sum(counts)
+
+    for item in slide_counts:
+        sid = item["slide_id"]
+        c = item["chars"]
+        if c > max_hard:
+            overflow = c - max_hard
+            penalty += 1.0 + overflow / 40.0
+            issues.append(
+                {
+                    "type": "slide_too_long",
+                    "slide_id": sid,
+                    "chars": c,
+                    "limit": max_hard,
+                    "suggestion": f"{sid} 旁白共 {c} 字（超过上限 {max_hard} 字），建议拆成 2 页以减轻单页视觉压力",
+                }
+            )
+        elif len(counts) >= 2 and c < min_hard:
+            deficit = min_hard - c
+            penalty += 1.0 + deficit / 15.0
+            issues.append(
+                {
+                    "type": "slide_too_short",
+                    "slide_id": sid,
+                    "chars": c,
+                    "limit": min_hard,
+                    "suggestion": f"{sid} 旁白仅 {c} 字（低于下限 {min_hard} 字），建议并入相邻页或补充必要过渡说明",
+                }
+            )
+
+    if len(counts) >= 3 and median_chars > 0:
+        ratio = max_chars / median_chars
+        spread = max_chars - min_chars
+        if ratio > 2.2 and spread > 85:
+            penalty += (ratio - 2.0) * 1.5
+            issues.append(
+                {
+                    "type": "slide_length_imbalanced",
+                    "max_chars": max_chars,
+                    "min_chars": min_chars,
+                    "median_chars": round(median_chars, 1),
+                    "ratio": round(ratio, 2),
+                    "suggestion": (
+                        f"页间旁白长度明显失衡（最长 {max_chars} 字、最短 {min_chars} 字、中位数 {median_chars:.0f} 字），"
+                        f"请将偏长页拆匀、过短页合并，使各页尽量落在 {rec_min}–{rec_max} 字区间"
+                    ),
+                }
+            )
+
+    req = target_duration_requirement(target_duration_sec)
+    if req is not None:
+        est_sec = round(total_chars / 280 * 60) if total_chars else 0
+        target_sec = int(req["target_duration_sec"])
+        rel_err = abs(est_sec - target_sec) / max(1, target_sec)
+        if rel_err > 0.25:
+            penalty += rel_err * 3.0
+            issues.append(
+                {
+                    "type": "total_duration_out_of_range",
+                    "estimated_sec": est_sec,
+                    "target_sec": target_sec,
+                    "total_chars": total_chars,
+                    "recommended_chars": req["recommended_narration_chars"],
+                    "suggestion": (
+                        f"整套旁白预估 {est_sec} 秒（{total_chars} 字），偏离目标 {target_sec} 秒"
+                        f"（推荐 {req['narration_chars_range'][0]}–{req['narration_chars_range'][1]} 字），请在不虚构事实的前提下调整详略"
+                    ),
+                }
+            )
+
+    return {
+        "passed": len(issues) == 0,
+        "issues": issues,
+        "penalty_score": round(penalty, 4),
+        "slide_char_counts": slide_counts,
+        "min_chars": min_chars,
+        "max_chars": max_chars,
+        "median_chars": round(median_chars, 1),
+        "total_chars": total_chars,
+        "recommended_range": [rec_min, rec_max],
+    }
+
+
 def build_step2_script_user_prompt(
     *,
     project_title: str,
     article_content: str,
     generation_requirement: str,
     target_duration_sec: Any = None,
+    canvas_profile: Any = None,
 ) -> str:
     user_input = {
         "project_title": project_title,
@@ -462,7 +623,24 @@ def build_step2_script_user_prompt(
     if str(generation_requirement or "").strip():
         user_input["generation_requirement"] = str(generation_requirement).strip()
     prompt = json.dumps(user_input, ensure_ascii=False, indent=2)
+    portrait = _is_portrait_canvas(canvas_profile)
+    rec_min, rec_max = (35, 75) if portrait else (45, 95)
+    max_hard = 115 if portrait else 135
+    canvas_label = "9:16 竖屏" if portrait else "16:9 横屏"
+    pacing_lines = [
+        f"当前画布为 {canvas_label}，单页旁白推荐控制在 {rec_min}–{rec_max} 字（约 {round(rec_min / 4.6)}–{round(rec_max / 4.6)} 秒口播），",
+        f"单页严禁超过 {max_hard} 字（避免画面塞满）、尽量不低于 25 字（避免一闪而过），整套各页长度保持相对均衡。",
+    ]
     requirement = target_duration_requirement(target_duration_sec)
+    if requirement is not None:
+        mid_per_slide = (rec_min + rec_max) / 2.0
+        est_slides_lo = max(1, int(round(requirement["narration_chars_range"][0] / max(1.0, rec_max))))
+        est_slides_hi = max(est_slides_lo, int(round(requirement["narration_chars_range"][1] / max(1.0, rec_min))))
+        pacing_lines.append(
+            f"结合目标总时长 {requirement['target_duration_label']}（约 {requirement['recommended_narration_chars']} 字），"
+            f"参考页数范围约 {est_slides_lo}–{est_slides_hi} 页（平均每页约 {int(round(mid_per_slide))} 字）。"
+        )
+    prompt += "\n\n<PacingConstraint>\n" + "\n".join(pacing_lines) + "\n</PacingConstraint>"
     if requirement is None:
         return prompt
     return (
@@ -477,10 +655,47 @@ def build_step2_script_user_prompt(
     )
 
 
+def build_step2_script_repair_user_prompt(
+    *,
+    project_title: str,
+    article_content: str,
+    generation_requirement: str,
+    previous_script_plan: Dict[str, Any],
+    audit_result: Dict[str, Any],
+    target_duration_sec: Any = None,
+    canvas_profile: Any = None,
+) -> str:
+    """Build a bounded one-shot rebalancing prompt for Step 2A."""
+    base = build_step2_script_user_prompt(
+        project_title=project_title,
+        article_content=article_content,
+        generation_requirement=generation_requirement,
+        target_duration_sec=target_duration_sec,
+        canvas_profile=canvas_profile,
+    )
+    issues_text = "\n".join(
+        f"- {item.get('suggestion') or item.get('type')}"
+        for item in (audit_result.get("issues") or [])
+    )
+    return (
+        base
+        + "\n\n<PreviousScriptPlan>\n"
+        + json.dumps(previous_script_plan, ensure_ascii=False, indent=2)
+        + "\n</PreviousScriptPlan>\n"
+        + "\n<BalanceAuditIssues>\n"
+        + issues_text
+        + "\n</BalanceAuditIssues>\n"
+        + "\n请基于上一版演讲稿做一次节奏均衡调整并重新输出完整 JSON（根字段仍只有 title 和 slides）：\n"
+        + "- 对超长页按自然语义边界拆分为 2 页；对过短页并入相邻页或补充必要的自然衔接；\n"
+        + "- 保持文章事实完整与认知顺序连贯，不得凭空虚构事实，重新连续编号 slide_001..slide_NNN。"
+    )
+
+
 def build_step2_visual_user_prompt(
     script_plan: Dict[str, Any],
     *,
     canvas_profile: Any = None,
+    title_enabled: bool = True,
 ) -> str:
     minimal_script_plan = {
         "title": str(script_plan.get("title") or "").strip(),
@@ -495,6 +710,13 @@ def build_step2_visual_user_prompt(
         ],
     }
     base = json.dumps({"slide_script_plan": minimal_script_plan}, ensure_ascii=False, indent=2)
+    if not title_enabled:
+        base += (
+            "\n\n<TitleDisplayMode>disabled</TitleDisplayMode>\n"
+            "当前项目已关闭画面主标题（无标题开放画布模式，如白底手绘科普）：\n"
+            "- 每页不要输出 `role=\"title\"` 元素，`slide_title` 仅作后台页名不画进画面；\n"
+            "- `el_001` 直接从第一个 `role=\"body\"` 正文视觉元素开始，全部 `body` 元素的 `narration` 连续无缝拼接逐字还原整页演讲稿（含开场句）。"
+        )
     orientation = ""
     if isinstance(canvas_profile, dict):
         orientation = str(canvas_profile.get("orientation") or "").strip().lower()
@@ -518,6 +740,7 @@ def build_step2_visual_repair_user_prompt(
     validation_error: str,
     *,
     canvas_profile: Any = None,
+    title_enabled: bool = True,
 ) -> str:
     """Ask the planner for one bounded, full-plan repair after an atomicity failure."""
     previous_mapping = {
@@ -535,7 +758,11 @@ def build_step2_visual_repair_user_prompt(
         ]
     }
     return (
-        build_step2_visual_user_prompt(script_plan, canvas_profile=canvas_profile)
+        build_step2_visual_user_prompt(
+            script_plan,
+            canvas_profile=canvas_profile,
+            title_enabled=title_enabled,
+        )
         + "\n\n<PreviousVisualPlan>\n"
         + json.dumps(previous_mapping, ensure_ascii=False, indent=2)
         + "\n</PreviousVisualPlan>\n"
@@ -561,6 +788,8 @@ def compose_visual_contract_from_plans(
     visual_plan: Dict[str, Any],
     project_id: str,
     project_title: str,
+    *,
+    title_enabled: bool = True,
 ) -> Dict[str, Any]:
     script_slides = script_plan.get("slides") if isinstance(script_plan, dict) else []
     visual_slides = visual_plan.get("slides") if isinstance(visual_plan, dict) else []
@@ -644,10 +873,12 @@ def compose_visual_contract_from_plans(
                 for group in visual_groups
                 if group.get("role") == "content_body" and str(group.get("visible_text") or "").strip()
             ]
+        has_title_group = any(group.get("role") == "title" for group in visual_groups)
         slides.append(
             {
                 "slide_id": slide_id,
                 "main_title": str(script_slide.get("slide_title") or f"第 {slide_index} 页").strip(),
+                "show_title": has_title_group,
                 "subtitle": "",
                 "core_message": "；".join(body_content),
                 "body_content": body_content,
@@ -660,6 +891,7 @@ def compose_visual_contract_from_plans(
         "presentation_policy": {
             "subtitle_policy": subtitle_policy,
             "subtitle_decided_by": "system_no_subtitle_contract",
+            "title_policy": "required" if title_enabled else "disabled",
             "visual_narration_mapping": "one_visual_element_to_one_narration_beat_v1",
         },
         "topic": {

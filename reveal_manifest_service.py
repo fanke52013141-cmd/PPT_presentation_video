@@ -148,6 +148,7 @@ def _merge_contract_group(
     contract_group: dict[str, Any],
     old_group: dict[str, Any] | None,
     index: int,
+    default_reveal: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     group_id = _contract_group_id(contract_group, slide_id, index)
     merged: dict[str, Any] = dict(old_group or {})
@@ -177,7 +178,10 @@ def _merge_contract_group(
     merged.setdefault("padding", {"x": 12, "y": 12})
     merged.setdefault("z_index", index)
     merged.setdefault("review_status", "pending")
-    merged.setdefault("reveal", {"action": "brush_reveal", "duration_sec": 0.75})
+    if default_reveal is not None:
+        merged.setdefault("reveal", dict(default_reveal))
+    else:
+        merged.setdefault("reveal", {"type": "crop_fade_up", "duration": 0.25})
     return merged
 
 
@@ -201,6 +205,7 @@ def _reconciled_slide(
     old_slide: dict[str, Any] | None,
     slide_index: int,
     canvas: dict[str, Any],
+    default_reveal: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     slide_id = str(contract_slide.get("slide_id") or f"slide_{slide_index:03d}").strip()
     slide: dict[str, Any] = dict(old_slide or {})
@@ -234,6 +239,7 @@ def _reconciled_slide(
             group,
             old_by_id.get(_contract_group_id(group, slide_id, index)),
             index,
+            default_reveal=default_reveal,
         )
         for index, group in enumerate(contract_groups, start=1)
     ]
@@ -357,6 +363,14 @@ def sync_reveal_manifest(
             slide_id for slide_id in current_slide_ids if slide_id not in old_slides_by_id
         ]
         manifest.setdefault("version", "reveal_v1")
+        try:
+            from project_config_runtime import project_default_reveal_config
+
+            default_reveal = project_default_reveal_config(project)
+        except Exception:
+            default_reveal = None
+        if default_reveal is not None:
+            manifest.setdefault("animation_defaults", {"reveal": dict(default_reveal)})
         manifest["slides"] = [
             _reconciled_slide(
                 run_dir,
@@ -364,6 +378,7 @@ def sync_reveal_manifest(
                 old_slides_by_id.get(slide_id),
                 index,
                 canvas,
+                default_reveal=default_reveal,
             )
             for index, slide_id in enumerate(current_slide_ids, start=1)
             if slide_id in contract_slides_by_id

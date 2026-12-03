@@ -93,7 +93,7 @@ def test_legacy_checks():
     assert "step2_script_v5_speech_driven" in script_prompt
     assert "认知旅程" in script_prompt
     assert "完整演讲稿" in script_prompt
-    assert "step2_visual_v9_canvas_atomic" in visual_prompt
+    assert "step2_visual_v10_optional_title" in visual_prompt
     assert "画面内容与原文演讲片段的一对一对应关系" in visual_prompt
     assert "不决定动画、出现先后、Mask" in visual_prompt
     assert "数量由内容决定" in visual_prompt

@@ -188,6 +188,7 @@ LEGACY_STEP2_PROMPT_HASHES = {
         "578fd18c3fd65e287e515e35a228c493ca8779dff38dcd6724e4591dc9f441d3",
         "1cee1d76bd4207ba73e393867c7eebc33ae97bf660049fe981aa136b5c697a98",
         "7aa678df54bcb39caa3f3aae3ec4bee82e4a32ef508c96a2abeccc4b70583b0f",
+        "c8b6d8c7bbeeb4fb9a2221f1f39c2ec8f5f0adb31b02cd4deb8e7d798e8c9853",
     },
     "visual_output_example": {
         "d61dc2dfdd60cddd4be3bc13cfe4848ee5b119964ad726ec8ff214840cd7e9fa",

@@ -139,12 +139,27 @@ export type Slide = {
   };
 };
 
+export type AudioMixConfig = {
+  sfx_enabled?: boolean;
+  sfx_volume?: number;
+  scratch_sfx_asset?: string;
+  pen_sfx_asset?: string;
+  bgm_enabled?: boolean;
+  bgm_volume?: number;
+  bgm_duck_volume?: number;
+  bgm_asset?: string;
+  scratch_pen_enabled?: boolean;
+  transition_type?: 'crossfade' | 'none';
+  transition_sec?: number;
+};
+
 export type ArticleVideoProps = {
   fps?: number;
   width?: number;
   height?: number;
   total_duration_sec: number;
   subtitle_style?: SubtitleStyle;
+  audio_mix?: AudioMixConfig;
   slides: Slide[];
 };
 
@@ -473,6 +488,241 @@ const maskGradient = (angle: number, progress: number, feather: number): string 
   return `linear-gradient(${angle}deg, transparent ${sweep - feather}%, transparent ${sweep}%, black ${sweep + feather}%)`;
 };
 
+const revealMaskGradient = (angle: number, progress: number, feather: number): string => {
+  const sweep = -feather + progress * (100 + feather * 2);
+  return `linear-gradient(${angle}deg, black ${sweep - feather}%, black ${sweep}%, transparent ${sweep + feather}%)`;
+};
+
+type DiagonalBrushGeometry = {
+  pathD: string;
+  points: Array<[number, number]>;
+  segLengths: number[];
+  totalLength: number;
+  strokeWidth: number;
+};
+
+// Build a 45-degree diagonal zig-zag brush path strictly covering [0..w, 0..h].
+// Each pass lies on a 45-degree line (x + y = d), alternating down-left and up-right
+// so the brush only sweeps across the element's tight bounding box—never the whole slide.
+const buildDiagonalBrushPath = (w: number, h: number): DiagonalBrushGeometry => {
+  const safeW = Math.max(16, w);
+  const safeH = Math.max(16, h);
+  const span = safeW + safeH;
+  // 3 calm, wide 45-deg diagonal sweeps (down-left, up-right, down-left) so the
+  // chunky marker stays clearly readable to the human eye instead of flickering.
+  const numPasses = 3;
+  const strokeWidth = Math.ceil((span / numPasses) * 0.94);
+  const capPad = strokeWidth * 0.26;
+  const pts: Array<[number, number]> = [];
+
+  for (let i = 0; i < numPasses; i++) {
+    const frac = (i + 0.5) / numPasses;
+    const d = frac * span;
+    // Intersection of 45-deg line x + y = d with [0..safeW] x [0..safeH]
+    const ax = Math.min(safeW, d);
+    const ay = Math.max(0, d - safeW);
+    const bx = Math.max(0, d - safeH);
+    const by = Math.min(safeH, d);
+    // Extend slightly along the 45-deg direction (-1/sqrt2, +1/sqrt2) to cover corners cleanly
+    const ext = capPad * 0.7071;
+    const pTopRight: [number, number] = [ax + ext, ay - ext];
+    const pBotLeft: [number, number] = [bx - ext, by + ext];
+    if (i % 2 === 0) {
+      pts.push(pTopRight, pBotLeft);
+    } else {
+      pts.push(pBotLeft, pTopRight);
+    }
+  }
+
+  const segLengths: number[] = [];
+  let totalLength = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const dx = pts[i][0] - pts[i - 1][0];
+    const dy = pts[i][1] - pts[i - 1][1];
+    const len = Math.hypot(dx, dy);
+    segLengths.push(len);
+    totalLength += len;
+  }
+
+  const pathD = pts
+    .map(([x, y], idx) => `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`)
+    .join(' ');
+
+  return {
+    pathD,
+    points: pts,
+    segLengths,
+    totalLength: Math.max(1, totalLength),
+    strokeWidth,
+  };
+};
+
+const samplePolylineAtProgress = (
+  geom: DiagonalBrushGeometry,
+  progress: number,
+): {x: number; y: number; dx: number; dy: number} => {
+  const clamped = Math.max(0, Math.min(1, progress));
+  let dist = clamped * geom.totalLength;
+  for (let i = 0; i < geom.segLengths.length; i++) {
+    const segLen = geom.segLengths[i];
+    if (dist <= segLen || i === geom.segLengths.length - 1) {
+      const t = segLen > 0 ? Math.max(0, Math.min(1, dist / segLen)) : 0;
+      const [x0, y0] = geom.points[i];
+      const [x1, y1] = geom.points[i + 1];
+      return {
+        x: x0 + (x1 - x0) * t,
+        y: y0 + (y1 - y0) * t,
+        dx: x1 - x0,
+        dy: y1 - y0,
+      };
+    }
+    dist -= segLen;
+  }
+  const last = geom.points[geom.points.length - 1] ?? [0, 0];
+  return {x: last[0], y: last[1], dx: -1, dy: 1};
+};
+
+const scratchProgressEased = (progress: number): number => {
+  if (progress <= 0) return 0;
+  if (progress >= 1) return 1;
+  // Steady linear hand speed so the marker never accelerates into a mid-frame blur
+  return progress;
+};
+
+const ScratchPenTip: React.FC<{
+  layer: SceneLayer;
+  events?: AnimationEvent[];
+}> = ({layer, events}) => {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const geom = React.useMemo(
+    () => buildDiagonalBrushPath(layer.box.w, layer.box.h),
+    [layer.box.w, layer.box.h],
+  );
+  const scratchEvent = getEvents(events, layer.id).find((event) => event.action === 'scratch_reveal');
+  if (!scratchEvent) {
+    return null;
+  }
+  const rawProgress = eventProgress(frame, fps, scratchEvent);
+  if (rawProgress <= 0.01 || rawProgress >= 0.99) {
+    return null;
+  }
+  const progress = scratchProgressEased(rawProgress);
+  const sample = samplePolylineAtProgress(geom, progress);
+  // Clamp pen tip softly near the element bounds so it never drifts off-canvas
+  const tipX = layer.box.x + Math.max(-16, Math.min(layer.box.w + 16, sample.x));
+  const tipY = layer.box.y + Math.max(-16, Math.min(layer.box.h + 16, sample.y));
+
+  const fadeOpacity = Math.min(
+    1,
+    rawProgress < 0.07 ? rawProgress / 0.07 : 1,
+    rawProgress > 0.91 ? (0.99 - rawProgress) / 0.08 : 1,
+  );
+  // Subtle natural wrist tilt depending on whether sweeping down-left or up-right
+  const goingDownLeft = sample.dx < 0;
+  const wristTilt = goingDownLeft ? -6 : 6;
+  const liftOffset = rawProgress > 0.91 ? ((rawProgress - 0.91) / 0.08) * -18 : 0;
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: tipX,
+        top: tipY,
+        width: 136,
+        height: 136,
+        // Anchor chisel felt tip at SVG coordinate (12, 124) directly on (tipX, tipY)
+        transform: `translate(-12px, ${(-124 + liftOffset).toFixed(1)}px) rotate(${wristTilt}deg)`,
+        transformOrigin: '12px 124px',
+        opacity: Math.max(0, Math.min(1, fadeOpacity)),
+        zIndex: 9500,
+        pointerEvents: 'none',
+        filter: 'drop-shadow(0 6px 10px rgba(30, 41, 59, 0.22))',
+      }}
+    >
+      {/* Hand-drawn chunky marker / highlighter pen matching whiteboard illustration style */}
+      <svg width="136" height="136" viewBox="0 0 136 136" fill="none">
+        {/* Soft translucent highlighter touch glow right under the chisel tip */}
+        <ellipse cx="14" cy="123" rx="14" ry="8" transform="rotate(-45 14 123)" fill="rgba(253, 224, 71, 0.55)" />
+        {/* Chisel felt nib */}
+        <path
+          d="M9 127 L17 109 L27 119 L14 128 Z"
+          fill="#F59E0B"
+          stroke="#1E293B"
+          strokeWidth="3.2"
+          strokeLinejoin="round"
+        />
+        {/* Tapered neck */}
+        <path
+          d="M17 109 L30 91 L45 106 L27 119 Z"
+          fill="#FFF7ED"
+          stroke="#1E293B"
+          strokeWidth="3.2"
+          strokeLinejoin="round"
+        />
+        {/* Accent collar ring */}
+        <path
+          d="M30 91 L38 81 L55 98 L45 106 Z"
+          fill="#F46A38"
+          stroke="#1E293B"
+          strokeWidth="3.2"
+          strokeLinejoin="round"
+        />
+        {/* Chunky rounded marker barrel */}
+        <path
+          d="M38 81 L94 25 C101 18 112 18 118 24 C124 30 124 41 117 48 L55 98 Z"
+          fill="#FFFBF5"
+          stroke="#1E293B"
+          strokeWidth="3.5"
+          strokeLinejoin="round"
+        />
+        {/* Warm orange stripe band on barrel */}
+        <path
+          d="M52 74 L92 34 L103 45 L63 85 Z"
+          fill="#F46A38"
+          stroke="#1E293B"
+          strokeWidth="2.8"
+          strokeLinejoin="round"
+        />
+        {/* End cap */}
+        <path
+          d="M98 21 C104 16 113 17 118 22 C123 27 124 36 119 42 L111 49 L91 29 Z"
+          fill="#F46A38"
+          stroke="#1E293B"
+          strokeWidth="3.2"
+          strokeLinejoin="round"
+        />
+        {/* Hand-drawn highlight line along barrel */}
+        <path d="M58 68 L90 36" stroke="rgba(255,255,255,0.7)" strokeWidth="3" strokeLinecap="round" />
+      </svg>
+    </div>
+  );
+};
+
+const computeDuckedBgmVolume = (
+  frame: number,
+  fps: number,
+  speechIntervals: Array<[number, number]>,
+  normalVolume: number,
+  duckVolume: number,
+): number => {
+  const t = frame / fps;
+  const rampSec = 0.25;
+  let duckFactor = 0;
+  for (const [start, end] of speechIntervals) {
+    if (t >= start && t <= end) {
+      duckFactor = 1;
+      break;
+    }
+    if (t >= start - rampSec && t < start) {
+      duckFactor = Math.max(duckFactor, (t - (start - rampSec)) / rampSec);
+    } else if (t > end && t <= end + rampSec) {
+      duckFactor = Math.max(duckFactor, (end + rampSec - t) / rampSec);
+    }
+  }
+  return normalVolume + (duckVolume - normalVolume) * duckFactor;
+};
+
 const revealStyle = (
   frame: number,
   fps: number,
@@ -561,9 +811,29 @@ const revealStyle = (
   }
 
   const feather = numericParam(revealEvent, 'feather', 16);
-  const angle = revealEvent.action === 'brush_wipe_left_to_right'
-    ? 90
-    : numericParam(revealEvent, 'angle', revealEvent.action === 'scratch_reveal' ? 100 : 135);
+  const isContentReveal =
+    revealEvent.action === 'scratch_reveal' || revealEvent.action === 'brush_wipe_left_to_right';
+  if (isContentReveal) {
+    if (progress <= 0) {
+      return {...base, opacity: 0};
+    }
+    if (progress >= 1) {
+      return base;
+    }
+    const angle =
+      revealEvent.action === 'brush_wipe_left_to_right'
+        ? 90
+        : numericParam(revealEvent, 'angle', 100);
+    const effectiveProgress =
+      revealEvent.action === 'scratch_reveal' ? scratchProgressEased(progress) : progress;
+    const maskImage = revealMaskGradient(angle, effectiveProgress, feather);
+    return {
+      ...base,
+      WebkitMaskImage: maskImage,
+      maskImage,
+    } as React.CSSProperties;
+  }
+  const angle = numericParam(revealEvent, 'angle', 135);
   const maskImage = maskGradient(angle, progress, feather);
   return {
     ...base,
@@ -672,9 +942,22 @@ const animatedStyle = (
   };
 };
 
-const LayerView: React.FC<{layer: SceneLayer; events?: AnimationEvent[]}> = ({layer, events}) => {
+const LayerView: React.FC<{
+  layer: SceneLayer;
+  events?: AnimationEvent[];
+  scratchPenEnabled?: boolean;
+}> = ({layer, events, scratchPenEnabled = false}) => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
+  const layerEvents = getEvents(events, layer.id);
+  const scratchEvent = scratchPenEnabled
+    ? layerEvents.find((event) => event.action === 'scratch_reveal')
+    : undefined;
+  const brushGeom = React.useMemo(
+    () => (scratchEvent ? buildDiagonalBrushPath(layer.box.w, layer.box.h) : null),
+    [scratchEvent, layer.box.w, layer.box.h],
+  );
+
   const base: React.CSSProperties = {
     position: 'absolute',
     left: layer.box.x,
@@ -684,7 +967,103 @@ const LayerView: React.FC<{layer: SceneLayer; events?: AnimationEvent[]}> = ({la
     zIndex: layer.z_index,
     overflow: 'hidden',
   };
-  const style = animatedStyle(frame, fps, getEvents(events, layer.id), base);
+
+  if (scratchEvent && brushGeom) {
+    const rawProgress = eventProgress(frame, fps, scratchEvent);
+    if (rawProgress <= 0) {
+      return null;
+    }
+    if (rawProgress < 1) {
+      const progress = scratchProgressEased(rawProgress);
+      const safeId = layer.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const maskId = `scratch_mask_${safeId}`;
+      const roughId = `scratch_rough_${safeId}`;
+      const dashOffset = brushGeom.totalLength * (1 - progress);
+      return (
+        <div style={base}>
+          <svg
+            width={layer.box.w}
+            height={layer.box.h}
+            style={{position: 'absolute', left: 0, top: 0, pointerEvents: 'none'}}
+          >
+            <defs>
+              <filter id={roughId} x="-15%" y="-15%" width="130%" height="130%">
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency="0.032"
+                  numOctaves="3"
+                  seed="7"
+                  result="noise"
+                />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="noise"
+                  scale="16"
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                />
+              </filter>
+              <mask
+                id={maskId}
+                maskUnits="userSpaceOnUse"
+                x="0"
+                y="0"
+                width={layer.box.w}
+                height={layer.box.h}
+              >
+                <rect x="0" y="0" width={layer.box.w} height={layer.box.h} fill="black" />
+                <path
+                  d={brushGeom.pathD}
+                  fill="none"
+                  stroke="white"
+                  strokeWidth={brushGeom.strokeWidth}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray={brushGeom.totalLength}
+                  strokeDashoffset={dashOffset}
+                  filter={`url(#${roughId})`}
+                />
+              </mask>
+            </defs>
+          </svg>
+          <div
+            style={{
+              width: layer.box.w,
+              height: layer.box.h,
+              WebkitMaskImage: `url(#${maskId})`,
+              maskImage: `url(#${maskId})`,
+              WebkitMaskRepeat: 'no-repeat',
+              maskRepeat: 'no-repeat',
+            }}
+          >
+            <Img
+              src={toAssetSrc(layer.asset) ?? ''}
+              style={{
+                width: layer.box.w,
+                height: layer.box.h,
+                objectFit: 'contain',
+              }}
+            />
+          </div>
+        </div>
+      );
+    }
+    // Completed scratch_reveal (progress >= 1): render clean unmasked layer
+    return (
+      <Img
+        src={toAssetSrc(layer.asset) ?? ''}
+        style={{
+          ...base,
+          objectFit: 'contain',
+        }}
+      />
+    );
+  }
+
+  const effectiveEvents = scratchPenEnabled
+    ? layerEvents
+    : layerEvents.filter((event) => event.action !== 'scratch_reveal');
+  const style = animatedStyle(frame, fps, effectiveEvents, base);
 
   return (
     <Img
@@ -762,13 +1141,52 @@ const SubtitleView: React.FC<{
   );
 };
 
-const SlideView: React.FC<{slide: Slide; subtitleStyle?: SubtitleStyle}> = ({slide, subtitleStyle}) => {
+const SlideView: React.FC<{
+  slide: Slide;
+  subtitleStyle?: SubtitleStyle;
+  audioMix?: AudioMixConfig;
+  slideIndex: number;
+  totalSlides: number;
+  durationInFrames: number;
+}> = ({slide, subtitleStyle, audioMix, slideIndex, totalSlides, durationInFrames}) => {
   const segments = slide.audio_timeline?.segments ?? [];
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const seconds = frame / fps;
   const audioStartSec = slide.audio_timeline?.audio_start_sec ?? 0;
   const audioSeconds = seconds - audioStartSec;
+
+  // Soft slide transition envelope (crossfade across canvas background)
+  const transitionEnabled = totalSlides > 1 && audioMix?.transition_type !== 'none';
+  const transitionSec = audioMix?.transition_sec ?? 0.35;
+  const transitionFrames = transitionEnabled ? Math.min(Math.round(transitionSec * fps), Math.floor(durationInFrames / 3)) : 0;
+  let slideOpacity = 1;
+  if (transitionFrames > 1) {
+    if (slideIndex > 0 && frame < transitionFrames) {
+      slideOpacity = Math.min(slideOpacity, interpolate(frame, [0, transitionFrames], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}));
+    }
+    if (slideIndex < totalSlides - 1 && frame > durationInFrames - transitionFrames) {
+      slideOpacity = Math.min(slideOpacity, interpolate(frame, [durationInFrames - transitionFrames, durationInFrames], [1, 0], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}));
+    }
+  }
+
+  // Subtle SFX events (only when explicitly enabled) & scratch-pen gate
+  const sfxEnabled = audioMix?.sfx_enabled === true;
+  const sfxVolume = audioMix?.sfx_volume ?? 0.22;
+  const scratchPenEnabled = audioMix?.scratch_pen_enabled === true;
+  const scratchSfxSrc = sfxEnabled && scratchPenEnabled ? toAssetSrc(audioMix?.scratch_sfx_asset) : undefined;
+  const penSfxSrc = sfxEnabled ? toAssetSrc(audioMix?.pen_sfx_asset) : undefined;
+  const scratchSfxEvents = React.useMemo(
+    () =>
+      (slide.animation_timeline?.events ?? []).filter(
+        (ev) => ev.action === 'scratch_reveal' || ev.action === 'brush_wipe_left_to_right',
+      ),
+    [slide.animation_timeline?.events],
+  );
+  const penSfxEvents = React.useMemo(
+    () => slide.annotation_timeline?.events ?? [],
+    [slide.annotation_timeline?.events],
+  );
 
   // 方案 B：用 page + token 高亮替代单 segment 显示
   const tokenize = subtitleStyle?.token_highlight !== false;
@@ -808,15 +1226,27 @@ const SlideView: React.FC<{slide: Slide; subtitleStyle?: SubtitleStyle}> = ({sli
 
   return (
     <AbsoluteFill style={{background: slide.scene.canvas.background || '#FEFDF9'}}>
-      {background ? <Img src={background} style={{position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover'}} /> : null}
-      {layers
-        .slice()
-        .sort((a, b) => a.z_index - b.z_index)
-        .map((layer) => (
-          <LayerView key={layer.id} layer={layer} events={slide.animation_timeline?.events} />
-        ))}
-      {/* 勾画标注层:背景与正文/Reveal 之上、数字人/字幕之下(交接 7.3) */}
-      <AnnotationOverlay timeline={slide.annotation_timeline} />
+      <AbsoluteFill style={{opacity: slideOpacity}}>
+        {background ? <Img src={background} style={{position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover'}} /> : null}
+        {layers
+          .slice()
+          .sort((a, b) => a.z_index - b.z_index)
+          .map((layer) => (
+            <LayerView
+              key={layer.id}
+              layer={layer}
+              events={slide.animation_timeline?.events}
+              scratchPenEnabled={scratchPenEnabled}
+            />
+          ))}
+        {scratchPenEnabled
+          ? layers.map((layer) => (
+              <ScratchPenTip key={`tip_${layer.id}`} layer={layer} events={slide.animation_timeline?.events} />
+            ))
+          : null}
+        {/* 勾画标注层:背景与正文/Reveal 之上、数字人/字幕之下(交接 7.3) */}
+        <AnnotationOverlay timeline={slide.annotation_timeline} />
+      </AbsoluteFill>
       {subtitlesEnabled && activePage ? (
         <SubtitleView
           page={activePage}
@@ -860,15 +1290,58 @@ const SlideView: React.FC<{slide: Slide; subtitleStyle?: SubtitleStyle}> = ({sli
           <Audio src={toAssetSrc(slide.audio_file) ?? ''} />
         </Sequence>
       ) : null}
+      {scratchSfxSrc
+        ? scratchSfxEvents.map((ev, idx) => {
+            const fromFrame = Math.max(0, Math.round(ev.at * fps));
+            const durFrames = Math.max(1, Math.round(Math.min(ev.duration || 1.8, 2.4) * fps));
+            return (
+              <Sequence key={`sfx_scratch_${ev.target}_${idx}`} from={fromFrame} durationInFrames={durFrames}>
+                <Audio src={scratchSfxSrc} volume={sfxVolume} />
+              </Sequence>
+            );
+          })
+        : null}
+      {penSfxSrc
+        ? penSfxEvents.map((ev, idx) => {
+            const fromFrame = Math.max(0, Math.round(ev.start_sec * fps));
+            const drawDur = Math.max(0.25, (ev.draw_end_sec ?? ev.start_sec + 0.5) - ev.start_sec);
+            const durFrames = Math.max(1, Math.round(Math.min(drawDur, 0.8) * fps));
+            return (
+              <Sequence key={`sfx_pen_${ev.annotation_id}_${idx}`} from={fromFrame} durationInFrames={durFrames}>
+                <Audio src={penSfxSrc} volume={sfxVolume * 0.85} />
+              </Sequence>
+            );
+          })
+        : null}
     </AbsoluteFill>
   );
 };
 
-export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_style}) => {
+export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_style, audio_mix}) => {
   const {fps} = useVideoConfig();
   const startFrames = slides.map((slide) => Math.round(slide.start_sec * fps));
+  const bgmSrc = audio_mix?.bgm_enabled ? toAssetSrc(audio_mix?.bgm_asset) : undefined;
+  const bgmVolume = audio_mix?.bgm_volume ?? 0.14;
+  const bgmDuckVolume = audio_mix?.bgm_duck_volume ?? 0.045;
+  const speechIntervals = React.useMemo(() => {
+    const intervals: Array<[number, number]> = [];
+    for (const slide of slides) {
+      const slideStart = slide.start_sec || 0;
+      const audioOffset = slide.audio_timeline?.audio_start_sec ?? 0;
+      const segs = slide.audio_timeline?.segments ?? [];
+      if (segs.length > 0) {
+        for (const seg of segs) {
+          intervals.push([slideStart + audioOffset + seg.start, slideStart + audioOffset + seg.end]);
+        }
+      } else if (slide.audio_file) {
+        intervals.push([slideStart + audioOffset, slideStart + Math.max(0, slide.duration_sec - 0.3)]);
+      }
+    }
+    return intervals;
+  }, [slides]);
+
   return (
-    <AbsoluteFill style={{background: '#FEFDF9'}}>
+    <AbsoluteFill style={{background: slides[0]?.scene?.canvas?.background || '#FEFDF9'}}>
       {slides.map((slide, index) => {
         const from = startFrames[index];
         const durationInFrames =
@@ -881,10 +1354,24 @@ export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_styl
             from={from}
             durationInFrames={durationInFrames}
           >
-            <SlideView slide={slide} subtitleStyle={subtitle_style} />
+            <SlideView
+              slide={slide}
+              subtitleStyle={subtitle_style}
+              audioMix={audio_mix}
+              slideIndex={index}
+              totalSlides={slides.length}
+              durationInFrames={durationInFrames}
+            />
           </Sequence>
         );
       })}
+      {bgmSrc ? (
+        <Audio
+          src={bgmSrc}
+          loop
+          volume={(f) => computeDuckedBgmVolume(f, fps, speechIntervals, bgmVolume, bgmDuckVolume)}
+        />
+      ) : null}
     </AbsoluteFill>
   );
 };

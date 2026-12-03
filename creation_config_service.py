@@ -42,10 +42,25 @@ _ALLOWED_TOP_LEVEL_KEYS = frozenset(
         "tts",
         "subtitle",
         "subtitles",
+        "slide_title",
         "automation",
         "render",
+        "audio_mix",
         "digital_human",
         "mask",
+    }
+)
+ALLOWED_DEFAULT_REVEAL_PRESETS = frozenset(
+    {
+        "crop_fade_up",
+        "wipe_left_to_right",
+        "scratch_reveal",
+        "brush_wipe_left_to_right",
+        "crop_slide_in_left",
+        "crop_soft_zoom_in",
+        "sticker_pop",
+        "stamp_in",
+        "paper_drop",
     }
 )
 _PROMPT_MODULE_KEYS = frozenset(
@@ -642,12 +657,32 @@ def validate_payload(payload: Any) -> dict[str, Any]:
             subtitle_value = {**legacy_style, **subtitle_value}
         normalized["subtitle"] = normalize_subtitle_style(subtitle_value)
 
+    slide_title = normalized.get("slide_title")
+    if slide_title is not None:
+        if not isinstance(slide_title, dict):
+            raise CreationConfigValidationError("slide_title 必须是对象")
+        unknown_title_keys = sorted(set(slide_title) - {"enabled"})
+        if unknown_title_keys:
+            raise CreationConfigValidationError(
+                "slide_title 包含不支持的字段: " + ", ".join(unknown_title_keys)
+            )
+        if "enabled" in slide_title and not isinstance(slide_title["enabled"], bool):
+            raise CreationConfigValidationError("slide_title.enabled 必须是布尔值")
+        normalized["slide_title"] = {"enabled": bool(slide_title.get("enabled", True))}
+
     mask = normalized.get("mask")
     if mask is not None:
         if not isinstance(mask, dict):
             raise CreationConfigValidationError("mask 必须是对象")
         if "enabled" in mask and not isinstance(mask["enabled"], bool):
             raise CreationConfigValidationError("mask.enabled 必须是布尔值")
+        if "default_reveal" in mask and mask["default_reveal"] is not None:
+            reveal_preset = str(mask["default_reveal"]).strip()
+            if reveal_preset not in ALLOWED_DEFAULT_REVEAL_PRESETS:
+                raise CreationConfigValidationError(
+                    "mask.default_reveal 必须是受支持的显现动效预设"
+                )
+            normalized["mask"] = {**mask, "default_reveal": reveal_preset}
 
     return normalized
 

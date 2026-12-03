@@ -136,7 +136,41 @@ def portrait_content_slots(count: int) -> list[dict[str, int]]:
     ][:count]
 
 
-def default_reveal(role: str) -> dict[str, Any]:
+REVEAL_PRESET_CONFIGS: dict[str, dict[str, Any]] = {
+    "crop_fade_up": {"type": "crop_fade_up", "duration": 0.25},
+    "wipe_left_to_right": {"type": "wipe_left_to_right", "duration": 0.75},
+    "scratch_reveal": {"type": "scratch_reveal", "duration": 0.9, "angle": 100, "feather": 18},
+    "brush_wipe_left_to_right": {"type": "brush_wipe_left_to_right", "duration": 0.85, "angle": 90, "feather": 24},
+    "crop_slide_in_left": {"type": "crop_slide_in_left", "duration": 0.65},
+    "crop_soft_zoom_in": {"type": "crop_soft_zoom_in", "duration": 0.7},
+    "sticker_pop": {"type": "sticker_pop", "duration": 0.7, "rotation": -4},
+    "stamp_in": {"type": "stamp_in", "duration": 0.6, "rotation": 2},
+    "paper_drop": {"type": "paper_drop", "duration": 0.75, "rotation": -3},
+}
+
+
+def resolve_project_default_reveal(run_dir: Path) -> dict[str, Any] | None:
+    """Read mask.default_reveal from planning/project_config.json when configured."""
+    cfg_path = run_dir / "planning" / "project_config.json"
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    payload = data.get("payload") if isinstance(data.get("payload"), dict) else data
+    mask = payload.get("mask") if isinstance(payload, dict) else None
+    if not isinstance(mask, dict):
+        return None
+    preset = str(mask.get("default_reveal") or "").strip()
+    if preset in REVEAL_PRESET_CONFIGS:
+        return dict(REVEAL_PRESET_CONFIGS[preset])
+    return None
+
+
+def default_reveal(role: str, project_reveal: dict[str, Any] | None = None) -> dict[str, Any]:
+    if project_reveal is not None:
+        return dict(project_reveal)
     return default_reveal_for_role(role)
 
 
@@ -170,7 +204,12 @@ def copy_semantic_fields(group: dict[str, Any]) -> dict[str, Any]:
     return copied
 
 
-def build_slide(slide: dict[str, Any], run_dir: Path, canvas: dict[str, int] | None = None) -> dict[str, Any]:
+def build_slide(
+    slide: dict[str, Any],
+    run_dir: Path,
+    canvas: dict[str, int] | None = None,
+    project_reveal: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     slide_id = str(slide.get("slide_id", "")).strip()
     if not slide_id:
         raise TemplateError("Slide missing slide_id")
@@ -186,7 +225,18 @@ def build_slide(slide: dict[str, Any], run_dir: Path, canvas: dict[str, int] | N
         if isinstance(group, dict) and str(group.get("role", "")) not in {"title", "subtitle", "decoration"}
         and str(group.get("id", "")) not in {"title_group", "subtitle_group", "summary_group"}
     ]
+    has_title = any(
+        isinstance(group, dict) and str(group.get("role", "")).strip().lower() == "title"
+        for group in groups
+    )
     slots = content_slots(len(content_groups), canvas)
+    if not has_title and slots:
+        # Titleless open canvas: shift draft slot placeholders upward into freed header space.
+        y_shift = 120
+        slots = [
+            {**slot, "y": max(64, int(slot["y"]) - y_shift)}
+            for slot in slots
+        ]
     slot_by_id = {str(group.get("id")): slots[index] for index, group in enumerate(content_groups) if index < len(slots)}
     manifest_groups: list[dict[str, Any]] = []
     for index, group in enumerate(groups, start=1):
@@ -206,7 +256,7 @@ def build_slide(slide: dict[str, Any], run_dir: Path, canvas: dict[str, int] | N
             "narration_beat_id": str(beat.get("id", "")) if beat else None,
             "padding_px": 32 if role not in {"diagram", "summary"} else 48,
             "z_index": 20 + index,
-            "reveal": default_reveal(role),
+            "reveal": default_reveal(role, project_reveal),
             "review_status": "needs_manual_adjustment_after_image_gen",
         }
         manifest_group.update(copy_semantic_fields(group))
@@ -229,12 +279,20 @@ def build_manifest(contract: dict[str, Any], run_dir: Path) -> dict[str, Any]:
     if not isinstance(slides, list) or not slides:
         raise TemplateError("Contract must contain non-empty slides[]")
     canvas = resolve_canvas(run_dir)
-    return {
+    project_reveal = resolve_project_default_reveal(run_dir)
+    manifest: dict[str, Any] = {
         "version": "reveal_v1",
         "canvas": canvas,
-        "slides": [build_slide(slide, run_dir, canvas) for slide in slides if isinstance(slide, dict)],
+        "slides": [
+            build_slide(slide, run_dir, canvas, project_reveal)
+            for slide in slides
+            if isinstance(slide, dict)
+        ],
         "template_note": "Auto-generated coordinate draft. Semantic fields are copied from visual_contract.json; adjust boxes after reviewing visual_draft.png.",
     }
+    if project_reveal is not None:
+        manifest["animation_defaults"] = {"reveal": dict(project_reveal)}
+    return manifest
 
 
 def parse_args() -> argparse.Namespace:

@@ -119,11 +119,14 @@ def compact_visual_input(slide: dict[str, Any]) -> dict[str, Any]:
     for line in compact_visual_element_lines(slide):
         prefix, content = line[2:].split("] ", 1)
         body_elements.append({"type": prefix[1:], "content": content})
-    return {
+    show_title = slide.get("show_title") is not False
+    payload: dict[str, Any] = {
         "slide_id": str(slide.get("slide_id") or "").strip(),
-        "main_title": str(slide.get("main_title") or "").strip(),
-        "body_elements": body_elements,
     }
+    if show_title:
+        payload["main_title"] = str(slide.get("main_title") or "").strip()
+    payload["body_elements"] = body_elements
+    return payload
 
 
 def load_step3_system_content(run_dir: Path) -> str:

@@ -427,8 +427,10 @@ def _layout_region(
     width: int,
     height: int,
     subtitle_safe_y: float | None = None,
+    *,
+    has_title_region: bool = True,
 ) -> str:
-    if cy < 220 * height / 1080:
+    if has_title_region and cy < 220 * height / 1080:
         return "title"
     if subtitle_safe_y is not None:
         sub_y = float(subtitle_safe_y)
@@ -527,6 +529,8 @@ def _consolidate_title_regions(
     elements_payload: dict[str, Any],
     slide: dict[str, Any],
     regions: dict[str, dict[str, int]],
+    *,
+    title_enabled: bool | None = None,
 ) -> dict[str, Any]:
     """Assign title-band components to narrated title groups when available."""
     visual_groups = [group for group in slide.get("visual_groups", []) or [] if isinstance(group, dict)]
@@ -536,6 +540,14 @@ def _consolidate_title_regions(
         if str(group.get("id") or "")
     }
     title_group_ids = {group_id for group_id, role in group_roles.items() if role in {"title", "subtitle"}}
+    slide_is_titleless = (
+        slide.get("show_title") is False
+        or (title_enabled is False and not title_group_ids)
+    )
+    if slide_is_titleless:
+        result = dict(match_payload)
+        result["title_region_policy"] = "no_title_region"
+        return result
     beats = [beat for beat in slide.get("narration_beats", []) or [] if isinstance(beat, dict)]
     beat_by_group = {
         str(beat.get("group_id") or ""): beat
@@ -936,6 +948,7 @@ def _complete_component_coverage(
     slide: dict[str, Any] | None = None,
     *,
     subtitles_enabled: bool = True,
+    has_title_region: bool | None = None,
 ) -> dict[str, Any]:
     """Assign every foreground component to exactly one accepted narration group.
 
@@ -983,6 +996,13 @@ def _complete_component_coverage(
     height = max(1, int(canvas.get("height", 1080)))
     is_portrait = height > width
     subtitle_safe_y: float | None = float(height) if not subtitles_enabled else None
+    if has_title_region is None:
+        effective_has_title = not (
+            (isinstance(slide, dict) and slide.get("show_title") is False)
+            or match_payload.get("title_region_policy") == "no_title_region"
+        )
+    else:
+        effective_has_title = bool(has_title_region)
     group_roles = {
         str(group.get("id") or ""): str(group.get("role") or "").strip().lower()
         for group in ((slide or {}).get("visual_groups", []) or [])
@@ -1167,7 +1187,14 @@ def _complete_component_coverage(
         if has_body_groups and group_roles.get(group_id) in {"title", "subtitle"}:
             return "title"
         acx, acy = _box_center(anchor)
-        return _layout_region(acx, acy, width, height, subtitle_safe_y=subtitle_safe_y)
+        return _layout_region(
+            acx,
+            acy,
+            width,
+            height,
+            subtitle_safe_y=subtitle_safe_y,
+            has_title_region=effective_has_title,
+        )
 
     if accepted and anchors and unassigned_residual:
         CONVERGENCE_RATIO = 1.5
@@ -1195,7 +1222,14 @@ def _complete_component_coverage(
             if not bounds:
                 continue
             cx, cy = _box_center(box)
-            element_region = _layout_region(cx, cy, width, height, subtitle_safe_y=subtitle_safe_y)
+            element_region = _layout_region(
+                cx,
+                cy,
+                width,
+                height,
+                subtitle_safe_y=subtitle_safe_y,
+                has_title_region=effective_has_title,
+            )
 
             # Compute box-to-box distance to every accepted group anchor
             dist_list = []
@@ -1267,7 +1301,14 @@ def _complete_component_coverage(
             element = by_id[element_id]
             box = element.get("raw_bbox") if isinstance(element.get("raw_bbox"), dict) else element.get("bbox", {})
             cx, cy = _box_center(box)
-            element_region = _layout_region(cx, cy, width, height, subtitle_safe_y=subtitle_safe_y)
+            element_region = _layout_region(
+                cx,
+                cy,
+                width,
+                height,
+                subtitle_safe_y=subtitle_safe_y,
+                has_title_region=effective_has_title,
+            )
             ranked: list[tuple[int, int, float, dict[str, Any]]] = []
             for item in accepted:
                 group_id = str(item.get("group_id") or "")
@@ -1419,6 +1460,7 @@ def _complete_component_coverage(
                 width,
                 height,
                 subtitle_safe_y=subtitle_safe_y,
+                has_title_region=effective_has_title,
             )
             for element_id in element_ids
         })
@@ -1459,6 +1501,7 @@ def _complete_component_coverage(
                 width,
                 height,
                 subtitle_safe_y=subtitle_safe_y,
+                has_title_region=effective_has_title,
             ) == "title"
         ]
         item_origins = item.get("element_origins") if isinstance(item.get("element_origins"), dict) else {}
@@ -1483,7 +1526,7 @@ def _complete_component_coverage(
                 )
             )
         )
-        if "title" in regions and not narrated_title_ownership:
+        if effective_has_title and "title" in regions and not narrated_title_ownership:
             blocking_errors.append({"type": "dynamic_group_owns_title_region_pixels", "group_id": group_id})
         content_regions = [region for region in regions if region.startswith("content_")]
         if (

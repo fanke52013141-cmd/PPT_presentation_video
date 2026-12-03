@@ -252,6 +252,8 @@ from storyboard_prompt_templates import (
 
 from storyboard_planning import (
     PlanningError,
+    audit_slide_script_balance,
+    build_step2_script_repair_user_prompt,
     build_step2_script_user_prompt,
     build_step2_visual_repair_user_prompt,
     build_step2_visual_user_prompt,
@@ -659,14 +661,17 @@ def execute_step2_script_plan(
             ),
         )
     trace_id = uuid.uuid4().hex[:8]
+    canvas_ctx = canvas_prompt_context(project)
+    system_prompt = compose_step2_system_prompt(prompts["script_system"], prompts["script_output_example"])
     raw_plan = run_step2_json_llm(
         project=project,
-        system_prompt=compose_step2_system_prompt(prompts["script_system"], prompts["script_output_example"]),
+        system_prompt=system_prompt,
         user_prompt=build_step2_script_user_prompt(
             project_title=project_title,
             article_content=article_content,
             generation_requirement=generation_requirement,
             target_duration_sec=getattr(project, "target_duration_sec", None),
+            canvas_profile=canvas_ctx,
         ),
         artifact_prefix="step2_script_plan",
         schema_hint=prompts["script_output_example"],
@@ -676,6 +681,58 @@ def execute_step2_script_plan(
         plan = normalize_slide_script_plan(raw_plan, project_title)
     except PlanningError as exc:
         raise _planning_http_error(exc, 502)
+
+    balance_audit = audit_slide_script_balance(
+        plan,
+        canvas_profile=canvas_ctx,
+        target_duration_sec=getattr(project, "target_duration_sec", None),
+    )
+    if (
+        not balance_audit["passed"]
+        and os.environ.get("PPT_STUDIO_STEP2A_BALANCE_REPAIR", "1").strip() != "0"
+    ):
+        generation_control.checkpoint(project_id, "storyboard_script")
+        try:
+            repaired_raw = run_step2_json_llm(
+                project=project,
+                system_prompt=system_prompt,
+                user_prompt=build_step2_script_repair_user_prompt(
+                    project_title=project_title,
+                    article_content=article_content,
+                    generation_requirement=generation_requirement,
+                    previous_script_plan=plan,
+                    audit_result=balance_audit,
+                    target_duration_sec=getattr(project, "target_duration_sec", None),
+                    canvas_profile=canvas_ctx,
+                ),
+                artifact_prefix="step2_script_plan_rebalance",
+                schema_hint=prompts["script_output_example"],
+                trace_id=trace_id,
+            )
+            repaired_plan = normalize_slide_script_plan(repaired_raw, project_title)
+            repaired_audit = audit_slide_script_balance(
+                repaired_plan,
+                canvas_profile=canvas_ctx,
+                target_duration_sec=getattr(project, "target_duration_sec", None),
+            )
+            if repaired_audit["penalty_score"] < balance_audit["penalty_score"]:
+                logger.info(
+                    "Step 2A balance repair improved script for %s (penalty %.3f -> %.3f, slides %d -> %d)",
+                    project_id,
+                    balance_audit["penalty_score"],
+                    repaired_audit["penalty_score"],
+                    len(plan.get("slides", [])),
+                    len(repaired_plan.get("slides", [])),
+                )
+                plan = repaired_plan
+                balance_audit = repaired_audit
+        except Exception as exc:  # noqa: BLE001 - repair is best-effort, never fail a valid script
+            logger.warning(
+                "Step 2A balance repair skipped for %s (%s); keeping original script",
+                project_id,
+                exc,
+            )
+
     generation_control.checkpoint(project_id, 'storyboard_script')
     script_path = step2_script_plan_path(project)
     previous_plan: Dict[str, Any] = {}
@@ -770,9 +827,11 @@ def _execute_step2_visual_plan(
         if isinstance(s, dict)
     ]
     from canvas_profile_service import get_project_canvas
+    from project_config_runtime import project_slide_title_enabled
     from scripts.visual_group_semantics import independent_visual_island_signals
 
     project_canvas = get_project_canvas(project)
+    title_enabled = project_slide_title_enabled(project)
     is_targeted_repair = bool(str(repair_validation_error or "").strip())
     max_retries = 0 if is_targeted_repair else 2
     last_error: Optional[str] = None
@@ -788,16 +847,25 @@ def _execute_step2_visual_plan(
                 previous_visual_plan or {},
                 repair_validation_error,
                 canvas_profile=project_canvas,
+                title_enabled=title_enabled,
             )
             if is_targeted_repair
-            else build_step2_visual_user_prompt(script_plan, canvas_profile=project_canvas)
+            else build_step2_visual_user_prompt(
+                script_plan,
+                canvas_profile=project_canvas,
+                title_enabled=title_enabled,
+            )
         )
         if attempt > 1:
             retry_issue = str(last_error or "")
+            title_retry_clause = (
+                "每页都要有且仅有一个开头的 title 元素，并至少有一个 role 为 body、visual_description 非空的正文视觉元素。"
+                if title_enabled
+                else "当前项目已关闭页面主标题，每页不得输出 role 为 title 的元素，须直接以一个或多个 role 为 body、visual_description 非空的正文视觉元素开头。"
+            )
             user_prompt += (
                 "\n\n上一次可视化规划未通过校验："
-                f"{retry_issue}。请重新输出全部页面，每页都要有且仅有一个开头的 title 元素，"
-                "并至少有一个 role 为 body、visual_description 非空的正文视觉元素。"
+                f"{retry_issue}。请重新输出全部页面，{title_retry_clause}"
                 "每个元素都要对应非空演讲片段，所有片段按顺序拼接须覆盖该页原演讲稿。"
                 f"必须包含这些 slide_id：{', '.join(script_slide_ids)}。"
             )
@@ -817,7 +885,10 @@ def _execute_step2_visual_plan(
             trace_id=trace_id,
         )
         try:
-            plan = _apply_project_reveal_mode(normalize_slide_visual_plan(raw_plan, script_plan), project)
+            plan = _apply_project_reveal_mode(
+                normalize_slide_visual_plan(raw_plan, script_plan, require_title=title_enabled),
+                project,
+            )
         except PlanningError as exc:
             last_error = str(exc)
             if attempt <= max_retries:
@@ -896,10 +967,16 @@ def get_step2_visual_plan(project_id: str, db: Session):
 
 
 def update_step2_visual_plan(project_id: str, payload: Dict[str, Any], db: Session):
+    from project_config_runtime import project_slide_title_enabled
+
     project = project_or_404(db, project_id)
     script_plan = read_plan_json(step2_script_plan_path(project), "请先生成演讲稿规划")
+    title_enabled = project_slide_title_enabled(project)
     try:
-        plan = _apply_project_reveal_mode(normalize_slide_visual_plan(payload, script_plan), project)
+        plan = _apply_project_reveal_mode(
+            normalize_slide_visual_plan(payload, script_plan, require_title=title_enabled),
+            project,
+        )
     except PlanningError as exc:
         raise _planning_http_error(exc, 400)
     plan["source_script_hash"] = _step2_script_plan_fingerprint(script_plan)
@@ -908,7 +985,10 @@ def update_step2_visual_plan(project_id: str, payload: Dict[str, Any], db: Sessi
 
 
 def compose_step2_visual_contract(project_id: str, db: Session):
+    from project_config_runtime import project_slide_title_enabled
+
     project = project_or_404(db, project_id)
+    title_enabled = project_slide_title_enabled(project)
     article_source = read_project_article_source(project)
     project_title = article_source["title"]
     article_summary = article_source["summary"]
@@ -918,8 +998,17 @@ def compose_step2_visual_contract(project_id: str, db: Session):
         stored_script_hash = str(stored_visual_plan.get("source_script_hash") or "")
         if stored_script_hash and stored_script_hash != _step2_script_plan_fingerprint(script_plan):
             raise HTTPException(status_code=409, detail="演讲稿已修改，可视化映射已过期，请重新生成可视化。")
-        visual_plan = _apply_project_reveal_mode(normalize_slide_visual_plan(stored_visual_plan, script_plan), project)
-        contract = compose_visual_contract_from_plans(script_plan, visual_plan, project_id, project_title)
+        visual_plan = _apply_project_reveal_mode(
+            normalize_slide_visual_plan(stored_visual_plan, script_plan, require_title=title_enabled),
+            project,
+        )
+        contract = compose_visual_contract_from_plans(
+            script_plan,
+            visual_plan,
+            project_id,
+            project_title,
+            title_enabled=title_enabled,
+        )
     except PlanningError as exc:
         raise _planning_http_error(exc, 400)
     trace_id = uuid.uuid4().hex[:8]
@@ -957,6 +1046,7 @@ def compose_step2_visual_contract(project_id: str, db: Session):
                 repaired_visual_plan,
                 project_id,
                 project_title,
+                title_enabled=title_enabled,
             )
         except PlanningError as exc:
             raise _planning_http_error(exc, 502)

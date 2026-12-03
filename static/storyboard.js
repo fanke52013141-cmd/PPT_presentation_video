@@ -61,6 +61,35 @@ function resetStep2ScriptState() {
   state.step2Stage = 'script';
 }
 
+function syncStep2SlideTitleToggle(enabled) {
+  const value = enabled !== false;
+  state.step2SlideTitleEnabled = value;
+  const input = document.getElementById('step2-slide-title-enabled');
+  if (input) input.checked = value;
+}
+
+async function toggleStep2SlideTitleSetting(enabled) {
+  const projectId = step2CurrentProjectId();
+  const nextValue = Boolean(enabled);
+  syncStep2SlideTitleToggle(nextValue);
+  if (!projectId) return;
+  try {
+    const res = await API.put(`/api/projects/${projectId}/steps/3/visual-settings`, {
+      slide_title: { enabled: nextValue },
+    });
+    syncStep2SlideTitleToggle(res?.slide_title?.enabled !== false);
+    showToast(
+      nextValue
+        ? '已开启页面主标题（重新生成内容可视化与图片后生效）'
+        : '已关闭页面主标题（将释放顶部空间为无标题开放画布，重新生成内容可视化与图片后生效）',
+      'success',
+    );
+  } catch (err) {
+    syncStep2SlideTitleToggle(!nextValue);
+    showToast(err?.message || '更新页面主标题设置失败', 'error');
+  }
+}
+
 async function loadStep2Data() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
@@ -70,6 +99,13 @@ async function loadStep2Data() {
   // “生成中”相位，任务状态改由服务端真实数据（产物是否过期）重新推导。
   delete step2TaskPhases.script;
   delete step2TaskPhases.visual;
+  try {
+    const visualSettings = await API.getOptional(`/api/projects/${projectId}/steps/3/visual-settings`);
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+    syncStep2SlideTitleToggle(visualSettings?.slide_title?.enabled !== false);
+  } catch (e) {
+    syncStep2SlideTitleToggle(true);
+  }
   try {
     const configRes = await API.get(`/api/projects/${projectId}/steps/2/rules`);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
@@ -685,10 +721,13 @@ function handleStep2BatchImportFile(event) {
       const title = typeof item.main_title === 'string' ? item.main_title.trim() : '';
       const segments = Array.isArray(item.segments) ? item.segments : null;
       const narration = typeof item.narration === 'string' ? item.narration.trim() : '';
+      const requireTitle = state.step2SlideTitleEnabled !== false;
       const normalizedSegments = [];
-      if (!title || !narration || !segments || segments[0]?.role !== 'title') {
+      if (!title || !narration || !segments || !segments.length || (requireTitle && segments[0]?.role !== 'title')) {
         previewEl.style.display = 'block';
-        previewEl.innerHTML = `<div class="step2-batch-import-error">❌ 第 ${i + 1} 项必须填写 main_title、整页 narration 和 segments，并在首位填写 role 为 title 的标题片段</div>`;
+        previewEl.innerHTML = requireTitle
+          ? `<div class="step2-batch-import-error">❌ 第 ${i + 1} 项必须填写 main_title、整页 narration 和 segments，并在首位填写 role 为 title 的标题片段</div>`
+          : `<div class="step2-batch-import-error">❌ 第 ${i + 1} 项必须填写 main_title（作为页名）、整页 narration 和至少一个 content_body 片段</div>`;
         return;
       }
       let titleCount = 0;
@@ -717,6 +756,11 @@ function handleStep2BatchImportFile(event) {
             return;
           }
           if (role === 'title') {
+            if (!requireTitle) {
+              previewEl.style.display = 'block';
+              previewEl.innerHTML = `<div class="step2-batch-import-error">❌ 当前项目已关闭页面主标题，第 ${i + 1} 项不需要 role 为 title 的片段</div>`;
+              return;
+            }
             titleCount += 1;
             const titleSpeech = typeof seg.speech_segment === 'string' ? seg.speech_segment.trim() : '';
             if (s !== 0 || titleCount !== 1 || !titleSpeech) {
@@ -740,7 +784,8 @@ function handleStep2BatchImportFile(event) {
           normalizedSegments.push({ role, visual_type: visualType, visual_content: content, speech_segment: speech });
         }
       }
-      if (normalizedSegments.length < 2) {
+      const bodyCount = normalizedSegments.filter(seg => seg.role !== 'title').length;
+      if (bodyCount < 1) {
         previewEl.style.display = 'block';
         previewEl.innerHTML = `<div class="step2-batch-import-error">❌ 第 ${i + 1} 项需至少一个 content_body 正文元素</div>`;
         return;

@@ -671,6 +671,119 @@ def build_slide(
     return payload
 
 
+DEFAULT_AUDIO_MIX = {
+    "sfx_enabled": True,
+    "sfx_volume": 0.16,
+    "bgm_enabled": False,
+    "bgm_volume": 0.14,
+    "bgm_duck_volume": 0.045,
+    "scratch_pen_enabled": None,
+    "transition_type": "crossfade",
+    "transition_sec": 0.35,
+}
+
+
+def read_audio_mix_config(run_dir: Path) -> dict[str, Any]:
+    """Read optional audio_mix / transition config from project_config and visual_settings."""
+    import os
+
+    result = dict(DEFAULT_AUDIO_MIX)
+    for rel in ("planning/project_config.json", "visual_settings.json"):
+        path = run_dir / rel
+        if not path.exists():
+            continue
+        try:
+            data = read_json(path)
+        except BuildError:
+            continue
+        block = data.get("audio_mix")
+        if isinstance(block, dict):
+            for key in (
+                "sfx_enabled",
+                "sfx_volume",
+                "bgm_enabled",
+                "bgm_volume",
+                "bgm_duck_volume",
+                "scratch_pen_enabled",
+                "transition_type",
+                "transition_sec",
+                "bgm_path",
+            ):
+                if key in block and block[key] is not None:
+                    result[key] = block[key]
+    env_bgm = os.environ.get("PPT_STUDIO_BGM_ENABLED", "").strip().lower()
+    if env_bgm in ("1", "true", "yes"):
+        result["bgm_enabled"] = True
+    elif env_bgm in ("0", "false", "no"):
+        result["bgm_enabled"] = False
+    result["sfx_enabled"] = bool(result.get("sfx_enabled", True))
+    result["bgm_enabled"] = bool(result.get("bgm_enabled", False))
+    raw_pen = result.get("scratch_pen_enabled")
+    result["scratch_pen_enabled"] = None if raw_pen is None else bool(raw_pen)
+    result["sfx_volume"] = max(0.0, min(1.0, float(result.get("sfx_volume", 0.16))))
+    result["bgm_volume"] = max(0.0, min(1.0, float(result.get("bgm_volume", 0.14))))
+    result["bgm_duck_volume"] = max(0.0, min(result["bgm_volume"], float(result.get("bgm_duck_volume", 0.045))))
+    t_type = str(result.get("transition_type") or "crossfade").strip().lower()
+    result["transition_type"] = t_type if t_type in ("crossfade", "none") else "crossfade"
+    result["transition_sec"] = max(0.0, min(1.0, float(result.get("transition_sec", 0.35))))
+    return result
+
+
+def prepare_audio_mix_assets(
+    run_dir: Path,
+    slides: list[dict[str, Any]],
+    asset_store: RuntimeAssetStore,
+) -> dict[str, Any]:
+    """Resolve paper-stroke SFX, optional real BGM, and scratch-pen policy."""
+    config = read_audio_mix_config(run_dir)
+    fx_dir = asset_store.public_dir / "runtime" / asset_store.run_id / "_audio_fx"
+
+    has_scratch = False
+    has_annotation = False
+    for slide in slides:
+        events = ((slide.get("animation_timeline") or {}).get("events") or [])
+        if any(str(ev.get("action") or "") in ("scratch_reveal", "brush_wipe_left_to_right") for ev in events):
+            has_scratch = True
+        ann_events = ((slide.get("annotation_timeline") or {}).get("events") or [])
+        if ann_events:
+            has_annotation = True
+
+    # Rule: if there are no hand-drawn annotations/markups and scratch_pen_enabled
+    # was not explicitly turned on, disable the scratch-pen animation automatically.
+    if config.get("scratch_pen_enabled") is None:
+        config["scratch_pen_enabled"] = bool(has_annotation and has_scratch)
+
+    try:
+        from scripts.audio_fx_synth import (
+            synthesize_pen_stroke_sfx_wav,
+            synthesize_scratch_sfx_wav,
+        )
+    except ModuleNotFoundError:
+        from audio_fx_synth import (
+            synthesize_pen_stroke_sfx_wav,
+            synthesize_scratch_sfx_wav,
+        )
+
+    if config["sfx_enabled"]:
+        if has_scratch and config["scratch_pen_enabled"]:
+            scratch_path = synthesize_scratch_sfx_wav(fx_dir / "scratch_sfx.wav")
+            config["scratch_sfx_asset"] = scratch_path.relative_to(asset_store.public_dir).as_posix()
+        if has_annotation:
+            pen_path = synthesize_pen_stroke_sfx_wav(fx_dir / "pen_stroke_sfx.wav")
+            config["pen_sfx_asset"] = pen_path.relative_to(asset_store.public_dir).as_posix()
+
+    custom_bgm = str(config.pop("bgm_path", "") or "").strip()
+    if config["bgm_enabled"] and custom_bgm and Path(custom_bgm).is_file():
+        dst = fx_dir / Path(custom_bgm).name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(custom_bgm, dst)
+        config["bgm_asset"] = dst.relative_to(asset_store.public_dir).as_posix()
+    else:
+        config["bgm_enabled"] = False
+
+    return config
+
+
 def build_props(
     run_dir: Path,
     repo_root: Path,
@@ -710,12 +823,15 @@ def build_props(
         slides.append(slide)
         start_sec += float(slide["duration_sec"])
 
+    audio_mix = prepare_audio_mix_assets(run_dir, slides, asset_store)
+
     return {
         "fps": fps,
         "width": width,
         "height": height,
         "total_duration_sec": round(start_sec, 3),
         "subtitle_style": subtitle_style if subtitle_style is not None else read_subtitle_style(run_dir),
+        "audio_mix": audio_mix,
         "slides": slides,
     }
 

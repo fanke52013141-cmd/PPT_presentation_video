@@ -196,6 +196,9 @@ function initGlobalEvents() {
   document.getElementById('btn-step2-generation-confirm')?.addEventListener('click', () => confirmStep2Generation());
   document.getElementById('step2-btn-script-prompt')?.addEventListener('click', () => openStoryboardRulesModal('script'));
   document.getElementById('step2-btn-visual-prompt')?.addEventListener('click', () => openStoryboardRulesModal('visual'));
+  document.getElementById('step2-slide-title-enabled')?.addEventListener('change', event => {
+    toggleStep2SlideTitleSetting(Boolean(event.target?.checked));
+  });
   document.getElementById('step2-btn-save')?.addEventListener('click', () => handleStep2BatchDeleteButton());
   // 手动模式：添加幻灯片 + 批量导入
   document.getElementById('step2-btn-add-slide')?.addEventListener('click', () => addStep2Slide());

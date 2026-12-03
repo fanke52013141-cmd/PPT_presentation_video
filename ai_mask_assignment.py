@@ -421,10 +421,24 @@ def _union_bounds(bounds_list: list[tuple[float, float, float, float]]) -> tuple
     )
 
 
-def _layout_region(cx: float, cy: float, width: int, height: int) -> str:
+def _layout_region(
+    cx: float,
+    cy: float,
+    width: int,
+    height: int,
+    subtitle_safe_y: float | None = None,
+) -> str:
     if cy < 220 * height / 1080:
         return "title"
-    if cy >= 930 * height / 1080:
+    if subtitle_safe_y is not None:
+        sub_y = float(subtitle_safe_y)
+    elif height > width:
+        # Portrait 9:16 slides place content cards down into the lower canvas;
+        # avoid projecting landscape 930/1080 (=1653px on 1920p) as a hard block.
+        sub_y = 0.94 * height
+    else:
+        sub_y = 930 * height / 1080
+    if sub_y < height and cy >= sub_y:
         return "subtitle"
     if cx < width / 3:
         return "content_left"
@@ -1132,6 +1146,25 @@ def _complete_component_coverage(
         if str(element.get("element_id") or "") not in assigned
         and str(element.get("element_id") or "") in by_id
     ]
+    has_body_groups = any(
+        group_roles.get(str(item.get("group_id") or "")) not in {"title", "subtitle"}
+        for item in accepted
+    )
+    body_group_ids = {
+        str(item.get("group_id") or "")
+        for item in accepted
+        if group_roles.get(str(item.get("group_id") or "")) not in {"title", "subtitle"}
+    }
+
+    def _effective_anchor_region(group_id: str, anchor: dict[str, float]) -> str:
+        # When body groups exist, a title/subtitle group's anchor must stay
+        # anchored to the title region so a stray seed near the divider cannot
+        # turn it into a body-region magnet that swallows whole body cards.
+        if has_body_groups and group_roles.get(group_id) in {"title", "subtitle"}:
+            return "title"
+        acx, acy = _box_center(anchor)
+        return _layout_region(acx, acy, width, height)
+
     if accepted and anchors and unassigned_residual:
         CONVERGENCE_RATIO = 1.5
 
@@ -1167,8 +1200,7 @@ def _complete_component_coverage(
                 anchor = anchors.get(group_id)
                 if not anchor:
                     continue
-                anchor_cx, anchor_cy = _box_center(anchor)
-                anchor_region = _layout_region(anchor_cx, anchor_cy, width, height)
+                anchor_region = _effective_anchor_region(group_id, anchor)
                 if not _compatible_regions(element_region, anchor_region):
                     continue
                 dist = min(box_to_box_distance(anchor, bounds), group_gap(element, group_id, anchor))
@@ -1232,21 +1264,29 @@ def _complete_component_coverage(
             box = element.get("raw_bbox") if isinstance(element.get("raw_bbox"), dict) else element.get("bbox", {})
             cx, cy = _box_center(box)
             element_region = _layout_region(cx, cy, width, height)
-            ranked: list[tuple[int, float, dict[str, Any]]] = []
+            ranked: list[tuple[int, int, float, dict[str, Any]]] = []
             for item in accepted:
                 group_id = str(item.get("group_id") or "")
                 anchor = anchors.get(group_id)
                 if not anchor:
                     continue
-                anchor_cx, anchor_cy = _box_center(anchor)
-                anchor_region = _layout_region(anchor_cx, anchor_cy, width, height)
+                anchor_region = _effective_anchor_region(group_id, anchor)
                 compatible = _compatible_regions(element_region, anchor_region)
-                ranked.append((0 if compatible else 1, group_gap(element, group_id, anchor), item))
+                # Never let a title/subtitle group steal body-region elements
+                # during fallback completion when body groups exist.
+                role_penalty = (
+                    1
+                    if has_body_groups
+                    and element_region != "title"
+                    and group_roles.get(group_id) in {"title", "subtitle"}
+                    else 0
+                )
+                ranked.append((role_penalty, 0 if compatible else 1, group_gap(element, group_id, anchor), item))
             if not ranked:
                 continue
-            compatibility_rank, distance, owner = min(
+            _role_pen, compatibility_rank, distance, owner = min(
                 ranked,
-                key=lambda value: (value[0], value[1], str(value[2].get("group_id") or "")),
+                key=lambda value: (value[0], value[1], value[2], str(value[3].get("group_id") or "")),
             )
             owner.setdefault("element_ids", []).append(element_id)
             if element_id in residual_ids:

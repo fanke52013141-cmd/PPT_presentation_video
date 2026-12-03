@@ -307,8 +307,10 @@ const buildCaptionPages = (
   readable.forEach((segment, index) => {
     const segStartMs = segment.start * 1000;
     const segEndMs = segment.end * 1000;
-    // 与上一句的 gap 超过窗口，则开新页
-    const separator = /[A-Za-z0-9]$/.test(currentText) && /^[A-Za-z0-9]/.test(segment.text) ? ' ' : '';
+    const gapMs = currentTokens.length > 0 ? segStartMs - currentEndMs : 0;
+    const needsLatinSpace = /[A-Za-z0-9]$/.test(currentText) && /^[A-Za-z0-9]/.test(segment.text);
+    const needsClausePauseSpace = currentTokens.length > 0 && gapMs >= 60 && !/[，。！？；：、\s]$/.test(currentText);
+    const separator = needsLatinSpace || needsClausePauseSpace ? ' ' : '';
     const combinedText = `${currentText}${separator}${segment.text}`;
     const shouldStartNewPage = currentTokens.length > 0 && (
       segStartMs - currentEndMs > pagingWindowMs
@@ -321,7 +323,9 @@ const buildCaptionPages = (
     if (currentTokens.length === 0) {
       currentStartMs = segStartMs;
     }
-    const currentSeparator = /[A-Za-z0-9]$/.test(currentText) && /^[A-Za-z0-9]/.test(segment.text) ? ' ' : '';
+    const currentNeedsLatin = /[A-Za-z0-9]$/.test(currentText) && /^[A-Za-z0-9]/.test(segment.text);
+    const currentNeedsPause = currentTokens.length > 0 && (segStartMs - currentEndMs) >= 60 && !/[，。！？；：、\s]$/.test(currentText);
+    const currentSeparator = currentNeedsLatin || currentNeedsPause ? ' ' : '';
     if (currentSeparator) {
       currentTokens.push({text: currentSeparator, fromMs: segStartMs, toMs: segStartMs});
     }
@@ -604,7 +608,12 @@ const animatedStyle = (
     });
 
     if (entryEvent.action === 'crop_fade_up') {
-      style = {...style, opacity: progress};
+      const eased = 1 - Math.pow(1 - progress, 3);
+      style = {
+        ...style,
+        opacity: eased,
+        transform: progress >= 1 ? undefined : `translateY(${((1 - eased) * 10).toFixed(2)}px)`,
+      };
     } else if (entryEvent.action === 'fade_up') {
       style = {...style, opacity: progress, transform: `translateY(${(1 - springProgress) * 24}px)`};
     } else if (entryEvent.action === 'slide_in_left' || entryEvent.action === 'crop_slide_in_left') {
@@ -720,7 +729,7 @@ const SubtitleView: React.FC<{
         display: 'block',
         justifyContent: 'center',
         boxSizing: 'border-box',
-        padding: '0 24px',
+        padding: bottom === 0 ? '0 24px 14px' : '0 24px',
         color: baseColor,
         background: 'transparent',
         fontSize,
@@ -857,17 +866,25 @@ const SlideView: React.FC<{slide: Slide; subtitleStyle?: SubtitleStyle}> = ({sli
 
 export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_style}) => {
   const {fps} = useVideoConfig();
+  const startFrames = slides.map((slide) => Math.round(slide.start_sec * fps));
   return (
     <AbsoluteFill style={{background: '#FEFDF9'}}>
-      {slides.map((slide) => (
-        <Sequence
-          key={slide.slide_id}
-          from={Math.round(slide.start_sec * fps)}
-          durationInFrames={Math.max(1, Math.round(slide.duration_sec * fps))}
-        >
-          <SlideView slide={slide} subtitleStyle={subtitle_style} />
-        </Sequence>
-      ))}
+      {slides.map((slide, index) => {
+        const from = startFrames[index];
+        const durationInFrames =
+          index < slides.length - 1
+            ? Math.max(1, startFrames[index + 1] - from)
+            : Math.max(1, Math.round(slide.duration_sec * fps));
+        return (
+          <Sequence
+            key={slide.slide_id}
+            from={from}
+            durationInFrames={durationInFrames}
+          >
+            <SlideView slide={slide} subtitleStyle={subtitle_style} />
+          </Sequence>
+        );
+      })}
     </AbsoluteFill>
   );
 };

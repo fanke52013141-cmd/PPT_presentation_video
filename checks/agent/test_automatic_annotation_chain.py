@@ -26,9 +26,14 @@ def test_ocr_plan_manual_review_confirm_and_replan_protection(api, monkeypatch):
     def plan(**kwargs):
         user = json.loads(kwargs["user_prompt"])
         chars = [candidate for candidate in user["candidates"] if candidate["granularity"] == "char"]
+        target = (
+            {"target_candidate_ids": [candidate["token_id"] for candidate in chars[:2]]}
+            if chars and "token_id" in chars[0]
+            else {"target_lines": [{"line_id": chars[0]["line_id"], "text": "报名"}]}
+        )
         return {"schema_version": "annotation_plan_v2", "suggestions": [{
             "beat_id": user["beats"][0]["beat_id"], "range": [0, 2], "quote": "报名",
-            "target_candidate_ids": [candidate["token_id"] for candidate in chars[:2]],
+            **target,
             "category": "action", "priority": 1, "style": "ellipse", "reason": "报名行动", "ambiguous": False,
         }]}
 

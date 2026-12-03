@@ -181,6 +181,45 @@ def normalize_connected_background(
     return normalized, int(changed_pixel_count)
 
 
+def estimate_raw_outer_white_floor(
+    image: Image.Image,
+    default_floor: int = 254,
+    min_floor: int = 246,
+    max_chroma: int = 10,
+) -> int:
+    """Estimate the outer-connected white floor for a raw (unwashed) source image.
+
+    Generative models like gpt-image-2 frequently emit neutral off-white outer
+    backgrounds at RGB(251..253). Using a fixed floor of 254 leaves giant opaque
+    white background slabs attached to isolated reveal layers. When >=60% of the
+    2px outer border is neutral near-white below ``default_floor``, lower the
+    cutout floor to ``max(min_floor, p10 - 1)`` so outer slabs are cleanly removed
+    while enclosed white and intentional pale card tints remain preserved.
+    """
+    rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    h, w, _ = rgb.shape
+    if h < 4 or w < 4:
+        return int(default_floor)
+    border = np.concatenate(
+        [
+            rgb[:2, :, :].reshape(-1, 3),
+            rgb[-2:, :, :].reshape(-1, 3),
+            rgb[2:-2, :2, :].reshape(-1, 3),
+            rgb[2:-2, -2:, :].reshape(-1, 3),
+        ],
+        axis=0,
+    )
+    min_ch = border.min(axis=1)
+    chroma = border.max(axis=1) - min_ch
+    neutral_white = (min_ch >= int(min_floor)) & (chroma <= int(max_chroma))
+    if float(np.mean(neutral_white)) < 0.60:
+        return int(default_floor)
+    p10 = int(np.percentile(min_ch[neutral_white], 10))
+    if p10 >= int(default_floor):
+        return int(default_floor)
+    return max(int(min_floor), p10 - 1)
+
+
 def masked_outer_white_cutout(
     image: Image.Image,
     manual_alpha: Image.Image,

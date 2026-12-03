@@ -20,6 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 try:
@@ -29,6 +30,8 @@ try:
         MASK_CUTOUT_HARD_MIN_CHANNEL,
         MASK_CUTOUT_SOFT_MAX_CHROMA,
         MASK_CUTOUT_SOFT_MIN_CHANNEL,
+        _boundary_connected_hard_white,
+        estimate_raw_outer_white_floor,
         masked_outer_white_cutout,
         normalize_connected_background,
         restore_pale_source_content,
@@ -41,6 +44,8 @@ except ModuleNotFoundError:
         MASK_CUTOUT_HARD_MIN_CHANNEL,
         MASK_CUTOUT_SOFT_MAX_CHROMA,
         MASK_CUTOUT_SOFT_MIN_CHANNEL,
+        _boundary_connected_hard_white,
+        estimate_raw_outer_white_floor,
         masked_outer_white_cutout,
         normalize_connected_background,
         restore_pale_source_content,
@@ -355,6 +360,120 @@ def static_slide_outputs(
     })
 
 
+def evaluate_dual_state_reveal_qa(
+    source_master: Image.Image,
+    base_image: Image.Image,
+    dynamic_layers: list[tuple[str, Image.Image]],
+    background_rgb: tuple[int, int, int],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Dual-state reveal QA gate (in-place recomposition + isolated layer cutout).
+
+    State 1 (in-place recomposition): composites static base foreground + all
+    dynamic reveal layers onto white and checks for missing strong foreground ink.
+    State 2 (isolated layers): inspects each cutout layer independently for
+    unremoved opaque outer near-white background slabs and semi-transparent
+    white edge halos that only become visible during animation or on dark/tinted
+    canvases.
+    """
+    orig_rgb = np.asarray(source_master.convert("RGB"), dtype=np.int16)
+    h, w, _ = orig_rgb.shape
+    recomp_white = Image.new("RGBA", (w, h), (255, 255, 255, 255))
+
+    base_arr = np.asarray(base_image.convert("RGBA"))
+    bg_arr = np.array(background_rgb, dtype=np.int16)
+    diff_bg = np.max(np.abs(base_arr[:, :, :3].astype(np.int16) - bg_arr), axis=2)
+    static_alpha = np.where(diff_bg > 6, 255, 0).astype(np.uint8)
+    if np.any(static_alpha):
+        static_rgba = np.dstack([base_arr[:, :, :3], static_alpha])
+        recomp_white = Image.alpha_composite(recomp_white, Image.fromarray(static_rgba, "RGBA"))
+
+    layer_reports: list[dict[str, Any]] = []
+    qa_warnings: list[dict[str, Any]] = []
+    for gid, layer_img in dynamic_layers:
+        rgba_img = layer_img.convert("RGBA")
+        recomp_white = Image.alpha_composite(recomp_white, rgba_img)
+        la = np.asarray(rgba_img, dtype=np.uint8)
+        alpha = la[:, :, 3]
+        rgb = la[:, :, :3]
+        vis_mask = alpha > 0
+        visible_px = int(np.count_nonzero(alpha > 12))
+        semi = (alpha > 12) & (alpha < 235)
+        semi_px = int(np.count_nonzero(semi))
+        min_ch = rgb.min(axis=2)
+        chroma = rgb.max(axis=2) - min_ch
+        halo_px = int(np.count_nonzero(semi & (min_ch > 235) & (chroma < 18)))
+        halo_ratio = round(halo_px / max(1, semi_px), 4)
+
+        opaque_near_white = (alpha >= 240) & (min_ch >= 246) & (chroma <= 8)
+        outer_slab_px = (
+            int(np.count_nonzero(_boundary_connected_hard_white(opaque_near_white, vis_mask)))
+            if np.any(opaque_near_white)
+            else 0
+        )
+        outer_slab_ratio = round(outer_slab_px / max(1, visible_px), 4)
+        layer_reports.append({
+            "group_id": gid,
+            "visible_px": visible_px,
+            "outer_bg_slab_px": outer_slab_px,
+            "outer_bg_slab_ratio": outer_slab_ratio,
+            "white_halo_px": halo_px,
+            "white_halo_ratio": halo_ratio,
+        })
+        if outer_slab_ratio > 0.08:
+            qa_warnings.append({
+                "severity": "warning",
+                "type": "dual_state_outer_bg_slab",
+                "group_id": gid,
+                "outer_bg_slab_px": outer_slab_px,
+                "outer_bg_slab_ratio": outer_slab_ratio,
+            })
+
+    recomp_rgb = np.asarray(recomp_white.convert("RGB"), dtype=np.int16)
+    abs_diff = np.max(np.abs(orig_rgb - recomp_rgb), axis=2)
+    fg_mask = orig_rgb.min(axis=2) < 238
+    strong_fg = orig_rgb.min(axis=2) < 225
+    missing_ink_px = int(np.count_nonzero(strong_fg & (abs_diff > 35)))
+    strong_fg_px = max(1, int(np.count_nonzero(strong_fg)))
+    missing_ink_ratio = round(missing_ink_px / strong_fg_px, 5)
+    fg_mae = round(float(abs_diff[fg_mask].mean()), 2) if np.any(fg_mask) else 0.0
+    if missing_ink_ratio > 0.015:
+        qa_warnings.append({
+            "severity": "warning",
+            "type": "dual_state_missing_ink",
+            "missing_ink_px": missing_ink_px,
+            "missing_ink_ratio": missing_ink_ratio,
+        })
+
+    max_slab_ratio = round(max((item["outer_bg_slab_ratio"] for item in layer_reports), default=0.0), 4)
+    total_slab_px = sum(item["outer_bg_slab_px"] for item in layer_reports)
+    max_halo_ratio = round(max((item["white_halo_ratio"] for item in layer_reports), default=0.0), 4)
+    total_halo_px = sum(item["white_halo_px"] for item in layer_reports)
+
+    state1_passed = missing_ink_ratio <= 0.015
+    state2_passed = max_slab_ratio <= 0.08
+    qa = {
+        "version": "dual_state_reveal_qa_v1",
+        "passed": state1_passed and state2_passed,
+        "state1_recomposition": {
+            "passed": state1_passed,
+            "fg_total_px": int(np.count_nonzero(fg_mask)),
+            "missing_ink_px": missing_ink_px,
+            "missing_ink_ratio": missing_ink_ratio,
+            "fg_max_channel_mae": fg_mae,
+        },
+        "state2_isolated_layers": {
+            "passed": state2_passed,
+            "layer_count": len(layer_reports),
+            "total_outer_bg_slab_px": total_slab_px,
+            "max_outer_bg_slab_ratio": max_slab_ratio,
+            "total_white_halo_px": total_halo_px,
+            "max_white_halo_ratio": max_halo_ratio,
+            "layers": layer_reports,
+        },
+    }
+    return qa, qa_warnings
+
+
 def compose_slide(
     slide: dict[str, Any],
     manifest_dir: Path,
@@ -429,7 +548,10 @@ def compose_slide(
         if raw_master.size == master.size:
             source_master = raw_master
             raw_source_sha256 = sha256_file(raw_master_path)
-            cutout_hard_min_channel = RAW_SOURCE_CUTOUT_HARD_MIN_CHANNEL
+            cutout_hard_min_channel = estimate_raw_outer_white_floor(
+                source_master,
+                default_floor=RAW_SOURCE_CUTOUT_HARD_MIN_CHANNEL,
+            )
         else:
             raw_master_path = None
 
@@ -506,6 +628,7 @@ def compose_slide(
     events: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
     group_reports: list[dict[str, Any]] = []
+    dynamic_layer_images: list[tuple[str, Image.Image]] = []
 
     for index, (group, manual_alpha) in enumerate(dynamic_painted_groups, start=1):
         group_id = str(group["id"])
@@ -530,6 +653,7 @@ def compose_slide(
 
         layer_rel = f"assets/crops/{group_id}.png"
         layer_image.save(slide_dir / layer_rel, format="PNG")
+        dynamic_layer_images.append((group_id, layer_image))
 
         layer_id = f"reveal_crop_{group_id}"
         layers.append({
@@ -604,6 +728,14 @@ def compose_slide(
         default_duration_sec,
         max((float(event["at"]) + float(event["duration"]) for event in events), default=0.0) + 0.5,
     )
+    dual_state_qa, dual_qa_warnings = evaluate_dual_state_reveal_qa(
+        source_master,
+        base_image,
+        dynamic_layer_images,
+        background_rgb,
+    )
+    warnings.extend(dual_qa_warnings)
+
     write_json(slide_dir / "scene.json", scene)
     write_json(slide_dir / "animation_timeline.json", {
         "slide_id": slide_id,
@@ -634,6 +766,7 @@ def compose_slide(
         "raw_source_sha256": raw_source_sha256,
         "static_groups": static_group_reports,
         "warnings": warnings,
+        "dual_state_qa": dual_state_qa,
         "input_group_count": len(groups),
         "group_count": len(group_reports),
         "layer_count": len(layers),

@@ -131,7 +131,13 @@ def bind_slide(slide_dir: Path, lead_sec: float, preserve_existing_at: bool) -> 
 
     beat_order = list(beat_map.keys())
     initial_audio_delay = float(audio_timeline.get("audio_start_sec", 0.0) or 0.0)
+    visual_lead = max(0.0, lead_sec)
     changed = False
+
+    # Pass 1: resolve linked segments and compute the final slide-wide audio_delay
+    # so an earlier event's `at` never becomes stale if a later event increases audio_start_sec.
+    bound_events: list[tuple[dict[str, Any], str]] = []
+    final_audio_delay = initial_audio_delay
     for index, event in enumerate(events):
         if not isinstance(event, dict):
             raise BindError(f"Invalid event object: {animation_path}")
@@ -148,19 +154,29 @@ def bind_slide(slide_dir: Path, lead_sec: float, preserve_existing_at: bool) -> 
             duration = float(event.get("duration", DEFAULT_SYNC_REVEAL_DURATION_SEC))
             duration = max(MIN_REVEAL_DURATION_SEC, duration)
             event["duration"] = round(duration, 3)
-            audio_delay = float(audio_timeline.get("audio_start_sec", 0.0) or 0.0)
             # Visuals must establish the subject before the narration explains
             # it. A positive lead therefore means "reveal this many seconds
             # before speech", not a delay after speech has already begun.
-            visual_lead = max(0.0, lead_sec)
-            desired_at = audio_delay + segment_by_id[linked_segment_id] - visual_lead
-            if desired_at < 0:
-                audio_delay = max(audio_delay, visual_lead - segment_by_id[linked_segment_id])
-                audio_timeline["audio_start_sec"] = round(audio_delay, 3)
-                desired_at = 0.0
-            event["at"] = round(max(0.0, desired_at), 3)
-            event["narration_start_at"] = round(segment_by_id[linked_segment_id] + audio_delay, 3)
+            needed_delay = visual_lead - segment_by_id[linked_segment_id]
+            if needed_delay > final_audio_delay:
+                final_audio_delay = needed_delay
+            bound_events.append((event, linked_segment_id))
             changed = True
+
+    if changed and final_audio_delay > initial_audio_delay:
+        audio_timeline["audio_start_sec"] = round(final_audio_delay, 3)
+
+    # Pass 2: assign consistent `at` and `narration_start_at` using final_audio_delay,
+    # keeping bound reveal events monotonically non-decreasing.
+    prev_at = 0.0
+    for event, linked_segment_id in bound_events:
+        desired_at = max(0.0, final_audio_delay + segment_by_id[linked_segment_id] - visual_lead)
+        if desired_at < prev_at:
+            desired_at = prev_at
+        event["at"] = round(desired_at, 3)
+        event["narration_start_at"] = round(segment_by_id[linked_segment_id] + final_audio_delay, 3)
+        prev_at = desired_at
+
     final_audio_delay = float(audio_timeline.get("audio_start_sec", 0.0) or 0.0)
     for event in events:
         if not isinstance(event, dict):

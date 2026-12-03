@@ -605,3 +605,131 @@ def test_snap_polygons_to_ink_trims_loose_ocr_whitespace(tmp_path):
     assert min(xs) >= 38 and max(xs) <= 73
     assert min(ys) >= 33 and max(ys) <= 68
 
+
+def test_v2_2_builtin_prompt_auto_migrates_to_v2_3_and_preserves_custom():
+    from annotation_prompt_templates import _V2_2_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
+
+    store, _io = _store()
+    store.save_override("run", _V2_2_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT, expected_revision=None, now_iso="t0")
+    prompt, source = store.effective_system_prompt("run")
+    assert source == "project"
+    assert prompt == BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
+    assert "PromptVersion: annotation_plan_v2.3" in prompt
+
+    store.save_override("run", "用户自定义规则：只勾画核心数字", expected_revision=1, now_iso="t1")
+    assert store.effective_system_prompt("run") == ("用户自定义规则：只勾画核心数字", "project")
+
+
+def test_compact_line_payload_and_target_lines_expansion_with_multicolumn_wrap(tmp_path):
+    """Multi-column OCR order interleaving must not falsely trigger discontinuous_target."""
+    # Right card wraps across l_right_1 ("先选生态，") and l_right_2 ("再买设备"),
+    # while left column l_left ("(同一平台)") sits between them in flat OCR array order.
+    def _mk_line(lid, text, x0, y0, gid="g_body"):
+        out = []
+        for idx, ch in enumerate(text):
+            cx0 = x0 + idx * 36
+            out.append({
+                "token_id": f"{lid}:c{idx}",
+                "line_id": lid,
+                "text": ch,
+                "granularity": "char",
+                "group_id": gid,
+                "group_role": "body",
+                "reveal_order": 1,
+                "polygon": [[cx0, y0], [cx0 + 32, y0], [cx0 + 32, y0 + 44], [cx0, y0 + 44]],
+            })
+        return out
+
+    candidates = (
+        _mk_line("l_right_1", "先选生态，", 1500, 700)
+        + _mk_line("l_left", "(同一平台)", 600, 730)
+        + _mk_line("l_right_2", "再买设备", 1500, 760)
+    )
+    beats = [{"beat_id": "b1", "spoken_text": "先选生态，再买设备更省心", "group_id": "g_body", "group_role": "body", "reveal_order": 1}]
+
+    # Built-in v2.3 prompt emits compact line-level candidates clustered by block_id (zero polygon)
+    prompts = compose_plan_prompts(
+        system_prompt=BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT,
+        beats=beats,
+        candidates=candidates,
+        protected_items=[],
+        emphasis="moderate",
+    )
+    payload = json.loads(prompts["user"])
+    assert len(payload["candidates"]) == 3
+    assert all("polygon" not in c and "line_id" in c for c in payload["candidates"])
+    right_lines = [c for c in payload["candidates"] if c["line_id"].startswith("l_right_")]
+    assert len(right_lines) == 2
+    assert right_lines[0].get("block_id") == right_lines[1].get("block_id")
+
+    store, _ = _store()
+    planner, _ = _planner(store, {
+        "suggestions": [{
+            "beat_id": "b1",
+            "range": [0, 9],
+            "quote": "先选生态，再买设备",
+            "target_lines": [
+                {"line_id": "l_right_1", "text": "先选生态，"},
+                {"line_id": "l_right_2", "text": "再买设备"},
+            ],
+            "style": "underline",
+        }]
+    })
+    items, _, issues = planner.plan_slide(
+        str(tmp_path), "slide_001", beats, candidates, None,
+        emphasis="moderate", image_hash="a" * 64, narration_hash="b" * 64, now_iso="t0",
+    )
+    assert issues == []
+    assert len(items) == 1
+    assert items[0].target.quote == "先选生态，再买设备"
+    assert len(items[0].target.token_ids) == 9
+    assert items[0].status.spatial == "valid"
+
+
+def test_spatial_continuity_still_rejects_same_column_skipped_line_and_cross_group(tmp_path):
+    def _mk_line(lid, text, x0, y0, gid):
+        return [{
+            "token_id": f"{lid}:c{idx}",
+            "line_id": lid,
+            "text": ch,
+            "granularity": "char",
+            "group_id": gid,
+            "group_role": "body",
+            "reveal_order": 1,
+            "polygon": [[x0 + idx * 30, y0], [x0 + idx * 30 + 28, y0], [x0 + idx * 30 + 28, y0 + 40], [x0 + idx * 30, y0 + 40]],
+        } for idx, ch in enumerate(text)]
+
+    candidates = (
+        _mk_line("l1", "减少显存", 1200, 600, "g1")
+        + _mk_line("l2", "缓存复用节省占用", 1200, 660, "g1")
+        + _mk_line("l3", "减少重复计算", 1200, 720, "g1")
+        + _mk_line("l4", "跨组文字", 1200, 770, "g2")
+    )
+    beats = [{"beat_id": "b1", "spoken_text": "减少显存和减少重复计算与跨组文字", "group_id": "g1", "group_role": "body", "reveal_order": 1}]
+    store, _ = _store()
+    planner, _ = _planner(store, {
+        "suggestions": [
+            {
+                "beat_id": "b1", "range": [0, 11], "quote": "减少显存和减少重复计算",
+                "target_lines": [{"line_id": "l1", "text": "减少显存"}, {"line_id": "l3", "text": "减少重复计算"}],
+                "style": "highlighter", "priority": 1,
+            },
+            {
+                "beat_id": "b1", "range": [5, 16], "quote": "减少重复计算与跨组文字",
+                "target_lines": [{"line_id": "l3", "text": "减少重复计算"}, {"line_id": "l4", "text": "跨组文字"}],
+                "style": "highlighter", "priority": 2,
+            },
+            {
+                "beat_id": "b1", "range": [0, 4], "quote": "减少显存",
+                "target_lines": [{"line_id": "l1", "text": "不存在子串"}],
+                "style": "highlighter", "priority": 3,
+            },
+        ]
+    })
+    items, _, issues = planner.plan_slide(
+        str(tmp_path), "slide_001", beats, candidates, None,
+        emphasis="strong", image_hash="a" * 64, narration_hash="b" * 64, now_iso="t0",
+    )
+    assert items == []
+    assert [i.code for i in issues] == ["discontinuous_target", "cross_mask_group_target", "target_text_not_found"]
+

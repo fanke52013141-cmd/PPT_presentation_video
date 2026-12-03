@@ -431,4 +431,92 @@ def test_som_conflict_detector_skips_clean_and_flags_overlap_or_missing() -> Non
     assert res_miss["missing_body_ids"] == ["g_right"]
 
 
+def test_estimate_raw_outer_white_floor_adapts_to_offwhite_raw_border():
+    from PIL import Image
+    from scripts.background_color import estimate_raw_outer_white_floor
 
+    pure_white = Image.new("RGB", (200, 120), (255, 255, 255))
+    assert estimate_raw_outer_white_floor(pure_white, default_floor=254) == 254
+
+    offwhite_raw = Image.new("RGB", (200, 120), (252, 252, 252))
+    assert estimate_raw_outer_white_floor(offwhite_raw, default_floor=254) == 251
+
+    dark_border = Image.new("RGB", (200, 120), (30, 40, 60))
+    assert estimate_raw_outer_white_floor(dark_border, default_floor=254) == 254
+
+
+def test_dual_state_reveal_qa_passes_clean_cutout_and_flags_outer_bg_slab():
+    from PIL import Image, ImageDraw
+    from scripts.background_color import estimate_raw_outer_white_floor, masked_outer_white_cutout
+    from scripts.build_reveal_scene import evaluate_dual_state_reveal_qa
+
+    src = Image.new("RGB", (200, 120), (252, 252, 252))
+    ImageDraw.Draw(src).rectangle([40, 30, 160, 90], fill=(30, 80, 180))
+
+    mask = Image.new("L", (200, 120), 0)
+    ImageDraw.Draw(mask).rectangle([10, 10, 190, 110], fill=255)
+
+    # Fixed 254 floor leaves a giant unremoved (252,252,252) outer background slab -> QA flags it!
+    bad_layer, _, _ = masked_outer_white_cutout(src, mask, hard_min_channel=254)
+    base_cream = Image.new("RGBA", (200, 120), (254, 253, 249, 255))
+    bad_qa, bad_warns = evaluate_dual_state_reveal_qa(src, base_cream, [("g1", bad_layer)], (254, 253, 249))
+    assert bad_qa["state2_isolated_layers"]["passed"] is False
+    assert any(w["type"] == "dual_state_outer_bg_slab" for w in bad_warns)
+
+    # Adaptive floor cleanly removes outer (252,252,252) slab while keeping 0 missing ink!
+    floor = estimate_raw_outer_white_floor(src, default_floor=254)
+    good_layer, _, _ = masked_outer_white_cutout(src, mask, hard_min_channel=floor)
+    good_qa, good_warns = evaluate_dual_state_reveal_qa(src, base_cream, [("g1", good_layer)], (254, 253, 249))
+    assert good_qa["passed"] is True
+    assert good_qa["state1_recomposition"]["missing_ink_px"] == 0
+    assert good_qa["state2_isolated_layers"]["total_outer_bg_slab_px"] == 0
+    assert good_warns == []
+
+
+def test_title_group_never_steals_body_card_and_portrait_safe_zone():
+    import ai_mask_assignment as assign_mod
+
+    # Portrait 9:16 lower body (y=1720) must not be falsely classified as subtitle safe zone
+    assert assign_mod._layout_region(540, 1720, 1080, 1920) == "content_center"
+    # Landscape 16:9 bottom strip (y=960) still triggers subtitle safe zone
+    assert assign_mod._layout_region(960, 960, 1920, 1080) == "subtitle"
+
+    def _el(eid, x, y, w, h):
+        return {
+            "element_id": eid,
+            "bbox": {"x": x, "y": y, "w": w, "h": h},
+            "raw_bbox": {"x": x, "y": y, "w": w, "h": h},
+            "center": {"x": x + w / 2, "y": y + h / 2},
+            "area": w * h,
+            "mask_rle": {"encoding": "row_runs_v1", "width": 1920, "height": 1080, "runs": [[y, x, x + w]]},
+        }
+
+    # Title group has title text plus a stray seed near y=200; unassigned right-card body element
+    # at y=300 must go to body group g_body, NEVER stolen by g_title, and single-body-group slide
+    # must not emit false group_crosses_left_and_right_regions warning.
+    elements_payload = {
+        "canvas": {"width": 1920, "height": 1080},
+        "elements": [
+            _el("e_title", 300, 60, 1200, 90),
+            _el("e_left_body", 80, 320, 600, 400),
+            _el("e_right_body", 1250, 320, 560, 400),
+        ],
+        "residual_elements": [],
+    }
+    slide = {
+        "visual_groups": [
+            {"id": "g_title", "role": "title"},
+            {"id": "g_body", "role": "content_body"},
+        ]
+    }
+    match_payload = {
+        "matching_method": "multimodal",
+        "matches": [
+            {"group_id": "g_title", "element_ids": ["e_title"], "confidence": 0.95},
+            {"group_id": "g_body", "element_ids": ["e_left_body"], "confidence": 0.95},
+        ],
+    }
+    out = assign_mod._complete_component_coverage(match_payload, elements_payload, slide)
+    by_gid = {m["group_id"]: set(m["element_ids"]) for m in out["matches"]}
+    assert "e_right_body" in by_gid["g_body"]
+    assert "e_right_body" not in by_gid["g_title"]

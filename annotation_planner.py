@@ -14,6 +14,7 @@ from __future__ import annotations
 from annotation_contracts import EMPHASIS_LIMITS
 
 import logging
+import re
 from runtime_support import is_timeout_exception
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -32,6 +33,11 @@ logger = logging.getLogger("PPTStudio.AnnotationPlanner")
 VALID_STYLES = ("ellipse", "underline", "highlighter")
 MAX_SUGGESTIONS = EMPHASIS_LIMITS
 MAX_RANGE_CODEPOINTS = 40
+_MISMATCH_PUNCT_RE = re.compile(r"[\s，。、；：！？,.!?:;（）()\[\]【】「」『』“”\"'·—\-~～/\\|]+")
+
+
+def _normalize_compare_text(text: str) -> str:
+    return _MISMATCH_PUNCT_RE.sub("", str(text or "")).lower()
 
 
 @dataclass(frozen=True)
@@ -80,6 +86,11 @@ class AnnotationPlanner:
             protected_items=protected,
             emphasis=emphasis,
         )
+        schema_hint = (
+            '{"schema_version":"annotation_plan_v2","suggestions":[{"beat_id":"...","range":[0,1],"quote":"...","target_lines":[{"line_id":"...","text":"..."}],"category":"conclusion|contrast|condition|action|evidence|concept","priority":1,"style":"ellipse|underline|highlighter","reason":"...","ambiguous":false}]}'
+            if "target_lines" in (system_prompt or "")
+            else '{"schema_version":"annotation_plan_v2","suggestions":[{"beat_id":"...","range":[0,1],"quote":"...","target_candidate_ids":["..."],"category":"conclusion|contrast|condition|action|evidence|concept","priority":1,"style":"ellipse|underline|highlighter","reason":"...","ambiguous":false}]}'
+        )
         for attempt in range(2):
             try:
                 raw = self._deps.llm_generate(
@@ -87,7 +98,7 @@ class AnnotationPlanner:
                     user_prompt=prompts["user"],
                     run_dir=run_dir,
                     artifact_prefix=f"annotation_plan_{slide_id}",
-                    schema_hint='{"schema_version":"annotation_plan_v2","suggestions":[{"beat_id":"...","range":[0,1],"quote":"...","target_candidate_ids":["..."],"category":"conclusion|contrast|condition|action|evidence|concept","priority":1,"style":"ellipse|underline|highlighter","reason":"...","ambiguous":false}]}',
+                    schema_hint=schema_hint,
                 )
                 break
             except Exception as exc:
@@ -210,11 +221,13 @@ class AnnotationPlanner:
             if not isinstance(suggestion, dict):
                 issues.append(Issue(path, "bad_structure", "建议必须是对象"))
                 continue
-            required_fields = {
-                "beat_id", "range", "quote", "target_candidate_ids", "category", "priority",
+            base_required_fields = {
+                "beat_id", "range", "quote", "category", "priority",
                 "style", "reason", "ambiguous",
             }
-            missing_fields = required_fields - set(suggestion)
+            missing_fields = base_required_fields - set(suggestion)
+            if "target_lines" not in suggestion and "target_candidate_ids" not in suggestion:
+                missing_fields.add("target_lines|target_candidate_ids")
             if missing_fields:
                 issues.append(Issue(path, "missing_fields", f"建议缺少必需字段: {', '.join(sorted(missing_fields))}"))
                 continue
@@ -246,8 +259,8 @@ class AnnotationPlanner:
                 issues.append(Issue(f"{path}.reason", "required", "ambiguous=true 时必须说明分歧点"))
                 continue
             unexpected = set(suggestion) - {
-                "beat_id", "range", "quote", "target_candidate_ids", "category", "priority",
-                "style", "reason", "ambiguous",
+                "beat_id", "range", "quote", "target_lines", "target_candidate_ids",
+                "category", "priority", "style", "reason", "ambiguous",
             }
             if unexpected:
                 issues.append(Issue(path, "unexpected_fields", f"建议包含未定义字段: {', '.join(sorted(unexpected))}"))
@@ -294,36 +307,42 @@ class AnnotationPlanner:
                 best_pos = min(matches_pos, key=lambda p: abs(p - start))
                 start, end = best_pos, best_pos + len(quote)
 
-            token_ids_raw = suggestion.get("target_candidate_ids")
-            if not isinstance(token_ids_raw, list) or not token_ids_raw or not all(isinstance(token_id, str) and token_id for token_id in token_ids_raw):
-                issues.append(Issue(f"{path}.target_candidate_ids", "required", "必须给出画面候选"))
-                continue
-            token_ids: List[str] = []
-            unknown_tokens = False
-            for token_id in token_ids_raw:
-                candidate = candidate_map.get(str(token_id))
-                if candidate is None:
-                    issues.append(Issue(f"{path}.target_candidate_ids", "unknown_token", f"候选 {token_id} 不存在"))
-                    unknown_tokens = True
-                    break
-                token_ids.append(str(token_id))
-            if unknown_tokens:
-                continue
-            token_ids = sorted(set(token_ids), key=lambda token_id: token_order[token_id])
-            # Candidates retain OCR reading order, including line wraps. A target
-            # may span lines, but must not jump over visible intervening text.
-            # Reject rather than filling gaps: skipped characters may change the
-            # meaning, and their boxes were never selected by the model.
-            selected_ids = set(token_ids)
-            first, last = token_order[token_ids[0]], token_order[token_ids[-1]]
-            if any(
-                str(candidate.get("token_id")) not in selected_ids
-                and str(candidate.get("text") or "").strip()
-                for candidate in candidates[first:last + 1]
-            ):
+            from annotation_spatial import check_spatial_target_continuity, expand_target_lines
+
+            if "target_lines" in suggestion and suggestion.get("target_lines") is not None:
+                expanded_ids, expand_err = expand_target_lines(suggestion.get("target_lines"), candidates)
+                if expand_err is not None or not expanded_ids:
+                    err_code, err_msg = expand_err or ("required", "必须给出画面候选")
+                    issues.append(Issue(f"{path}.target_lines", err_code, err_msg))
+                    continue
+                token_ids = sorted(set(expanded_ids), key=lambda token_id: token_order[token_id])
+                target_field_path = f"{path}.target_lines"
+            else:
+                token_ids_raw = suggestion.get("target_candidate_ids")
+                if not isinstance(token_ids_raw, list) or not token_ids_raw or not all(isinstance(token_id, str) and token_id for token_id in token_ids_raw):
+                    issues.append(Issue(f"{path}.target_candidate_ids", "required", "必须给出画面候选"))
+                    continue
+                token_ids = []
+                unknown_tokens = False
+                for token_id in token_ids_raw:
+                    candidate = candidate_map.get(str(token_id))
+                    if candidate is None:
+                        issues.append(Issue(f"{path}.target_candidate_ids", "unknown_token", f"候选 {token_id} 不存在"))
+                        unknown_tokens = True
+                        break
+                    token_ids.append(str(token_id))
+                if unknown_tokens:
+                    continue
+                token_ids = sorted(set(token_ids), key=lambda token_id: token_order[token_id])
+                target_field_path = f"{path}.target_candidate_ids"
+
+            # Verify spatial visual continuity: strict intra-line contiguity +
+            # spatially adjacent line wraps without skipping intervening text in
+            # the same column/card (multi-column OCR order interleaving is allowed).
+            if not check_spatial_target_continuity(candidates, token_ids):
                 issues.append(Issue(
-                    f"{path}.target_candidate_ids", "discontinuous_target",
-                    "画面目标跳过了中间文字，已剔除零散字符建议；请选择连续完整的目标",
+                    target_field_path, "discontinuous_target",
+                    "画面目标跳过了中间文字或跨越无关区域，已剔除；请选择连续完整的目标",
                 ))
                 continue
             polygons = [candidate_map[token_id].get("polygon") or [] for token_id in token_ids]
@@ -344,16 +363,23 @@ class AnnotationPlanner:
             beat_info = beat_meta.get(str(beat_id), {})
             beat_role = str(beat_info.get("group_role") or "").strip().lower()
             beat_order = beat_info.get("reveal_order") if isinstance(beat_info.get("reveal_order"), int) else None
+            if len(selected_group_ids) > 1:
+                issues.append(Issue(
+                    target_field_path,
+                    "cross_mask_group_target",
+                    "目标跨越了多个视觉组，请只选择同一视觉组内的连续文字",
+                ))
+                continue
             if selected_group_roles and beat_role and beat_role != "title" and all(r == "title" for r in selected_group_roles):
                 issues.append(Issue(
-                    f"{path}.target_candidate_ids",
+                    target_field_path,
                     "title_target_for_body_beat",
                     "正文语块不得勾画主标题区域文字",
                 ))
                 continue
             if beat_order is not None and selected_reveal_orders and min(selected_reveal_orders) > beat_order:
                 issues.append(Issue(
-                    f"{path}.target_candidate_ids",
+                    target_field_path,
                     "future_mask_group_target",
                     "目标文字属于尚未出现的后续视觉组，已拦截",
                 ))
@@ -367,7 +393,7 @@ class AnnotationPlanner:
             granularity = "line" if any(candidate_map[t].get("granularity") == "line" for t in token_ids) else "char"
             screen_quote = "".join(str(candidate_map[t].get("text") or "") for t in token_ids)
             uncertain_ocr = any(marker in screen_quote for marker in ("▣", "�", "\ufffc"))
-            mismatched_text = screen_quote != quote
+            mismatched_text = _normalize_compare_text(screen_quote) != _normalize_compare_text(quote)
             from annotation_target_resolver import candidate_review_issues
             review_issues = candidate_review_issues([candidate_map[t] for t in token_ids])
             if ambiguous:

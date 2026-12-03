@@ -57,7 +57,7 @@ def default_creation_config_payload() -> dict[str, Any]:
             },
             "annotation_planning": {
                 "system_content": BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
-                "output_example": '{"schema_version":"annotation_plan_v2","suggestions":[{"beat_id":"slide_001_beat_001","range":[0,4],"quote":"关键结论","target_candidate_ids":["tok_001_0001","tok_001_0002"],"category":"conclusion","priority":1,"style":"ellipse","reason":"本页希望观众记住的核心判断","ambiguous":false}]}',
+                "output_example": '{"schema_version":"annotation_plan_v2","suggestions":[{"beat_id":"slide_001_beat_001","range":[0,4],"quote":"关键结论","target_lines":[{"line_id":"line_001_001","text":"关键结论"}],"category":"conclusion","priority":1,"style":"ellipse","reason":"本页希望观众记住的核心判断","ambiguous":false}]}',
             },
         },
         "model_bindings": {},

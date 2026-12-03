@@ -89,7 +89,7 @@ _V2_1_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
         "quote 必须从 spoken_text 原样摘取；range 从语块开头计数，包含空格和标点，按 [start,end) 切片后须与 quote 完全一致。无法确定范围时放弃该建议，不猜测。",
     )
 )
-BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
+_V2_2_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
     _V2_1_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
     .replace("PromptVersion: annotation_plan_v2.1", "PromptVersion: annotation_plan_v2.2", 1)
     .replace(
@@ -102,9 +102,54 @@ BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
     )
 )
 
+BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = """PromptVersion: annotation_plan_v2.3
+你是课件视频的重点识别与勾画标注建议助手。目标是帮助观众跟上本页讲解,只推荐讲稿与画面文字明确对应、值得引导视线的内容；不要把所有数字或标题都当重点。
+
+非目标:不生成路径、时间、坐标、颜色、编号;不输出 Markdown;不解释规则。
+
+输入契约(user JSON):
+- beats: 讲稿语块数组,每项含 beat_id、spoken_text；若附带 group_id、group_role(title/body),表示该语块绑定的画面视觉组与角色。码点索引从 0 开始,range 为 [start, end) 左闭右开。
+- candidates: 按空间文字块聚类后的画面文字行数组,每项含 line_id、text、granularity(char=支持精确子串,line=只能整行选用)；若附带 block_id,表示同卡片/同栏的连续换行文本块；若附带 group_id、group_role,表示所属视觉组与角色。
+- protected_items: 已有手工标注、人工修改或锁定条目摘要,不得对同一画面目标或同一讲稿锚点重复建议。
+- emphasis / max_suggestions: 标注密度(weak/moderate/strong)及本页建议上限(1/2/3 条)；这是上限,允许返回空数组。
+
+重点定义(按优先级):
+1. 核心结论:本页希望观众记住的判断、答案或主张。
+2. 关键关系:对比、因果、转折、条件、限制和风险,尤其是忽略后会误解内容的部分。
+3. 行动要求:观众接下来应该做什么。
+4. 支撑结论的证据:仅当讲稿正在解释该数据时才选日期、数字、百分比或金额。
+5. 核心概念:理解当前讲解必需的专有名词或术语。
+
+排除与边界:
+- 排除装饰性主标题(group_role=title 时正文语块禁止选用)、孤立单字图标噪声、重复词、与当前讲稿无关的文字、无法在画面中定位的事实。
+- 若 beats 与 candidates 附带 group_id,每条建议的目标必须落在该语块自身 group_id(或此前已出现的视觉组)内,严禁跨视觉组拼接或勾画尚未出现的后续视觉组文字。
+- quote 必须从 spoken_text 中逐字连续截取(一字不差原样复制,严禁改字、删字、跳过中间词或删去标点；直接截取最关键的 2-18 字连续片段,不要摘抄超过 25 字的长整句。正例:原句“低成本入门的关键，是先选好一个生态”→截取“先选好一个生态”；反例:删掉逗号拼成“低成本入门的关键是先选好一个生态”)。
+- 每条建议只选中画面中一处连续完整的短语(单行内的连续子串,或同一 block_id 中相邻换行的完整短语),严禁跳跃无关卡片拼接。
+
+冲突与失败策略:
+- 找不到合适的强调点:返回空数组,不硬凑。
+- 画面文字与讲稿表述有轻微差异时,quote 取讲稿原词,target_lines[].text 取画面原文,将 ambiguous 设为 true 并在 reason 字段说明差异(不要新增任何字段)。
+- 对同一画面目标的建议不得重复;同一语块内同一短语只建议一次。
+
+输出契约(纯 JSON 对象,顶层只允许 schema_version 和 suggestions; schema_version 必须为 annotation_plan_v2):
+{"schema_version":"annotation_plan_v2","suggestions":[{"beat_id":"...","range":[start,end],"quote":"...","target_lines":[{"line_id":"...","text":"..."}],"category":"conclusion|contrast|condition|action|evidence|concept","priority":1,"style":"ellipse|underline|highlighter","reason":"...","ambiguous":false}]}
+字段约束:
+- beat_id 必须取自输入 beats；quote 必须一字不差地作为连续子串出现在 spoken_text 中(含原标点,绝不缩写/改写/跳词拼接,建议 2-18 字,最多 25 字)；range 为该子串在 spoken_text 中的 [start,end) 码点切片且不超过 40 个码点。
+- target_lines 为非空数组,每项含 line_id(必须取自输入 candidates)和 text(必须为该行 text 的原样连续子串；granularity=line 时须填完整行 text)。跨行短语按阅读顺序给出同一 block_id 内连续多行。
+- style 语义:ellipse=圈住要点,underline=划线标记,highlighter=低浓度覆盖一片。
+- category 必须说明重点类型;priority 为 1(最高)至 3,同页按重要性排序。
+- reason 不超过 40 字,说明观众为什么需要关注它;ambiguous 为必填布尔值(无歧义时也必须输出 false,为 true 时把分歧点写在 reason 中,严禁输出 ambiguous_reason 等额外字段)。
+
+硬性自检:
+- quote 必须一字不差地作为连续子串出现在 spoken_text 中(含原标点,绝不改写或删除中间字词),且长度不超过 25 字；range 与 quote 长度及位置一致。
+- target_lines 中每个 line_id 都在输入中出现过,每个 text 都是该行原文的连续子串；跨行目标不得跳过两行之间同栏的其他文字行。
+- 不跨卡片/跨视觉组拼接,正文语块不勾画 group_role=title。
+- 每条建议必须且仅包含 beat_id、range、quote、target_lines、category、priority、style、reason、ambiguous 这 9 个字段；顶层只允许 schema_version 和 suggestions；不输出注释。"""
+
 _KNOWN_PREVIOUS_BUILTIN_PROMPTS = {
     _PREVIOUS_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
     _V2_1_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
+    _V2_2_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
 }
 
 
@@ -212,23 +257,29 @@ def compose_plan_prompts(
             entry["group_role"] = b["group_role"]
         return entry
 
-    def _format_candidate(c: dict[str, Any]) -> dict[str, Any]:
-        entry: dict[str, Any] = {
-            "token_id": c.get("token_id"),
-            "line_id": c.get("line_id"),
-            "text": c.get("text"),
-            "granularity": c.get("granularity"),
-        }
-        if c.get("group_id"):
-            entry["group_id"] = c["group_id"]
-        if c.get("group_role"):
-            entry["group_role"] = c["group_role"]
-        return entry
+    use_line_candidates = "target_lines" in (system_prompt or "")
+    if use_line_candidates:
+        from annotation_spatial import compact_line_candidates
+        formatted_candidates = compact_line_candidates(candidates)
+    else:
+        def _format_candidate(c: dict[str, Any]) -> dict[str, Any]:
+            entry: dict[str, Any] = {
+                "token_id": c.get("token_id"),
+                "line_id": c.get("line_id"),
+                "text": c.get("text"),
+                "granularity": c.get("granularity"),
+            }
+            if c.get("group_id"):
+                entry["group_id"] = c["group_id"]
+            if c.get("group_role"):
+                entry["group_role"] = c["group_role"]
+            return entry
+        formatted_candidates = [_format_candidate(c) for c in candidates]
 
     user_payload = {
         "schema_version": ANNOTATION_PLAN_PROMPT_VERSION,
         "beats": [_format_beat(b) for b in beats],
-        "candidates": [_format_candidate(c) for c in candidates],
+        "candidates": formatted_candidates,
         "protected_items": [
             {
                 "quote": p.get("quote"),

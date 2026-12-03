@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -20,7 +21,12 @@ from PIL import Image
 __all__ = [
     "enrich_candidates_with_mask_groups",
     "snap_polygons_to_ink",
+    "compact_line_candidates",
+    "expand_target_lines",
+    "check_spatial_target_continuity",
 ]
+
+_PUNCT_ONLY_RE = re.compile(r"^[\s，。、；：！？,.!?:;（）()\[\]【】「」『』“”\"'·—\-~～/\\|]+$")
 
 
 def _read_json_optional(path: Path) -> Optional[Dict[str, Any]]:
@@ -241,3 +247,394 @@ def snap_polygons_to_ink(
         nx0, ny0, nx1, ny1 = x0 + ix0, y0 + iy0, x0 + ix1, y0 + iy1
         snapped.append(((nx0, ny0), (nx1, ny0), (nx1, ny1), (nx0, ny1)))
     return tuple(snapped)
+
+
+def _is_ignorable_boundary_text(text: Any) -> bool:
+    s = str(text or "")
+    return not s.strip() or bool(_PUNCT_ONLY_RE.match(s))
+
+
+def _union_bbox(boxes: Sequence[Tuple[int, int, int, int]]) -> Optional[Tuple[int, int, int, int]]:
+    if not boxes:
+        return None
+    return (
+        min(b[0] for b in boxes),
+        min(b[1] for b in boxes),
+        max(b[2] for b in boxes),
+        max(b[3] for b in boxes),
+    )
+
+
+def _group_candidates_by_line(
+    candidates: Sequence[Dict[str, Any]],
+) -> Tuple[List[str], Dict[str, List[Dict[str, Any]]], Dict[str, Optional[Tuple[int, int, int, int]]]]:
+    """Group flat OCR candidates by line_id while preserving order and computing line bboxes."""
+    line_order: List[str] = []
+    by_line: Dict[str, List[Dict[str, Any]]] = {}
+    for cand in candidates:
+        lid = str(cand.get("line_id") or "")
+        if lid not in by_line:
+            line_order.append(lid)
+            by_line[lid] = []
+        by_line[lid].append(cand)
+    line_bboxes: Dict[str, Optional[Tuple[int, int, int, int]]] = {}
+    for lid, toks in by_line.items():
+        boxes = [b for b in (_poly_bbox(t.get("polygon")) for t in toks) if b is not None]
+        line_bboxes[lid] = _union_bbox(boxes)
+    return line_order, by_line, line_bboxes
+
+
+def _lines_vertically_adjacent(
+    box_a: Tuple[int, int, int, int],
+    box_b: Tuple[int, int, int, int],
+    all_line_bboxes: Dict[str, Optional[Tuple[int, int, int, int]]],
+    line_texts: Dict[str, str],
+    excluded_lids: set[str],
+) -> bool:
+    """True if box_b is the next vertically wrapped line below box_a in the same column/card."""
+    ax0, ay0, ax1, ay1 = box_a
+    bx0, by0, bx1, by1 = box_b
+    ah = max(1, ay1 - ay0)
+    bh = max(1, by1 - by0)
+    lh = max(ah, bh)
+
+    # Order top-to-bottom
+    if (ay0 + ay1) > (by0 + by1):
+        ax0, ay0, ax1, ay1, bx0, by0, bx1, by1 = bx0, by0, bx1, by1, ax0, ay0, ax1, ay1
+
+    dy = by0 - ay1
+    if dy < -0.5 * lh or dy > max(2.4 * lh, 68.0):
+        return False
+
+    x_overlap = min(ax1, bx1) - max(ax0, bx0)
+    acx, bcx = (ax0 + ax1) * 0.5, (bx0 + bx1) * 0.5
+    aligned = (
+        x_overlap > 0
+        or abs(ax0 - bx0) <= max(2.5 * lh, 90.0)
+        or abs(acx - bcx) <= max(2.5 * lh, 90.0)
+    )
+    if not aligned:
+        return False
+
+    # Reject if another unselected non-punctuation line sits spatially BETWEEN box_a and box_b in the same X span
+    acy, bcy = (ay0 + ay1) * 0.5, (by0 + by1) * 0.5
+    ux0, ux1 = min(ax0, bx0), max(ax1, bx1)
+    for lid, obox in all_line_bboxes.items():
+        if lid in excluded_lids or obox is None:
+            continue
+        if _is_ignorable_boundary_text(line_texts.get(lid, "")):
+            continue
+        ox0, oy0, ox1, oy1 = obox
+        ocy = (oy0 + oy1) * 0.5
+        if acy < ocy < bcy:
+            ox_ov = min(ux1, ox1) - max(ux0, ox0)
+            ow = max(1, ox1 - ox0)
+            if ox_ov >= min(12.0, 0.3 * ow):
+                return False
+    return True
+
+
+def _lines_horizontally_adjacent(
+    box_a: Tuple[int, int, int, int],
+    box_b: Tuple[int, int, int, int],
+    all_line_bboxes: Dict[str, Optional[Tuple[int, int, int, int]]],
+    line_texts: Dict[str, str],
+    excluded_lids: set[str],
+) -> bool:
+    """True if box_a and box_b sit on the same visual row with no intervening text between them."""
+    ax0, ay0, ax1, ay1 = box_a
+    bx0, by0, bx1, by1 = box_b
+    ah = max(1, ay1 - ay0)
+    bh = max(1, by1 - by0)
+    min_h = min(ah, bh)
+    lh = max(ah, bh)
+
+    y_overlap = min(ay1, by1) - max(ay0, by0)
+    if y_overlap < 0.4 * min_h:
+        return False
+
+    # Order left-to-right
+    if ax0 > bx0:
+        ax0, ay0, ax1, ay1, bx0, by0, bx1, by1 = bx0, by0, bx1, by1, ax0, ay0, ax1, ay1
+
+    dx = bx0 - ax1
+    if dx < -0.5 * lh or dx > max(6.0 * lh, 420.0):
+        return False
+
+    uy0, uy1 = min(ay0, by0), max(ay1, by1)
+    for lid, obox in all_line_bboxes.items():
+        if lid in excluded_lids or obox is None:
+            continue
+        if _is_ignorable_boundary_text(line_texts.get(lid, "")):
+            continue
+        ox0, oy0, ox1, oy1 = obox
+        ocx = (ox0 + ox1) * 0.5
+        if ax1 < ocx < bx0:
+            oy_ov = min(uy1, oy1) - max(uy0, oy0)
+            if oy_ov >= 0.35 * min(uy1 - uy0, max(1, oy1 - oy0)):
+                return False
+    return True
+
+
+def compact_line_candidates(candidates: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Build compact line-grouped candidates clustered by spatial text block.
+
+    Groups flat per-char OCR tokens into one compact dict per OCR line, assigns
+    deterministic `block_id`s to vertically stacked lines in the same column/card,
+    and orders lines by block reading order so multi-column cards are kept contiguous
+    for the LLM without sending any raw pixel coordinates.
+    """
+    line_order, by_line, line_bboxes = _group_candidates_by_line(candidates)
+    if not line_order:
+        return []
+
+    line_texts: Dict[str, str] = {}
+    line_meta: Dict[str, Dict[str, Any]] = {}
+    for lid in line_order:
+        toks = by_line[lid]
+        line_texts[lid] = "".join(str(t.get("text") or "") for t in toks)
+        gran = "line" if any(t.get("granularity") == "line" for t in toks) else "char"
+        gids = [str(t.get("group_id") or "") for t in toks if t.get("group_id")]
+        roles = [str(t.get("group_role") or "") for t in toks if t.get("group_role")]
+        entry: Dict[str, Any] = {
+            "line_id": lid,
+            "text": line_texts[lid],
+            "granularity": gran,
+        }
+        if gids:
+            # Majority group_id of tokens on this line
+            entry["group_id"] = max(set(gids), key=gids.count)
+        if roles:
+            entry["group_role"] = max(set(roles), key=roles.count)
+        line_meta[lid] = entry
+
+    # Union-Find clustering of vertically stacked lines belonging to the same visual text block
+    parent = {lid: lid for lid in line_order}
+
+    def _find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _union(a: str, b: str) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i, lid_a in enumerate(line_order):
+        box_a = line_bboxes.get(lid_a)
+        if box_a is None or _is_ignorable_boundary_text(line_texts[lid_a]):
+            continue
+        gid_a = line_meta[lid_a].get("group_id", "")
+        for j in range(i + 1, len(line_order)):
+            lid_b = line_order[j]
+            box_b = line_bboxes.get(lid_b)
+            if box_b is None or _is_ignorable_boundary_text(line_texts[lid_b]):
+                continue
+            gid_b = line_meta[lid_b].get("group_id", "")
+            if gid_a and gid_b and gid_a != gid_b:
+                continue
+            # Tighter vertical gap for block clustering (1.8x line height)
+            ah = max(1, box_a[3] - box_a[1])
+            bh = max(1, box_b[3] - box_b[1])
+            lh = max(ah, bh)
+            top_b = box_b[1] if box_b[1] >= box_a[1] else box_a[1]
+            bot_a = box_a[3] if box_b[1] >= box_a[1] else box_b[3]
+            if top_b - bot_a > max(1.8 * lh, 48.0):
+                continue
+            if _lines_vertically_adjacent(box_a, box_b, line_bboxes, line_texts, {lid_a, lid_b}):
+                _union(lid_a, lid_b)
+
+    # Group lines by cluster root, preserving first-seen block order and top-to-bottom within block
+    blocks: Dict[str, List[str]] = {}
+    for lid in line_order:
+        root = _find(lid)
+        blocks.setdefault(root, []).append(lid)
+
+    result: List[Dict[str, Any]] = []
+    for blk_idx, (_root, lids) in enumerate(blocks.items(), start=1):
+        blk_id = f"blk_{blk_idx:02d}"
+        lids_sorted = sorted(
+            lids,
+            key=lambda x: (
+                line_bboxes[x][1] if line_bboxes.get(x) else 0,
+                line_bboxes[x][0] if line_bboxes.get(x) else 0,
+            ),
+        )
+        for lid in lids_sorted:
+            entry = dict(line_meta[lid])
+            if len(lids_sorted) > 1:
+                entry["block_id"] = blk_id
+            result.append(entry)
+    return result
+
+
+def expand_target_lines(
+    target_lines: Any,
+    candidates: Sequence[Dict[str, Any]],
+) -> Tuple[Optional[List[str]], Optional[Tuple[str, str]]]:
+    """Deterministically expand LLM `target_lines` into exact real OCR `token_id`s.
+
+    Each entry in `target_lines` is `{"line_id": str, "text": str}` (optional
+    `occurrence: int` when the exact phrase appears multiple times on one line).
+    Never fabricates or interpolates boxes: every returned token_id comes directly
+    from `candidates`.
+    """
+    if not isinstance(target_lines, list) or not target_lines:
+        return None, ("required", "target_lines 必须是非空数组")
+
+    _line_order, by_line, _bboxes = _group_candidates_by_line(candidates)
+    expanded: List[str] = []
+    for entry in target_lines:
+        if not isinstance(entry, dict):
+            return None, ("bad_structure", "target_lines 每项必须是包含 line_id 和 text 的对象")
+        lid = str(entry.get("line_id") or "").strip()
+        sub = entry.get("text")
+        if not lid or not isinstance(sub, str) or not sub.strip():
+            return None, ("required", "target_lines 每项必须给出非空 line_id 与 text")
+        toks = by_line.get(lid)
+        if not toks:
+            return None, ("unknown_token", f"文字行 {lid} 不存在")
+
+        # Line-granularity OCR (no char tokens): select the single line token honestly
+        if len(toks) == 1 and toks[0].get("granularity") == "line":
+            line_text = str(toks[0].get("text") or "")
+            if sub.strip() not in line_text and line_text.strip() != sub.strip():
+                return None, ("target_text_not_found", f"文字行 {lid} 中未找到 '{sub}'")
+            expanded.append(str(toks[0]["token_id"]))
+            continue
+
+        # Char-granularity OCR: map exact contiguous character span to real token_ids
+        char_spans: List[Tuple[int, int, str]] = []
+        cursor = 0
+        pieces: List[str] = []
+        for tok in toks:
+            t = str(tok.get("text") or "")
+            pieces.append(t)
+            char_spans.append((cursor, cursor + len(t), str(tok["token_id"])))
+            cursor += len(t)
+        full_line = "".join(pieces)
+
+        needle = sub
+        pos = full_line.find(needle)
+        if pos < 0:
+            needle = sub.strip()
+            pos = full_line.find(needle)
+        if pos < 0:
+            # Tolerate trivial surrounding full/half-width whitespace mismatch inside line
+            return None, ("target_text_not_found", f"文字行 {lid} 中未找到 '{sub}'")
+
+        occ = entry.get("occurrence")
+        if isinstance(occ, int) and not isinstance(occ, bool) and occ >= 2:
+            cur = pos
+            for _ in range(occ - 1):
+                nxt = full_line.find(needle, cur + 1)
+                if nxt < 0:
+                    break
+                cur = nxt
+            pos = cur
+
+        end_pos = pos + len(needle)
+        matched_ids = [
+            tid for (s, e, tid) in char_spans
+            if e > pos and s < end_pos
+        ]
+        if not matched_ids:
+            return None, ("target_text_not_found", f"文字行 {lid} 无法映射到有效字框")
+        expanded.extend(matched_ids)
+
+    return expanded, None
+
+
+def check_spatial_target_continuity(
+    candidates: Sequence[Dict[str, Any]],
+    token_ids: Sequence[str],
+) -> bool:
+    """Verify spatial visual continuity of selected OCR tokens.
+
+    1. Intra-line: selected tokens within each `line_id` must form a strictly
+       contiguous slice with zero skipped non-whitespace characters.
+    2. Multi-line boundary: intermediate lines must reach line end (allowing at
+       most trailing punctuation), and subsequent lines must start at line start
+       (allowing at most leading punctuation).
+    3. Inter-line geometry: consecutive selected lines (in visual reading order)
+       must be spatially adjacent (vertical wrap in the same column/card or
+       same-row horizontal continuation) with no unselected non-punctuation OCR
+       line sitting spatially between them.
+    """
+    if len(token_ids) <= 1:
+        return True
+
+    selected_set = set(str(t) for t in token_ids)
+    line_order, by_line, line_bboxes = _group_candidates_by_line(candidates)
+    line_texts = {
+        lid: "".join(str(t.get("text") or "") for t in toks)
+        for lid, toks in by_line.items()
+    }
+
+    selected_lids = [lid for lid in line_order if any(str(t.get("token_id")) in selected_set for t in by_line[lid])]
+    if not selected_lids:
+        return False
+
+    # 1. Intra-line strict contiguity (never allow skipping real characters inside a line)
+    line_sel_bounds: Dict[str, Tuple[int, int]] = {}
+    for lid in selected_lids:
+        toks = by_line[lid]
+        idxs = [i for i, t in enumerate(toks) if str(t.get("token_id")) in selected_set]
+        lo, hi = idxs[0], idxs[-1]
+        for mid in range(lo, hi + 1):
+            t = toks[mid]
+            if str(t.get("token_id")) not in selected_set and str(t.get("text") or "").strip():
+                return False
+        line_sel_bounds[lid] = (lo, hi)
+
+    if len(selected_lids) == 1:
+        return True
+
+    # If polygons are unavailable (minimal synthetic fixtures), fall back to flat array continuity
+    if any(line_bboxes.get(lid) is None for lid in selected_lids):
+        token_order = {str(c.get("token_id")): i for i, c in enumerate(candidates)}
+        first = min(token_order[t] for t in selected_set if t in token_order)
+        last = max(token_order[t] for t in selected_set if t in token_order)
+        return not any(
+            str(c.get("token_id")) not in selected_set and str(c.get("text") or "").strip()
+            for c in candidates[first:last + 1]
+        )
+
+    # Order selected lines spatially: same-row left-to-right, else top-to-bottom
+    # Check if all selected lines sit on approximately one visual row
+    boxes = [line_bboxes[lid] for lid in selected_lids]
+    avg_h = sum(max(1, b[3] - b[1]) for b in boxes if b) / len(boxes)
+    y_centers = [(b[1] + b[3]) * 0.5 for b in boxes if b]
+    same_row_all = (max(y_centers) - min(y_centers)) <= 0.6 * avg_h
+    if same_row_all:
+        ordered_lids = sorted(selected_lids, key=lambda lid: (line_bboxes[lid][0], line_bboxes[lid][1]))
+    else:
+        ordered_lids = sorted(selected_lids, key=lambda lid: (line_bboxes[lid][1], line_bboxes[lid][0]))
+
+    # 2. Multi-line wrap boundary check (trailing/leading chars must not skip real text)
+    for pos_idx, lid in enumerate(ordered_lids):
+        toks = by_line[lid]
+        lo, hi = line_sel_bounds[lid]
+        if pos_idx < len(ordered_lids) - 1:
+            # Must reach end of line (at most trailing punctuation/whitespace skipped)
+            if any(not _is_ignorable_boundary_text(t.get("text")) for t in toks[hi + 1:]):
+                return False
+        if pos_idx > 0:
+            # Must start from beginning of line (at most leading punctuation/whitespace skipped)
+            if any(not _is_ignorable_boundary_text(t.get("text")) for t in toks[:lo]):
+                return False
+
+    # 3. Inter-line spatial adjacency check
+    selected_lid_set = set(ordered_lids)
+    for i in range(len(ordered_lids) - 1):
+        lid_a, lid_b = ordered_lids[i], ordered_lids[i + 1]
+        box_a, box_b = line_bboxes[lid_a], line_bboxes[lid_b]
+        assert box_a is not None and box_b is not None
+        ok_vert = _lines_vertically_adjacent(box_a, box_b, line_bboxes, line_texts, selected_lid_set)
+        ok_horiz = _lines_horizontally_adjacent(box_a, box_b, line_bboxes, line_texts, selected_lid_set)
+        if not (ok_vert or ok_horiz):
+            return False
+
+    return True

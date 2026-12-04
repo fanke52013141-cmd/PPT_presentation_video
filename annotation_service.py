@@ -1091,6 +1091,16 @@ class AnnotationService:
             if slide_id not in slide_ids:
                 raise HTTPException(status_code=404, detail=f"Slide {slide_id} 不存在")
         request_key = payload.get("request_key")
+        # Close any open caller transaction before AnnotationJobStore opens its
+        # own SQLite session to insert the persistent LocalJob (prevents
+        # SQLite single-writer lock deadlocks inside One-Click orchestration).
+        try:
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
         if operation == "preview":
             if len(requested) != 1:
                 raise HTTPException(status_code=422, detail="预览任务只支持单页")

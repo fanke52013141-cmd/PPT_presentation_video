@@ -872,11 +872,35 @@ def _run_auto_annotation_stage(
     )
     _poll_annotation_job_until_terminal(ann_service, db, project_id, str(plan_sub["job_id"]))
 
+    # Run word-level audio alignment so confirm_slide can resolve precise anchor timestamps
+    # even for TTS providers (e.g. Doubao Seed Audio) without native word-level timings.
+    try:
+        align_sub = ann_service.submit_job(
+            db,
+            project_id,
+            {"operation": "align", "slide_ids": slide_ids},
+        )
+        _poll_annotation_job_until_terminal(ann_service, db, project_id, str(align_sub["job_id"]))
+    except Exception as exc:
+        logger.warning("Auto-annotation alignment step skipped for %s: %s", project_id, exc)
+
     confirmed_pages = 0
     for sid in slide_ids:
         slide_data = ann_service.get_slide(db, project_id, sid)
         rev = int(slide_data.get("revision", 0) or 0)
-        ann_service.confirm_slide(db, project_id, sid, {"expected_revision": rev})
+        items = slide_data.get("items") if isinstance(slide_data.get("items"), list) else None
+        if items is not None and len(items) == 0:
+            continue
+        confirm_payload: dict[str, Any] = {"expected_revision": rev}
+        if items:
+            accepted_ids = [
+                str(it.get("annotation_id") or "")
+                for it in items
+                if isinstance(it, dict) and str(it.get("annotation_id") or "")
+            ]
+            if accepted_ids:
+                confirm_payload["accepted_review"] = accepted_ids
+        ann_service.confirm_slide(db, project_id, sid, confirm_payload)
         confirmed_pages += 1
     return f"AI 勾画标注已完成并确认（{confirmed_pages}/{len(slide_ids)} 页）"
 

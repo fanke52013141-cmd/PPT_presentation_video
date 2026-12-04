@@ -251,8 +251,8 @@ const splitSentenceToTokens = (
 };
 
 const subtitleTextUnits = (text: string): number => Array.from(text).reduce((total, character) => {
-  if (/\s/.test(character)) return total;
-  if (/[A-Za-z0-9]/.test(character)) return total + 0.55;
+  if (/\s/.test(character)) return total + 0.35;
+  if (/[A-Za-z0-9]/.test(character)) return total + 0.58;
   return total + 1;
 }, 0);
 
@@ -1194,10 +1194,15 @@ const SlideView: React.FC<{
   const subtitleFontSize = subtitleStyle?.font_size ?? 40;
   const subtitleMaxLines = subtitleStyle?.max_lines ?? 1;
   const subtitleHorizontalMargin = subtitleStyle?.horizontal_margin ?? 110;
-  const {width: canvasWidth} = useVideoConfig();
+  const {width: canvasWidth, height: canvasHeight} = useVideoConfig();
+  const isPortraitCanvas = canvasHeight > canvasWidth;
+  // Account for bold token-highlight width growth and narrow 9:16 portrait margins
+  // so keep-all CJK lines never clip at the right edge.
+  const subtitleSafePad = isPortraitCanvas ? 80 : 56;
+  const subtitleCharWidthFactor = isPortraitCanvas ? 1.18 : 1.08;
   const subtitleTextCapacity = Math.max(
-    12,
-    Math.floor((canvasWidth - subtitleHorizontalMargin * 2 - 48) / (subtitleFontSize * 1.05)) * subtitleMaxLines,
+    8,
+    Math.floor((canvasWidth - subtitleHorizontalMargin * 2 - subtitleSafePad) / (subtitleFontSize * subtitleCharWidthFactor)) * subtitleMaxLines,
   );
   const pages = React.useMemo(
     () => buildCaptionPages(segments, pagingWindowMs, tokenize, subtitleTextCapacity),

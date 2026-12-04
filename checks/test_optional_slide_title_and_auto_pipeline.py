@@ -312,7 +312,7 @@ def test_one_click_annotation_stage_opt_in_and_opt_out(monkeypatch) -> None:
     assert "跳过" in msg_off
     assert calls == [("update_settings", {"expected_revision": 0, "enabled": False, "decision": "no_annotations"})]
 
-    # Opt-in runs enable -> detect_text -> plan -> confirm_slide.
+    # Opt-in runs enable -> detect_text -> plan -> align -> confirm_slide.
     calls.clear()
     msg_on = one_click._run_auto_annotation_stage(proj, None, "p1", ["slide_001", "slide_002"], enabled=True)
     assert "2/2" in msg_on
@@ -320,6 +320,7 @@ def test_one_click_annotation_stage_opt_in_and_opt_out(monkeypatch) -> None:
         ("update_settings", {"expected_revision": 0, "enabled": True, "decision": "none"}),
         ("submit_job", "detect_text"),
         ("submit_job", "plan"),
+        ("submit_job", "align"),
         ("confirm_slide", ("slide_001", 2)),
         ("confirm_slide", ("slide_002", 2)),
     ]

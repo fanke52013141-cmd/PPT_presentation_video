@@ -346,6 +346,32 @@ class AnnotationPlanner:
                 ))
                 continue
             polygons = [candidate_map[token_id].get("polygon") or [] for token_id in token_ids]
+            from annotation_contracts import LIMITS as _ANN_LIMITS
+
+            max_polys = int(_ANN_LIMITS.get("max_polygons_per_target", 12))
+            if len(polygons) > max_polys:
+                # Merge char-level polygons per OCR line_id so multi-character phrases
+                # stay crisp and never exceed annotation_contracts' polygon cap.
+                by_line: Dict[str, List[List[Any]]] = {}
+                line_order: List[str] = []
+                for tid in token_ids:
+                    cand = candidate_map[tid]
+                    poly = cand.get("polygon") or []
+                    if len(poly) != 4:
+                        continue
+                    lid = str(cand.get("line_id") or tid)
+                    if lid not in by_line:
+                        by_line[lid] = []
+                        line_order.append(lid)
+                    by_line[lid].append(poly)
+                merged_polys: List[List[List[float]]] = []
+                for lid in line_order:
+                    xs = [p[0] for poly in by_line[lid] for p in poly]
+                    ys = [p[1] for poly in by_line[lid] for p in poly]
+                    if xs and ys:
+                        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+                        merged_polys.append([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+                polygons = merged_polys[:max_polys]
             # Step 4 Mask spatial ownership guard (when candidates carry group metadata)
             selected_group_ids: List[str] = []
             selected_group_roles: List[str] = []

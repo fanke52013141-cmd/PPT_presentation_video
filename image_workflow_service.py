@@ -1922,12 +1922,6 @@ def _generate_slide_image_impl(
                     source="generated",
                 )
                 seal_mask_source_pair(Path(save_path))
-                if not preview and isinstance(best_qa_candidate, dict) and best_qa_candidate.get("ocr_capture"):
-                    cap_res, cap_cfg, cap_bytes = best_qa_candidate["ocr_capture"]
-                    if cap_res is not None and cap_cfg is not None and cap_bytes:
-                        _seed_step6_text_layout_cache(
-                            project, str(slide_id), save_path, cap_res, cap_cfg, cap_bytes
-                        )
                 with reveal_lock_for(project):
                     if current_input_version() != input_version:
                         raise HTTPException(
@@ -1962,6 +1956,12 @@ def _generate_slide_image_impl(
                     )
                     if not preview and not defer_invalidation:
                         mark_slide_image_changed(project, slide_id, db)
+                    if not preview and isinstance(best_qa_candidate, dict) and best_qa_candidate.get("ocr_capture"):
+                        cap_res, cap_cfg, cap_bytes = best_qa_candidate["ocr_capture"]
+                        if cap_res is not None and cap_cfg is not None and cap_bytes:
+                            _seed_step6_text_layout_cache(
+                                project, str(slide_id), str(live_path), cap_res, cap_cfg, cap_bytes
+                            )
             except HTTPException:
                 raise
             except Exception as finalize_error:

@@ -1182,6 +1182,12 @@
                     <label class="creation-config-check"><input data-creation-config-output="pptx" type="checkbox"> PPT</label>
                     <label class="creation-config-check"><input id="creation-config-subtitle-enabled" type="checkbox"> 字幕</label>
                     <label class="creation-config-check" title="开启后每页生成顶部主标题；关闭后释放顶部空间为无标题开放画布（白底手绘科普推荐关闭）"><input id="creation-config-slide-title-enabled" type="checkbox" checked> 页面主标题</label>
+                    <label class="creation-config-check" title="未上传参考图时自动用首页作为风格锚点，保持整套视频画风统一"><input id="creation-config-auto-style-anchor" type="checkbox" checked> 首图风格锚定</label>
+                  </div>
+                  <div class="creation-config-options-row" style="margin-top:8px;gap:8px;align-items:center;">
+                    <span class="config-editor-note" style="margin:0;">一键套用场景模板：</span>
+                    <button id="btn-creation-preset-ppt" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">标准 PPT 精讲</button>
+                    <button id="btn-creation-preset-whiteboard" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">白底手绘科普</button>
                   </div>
                 </div>
                 <div class="creation-config-option-group creation-config-subtitle-option">
@@ -1275,6 +1281,28 @@
                       <div class="creation-config-options-row" role="radiogroup" aria-label="是否需要 AI 做勾画标注">
                         <label class="creation-config-check"><input type="radio" name="creation-config-annotation-annotation" value="false" checked> 不需要</label>
                         <label class="creation-config-check"><input type="radio" name="creation-config-annotation-annotation" value="true"> 需要</label>
+                      </div>
+                    </div>
+                    <div>
+                      <h6>手绘粗马克笔擦出</h6>
+                      <label>
+                        <select id="creation-config-scratch-pen-mode" aria-label="45度斜向粗马克笔擦出模式">
+                          <option value="auto" selected>自动（仅在有勾画/标注时启用）</option>
+                          <option value="always">始终启用（白底手绘科普推荐）</option>
+                          <option value="off">关闭</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div>
+                      <h6>音效与页间转场</h6>
+                      <div class="creation-config-options-row" style="gap:12px;align-items:center;">
+                        <label class="creation-config-check"><input id="creation-config-sfx-enabled" type="checkbox" checked> 纸面笔触轻音效</label>
+                        <label>转场
+                          <select id="creation-config-transition-type" aria-label="页间转场方式">
+                            <option value="crossfade" selected>柔和淡入淡出</option>
+                            <option value="none">直接切换</option>
+                          </select>
+                        </label>
                       </div>
                     </div>
                   </div>

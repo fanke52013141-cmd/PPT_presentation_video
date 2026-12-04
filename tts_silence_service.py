@@ -217,3 +217,81 @@ def compress_staged_tts_silence(paths: Mapping[str, str], *, repo_root: Path) ->
         Path(paths["metadata"]).write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
         Path(paths["srt"]).write_text(_srt(segments), encoding="utf-8")
         return report
+
+
+def normalize_staged_tts_loudness(
+    paths: Mapping[str, str],
+    *,
+    repo_root: Path,
+    target_i: float = -16.0,
+    target_tp: float = -1.5,
+    target_lra: float = 11.0,
+) -> dict:
+    """Normalize staged TTS audio loudness to EBU R128 (-16 LUFS) for cross-slide consistency.
+
+    Best-effort: keeps duration unchanged, updates audio hash references in
+    audio_timeline.json so provider timestamps stay valid, and never fails TTS
+    if FFmpeg is unavailable.
+    """
+    import os
+
+    if os.environ.get("PPT_STUDIO_TTS_LOUDNORM", "1").strip() == "0":
+        return {"normalized": False, "reason": "disabled"}
+    audio = Path(paths["audio"])
+    if not audio.is_file() or audio.stat().st_size == 0:
+        return {"normalized": False, "reason": "missing_audio"}
+    ffmpeg = resolve_media_tool("ffmpeg", repo_root)
+    if not ffmpeg:
+        return {"normalized": False, "reason": "ffmpeg_missing"}
+
+    before_hash = _sha256(audio)
+    with tempfile.TemporaryDirectory(prefix="tts-loudnorm-", dir=audio.parent) as directory:
+        out_mp3 = Path(directory) / "voice_norm.mp3"
+        try:
+            _run(
+                [
+                    ffmpeg,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-nostdin",
+                    "-y",
+                    "-i",
+                    str(audio),
+                    "-vn",
+                    "-af",
+                    f"loudnorm=I={target_i}:TP={target_tp}:LRA={target_lra}",
+                    "-c:a",
+                    "libmp3lame",
+                    "-b:a",
+                    "192k",
+                    str(out_mp3),
+                ]
+            )
+        except Exception as exc:
+            return {"normalized": False, "reason": f"ffmpeg_error:{exc}"}
+        if not out_mp3.is_file() or out_mp3.stat().st_size == 0:
+            return {"normalized": False, "reason": "empty_output"}
+        after_hash = _sha256(out_mp3)
+        shutil.copy2(out_mp3, audio)
+
+    timeline_path = Path(paths["timeline"])
+    if timeline_path.is_file():
+        try:
+            timeline = json.loads(timeline_path.read_text(encoding="utf-8"))
+            if isinstance(timeline, dict):
+                if timeline.get("provider_timestamps_audio_hash") == before_hash:
+                    timeline["provider_timestamps_audio_hash"] = after_hash
+                sc = timeline.get("silence_compression")
+                if isinstance(sc, dict) and sc.get("audio_sha256") == before_hash:
+                    sc["audio_sha256"] = after_hash
+                timeline["loudness_normalization"] = {
+                    "target_i_lufs": target_i,
+                    "target_tp_db": target_tp,
+                    "target_lra": target_lra,
+                    "audio_sha256": after_hash,
+                }
+                timeline_path.write_text(json.dumps(timeline, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+    return {"normalized": True, "target_i_lufs": target_i, "audio_sha256": after_hash}

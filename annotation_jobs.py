@@ -232,65 +232,88 @@ class AnnotationJobManager:
         slide_targets: List[Tuple[str, str, Tuple[int, int], bytes]],
         cancel_event: threading.Event,
     ) -> None:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from account_context import get_current_account_id, reset_current_account_id, set_current_account_id
+
         store = self._deps.job_store
         store.mark_running(job_id, "detect")
-        results: List[Dict[str, Any]] = []
         total = len(slide_targets)
-        for index, (slide_id, expected_hash, image_size, image_bytes) in enumerate(slide_targets):
-            if cancel_event.is_set():
-                store.mark_cancelled(job_id)
-                return
-            actual_hash = hashlib.sha256(image_bytes).hexdigest()
-            if actual_hash != expected_hash:
-                # 提交到执行之间图片被替换:该页跳过并标记 stale
-                results.append({"slide_id": slide_id, "status": "stale_input"})
-                continue
+        account_id = get_current_account_id()
+        run_dir = self._run_dir(project_id)
+
+        def _detect_one(target: Tuple[str, str, Tuple[int, int], bytes]) -> Dict[str, Any]:
+            slide_id, expected_hash, image_size, image_bytes = target
+            tok = set_current_account_id(account_id)
             try:
-                run_dir = self._run_dir(project_id)
-                def publish_layout(payload, previous):
-                    with self._deps.lock_for(self._project(project_id)):
-                        if cancel_event.is_set():
-                            raise ValueError("cancelled")
-                        current = self._read_image(run_dir, slide_id)
-                        if current is None or hashlib.sha256(current).hexdigest() != expected_hash:
-                            raise ValueError("stale_input")
-                        try:
-                            latest = self._deps.text_layout_builder.load(run_dir, slide_id)
-                        except ValueError:
-                            latest = None
-                        if latest != previous:
-                            raise ValueError("layout_changed")
-                        self._deps.text_layout_builder.save(run_dir, slide_id, payload)
-                layout, detected = self._deps.text_layout_builder.get_or_detect(
-                    run_dir,
-                    slide_id,
-                    image_bytes,
-                    actual_hash,
-                    image_size,
-                    recognize=lambda image, config: self._recognize_with_retry(job_id, cancel_event, image, config),
-                    publish=publish_layout,
-                )
-                results.append(
-                    {
+                if cancel_event.is_set():
+                    return {"slide_id": slide_id, "status": "cancelled"}
+                actual_hash = hashlib.sha256(image_bytes).hexdigest()
+                if actual_hash != expected_hash:
+                    return {"slide_id": slide_id, "status": "stale_input"}
+                try:
+                    def publish_layout(payload, previous):
+                        with self._deps.lock_for(self._project(project_id)):
+                            if cancel_event.is_set():
+                                raise ValueError("cancelled")
+                            current = self._read_image(run_dir, slide_id)
+                            if current is None or hashlib.sha256(current).hexdigest() != expected_hash:
+                                raise ValueError("stale_input")
+                            try:
+                                latest = self._deps.text_layout_builder.load(run_dir, slide_id)
+                            except ValueError:
+                                latest = None
+                            if latest != previous:
+                                raise ValueError("layout_changed")
+                            self._deps.text_layout_builder.save(run_dir, slide_id, payload)
+                    layout, detected = self._deps.text_layout_builder.get_or_detect(
+                        run_dir,
+                        slide_id,
+                        image_bytes,
+                        actual_hash,
+                        image_size,
+                        recognize=lambda image, config: self._recognize_with_retry(job_id, cancel_event, image, config),
+                        publish=publish_layout,
+                    )
+                    return {
                         "slide_id": slide_id,
                         "status": "detected" if detected else "cached",
                         "layout_revision": layout.get("layout_revision"),
                         "granularity": layout.get("engine", {}).get("granularity"),
                     }
-                )
-            except Exception as exc:
-                # 单页失败不拖垮整批;错误文本先脱敏再落库
-                from annotation_job_store import _sanitize_error
+                except Exception as exc:
+                    from annotation_job_store import _sanitize_error
 
-                status = "stale_input" if str(exc) in ("stale_input", "layout_changed") else "failed"
-                results.append({"slide_id": slide_id, "status": status, "error": _sanitize_error(str(exc))[:300]})
-            store.update_progress(job_id, 10 + int(80 * (index + 1) / max(1, total)), stage="detect")
+                    status = "stale_input" if str(exc) in ("stale_input", "layout_changed") else "failed"
+                    return {"slide_id": slide_id, "status": status, "error": _sanitize_error(str(exc))[:300]}
+            finally:
+                reset_current_account_id(tok)
+
+        results_by_index: Dict[int, Dict[str, Any]] = {}
+        completed = 0
+        workers = min(4, max(1, total))
+        if workers <= 1:
+            for index, target in enumerate(slide_targets):
+                if cancel_event.is_set():
+                    store.mark_cancelled(job_id)
+                    return
+                results_by_index[index] = _detect_one(target)
+                completed += 1
+                store.update_progress(job_id, 10 + int(80 * completed / max(1, total)), stage="detect")
+        else:
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ann-detect") as pool:
+                future_map = {pool.submit(_detect_one, target): idx for idx, target in enumerate(slide_targets)}
+                for fut in as_completed(future_map):
+                    idx = future_map[fut]
+                    results_by_index[idx] = fut.result()
+                    completed += 1
+                    store.update_progress(job_id, 10 + int(80 * completed / max(1, total)), stage="detect")
+
         if cancel_event.is_set():
             store.mark_cancelled(job_id)
             return
+        results = [results_by_index[i] for i in range(total) if i in results_by_index]
         failed = [result for result in results if result.get("status") == "failed"]
         if failed and len(failed) == len(results):
-            # 全部页面失败:任务按失败收场,不得向用户谎报"识别完成"
             store.mark_failed(job_id, str(failed[0].get("error") or "detect failed"))
             return
         store.mark_succeeded(job_id, "done", {"slides": results})
@@ -376,6 +399,9 @@ class AnnotationJobManager:
         store.mark_succeeded(job_id, "done", {"slides": results})
 
     def _run_plan(self, job_id: str, project_id: str, slide_ids: List[str], cancel_event: threading.Event) -> None:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from account_context import get_current_account_id, reset_current_account_id, set_current_account_id
+
         store = self._deps.job_store
         annotation_store = self._deps.annotation_store
         planner = self._deps.planner
@@ -384,107 +410,123 @@ class AnnotationJobManager:
             return
         store.mark_running(job_id, "plan")
         run_dir = self._run_dir(project_id)
-
-        results: List[Dict[str, Any]] = []
+        account_id = get_current_account_id()
         total = len(slide_ids)
-        for index, slide_id in enumerate(slide_ids):
-            if cancel_event.is_set():
-                store.mark_cancelled(job_id)
-                return
-            # ---- 短锁 1:读取输入快照(页面 revision、图像/讲稿哈希) ----
-            project = self._project(project_id)
-            canvas = self._canvas_for(project)
-            with self._deps.lock_for(project):
-                page = annotation_store.read_page(run_dir, slide_id, canvas=canvas)
-                page_revision = page.revision if page else 0
-                image_bytes = self._read_image(run_dir, slide_id)
-                image_hash = hashlib.sha256(image_bytes).hexdigest() if image_bytes else None
-                narration_hash = self._file_hash(run_dir, slide_id, "narration_beats.json")
-                layout = self._deps.text_layout_builder.load(run_dir, slide_id)
-            if image_hash is None or narration_hash is None:
-                results.append({"slide_id": slide_id, "status": "skipped", "reason": "missing_inputs"})
-                continue
-            if layout is None:
-                results.append({"slide_id": slide_id, "status": "skipped", "reason": "no_text_layout"})
-                continue
-            beats = [
-                {
-                    "beat_id": str(b.get("id")),
-                    "spoken_text": str(b.get("spoken_text") or ""),
-                    **({"group_id": str(b.get("group_id"))} if b.get("group_id") else {}),
-                }
-                for b in self._read_beats(run_dir, slide_id)
-            ]
-            from annotation_spatial import enrich_candidates_with_mask_groups
-            from annotation_text_layout import candidate_tokens
 
-            enriched_beats, enriched_candidates = enrich_candidates_with_mask_groups(
-                run_dir, slide_id, candidate_tokens(layout), beats
-            )
-
-            settings = annotation_store.read_settings(run_dir)
-            configured_emphasis = settings.defaults.get("emphasis") if settings else None
-            emphasis = configured_emphasis if configured_emphasis in EMPHASIS_LEVELS else "moderate"
+        def _plan_one(slide_id: str) -> Dict[str, Any]:
+            tok = set_current_account_id(account_id)
             try:
-                items, snapshot, issues = planner.plan_slide(
-                    run_dir,
-                    slide_id,
-                    enriched_beats,
-                    enriched_candidates,
-                    page,
-                    emphasis=emphasis,
-                    image_hash=image_hash,
-                    narration_hash=narration_hash,
-                    now_iso=self._deps.now_iso(),
-                )
-            except Exception as exc:
-                from annotation_job_store import _sanitize_error
-
-                results.append({"slide_id": slide_id, "status": "failed", "error": _sanitize_error(str(exc))[:300]})
-                store.update_progress(job_id, 10 + int(80 * (index + 1) / max(1, total)), stage="plan")
-                continue
-
-            # ---- 短锁 2:发布前复核输入版本与页面 revision ----
-            with self._deps.lock_for(project):
                 if cancel_event.is_set():
-                    store.mark_cancelled(job_id)
-                    return
-                current_page = annotation_store.read_page(run_dir, slide_id, canvas=canvas)
-                current_revision = current_page.revision if current_page else 0
-                current_image = self._read_image(run_dir, slide_id)
-                current_image_hash = hashlib.sha256(current_image).hexdigest() if current_image else None
-                if (
-                    current_revision != page_revision
-                    or current_image_hash != image_hash
-                    or self._file_hash(run_dir, slide_id, "narration_beats.json") != narration_hash
-                ):
-                    results.append({"slide_id": slide_id, "status": "stale_input"})
-                    continue
-                merged = list(current_page.items) if current_page else []
-                assigned = []
-                for item in items:
-                    assigned.append(
-                        _with_id(item, _next_id(merged))
+                    return {"slide_id": slide_id, "status": "cancelled"}
+                project = self._project(project_id)
+                canvas = self._canvas_for(project)
+                with self._deps.lock_for(project):
+                    page = annotation_store.read_page(run_dir, slide_id, canvas=canvas)
+                    page_revision = page.revision if page else 0
+                    image_bytes = self._read_image(run_dir, slide_id)
+                    image_hash = hashlib.sha256(image_bytes).hexdigest() if image_bytes else None
+                    narration_hash = self._file_hash(run_dir, slide_id, "narration_beats.json")
+                    layout = self._deps.text_layout_builder.load(run_dir, slide_id)
+                if image_hash is None or narration_hash is None:
+                    return {"slide_id": slide_id, "status": "skipped", "reason": "missing_inputs"}
+                if layout is None:
+                    return {"slide_id": slide_id, "status": "skipped", "reason": "no_text_layout"}
+                beats = [
+                    {
+                        "beat_id": str(b.get("id")),
+                        "spoken_text": str(b.get("spoken_text") or ""),
+                        **({"group_id": str(b.get("group_id"))} if b.get("group_id") else {}),
+                    }
+                    for b in self._read_beats(run_dir, slide_id)
+                ]
+                from annotation_spatial import enrich_candidates_with_mask_groups
+                from annotation_text_layout import candidate_tokens
+
+                enriched_beats, enriched_candidates = enrich_candidates_with_mask_groups(
+                    run_dir, slide_id, candidate_tokens(layout), beats
+                )
+                settings = annotation_store.read_settings(run_dir)
+                configured_emphasis = settings.defaults.get("emphasis") if settings else None
+                emphasis = configured_emphasis if configured_emphasis in EMPHASIS_LEVELS else "moderate"
+                try:
+                    items, snapshot, issues = planner.plan_slide(
+                        run_dir,
+                        slide_id,
+                        enriched_beats,
+                        enriched_candidates,
+                        page,
+                        emphasis=emphasis,
+                        image_hash=image_hash,
+                        narration_hash=narration_hash,
+                        now_iso=self._deps.now_iso(),
                     )
-                    merged.append(assigned[-1])
-                if assigned:
-                    updated_page = _page_with(revision=page_revision + 1, slide_id=slide_id, items=merged, snapshot=snapshot, now=self._deps.now_iso())
-                    annotation_store.write_page(run_dir, slide_id, updated_page)
-            results.append(
-                {
+                except Exception as exc:
+                    from annotation_job_store import _sanitize_error
+
+                    return {"slide_id": slide_id, "status": "failed", "error": _sanitize_error(str(exc))[:300]}
+
+                with self._deps.lock_for(project):
+                    if cancel_event.is_set():
+                        return {"slide_id": slide_id, "status": "cancelled"}
+                    current_page = annotation_store.read_page(run_dir, slide_id, canvas=canvas)
+                    current_revision = current_page.revision if current_page else 0
+                    current_image = self._read_image(run_dir, slide_id)
+                    current_image_hash = hashlib.sha256(current_image).hexdigest() if current_image else None
+                    if (
+                        current_revision != page_revision
+                        or current_image_hash != image_hash
+                        or self._file_hash(run_dir, slide_id, "narration_beats.json") != narration_hash
+                    ):
+                        return {"slide_id": slide_id, "status": "stale_input"}
+                    merged = list(current_page.items) if current_page else []
+                    assigned = []
+                    for item in items:
+                        assigned.append(_with_id(item, _next_id(merged)))
+                        merged.append(assigned[-1])
+                    if assigned:
+                        updated_page = _page_with(
+                            revision=page_revision + 1,
+                            slide_id=slide_id,
+                            items=merged,
+                            snapshot=snapshot,
+                            now=self._deps.now_iso(),
+                        )
+                        annotation_store.write_page(run_dir, slide_id, updated_page)
+                return {
                     "slide_id": slide_id,
                     "status": "planned",
                     "added": len(assigned),
                     "review_issues": [issue.code for issue in issues],
                 }
-            )
-            store.update_progress(job_id, 10 + int(80 * (index + 1) / max(1, total)), stage="plan")
+            finally:
+                reset_current_account_id(tok)
+
+        results_by_index: Dict[int, Dict[str, Any]] = {}
+        completed = 0
+        workers = min(4, max(1, total))
+        if workers <= 1:
+            for index, slide_id in enumerate(slide_ids):
+                if cancel_event.is_set():
+                    store.mark_cancelled(job_id)
+                    return
+                results_by_index[index] = _plan_one(slide_id)
+                completed += 1
+                store.update_progress(job_id, 10 + int(80 * completed / max(1, total)), stage="plan")
+        else:
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ann-plan") as pool:
+                future_map = {pool.submit(_plan_one, sid): idx for idx, sid in enumerate(slide_ids)}
+                for fut in as_completed(future_map):
+                    idx = future_map[fut]
+                    results_by_index[idx] = fut.result()
+                    completed += 1
+                    store.update_progress(job_id, 10 + int(80 * completed / max(1, total)), stage="plan")
+
         if cancel_event.is_set():
             store.mark_cancelled(job_id)
             return
+        results = [results_by_index[i] for i in range(total) if i in results_by_index]
         failed = [result for result in results if result.get("status") == "failed"]
         if failed and len(failed) == len(results):
-            # 全部页面失败:任务按失败收场,不得向用户谎报"AI 重点已生成"
             store.mark_failed(job_id, str(failed[0].get("error") or "plan failed"))
             return
         store.mark_succeeded(job_id, "done", {"slides": results})

@@ -256,10 +256,17 @@ class VideoRenderService:
         self,
         db: Session,
         project_id: str,
+        *,
+        slide_id: str | None = None,
     ) -> dict[str, Any]:
         project = self.get_project(db, project_id)
+        normalized_slide_id = str(slide_id or "").strip() or None
+        if normalized_slide_id:
+            valid_ids = self._read_contract_slide_ids(project.run_dir)
+            if valid_ids and normalized_slide_id not in valid_ids:
+                raise VideoRenderError(404, f"找不到要预览的页面：{normalized_slide_id}")
         self.validate_submission(project)
-        submission_key = self._submission_key(project)
+        submission_key = self._submission_key(project, slide_id=normalized_slide_id)
 
         project_lock = self._project_lock(project_id)
         if not project_lock.acquire(blocking=False):
@@ -379,6 +386,7 @@ class VideoRenderService:
                 task_id,
                 project_lock,
                 getattr(project, "account_id", None) or get_current_account_id(),
+                normalized_slide_id,
             )
             if future is not None:
                 def stop_queued():
@@ -413,7 +421,7 @@ class VideoRenderService:
             "message": "渲染已启动，请轮询 render-status 接口",
         }
 
-    def _submission_key(self, project: Project) -> str:
+    def _submission_key(self, project: Project, *, slide_id: str | None = None) -> str:
         """Hash the complete render input without persisting sensitive data.
 
         The artifact fingerprint already covers the ordered Slide assets,
@@ -475,6 +483,7 @@ class VideoRenderService:
                     ),
                     "fps": RENDER_OUTPUT_FPS,
                     "codec": RENDER_OUTPUT_CODEC,
+                    **({"slide_id": slide_id} if slide_id else {}),
                 },
             }
         )
@@ -690,6 +699,7 @@ class VideoRenderService:
         task_id: str,
         render_lock: threading.Lock | None = None,
         account_id: str = "default",
+        slide_id: str | None = None,
     ) -> None:
         """执行一次视频渲染任务。
 
@@ -722,31 +732,36 @@ class VideoRenderService:
                 generation_control.checkpoint(project_id, 'video')
                 # proceeds. Never publish the result as the current version
                 # when that happens.
-                submission_at_start = self._submission_key(project)
+                submission_at_start = self._submission_key(project, slide_id=slide_id)
                 from project_impact_service import snapshot_impacts
 
                 output_impacts_at_start = snapshot_impacts(
                     project.run_dir, affected=("output",)
                 )
                 render_started = time.time()
-                result = self.runner.run(
-                    project,
-                    output_dir=self.project_video_dir(project),
-                    set_stage=lambda stage: self._controlled_stage(project_id, task_id, stage),
-                )
+                run_kwargs: dict[str, Any] = {
+                    "output_dir": self.project_video_dir(project),
+                    "set_stage": lambda stage: self._controlled_stage(project_id, task_id, stage),
+                }
+                if slide_id:
+                    run_kwargs["slide_id"] = slide_id
+                result = self.runner.run(project, **run_kwargs)
                 render_elapsed = round(time.time() - render_started, 1)
                 logger.info(
-                    "[render-time] project=%s stage=remotion elapsed=%ss",
-                    project.id, render_elapsed,
+                    "[render-time] project=%s stage=remotion elapsed=%ss slide_id=%s",
+                    project.id, render_elapsed, slide_id or "all",
                 )
-                # 数字人讲解合成：启用时把圆形/矩形窗口叠加到渲染视频上
+                # 数字人讲解合成：仅整片渲染启用，单页快速预览跳过
                 composite_started = time.time()
-                result, dh_composited = self._apply_digital_human_composite(
-                    project,
-                    result,
-                    task_id,
-                )
-                if self._submission_key(project) != submission_at_start:
+                if slide_id:
+                    dh_composited = False
+                else:
+                    result, dh_composited = self._apply_digital_human_composite(
+                        project,
+                        result,
+                        task_id,
+                    )
+                if self._submission_key(project, slide_id=slide_id) != submission_at_start:
                     raise RuntimeError(
                         "渲染期间项目输入已变化；旧成品保留，请检查修改后重新生成。"
                     )
@@ -788,6 +803,10 @@ class VideoRenderService:
                     "color_standard": "bt709_tv_yuv420p",
                     "color_validation": result.color_validation,
                     "digital_human_composite": dh_composited,
+                    "preview_slide_id": slide_id,
+                    "cover_filename": (
+                        None if slide_id else self._export_video_cover_png(project, result.output_path)
+                    ),
                     "timing_sec": {
                         "remotion_render": render_elapsed,
                         "digital_human_composite": composite_elapsed,
@@ -846,6 +865,49 @@ class VideoRenderService:
                     render_lock.release()
             finally:
                 reset_current_account_id(account_context_token)
+
+    def _export_video_cover_png(
+        self,
+        project: Project,
+        video_path: Path,
+    ) -> str | None:
+        """Export a crisp cover PNG (<video_stem>.cover.png) alongside the rendered MP4.
+
+        Prefers the first slide's crisp visual_draft.png; falls back to extracting a
+        frame from the rendered MP4 via FFmpeg. Best-effort, never fails a render.
+        """
+        import shutil
+
+        cover_path = video_path.with_suffix(".cover.png")
+        try:
+            slide_ids = self._read_contract_slide_ids(project.run_dir)
+            if slide_ids:
+                first_draft = Path(project.run_dir) / "slides" / slide_ids[0] / "visual_draft.png"
+                if first_draft.is_file() and first_draft.stat().st_size > 1024:
+                    shutil.copy2(first_draft, cover_path)
+                    return cover_path.name
+            ffmpeg = resolve_media_tool("ffmpeg", self.config.repo_root)
+            if ffmpeg and video_path.is_file():
+                res = self.runner.dependencies.run_subprocess_bounded(
+                    [
+                        ffmpeg,
+                        "-y",
+                        "-ss",
+                        "1.0",
+                        "-i",
+                        str(video_path),
+                        "-frames:v",
+                        "1",
+                        str(cover_path),
+                    ],
+                    timeout_sec=30,
+                    capture_output=True,
+                )
+                if res.returncode == 0 and cover_path.is_file() and cover_path.stat().st_size > 1024:
+                    return cover_path.name
+        except Exception:
+            logger.debug("Auto cover export skipped for %s", video_path.name, exc_info=True)
+        return None
 
     def _apply_digital_human_composite(
         self,

@@ -1388,9 +1388,94 @@ def _resolve_step3_ocr_config():
     return BaiduOcrEngineConfig(
         api_key=api_key,
         secret_key=secret_key,
-        recognize_granularity="big",
-        timeout_sec=12.0,
+        recognize_granularity="small",
+        timeout_sec=15.0,
     )
+
+
+def _seed_step6_text_layout_cache(
+    project: Project,
+    slide_id: str,
+    final_image_path: str,
+    ocr_result: Any,
+    ocr_cfg: Any,
+    ocr_image_bytes: bytes,
+) -> bool:
+    """Persist Step 3 OCR result as Step 6 text_layout.json when image bytes match.
+
+    Uses the exact same cache_key & schema as annotation_text_layout so Step 6
+    OCR hits cache with zero duplicate Baidu OCR API requests.
+    """
+    try:
+        import hashlib as _hashlib
+        from PIL import Image as _PILImage
+
+        final_path = Path(final_image_path)
+        if not final_path.is_file():
+            return False
+        final_bytes = final_path.read_bytes()
+        if final_bytes != ocr_image_bytes:
+            return False
+        from annotation_ocr_baidu import BaiduOcrEngineConfig, build_ocr_cache_key
+        from annotation_text_layout import TEXT_LAYOUT_FILE, build_layout_payload_from_ocr
+        from pipeline_lifecycle import write_json_atomic
+        from project_storage import slide_file
+
+        # Match annotation_runtime's default timeout_sec/public_snapshot (timeout_sec is excluded from public_snapshot)
+        canonical_cfg = BaiduOcrEngineConfig(
+            api_key=ocr_cfg.api_key,
+            secret_key=ocr_cfg.secret_key,
+            recognize_granularity="small",
+        )
+        cache_key = build_ocr_cache_key(final_bytes, canonical_cfg)
+        image_hash = _hashlib.sha256(final_bytes).hexdigest()
+        with _PILImage.open(final_path) as im:
+            image_size = (int(im.width), int(im.height))
+        payload = build_layout_payload_from_ocr(
+            slide_id,
+            image_hash,
+            image_size,
+            ocr_result,
+            layout_revision=1,
+            cache_key=cache_key,
+            created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        )
+        out_path = Path(slide_file(project.run_dir, slide_id, TEXT_LAYOUT_FILE))
+        write_json_atomic(out_path, payload)
+        return True
+    except Exception:
+        logger.debug("Step 3 -> Step 6 OCR cache seed skipped for %s", slide_id, exc_info=True)
+        return False
+
+
+def _auto_slide1_style_anchor_path(project: Project, slide_id: str) -> Optional[str]:
+    """Return slide_001's visual_draft.png as an automatic style anchor for slides 2..N."""
+    if os.environ.get("PPT_STUDIO_STEP3_AUTO_STYLE_ANCHOR", "1").strip() == "0":
+        return None
+    try:
+        from project_config_runtime import get_config_value
+
+        if get_config_value(project, "image_style.auto_style_anchor", True) is False:
+            return None
+    except Exception:
+        pass
+    contract_path = Path(project.run_dir) / "planning" / "visual_contract.json"
+    if not contract_path.is_file():
+        return None
+    try:
+        data = json.loads(contract_path.read_text(encoding="utf-8-sig"))
+        slides = data.get("slides") if isinstance(data, dict) else None
+        if not isinstance(slides, list) or len(slides) < 2:
+            return None
+        first_sid = str(slides[0].get("slide_id") or "").strip() if isinstance(slides[0], dict) else ""
+        if not first_sid or first_sid == str(slide_id):
+            return None
+        anchor = Path(project.run_dir) / "slides" / first_sid / "visual_draft.png"
+        if anchor.is_file() and anchor.stat().st_size > 1024:
+            return str(anchor)
+    except Exception:
+        return None
+    return None
 
 
 def _find_contract_slide_for_qa(project: Project, slide_id: str) -> Optional[Dict[str, Any]]:
@@ -1425,7 +1510,11 @@ def _run_step3_ocr_fidelity_audit(
 
     img_data = Path(image_path).read_bytes()
     ocr_res = recognize_text_lines(img_data, ocr_cfg)
-    return audit_step3_ocr_text_fidelity(ocr_res.lines, slide, title_enabled=title_enabled)
+    report = audit_step3_ocr_text_fidelity(ocr_res.lines, slide, title_enabled=title_enabled)
+    report["_ocr_result"] = ocr_res
+    report["_ocr_cfg"] = ocr_cfg
+    report["_ocr_bytes"] = img_data
+    return report
 
 
 def _generate_slide_image_impl(
@@ -1514,6 +1603,12 @@ def _generate_slide_image_impl(
             ),
         )
     ip_reference_paths = ip_character_reference_paths(project, slide_id)
+    auto_anchor_used = False
+    if not style_reference_paths and not preview and reference_policy["policy"] != "text_only":
+        anchor_path = _auto_slide1_style_anchor_path(project, str(slide_id))
+        if anchor_path:
+            style_reference_paths = [anchor_path]
+            auto_anchor_used = True
     reference_paths = list(style_reference_paths) + list(ip_reference_paths)
     use_reference_images = False
     max_reference_images = 3
@@ -1521,6 +1616,11 @@ def _generate_slide_image_impl(
         use_reference_images, max_reference_images = _image_reference_capability(
             model, base_url, image_public_config, reference_paths
         )
+        if auto_anchor_used and use_reference_images:
+            effective_prompt += (
+                "\n\n风格一致性锚点：参考附带的首页风格图，保持一致的线条笔触、配色板、角色画风与纯白留白质感；"
+                "严禁照搬首页的构图、文字或具体元素，必须严格按当前页最小输入全新绘制。"
+            )
         if (
             reference_policy["policy"] == "required"
             and max_reference_images < reference_policy["minimum"]
@@ -1740,6 +1840,7 @@ def _generate_slide_image_impl(
                         subtitles_enabled=qa_subs,
                         is_portrait=qa_is_portrait,
                     )
+                    ocr_qa_capture = None
                     try:
                         ocr_qa = _run_step3_ocr_fidelity_audit(
                             project,
@@ -1749,6 +1850,11 @@ def _generate_slide_image_impl(
                         )
                         if ocr_qa and ocr_qa.get("checked"):
                             qa_audit["ocr_text_avg_ratio"] = ocr_qa["avg_ratio"]
+                            ocr_qa_capture = (
+                                ocr_qa.get("_ocr_result"),
+                                ocr_qa.get("_ocr_cfg"),
+                                ocr_qa.get("_ocr_bytes"),
+                            )
                             if ocr_qa.get("severe_defect") and ocr_qa.get("defect_code"):
                                 qa_defects.append(str(ocr_qa["defect_code"]))
                     except Exception:
@@ -1766,6 +1872,7 @@ def _generate_slide_image_impl(
                             "score": qa_score,
                             "img_bytes": img_bytes,
                             "defects": qa_defects,
+                            "ocr_capture": ocr_qa_capture,
                         }
                     else:
                         shutil.copy2(best_qa_path, save_path)
@@ -1815,6 +1922,12 @@ def _generate_slide_image_impl(
                     source="generated",
                 )
                 seal_mask_source_pair(Path(save_path))
+                if not preview and isinstance(best_qa_candidate, dict) and best_qa_candidate.get("ocr_capture"):
+                    cap_res, cap_cfg, cap_bytes = best_qa_candidate["ocr_capture"]
+                    if cap_res is not None and cap_cfg is not None and cap_bytes:
+                        _seed_step6_text_layout_cache(
+                            project, str(slide_id), save_path, cap_res, cap_cfg, cap_bytes
+                        )
                 with reveal_lock_for(project):
                     if current_input_version() != input_version:
                         raise HTTPException(

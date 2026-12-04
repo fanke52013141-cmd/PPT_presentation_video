@@ -555,6 +555,12 @@ def compose_slide(
         else:
             raw_master_path = None
 
+    build_fingerprint = _slide_reveal_cache_fingerprint(
+        slide, canvas, source_sha256, raw_source_sha256
+    )
+    if _slide_reveal_cache_valid(production_slide_dir, build_fingerprint):
+        return
+
     def cut_layer(painted_alpha: Image.Image) -> tuple[Image.Image, Image.Image, dict[str, Any]]:
         layer, alpha, stats = masked_outer_white_cutout(
             source_master,
@@ -764,6 +770,7 @@ def compose_slide(
         },
         "source_sha256": source_sha256,
         "raw_source_sha256": raw_source_sha256,
+        "build_fingerprint": build_fingerprint,
         "static_groups": static_group_reports,
         "warnings": warnings,
         "dual_state_qa": dual_state_qa,
@@ -774,6 +781,50 @@ def compose_slide(
         "groups": group_reports,
     })
     publish_slide_outputs(slide_dir, production_slide_dir)
+
+
+def _slide_reveal_cache_fingerprint(
+    slide: dict[str, Any],
+    canvas: dict[str, Any],
+    source_sha256: str,
+    raw_source_sha256: str,
+) -> str:
+    payload = {
+        "pipeline_version": PIPELINE_VERSION,
+        "canvas": canvas,
+        "source_sha256": source_sha256,
+        "raw_source_sha256": raw_source_sha256,
+        "slide": slide,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _slide_reveal_cache_valid(production_slide_dir: Path, expected_fingerprint: str) -> bool:
+    if os.environ.get("PPT_STUDIO_REVEAL_CACHE", "1").strip() == "0":
+        return False
+    report_path = production_slide_dir / "reveal_report.json"
+    scene_path = production_slide_dir / "scene.json"
+    timeline_path = production_slide_dir / "animation_timeline.json"
+    if not (report_path.is_file() and scene_path.is_file() and timeline_path.is_file()):
+        return False
+    try:
+        report = read_json(report_path)
+        if report.get("pipeline_version") != PIPELINE_VERSION:
+            return False
+        if report.get("build_fingerprint") != expected_fingerprint:
+            return False
+        scene = read_json(scene_path)
+        for layer in scene.get("layers") or []:
+            asset = str(layer.get("asset") or "")
+            if asset and not (production_slide_dir / asset).is_file():
+                return False
+        bg_asset = str(((scene.get("canvas") or {}).get("background_asset")) or "")
+        if bg_asset and not (production_slide_dir / bg_asset).is_file():
+            return False
+        return True
+    except Exception:
+        return False
 
 
 def build_manifest(
@@ -800,7 +851,20 @@ def build_manifest(
     for slide in selected_slides:
         if not isinstance(slide, dict):
             raise RevealBuildError("Each slide must be an object")
-        compose_slide(slide, manifest_path.parent, repo_root, canvas)
+    if len(selected_slides) <= 1:
+        for slide in selected_slides:
+            compose_slide(slide, manifest_path.parent, repo_root, canvas)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        workers = min(4, max(2, (os.cpu_count() or 2) // 2), len(selected_slides))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="reveal-build") as pool:
+            futures = [
+                pool.submit(compose_slide, slide, manifest_path.parent, repo_root, canvas)
+                for slide in selected_slides
+            ]
+            for fut in futures:
+                fut.result()
     return len(selected_slides)
 
 

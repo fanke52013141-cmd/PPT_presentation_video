@@ -213,18 +213,23 @@ def _find_group(groups: list[dict[str, Any]], gid: str) -> dict[str, Any] | None
     return None
 
 
-def _migrate_legacy_default_reveal(group: dict[str, Any]) -> None:
+def _migrate_legacy_default_reveal(
+    group: dict[str, Any],
+    default_reveal: dict[str, Any] | None = None,
+) -> None:
     """Replace only the old default wipe, preserving deliberate custom animation."""
     reveal = group.get("reveal") if isinstance(group.get("reveal"), dict) else {}
+    effective_default = (
+        dict(default_reveal)
+        if isinstance(default_reveal, dict) and default_reveal.get("type")
+        else {"type": "crop_fade_up", "duration": 0.25}
+    )
     if not reveal:
-        # Semantic groups created by AI Mask do not necessarily originate from
-        # the coordinate template.  Give those groups the current production
-        # default explicitly; otherwise the scene builder falls back to its
-        # historical 0.75 s duration and the picture is still animating after
-        # the narration has begun.
+        # Semantic groups created by AI Mask inherit the manifest's configured
+        # default reveal (e.g. scratch_reveal for handdrawn packages) instead of
+        # silently resetting back to crop_fade_up.
         group["reveal"] = {
-            "type": "crop_fade_up",
-            "duration": 0.25,
+            **effective_default,
             "auto_default": True,
         }
         return
@@ -234,7 +239,7 @@ def _migrate_legacy_default_reveal(group: dict[str, Any]) -> None:
     except (TypeError, ValueError):
         duration = 0.0
     if reveal_type == "wipe_left_to_right" and abs(duration - 0.75) <= 0.001:
-        group["reveal"] = {"type": "crop_fade_up", "duration": 0.25, "auto_migrated": True}
+        group["reveal"] = {**effective_default, "auto_migrated": True}
 
 
 def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: dict[str, Any], match_payload: dict[str, Any], settings: dict[str, Any]) -> dict[str, int]:
@@ -322,6 +327,11 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
         if not match.get("below_threshold")
         and any(str(element_id) in by_element for element_id in match.get("element_ids", []) or [])
     }
+    manifest_default_reveal = (
+        (manifest.get("animation_defaults") or {}).get("reveal")
+        if isinstance(manifest.get("animation_defaults"), dict)
+        else None
+    )
     for match in matches:
         gid = str(match.get("group_id") or "")
         if match.get("below_threshold"):
@@ -357,7 +367,7 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
                     "z_index": 40 + len(collection),
                 }
                 collection.append(group)
-            _migrate_legacy_default_reveal(group)
+            _migrate_legacy_default_reveal(group, default_reveal=manifest_default_reveal)
             if str(group.get("review_status") or "").lower() in {"approved", "locked"}:
                 continue
             # Human corrections are always authoritative. Only a pristine Mask

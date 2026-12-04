@@ -44,6 +44,7 @@ node_modules/
 dist/
 build/
 .remotion/
+scripts/remotion/.remotion_bundle/
 scripts/remotion/public/runtime/
 
 # Python

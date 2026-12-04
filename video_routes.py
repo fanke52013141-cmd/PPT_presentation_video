@@ -41,13 +41,14 @@ def _service_call(
 @router.post("/api/projects/{project_id}/steps/8/render")
 def render_video(
     project_id: str,
+    slide_id: str | None = Query(None),
     db: Session = Depends(get_db),
     service: VideoRenderService = Depends(
         get_video_render_service
     ),
 ) -> dict[str, Any]:
     return _service_call(
-        lambda: service.start_render(db, project_id),
+        lambda: service.start_render(db, project_id, slide_id=slide_id),
         project_id=project_id,
         step="render",
     )

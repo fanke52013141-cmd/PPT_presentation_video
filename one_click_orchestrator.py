@@ -1389,48 +1389,92 @@ def _run_pipeline(
                             )
                         raise
 
-                # 显式的 future -> slide_id 映射：任何一页的最终结果都能准确
-                # 归位，成功页保留、失败页聚合，批次不在中途因单页错误提前结束。
-                with ThreadPoolExecutor(
-                    max_workers=image_workers,
-                    thread_name_prefix="one-click-image",
-                ) as executor:
-                    future_to_slide = {
-                        executor.submit(
-                            generate_limited_image, index, slide_id, prompt
-                        ): slide_id
-                        for index, slide_id, prompt in image_jobs
-                    }
-                    for future in as_completed(future_to_slide):
-                        slide_id = future_to_slide[future]
-                        try:
-                            _, _, _, elapsed_sec = future.result()
-                        except Exception as exc:
-                            page_outcomes.append(
-                                _image_failure_outcome(slide_id, exc)
-                            )
-                            continue
+                # 首图风格锚定（#2）：若未设置手动风格参考图且开启 auto_style_anchor，
+                # 且首页在待生图队列中，则先生成首页作为后续 2..N 页并行的视觉风格锚点。
+                all_contract_slides = _slide_ids(project)
+                first_contract_sid = all_contract_slides[0] if all_contract_slides else ""
+                auto_anchor_enabled = (
+                    os.environ.get("PPT_STUDIO_STEP3_AUTO_STYLE_ANCHOR", "1").strip() != "0"
+                    and get_config_value(project, "image_style.auto_style_anchor", True) is not False
+                    and len(image_jobs) >= 2
+                    and first_contract_sid
+                    and any(sid == first_contract_sid for _, sid, _ in image_jobs)
+                )
+                if auto_anchor_enabled:
+                    try:
+                        from project_style_reference_service import project_reference_paths
+
+                        if project_reference_paths(project):
+                            auto_anchor_enabled = False
+                    except Exception:
+                        pass
+
+                remaining_jobs = list(image_jobs)
+                if auto_anchor_enabled:
+                    anchor_job = next(job for job in image_jobs if job[1] == first_contract_sid)
+                    remaining_jobs = [job for job in image_jobs if job[1] != first_contract_sid]
+                    try:
+                        _, _, _, elapsed_sec = generate_limited_image(*anchor_job)
                         generated += 1
-                        completed_slide_ids.append(slide_id)
-                        page_outcomes.append(
-                            {
-                                "slide_id": slide_id,
-                                "ok": True,
-                                "elapsed_sec": elapsed_sec,
-                            }
-                        )
+                        completed_slide_ids.append(first_contract_sid)
+                        page_outcomes.append({"slide_id": first_contract_sid, "ok": True, "elapsed_sec": elapsed_sec})
                         dependencies.write_project_log(
                             project,
                             "step3_parallel_image_success",
-                            slide_id=slide_id,
+                            slide_id=first_contract_sid,
                             elapsed_sec=elapsed_sec,
+                            role="auto_style_anchor",
                         )
                         item = _stage(status, "images")
                         item["progress"] = generated / len(image_jobs)
-                        item["message"] = (
-                            f"已生成 {generated}/{len(image_jobs)} 张（刚完成 {slide_id}）"
-                        )
+                        item["message"] = f"已生成首图风格锚点 {first_contract_sid}（{generated}/{len(image_jobs)}），开始并行生成其余页面"
                         _save_status(project, status)
+                    except Exception as exc:
+                        page_outcomes.append(_image_failure_outcome(first_contract_sid, exc))
+
+                # 显式的 future -> slide_id 映射：任何一页的最终结果都能准确
+                # 归位，成功页保留、失败页聚合，批次不在中途因单页错误提前结束。
+                if remaining_jobs:
+                    with ThreadPoolExecutor(
+                        max_workers=min(image_workers, len(remaining_jobs)),
+                        thread_name_prefix="one-click-image",
+                    ) as executor:
+                        future_to_slide = {
+                            executor.submit(
+                                generate_limited_image, index, slide_id, prompt
+                            ): slide_id
+                            for index, slide_id, prompt in remaining_jobs
+                        }
+                        for future in as_completed(future_to_slide):
+                            slide_id = future_to_slide[future]
+                            try:
+                                _, _, _, elapsed_sec = future.result()
+                            except Exception as exc:
+                                page_outcomes.append(
+                                    _image_failure_outcome(slide_id, exc)
+                                )
+                                continue
+                            generated += 1
+                            completed_slide_ids.append(slide_id)
+                            page_outcomes.append(
+                                {
+                                    "slide_id": slide_id,
+                                    "ok": True,
+                                    "elapsed_sec": elapsed_sec,
+                                }
+                            )
+                            dependencies.write_project_log(
+                                project,
+                                "step3_parallel_image_success",
+                                slide_id=slide_id,
+                                elapsed_sec=elapsed_sec,
+                            )
+                            item = _stage(status, "images")
+                            item["progress"] = generated / len(image_jobs)
+                            item["message"] = (
+                                f"已生成 {generated}/{len(image_jobs)} 张（刚完成 {slide_id}）"
+                            )
+                            _save_status(project, status)
                 if completed_slide_ids:
                     # 已成功图片统一收尾（延迟失效 + 单次项目级失效提交），
                     # 与失败页解耦：失败页不影响成功页的下游状态。
@@ -1495,9 +1539,11 @@ def _run_pipeline(
             manifest = manifest_payload.get("manifest")
             if not isinstance(manifest, dict):
                 raise RuntimeError("整页场景清单返回为空")
-            # This legacy builder is still responsible for writing Step 7's
-            # static scene and timeline files, without running AI annotation.
-            _invoke(lambda: services.build_mask_assets(manifest), "Build full-frame scenes")
+            # When ai_mask will run immediately next, skip the throwaway full-frame
+            # reveal build here (ai_mask will rewrite reveal_manifest and build once).
+            will_run_ai_mask = should_run("ai_mask") and _should_annotate_ai_mask(project)
+            if not will_run_ai_mask:
+                _invoke(lambda: services.build_mask_assets(manifest), "Build full-frame scenes")
             _finish_stage(project, status, "confirm_images", "图片已确认，整页场景已准备")
             if _pause_at_stage_boundary(project, status, project_id):
                 return

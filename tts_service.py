@@ -1192,6 +1192,16 @@ def synthesize_tts_resumable(
                     )
                     logger.info("TTS silence compression for %s removed %.3fs",
                                 slide_id, compression["removed_sec"])
+                    try:
+                        from tts_silence_service import normalize_staged_tts_loudness
+
+                        norm_res = normalize_staged_tts_loudness(
+                            job["stage_paths"], repo_root=Path(__file__).resolve().parent,
+                        )
+                        if norm_res.get("normalized"):
+                            logger.info("TTS loudness normalized for %s (target=%s LUFS)", slide_id, norm_res.get("target_i_lufs"))
+                    except Exception:
+                        logger.debug("TTS loudness normalization skipped for %s", slide_id, exc_info=True)
                     if not _promote_staged_tts_outputs(job, project, db):
                         failed_slides.append({
                             "slide_id": slide_id,

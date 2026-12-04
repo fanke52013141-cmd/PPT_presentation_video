@@ -661,12 +661,26 @@
     delete payload.subtitles;
     const slideTitleEl = element('creation-config-slide-title-enabled');
     payload.slide_title = { enabled: slideTitleEl ? !!slideTitleEl.checked : true };
+    const autoStyleAnchorEl = element('creation-config-auto-style-anchor');
+    if (payload.image_style && typeof payload.image_style === 'object') {
+      payload.image_style.auto_style_anchor = autoStyleAnchorEl ? !!autoStyleAnchorEl.checked : true;
+    }
     const existingMask = objectValue(payload.mask);
     const defaultRevealEl = element('creation-config-mask-default-reveal');
     payload.mask = {
       ...existingMask,
       enabled: existingMask.enabled !== false,
       default_reveal: defaultRevealEl?.value || existingMask.default_reveal || 'crop_fade_up',
+    };
+    const existingAudioMix = objectValue(payload.audio_mix);
+    const scratchPenMode = element('creation-config-scratch-pen-mode')?.value || 'auto';
+    const sfxEl = element('creation-config-sfx-enabled');
+    const transitionEl = element('creation-config-transition-type');
+    payload.audio_mix = {
+      ...existingAudioMix,
+      sfx_enabled: sfxEl ? !!sfxEl.checked : true,
+      scratch_pen_enabled: scratchPenMode === 'always' ? true : (scratchPenMode === 'off' ? false : null),
+      transition_type: transitionEl?.value || existingAudioMix.transition_type || 'crossfade',
     };
     const pauseStep = document.querySelector('[data-creation-config-pause]:checked')?.dataset.creationConfigPause;
     const automation = objectValue(payload.automation);
@@ -714,10 +728,18 @@
     loadSubtitleIntoForm(value.subtitle || value.subtitles);
     const slideTitleToggle = element('creation-config-slide-title-enabled');
     if (slideTitleToggle) slideTitleToggle.checked = objectValue(value.slide_title).enabled !== false;
+    const autoStyleAnchorToggle = element('creation-config-auto-style-anchor');
+    if (autoStyleAnchorToggle) autoStyleAnchorToggle.checked = objectValue(value.image_style).auto_style_anchor !== false;
     setStringField(
       'creation-config-mask-default-reveal',
       objectValue(value.mask).default_reveal || 'crop_fade_up',
     );
+    const audioMix = objectValue(value.audio_mix);
+    const penVal = audioMix.scratch_pen_enabled === true ? 'always' : (audioMix.scratch_pen_enabled === false ? 'off' : 'auto');
+    setStringField('creation-config-scratch-pen-mode', penVal);
+    const sfxToggle = element('creation-config-sfx-enabled');
+    if (sfxToggle) sfxToggle.checked = audioMix.sfx_enabled !== false;
+    setStringField('creation-config-transition-type', audioMix.transition_type || 'crossfade');
     const automation = objectValue(value.automation);
     const automationMode = automation.mode === 'manual' ? 'manual' : 'auto';
     const modeControl = document.querySelector(`input[name="creation-config-automation-mode"][value="${automationMode}"]`);
@@ -1697,6 +1719,28 @@
     };
     element('creation-config-structured-editor')?.addEventListener('input', syncEditor);
     element('creation-config-structured-editor')?.addEventListener('change', syncEditor);
+    const applyScenePreset = kind => {
+      const isWhiteboard = kind === 'whiteboard';
+      const slideTitleToggle = element('creation-config-slide-title-enabled');
+      if (slideTitleToggle) slideTitleToggle.checked = !isWhiteboard;
+      const autoAnchorToggle = element('creation-config-auto-style-anchor');
+      if (autoAnchorToggle) autoAnchorToggle.checked = true;
+      setStringField('creation-config-mask-default-reveal', isWhiteboard ? 'scratch_reveal' : 'crop_fade_up');
+      setStringField('creation-config-scratch-pen-mode', isWhiteboard ? 'always' : 'auto');
+      const sfxToggle = element('creation-config-sfx-enabled');
+      if (sfxToggle) sfxToggle.checked = true;
+      setStringField('creation-config-transition-type', 'crossfade');
+      const maskRadio = document.querySelector('input[name="creation-config-mask-annotation"][value="true"]');
+      if (maskRadio) maskRadio.checked = true;
+      const annRadio = document.querySelector(
+        `input[name="creation-config-annotation-annotation"][value="${isWhiteboard ? 'false' : 'true'}"]`,
+      );
+      if (annRadio) annRadio.checked = true;
+      syncEditor();
+      toast(isWhiteboard ? '已套用「白底手绘科普」场景预设' : '已套用「标准 PPT 精讲」场景预设');
+    };
+    element('btn-creation-preset-ppt')?.addEventListener('click', () => applyScenePreset('ppt'));
+    element('btn-creation-preset-whiteboard')?.addEventListener('click', () => applyScenePreset('whiteboard'));
     element('modal-creation-config-management')?.addEventListener('click', event => {
       if (event.target?.id === 'modal-creation-config-management') closeCreationConfigManagement();
     });

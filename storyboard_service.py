@@ -809,8 +809,11 @@ def _execute_step2_visual_plan(
     *,
     repair_validation_error: str = "",
     previous_visual_plan: Optional[Dict[str, Any]] = None,
+    _persist: bool = True,
+    _allow_chunking: bool = True,
 ) -> Dict[str, Any]:
-    """Generate a visual plan, with at most one targeted atomicity repair call."""
+    """Generate a visual plan, with chunked parallelism for long articles and
+    targeted failing-slides-only atomicity repair."""
     prompts = read_step2_prompts_for_project(project, read_prompts=read_step2_prompts)
     if step2_visual_prompt_uses_legacy_contract(prompts["visual_system"]):
         raise HTTPException(
@@ -821,10 +824,66 @@ def _execute_step2_visual_plan(
                 "请载入最新内置模板或升级该自定义模板后再生成。"
             ),
         )
+    all_script_slides = [
+        s for s in (script_plan.get("slides") or []) if isinstance(s, dict)
+    ]
+    is_targeted_repair = bool(str(repair_validation_error or "").strip())
+    chunk_size = max(4, int(os.environ.get("PPT_STUDIO_STEP2B_CHUNK_SIZE", "8") or "8"))
+    if _allow_chunking and not is_targeted_repair and len(all_script_slides) > chunk_size:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from account_context import get_current_account_id, reset_current_account_id, set_current_account_id
+
+        account_id = get_current_account_id()
+        chunks = [
+            {"title": script_plan.get("title", ""), "slides": all_script_slides[i : i + chunk_size]}
+            for i in range(0, len(all_script_slides), chunk_size)
+        ]
+
+        def _run_chunk(sub_plan: Dict[str, Any]) -> List[Dict[str, Any]]:
+            tok = set_current_account_id(account_id)
+            try:
+                res = _execute_step2_visual_plan(
+                    project,
+                    sub_plan,
+                    _persist=False,
+                    _allow_chunking=False,
+                )
+                return list((res.get("visual_plan") or {}).get("slides") or [])
+            finally:
+                reset_current_account_id(tok)
+
+        merged_by_id: Dict[str, Dict[str, Any]] = {}
+        with ThreadPoolExecutor(max_workers=min(3, len(chunks)), thread_name_prefix="step2b-chunk") as pool:
+            futs = [pool.submit(_run_chunk, chunk) for chunk in chunks]
+            for fut in as_completed(futs):
+                for s in fut.result():
+                    sid = str(s.get("slide_id") or "")
+                    if sid:
+                        merged_by_id[sid] = s
+        ordered_slides = [
+            merged_by_id[str(s.get("slide_id") or "")]
+            for s in all_script_slides
+            if str(s.get("slide_id") or "") in merged_by_id
+        ]
+        merged_plan: Dict[str, Any] = {
+            "slides": ordered_slides,
+            "source_script_hash": _step2_script_plan_fingerprint(script_plan),
+        }
+        if _persist:
+            write_json_atomic(step2_visual_plan_path(project), merged_plan)
+            write_project_log(
+                project,
+                "step2_visual_plan_written",
+                trace_id=uuid.uuid4().hex[:8],
+                slide_count=len(ordered_slides),
+                source="chunked_parallel_generation",
+                chunk_count=len(chunks),
+            )
+        return {"success": True, "visual_plan": merged_plan}
+
     script_slide_ids = [
         str(s.get("slide_id") or "").strip()
-        for s in (script_plan.get("slides") or [])
-        if isinstance(s, dict)
+        for s in all_script_slides
     ]
     from canvas_profile_service import get_project_canvas
     from project_config_runtime import project_slide_title_enabled
@@ -832,7 +891,6 @@ def _execute_step2_visual_plan(
 
     project_canvas = get_project_canvas(project)
     title_enabled = project_slide_title_enabled(project)
-    is_targeted_repair = bool(str(repair_validation_error or "").strip())
     max_retries = 0 if is_targeted_repair else 2
     last_error: Optional[str] = None
     for attempt in range(1, max_retries + 2):
@@ -903,6 +961,7 @@ def _execute_step2_visual_plan(
         # with at most 1 bounded targeted repair instead of letting them fail at Step 4.
         if not is_targeted_repair and bool(getattr(project, "mask_enabled", True)):
             atomicity_errs: List[str] = []
+            failing_slide_ids: set[str] = set()
             for s in plan.get("slides", []) or []:
                 if not isinstance(s, dict):
                     continue
@@ -914,6 +973,7 @@ def _execute_step2_visual_plan(
                         continue
                     sigs = independent_visual_island_signals(el.get("visual_description"))
                     if sigs:
+                        failing_slide_ids.add(sid)
                         atomicity_errs.append(
                             f"{sid}/{el.get('element_id')} 含多个独立视觉岛({','.join(sigs)})，"
                             "请按原文边界拆分为多个独立 body 元素"
@@ -924,26 +984,54 @@ def _execute_step2_visual_plan(
                     "step2_visual_plan_atomicity_repair_triggered",
                     trace_id=trace_id,
                     issue_count=len(atomicity_errs),
+                    failing_slides=sorted(failing_slide_ids),
                     issues=atomicity_errs[:6],
                 )
                 try:
-                    return _execute_step2_visual_plan(
+                    # Only repair the failing slides instead of re-generating every passing slide
+                    sub_script = {
+                        "title": script_plan.get("title", ""),
+                        "slides": [
+                            s for s in all_script_slides
+                            if str(s.get("slide_id") or "") in failing_slide_ids
+                        ],
+                    }
+                    sub_prev = {
+                        "slides": [
+                            s for s in (plan.get("slides") or [])
+                            if isinstance(s, dict) and str(s.get("slide_id") or "") in failing_slide_ids
+                        ]
+                    }
+                    repaired_res = _execute_step2_visual_plan(
                         project,
-                        script_plan,
+                        sub_script,
                         repair_validation_error="；".join(atomicity_errs),
-                        previous_visual_plan=plan,
+                        previous_visual_plan=sub_prev,
+                        _persist=False,
+                        _allow_chunking=False,
                     )
+                    repaired_by_id = {
+                        str(s.get("slide_id") or ""): s
+                        for s in ((repaired_res.get("visual_plan") or {}).get("slides") or [])
+                        if isinstance(s, dict) and s.get("slide_id")
+                    }
+                    plan["slides"] = [
+                        repaired_by_id.get(str(s.get("slide_id") or ""), s)
+                        for s in (plan.get("slides") or [])
+                        if isinstance(s, dict)
+                    ]
                 except Exception as repair_exc:
                     logger.warning("Step 2B targeted atomicity repair fell back to initial plan: %s", repair_exc)
         plan["source_script_hash"] = _step2_script_plan_fingerprint(script_plan)
-        write_json_atomic(step2_visual_plan_path(project), plan)
-        write_project_log(
-            project,
-            "step2_visual_plan_written",
-            trace_id=trace_id,
-            slide_count=len(plan.get("slides", [])),
-            source="atomicity_targeted_repair" if is_targeted_repair else "initial_generation",
-        )
+        if _persist:
+            write_json_atomic(step2_visual_plan_path(project), plan)
+            write_project_log(
+                project,
+                "step2_visual_plan_written",
+                trace_id=trace_id,
+                slide_count=len(plan.get("slides", [])),
+                source="atomicity_targeted_repair" if is_targeted_repair else "initial_generation",
+            )
         return {"success": True, "visual_plan": plan}
 
 

@@ -68,6 +68,7 @@ class RemotionRunner:
         *,
         output_dir: Path,
         set_stage: Callable[[str], None],
+        slide_id: str | None = None,
     ) -> RemotionRenderResult:
         encoder_selection = self._select_video_encoder(project)
         set_stage("building_reveal")
@@ -76,6 +77,7 @@ class RemotionRunner:
         props, public_dir = self._build_remotion_props(
             project,
             set_stage,
+            slide_id=slide_id,
         )
         self._ensure_remotion_dependencies(project)
         output_path, output_filename = self._render_video(
@@ -85,6 +87,7 @@ class RemotionRunner:
             output_dir,
             set_stage,
             encoder_selection,
+            slide_id=slide_id,
         )
         try:
             color_validation = self._validate_render_color(
@@ -262,6 +265,8 @@ class RemotionRunner:
         self,
         project: Project,
         set_stage: Callable[[str], None],
+        *,
+        slide_id: str | None = None,
     ) -> tuple[dict[str, Any], Path]:
         set_stage("building_props")
         script = (
@@ -277,23 +282,26 @@ class RemotionRunner:
         )
         started = time.time()
         canvas = get_project_canvas(project)
+        cmd = [
+            sys.executable,
+            str(script),
+            "--run-dir",
+            project.run_dir,
+            "--repo-root",
+            str(self.config.repo_root),
+            "--remotion-public-dir",
+            str(public_dir),
+            "--subtitle-style-json",
+            json.dumps(read_subtitle_style(Path(project.run_dir), project)),
+            "--width",
+            str(canvas["width"]),
+            "--height",
+            str(canvas["height"]),
+        ]
+        if slide_id:
+            cmd.extend(["--slide-id", str(slide_id)])
         result = self.dependencies.run_subprocess_bounded(
-            [
-                sys.executable,
-                str(script),
-                "--run-dir",
-                project.run_dir,
-                "--repo-root",
-                str(self.config.repo_root),
-                "--remotion-public-dir",
-                str(public_dir),
-                "--subtitle-style-json",
-                json.dumps(read_subtitle_style(Path(project.run_dir), project)),
-                "--width",
-                str(canvas["width"]),
-                "--height",
-                str(canvas["height"]),
-            ],
+            cmd,
             timeout_sec=self.config.build_props_timeout_sec,
             capture_output=True,
             text=True,
@@ -370,6 +378,69 @@ class RemotionRunner:
             stdout=(result.stdout or "").strip(),
         )
 
+    def _ensure_remotion_bundle(
+        self,
+        project: Project,
+        remotion_dir: Path,
+        npx_cmd: str,
+    ) -> str:
+        """Cache the compiled Remotion bundle keyed by source file hashes.
+
+        Eliminates 5-12s of repeated Webpack/Rspack bundling on every render.
+        Falls back cleanly to 'src/index.tsx' if bundling is disabled or fails.
+        """
+        if os.environ.get("PPT_STUDIO_REMOTION_BUNDLE_CACHE", "1").strip() == "0":
+            return "src/index.tsx"
+        import hashlib
+
+        hasher = hashlib.sha256()
+        tracked: list[Path] = []
+        src_dir = remotion_dir / "src"
+        if src_dir.is_dir():
+            tracked.extend(sorted(p for p in src_dir.rglob("*") if p.is_file()))
+        for extra in (
+            remotion_dir / "package.json",
+            self.config.repo_root / "static" / "annotation_playback.js",
+        ):
+            if extra.is_file():
+                tracked.append(extra)
+        for p in tracked:
+            hasher.update(str(p.name).encode("utf-8"))
+            hasher.update(p.read_bytes())
+        bundle_hash = hasher.hexdigest()[:16]
+        bundle_root = remotion_dir / ".remotion_bundle"
+        bundle_dir = bundle_root / bundle_hash
+        if (bundle_dir / "index.html").is_file():
+            return str(bundle_dir)
+        try:
+            bundle_dir.parent.mkdir(parents=True, exist_ok=True)
+            res = run_subprocess_killable(
+                [
+                    npx_cmd,
+                    "remotion",
+                    "bundle",
+                    "src/index.tsx",
+                    f"--out-dir={bundle_dir}",
+                ],
+                cwd=str(remotion_dir),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout_sec=180,
+            )
+            if res.returncode == 0 and (bundle_dir / "index.html").is_file():
+                # Prune stale older bundles
+                for sibling in bundle_root.iterdir():
+                    if sibling.is_dir() and sibling.name != bundle_hash:
+                        import shutil
+
+                        shutil.rmtree(sibling, ignore_errors=True)
+                return str(bundle_dir)
+        except Exception:
+            pass
+        return "src/index.tsx"
+
     def _render_video(
         self,
         project: Project,
@@ -378,6 +449,8 @@ class RemotionRunner:
         output_dir: Path,
         set_stage: Callable[[str], None],
         encoder_selection: VideoEncoderSelection,
+        *,
+        slide_id: str | None = None,
     ) -> tuple[Path, str]:
         missing_assets = self.validate_public_assets(
             props,
@@ -397,8 +470,9 @@ class RemotionRunner:
         remotion_dir = (
             self.config.repo_root / "scripts" / "remotion"
         )
+        prefix = f"preview_{slide_id}_" if slide_id else "render_"
         output_filename = (
-            "render_"
+            prefix
             + datetime.now().strftime("%Y%m%d_%H%M%S")
             + f"_{uuid.uuid4().hex[:6]}.mp4"
         )
@@ -408,18 +482,53 @@ class RemotionRunner:
         remotion_hardware_acceleration = _remotion_hardware_acceleration(
             encoder_selection
         )
+        serve_entry = self._ensure_remotion_bundle(project, remotion_dir, npx_cmd)
+        image_format = str(
+            get_config_value(
+                project,
+                "render.image_format",
+                os.environ.get("PPT_STUDIO_REMOTION_IMAGE_FORMAT", "jpeg"),
+            )
+            or "jpeg"
+        ).strip().lower()
+        if image_format not in ("png", "jpeg"):
+            image_format = "jpeg"
+        default_conc = min(6, max(2, (os.cpu_count() or 4) // 2))
+        try:
+            concurrency = max(
+                1,
+                min(
+                    12,
+                    int(
+                        get_config_value(
+                            project,
+                            "render.concurrency",
+                            os.environ.get("PPT_STUDIO_REMOTION_CONCURRENCY", default_conc),
+                        )
+                        or default_conc
+                    ),
+                ),
+            )
+        except (TypeError, ValueError):
+            concurrency = default_conc
+        format_args = (
+            ["--image-format=png"]
+            if image_format == "png"
+            else ["--image-format=jpeg", "--jpeg-quality=96"]
+        )
         args = [
             npx_cmd,
             "remotion",
             "render",
-            "src/index.tsx",
+            serve_entry,
             "ArticleVideo",
             str(output_path),
             f"--props={props_path}",
             "--codec=h264",
-            "--image-format=png",
+            *format_args,
             "--pixel-format=yuv420p",
             "--color-space=bt709",
+            f"--concurrency={concurrency}",
             f"--hardware-acceleration={remotion_hardware_acceleration}",
         ]
         set_stage("rendering")

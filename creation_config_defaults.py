@@ -66,10 +66,16 @@ def default_creation_config_payload() -> dict[str, Any]:
             "version": 1,
             "reference_policy": "preferred",
             "minimum_reference_images": 1,
+            "auto_style_anchor": True,
         },
         "subtitle": {"enabled": True},
         "slide_title": {"enabled": True},
         "mask": {"enabled": True, "default_reveal": "crop_fade_up"},
+        "audio_mix": {
+            "sfx_enabled": True,
+            "scratch_pen_enabled": None,
+            "transition_type": "crossfade",
+        },
         "automation": {
             "mode": "auto",
             # 项目级子配额：上游额度是**网关全局**的（生图默认 500 请求/分钟），
@@ -99,3 +105,41 @@ def default_creation_config_payload() -> dict[str, Any]:
         "render": {"acceleration": "auto", "output_formats": ["video"]},
     }
     return deepcopy(payload)
+
+
+def built_in_creation_presets() -> dict[str, dict[str, Any]]:
+    """Return the two ready-to-use system creation package presets."""
+    base_ppt = default_creation_config_payload()
+    base_ppt["slide_title"] = {"enabled": True}
+    base_ppt["mask"] = {"enabled": True, "default_reveal": "crop_fade_up"}
+    base_ppt["automation"]["ai_mask_annotation"] = True
+    base_ppt["automation"]["annotation_annotation"] = True
+    base_ppt["audio_mix"] = {
+        "sfx_enabled": True,
+        "scratch_pen_enabled": None,
+        "transition_type": "crossfade",
+    }
+
+    base_wb = default_creation_config_payload()
+    base_wb["slide_title"] = {"enabled": False}
+    base_wb["image_style"]["template_id"] = "handdrawn"
+    base_wb["image_style"]["auto_style_anchor"] = True
+    base_wb["mask"] = {"enabled": True, "default_reveal": "scratch_reveal"}
+    base_wb["automation"]["ai_mask_annotation"] = True
+    base_wb["automation"]["annotation_annotation"] = False
+    base_wb["audio_mix"] = {
+        "sfx_enabled": True,
+        "scratch_pen_enabled": True,
+        "transition_type": "crossfade",
+    }
+
+    return {
+        "standard_ppt": {
+            "name": "标准 PPT 精讲（带标题 + 淡入 + AI 勾画）",
+            "payload": base_ppt,
+        },
+        "whiteboard_handdrawn": {
+            "name": "白底手绘科普（无标题 + 45° 粗马克笔 + 纸面音效）",
+            "payload": base_wb,
+        },
+    }

@@ -1360,6 +1360,30 @@ def _complete_component_coverage(
                 residual_assignment_report.append(assignment)
             forced_completion_assignments.append(assignment)
 
+    # Step 1: guarantee exclusive element_id ownership across accepted groups.
+    seen_element_owners: dict[str, int] = {}
+    for g_idx, item in enumerate(accepted):
+        deduped_eids: list[str] = []
+        origins = item.get("element_origins") if isinstance(item.get("element_origins"), dict) else {}
+        for raw_eid in item.get("element_ids", []) or []:
+            eid = str(raw_eid)
+            if eid not in by_id:
+                continue
+            prev_idx = seen_element_owners.get(eid)
+            if prev_idx is None:
+                seen_element_owners[eid] = g_idx
+                deduped_eids.append(eid)
+            elif prev_idx != g_idx:
+                prev_item = accepted[prev_idx]
+                prev_origins = prev_item.get("element_origins") if isinstance(prev_item.get("element_origins"), dict) else {}
+                cur_is_model = origins.get(eid) == ASSIGNMENT_SOURCE_MODEL
+                prev_is_model = prev_origins.get(eid) == ASSIGNMENT_SOURCE_MODEL
+                if cur_is_model and not prev_is_model:
+                    prev_item["element_ids"] = [x for x in (prev_item.get("element_ids") or []) if str(x) != eid]
+                    seen_element_owners[eid] = g_idx
+                    deduped_eids.append(eid)
+        item["element_ids"] = deduped_eids
+
     provenance = _finalize_ownership_provenance(
         accepted,
         by_id,
@@ -1387,6 +1411,78 @@ def _complete_component_coverage(
     assigned_pixels = _rle_pixel_count(assigned_rle)
     group_pixel_sum = sum(_rle_pixel_count(rle) for rle in group_rles)
     overlap_pixels = max(0, group_pixel_sum - dynamic_assigned_pixels)
+
+    # Step 2: if distinct elements still share overlapping RLE pixels (e.g. from
+    # dense hand-drawn strokes), deterministically arbitrate pixel ownership so
+    # every foreground pixel belongs to exactly one group (overlap_pixels == 0).
+    if overlap_pixels > 0 and len(accepted) >= 2:
+        from ai_mask_component_detection import _rle
+
+        def _rle_to_bool_mask(rle_obj: dict[str, Any]) -> np.ndarray:
+            arr = np.zeros((height, width), dtype=bool)
+            for run in rle_obj.get("runs") or []:
+                if isinstance(run, (list, tuple)) and len(run) >= 3:
+                    y, x0, x1 = int(run[0]), int(run[1]), int(run[2])
+                    if 0 <= y < height:
+                        arr[y, max(0, x0) : min(width, x1)] = True
+            return arr
+
+        def _bool_mask_to_runs(arr: np.ndarray) -> list[list[int]]:
+            runs: list[list[int]] = []
+            row_ids = np.flatnonzero(arr.any(axis=1))
+            for y in row_ids.tolist():
+                padded = np.concatenate(([False], arr[y], [False]))
+                edges = np.flatnonzero(padded[1:] != padded[:-1])
+                for i in range(0, len(edges), 2):
+                    runs.append([int(y), int(edges[i]), int(edges[i + 1])])
+            return runs
+
+        claimed = np.zeros((height, width), dtype=bool)
+        # Smaller / more specific groups claim shared boundary pixels first
+        group_order = sorted(
+            range(len(accepted)),
+            key=lambda idx: (_rle_pixel_count(group_rles[idx]), str(accepted[idx].get("group_id") or "")),
+        )
+        for g_idx in group_order:
+            item = accepted[g_idx]
+            kept_eids: list[str] = []
+            for raw_eid in item.get("element_ids", []) or []:
+                eid = str(raw_eid)
+                el = by_id.get(eid)
+                if not isinstance(el, dict) or not isinstance(el.get("mask_rle"), dict):
+                    continue
+                mask_arr = _rle_to_bool_mask(el["mask_rle"])
+                if np.any(mask_arr & claimed):
+                    exclusive = mask_arr & (~claimed)
+                    if not np.any(exclusive):
+                        continue
+                    el["mask_rle"] = _rle(_bool_mask_to_runs(exclusive), width, height)
+                    el["mask_pixel_count"] = int(exclusive.sum())
+                    claimed |= exclusive
+                else:
+                    claimed |= mask_arr
+                kept_eids.append(eid)
+            item["element_ids"] = kept_eids
+        group_rles = [
+            _merge_row_runs(
+                [by_id[str(element_id)] for element_id in item.get("element_ids", []) or [] if str(element_id) in by_id],
+                width,
+                height,
+            )
+            for item in accepted
+        ]
+        assigned_elements = [
+            by_id[str(eid)]
+            for item in accepted
+            for eid in (item.get("element_ids") or [])
+            if str(eid) in by_id
+        ]
+        dynamic_assigned_rle = _merge_row_runs(assigned_elements, width, height)
+        dynamic_assigned_pixels = _rle_pixel_count(dynamic_assigned_rle)
+        assigned_rle = _merge_row_runs([*assigned_elements, *static_elements], width, height)
+        assigned_pixels = _rle_pixel_count(assigned_rle)
+        group_pixel_sum = sum(_rle_pixel_count(rle) for rle in group_rles)
+        overlap_pixels = max(0, group_pixel_sum - dynamic_assigned_pixels)
     coverage = assigned_pixels / foreground_pixels if foreground_pixels else 0.0
     semantic_group_checks: list[dict[str, Any]] = []
     semantic_warnings: list[dict[str, Any]] = []

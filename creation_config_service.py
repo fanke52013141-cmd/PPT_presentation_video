@@ -395,6 +395,7 @@ def _validate_image_style(value: Any) -> dict[str, Any]:
     allowed = {
         "template_id", "package_id", "version", "style_version",
         "reference_policy", "reference_mode", "minimum_reference_images",
+        "auto_style_anchor",
     }
     unknown = sorted(set(value) - allowed)
     if unknown:

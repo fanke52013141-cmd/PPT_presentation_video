@@ -465,3 +465,137 @@ def test_audio_fx_synth_and_remotion_audio_mix_props(tmp_path: Path) -> None:
     assert (public_dir / mix["pen_sfx_asset"]).is_file()
     assert "bgm_asset" not in mix
 
+
+def test_step4_zero_overlap_arbitration_and_default_reveal_inheritance() -> None:
+    import ai_mask_assignment as assignment
+    import ai_mask_manifest_apply as apply_mod
+
+    # Two elements whose RLE pixels overlap heavily on rows 200..260, x=200..320.
+    el1 = {
+        "element_id": "el_a",
+        "bbox": {"x": 100, "y": 200, "w": 220, "h": 120},
+        "raw_bbox": {"x": 100, "y": 200, "w": 220, "h": 120},
+        "mask_rle": {"encoding": "row_runs_v1", "width": 1920, "height": 1080, "runs": [[y, 100, 320] for y in range(200, 320)]},
+        "mask_pixel_count": 220 * 120,
+        "area": 220 * 120,
+    }
+    el2 = {
+        "element_id": "el_b",
+        "bbox": {"x": 200, "y": 200, "w": 300, "h": 120},
+        "raw_bbox": {"x": 200, "y": 200, "w": 300, "h": 120},
+        "mask_rle": {"encoding": "row_runs_v1", "width": 1920, "height": 1080, "runs": [[y, 200, 500] for y in range(200, 320)]},
+        "mask_pixel_count": 300 * 120,
+        "area": 300 * 120,
+    }
+    elements_payload = {
+        "canvas": {"width": 1920, "height": 1080, "subtitle_safe_y": 930},
+        "elements": [el1, el2],
+        "residual_elements": [],
+    }
+    slide = {
+        "slide_id": "slide_001",
+        "show_title": False,
+        "visual_groups": [
+            {"id": "g1", "role": "content_body", "visual_anchor": "左图"},
+            {"id": "g2", "role": "content_body", "visual_anchor": "右图"},
+        ],
+        "narration_beats": [
+            {"id": "b1", "group_id": "g1", "spoken_text": "第一句"},
+            {"id": "b2", "group_id": "g2", "spoken_text": "第二句"},
+        ],
+    }
+    match_payload = {
+        "matches": [
+            {"group_id": "g1", "element_ids": ["el_a"], "confidence": 0.95},
+            {"group_id": "g2", "element_ids": ["el_b"], "confidence": 0.95},
+        ],
+        "unmatched_groups": [],
+        "title_region_policy": "no_title_region",
+    }
+    completed = assignment._complete_component_coverage(
+        match_payload, elements_payload, slide, subtitles_enabled=True, has_title_region=False
+    )
+    assert completed["quality"]["overlap_pixel_count"] == 0
+    assert completed["quality"]["exclusive_component_ownership"] is True
+    assert completed["quality"]["pixel_contract_passed"] is True
+
+    # Default reveal inheritance preserves scratch_reveal from manifest defaults.
+    grp: dict = {"id": "g1"}
+    apply_mod._migrate_legacy_default_reveal(grp, default_reveal={"type": "scratch_reveal", "duration": 1.8})
+    assert grp["reveal"]["type"] == "scratch_reveal"
+    assert grp["reveal"]["duration"] == 1.8
+
+
+def test_step3_auto_style_anchor_and_ocr_cache_reuse(tmp_path: Path) -> None:
+    import hashlib
+    from PIL import Image
+    import image_workflow_service as img_wf
+    from annotation_ocr_baidu import BaiduOcrChar, BaiduOcrEngineConfig, BaiduOcrLine, BaiduOcrResult
+    from annotation_text_layout import TextLayoutBuilder, TextLayoutDependencies
+    from pipeline_lifecycle import read_json_file, write_json_atomic
+
+    run_dir = tmp_path / "proj_anchor"
+    (run_dir / "planning").mkdir(parents=True)
+    (run_dir / "slides" / "slide_001").mkdir(parents=True)
+    (run_dir / "slides" / "slide_002").mkdir(parents=True)
+    (run_dir / "planning" / "visual_contract.json").write_text(
+        json.dumps({"slides": [{"slide_id": "slide_001"}, {"slide_id": "slide_002"}]}),
+        encoding="utf-8",
+    )
+    s1_img = run_dir / "slides" / "slide_001" / "visual_draft.png"
+    # Create a non-trivial PNG (>1KB)
+    im = Image.new("RGB", (640, 360), (255, 255, 255))
+    for x in range(100, 500):
+        im.putpixel((x, 180), (20, 40, 80))
+    im.save(s1_img)
+    proj = SimpleNamespace(id="p_anchor", run_dir=str(run_dir))
+
+    assert img_wf._auto_slide1_style_anchor_path(proj, "slide_001") is None
+    assert img_wf._auto_slide1_style_anchor_path(proj, "slide_002") == str(s1_img)
+
+    # Seed Step 6 text_layout.json from Step 3 OCR result and verify 0-call cache hit.
+    ocr_cfg = BaiduOcrEngineConfig(api_key="test-key", recognize_granularity="small")
+    ocr_res = BaiduOcrResult(
+        lines=(BaiduOcrLine(text="番茄工作法", left=10, top=10, width=100, height=30, chars=(BaiduOcrChar("番", 10, 10, 20, 30),)),),
+        direction=0,
+        log_id=1,
+        granularity="char",
+    )
+    img_bytes = s1_img.read_bytes()
+    assert img_wf._seed_step6_text_layout_cache(proj, "slide_001", str(s1_img), ocr_res, ocr_cfg, img_bytes) is True
+
+    builder = TextLayoutBuilder(
+        TextLayoutDependencies(
+            write_json_atomic=write_json_atomic,
+            read_json_file=read_json_file,
+            ocr_config_provider=lambda: BaiduOcrEngineConfig(api_key="test-key", recognize_granularity="small"),
+        )
+    )
+    calls = []
+    layout, detected = builder.get_or_detect(
+        str(run_dir),
+        "slide_001",
+        img_bytes,
+        hashlib.sha256(img_bytes).hexdigest(),
+        (640, 360),
+        recognize=lambda _b, _c: calls.append(1) or ocr_res,
+    )
+    assert detected is False
+    assert calls == []
+    assert layout["lines"][0]["text"] == "番茄工作法"
+
+
+def test_built_in_creation_presets_are_valid() -> None:
+    import creation_config_defaults
+    import creation_config_service
+
+    presets = creation_config_defaults.built_in_creation_presets()
+    assert "standard_ppt" in presets and "whiteboard_handdrawn" in presets
+    assert presets["standard_ppt"]["payload"]["slide_title"]["enabled"] is True
+    assert presets["whiteboard_handdrawn"]["payload"]["slide_title"]["enabled"] is False
+    assert presets["whiteboard_handdrawn"]["payload"]["mask"]["default_reveal"] == "scratch_reveal"
+    assert presets["whiteboard_handdrawn"]["payload"]["audio_mix"]["scratch_pen_enabled"] is True
+    for entry in presets.values():
+        validated = creation_config_service.validate_payload(entry["payload"])
+        assert isinstance(validated, dict)
+

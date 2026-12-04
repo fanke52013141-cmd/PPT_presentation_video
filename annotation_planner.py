@@ -434,6 +434,12 @@ class AnnotationPlanner:
                 continue  # 重复建议静默剔除(同语块同短语只保留一条)
             seen_quotes.add(quote_key)
             seen_targets.add(target_key)
+            if style_type == "ellipse":
+                item_style = AnnotationStyle(type="ellipse", color="#D9480F", opacity=0.90, width=4, padding=6, seed=0)
+            elif style_type == "underline":
+                item_style = AnnotationStyle(type="underline", color="#D9480F", opacity=0.92, width=4, padding=3, seed=0)
+            else:
+                item_style = AnnotationStyle(type="highlighter", color="#F6CE46", opacity=0.28, width=5, padding=4, seed=0)
             items.append(
                 AnnotationItem(
                     annotation_id="",  # 由调用方分配
@@ -455,7 +461,7 @@ class AnnotationPlanner:
                         context_before="",
                         context_after="",
                     ),
-                    style=AnnotationStyle(type="highlighter", color="#F6CE46", opacity=0.28, width=5, padding=4, seed=0),
+                    style=item_style,
                     timing=AnnotationTiming(
                         trigger_mode="anchor_start", offset_sec=0.0, draw_duration_sec=0.6,
                         hold_mode="beat_end", hold_duration_sec=None, exit_duration_sec=0.15,

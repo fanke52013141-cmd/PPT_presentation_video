@@ -80,3 +80,50 @@ def test_old_manual_point_cannot_build_until_explicit_recalibration():
     payload, issues = build_annotation_timeline(**{**args, "items":[recalibrated]})
     assert not issues
     assert len(payload["events"]) == 1
+
+
+def test_unready_target_defers_within_reveal_window_instead_of_dropping():
+    item = _item()
+    args = dict(slide_id="slide_001", items=[item], beat_times={item.anchor.beat_id: (0, 4)},
+                slide_duration=6, image_hash="a", narration_hash="b", audio_hash="c",
+                confirmed_input_hashes={}, audio_start_sec=.5, require_precise=True,
+                anchor_times={item.annotation_id: {"start": 1.0, "end": 1.4, "source": "qwen_alignment"}})
+    payload, issues = build_annotation_timeline(
+        **args, target_ready_times={item.annotation_id: 2.2}, max_ready_defer_sec=2.0,
+    )
+    assert not issues
+    assert len(payload["events"]) == 1
+    assert payload["events"][0]["start_sec"] == pytest.approx(2.2, abs=1 / 30 + 1e-6)
+    assert payload["events"][0]["scheduling_note"] == "deferred_to_ready"
+
+
+def test_word_alignment_enriches_audio_timeline_segments_and_words():
+    from annotation_alignment import enrich_audio_timeline_with_word_alignment
+
+    timeline = {
+        "audio_start_sec": 0.45,
+        "duration_sec": 5.0,
+        "segments": [
+            {"id": "beat_001", "beat_id": "beat_001", "start": 0.0, "end": 2.0, "text": "你好，世界。"},
+        ],
+    }
+    alignment = {
+        "schema_version": 1,
+        "time_reference": "audio",
+        "tokens": [
+            {"beat_id": "beat_001", "range": [0, 1], "text": "你", "start": 0.25, "end": 0.50, "precision": "character", "source": "qwen_alignment"},
+            {"beat_id": "beat_001", "range": [1, 2], "text": "好", "start": 0.50, "end": 0.80, "precision": "character", "source": "qwen_alignment"},
+            {"beat_id": "beat_001", "range": [3, 4], "text": "世", "start": 1.15, "end": 1.45, "precision": "character", "source": "qwen_alignment"},
+            {"beat_id": "beat_001", "range": [4, 5], "text": "界", "start": 1.45, "end": 1.85, "precision": "character", "source": "qwen_alignment"},
+        ],
+    }
+    enriched = enrich_audio_timeline_with_word_alignment(timeline, alignment)
+    assert enriched["word_alignment_enriched"] is True
+    seg = enriched["segments"][0]
+    assert seg["start"] == 0.25
+    assert seg["end"] == 1.85
+    assert seg["timing_source"] == "word_alignment_measured"
+    assert "".join(w["text"] for w in seg["words"]) == "你好，世界。"
+    assert seg["words"][0] == {"text": "你", "start": 0.25, "end": 0.5}
+    assert seg["words"][2] == {"text": "，", "start": 0.8, "end": 0.8}
+    assert seg["words"][3] == {"text": "世", "start": 1.15, "end": 1.45}

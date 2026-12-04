@@ -322,3 +322,233 @@ def calibration_locator(items, alignment, *, audio_hash, narration_hash):
                     and end > start and token.get('source') in ('provider_word', 'forced_alignment', 'qwen_alignment', 'manual_verified')):
                 cue['characters'].append({'text': token['text'], 'start': start, 'end': end})
     return anchors
+
+
+_MEASURED_TOKEN_SOURCES = ("provider_word", "forced_alignment", "qwen_alignment", "manual_verified")
+
+
+def _file_sha256_or_none(path: Path) -> Optional[str]:
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verified_word_alignment_for_slide(slide_dir: Path | str) -> Optional[Dict[str, Any]]:
+    """Return word_alignment.json only when its hashes match live voice.mp3 & narration_beats.json."""
+    directory = Path(slide_dir)
+    path = directory / WORD_ALIGNMENT_FILE
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or payload.get("schema_version") != ALIGNMENT_SCHEMA_VERSION:
+        return None
+    engine = payload.get("engine") or {}
+    if isinstance(engine, dict) and str(engine.get("engine_version", "")).startswith("whisperx_"):
+        return None
+    if payload.get("time_reference", "audio") != "audio":
+        return None
+    tokens = payload.get("tokens")
+    if not isinstance(tokens, list) or not tokens:
+        return None
+    audio_hash = _file_sha256_or_none(directory / "voice.mp3")
+    narration_hash = _file_sha256_or_none(directory / "narration_beats.json")
+    if audio_hash and payload.get("audio_hash") and payload.get("audio_hash") != audio_hash:
+        return None
+    if narration_hash and payload.get("narration_hash") and payload.get("narration_hash") != narration_hash:
+        return None
+    return payload
+
+
+def _valid_measured_tokens_by_beat(alignment: Optional[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    if not isinstance(alignment, dict):
+        return {}
+    by_beat: Dict[str, List[Dict[str, Any]]] = {}
+    for token in alignment.get("tokens") or []:
+        if not isinstance(token, dict):
+            continue
+        beat_id = str(token.get("beat_id") or "").strip()
+        if not beat_id:
+            continue
+        if token.get("precision") not in ("word", "character"):
+            continue
+        if token.get("source") not in _MEASURED_TOKEN_SOURCES:
+            continue
+        bounds = token.get("range")
+        start = _finite_nonnegative(token.get("start"))
+        end = _finite_nonnegative(token.get("end"))
+        if (
+            not isinstance(bounds, list)
+            or len(bounds) != 2
+            or any(not isinstance(v, int) or isinstance(v, bool) for v in bounds)
+            or bounds[0] < 0
+            or bounds[0] >= bounds[1]
+            or start is None
+            or end is None
+            or end <= start
+        ):
+            continue
+        by_beat.setdefault(beat_id, []).append(
+            {
+                "beat_id": beat_id,
+                "range": [bounds[0], bounds[1]],
+                "start": start,
+                "end": end,
+                "text": str(token.get("text") or ""),
+                "source": str(token.get("source")),
+                "precision": str(token.get("precision")),
+            }
+        )
+    for beat_id in by_beat:
+        by_beat[beat_id].sort(key=lambda item: (item["range"][0], item["start"]))
+    return by_beat
+
+
+def measured_beat_starts_from_alignment(slide_dir: Path | str) -> Dict[str, float]:
+    """Return measured speech onset (seconds) per beat_id from verified word_alignment.json."""
+    alignment = verified_word_alignment_for_slide(slide_dir)
+    if not alignment:
+        return {}
+    by_beat = _valid_measured_tokens_by_beat(alignment)
+    return {
+        beat_id: round(min(token["start"] for token in tokens), 3)
+        for beat_id, tokens in by_beat.items()
+        if tokens
+    }
+
+
+def enrich_audio_timeline_with_word_alignment(
+    audio_timeline: Dict[str, Any],
+    alignment: Optional[Dict[str, Any]],
+    beats: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Return an in-memory copy of audio_timeline enriched with measured segment bounds & word tokens.
+
+    Does not touch disk, preserving audio_confirmation.json and annotation_timeline.json hashes.
+    """
+    if not isinstance(audio_timeline, dict) or not isinstance(alignment, dict):
+        return dict(audio_timeline) if isinstance(audio_timeline, dict) else {}
+    by_beat = _valid_measured_tokens_by_beat(alignment)
+    if not by_beat:
+        return dict(audio_timeline)
+
+    segments = audio_timeline.get("segments")
+    if not isinstance(segments, list) or not segments:
+        return dict(audio_timeline)
+
+    beat_spoken: Dict[str, str] = {}
+    for beat in beats or ():
+        if not isinstance(beat, dict):
+            continue
+        bid = str(beat.get("id") or beat.get("beat_id") or "").strip()
+        if bid:
+            beat_spoken[bid] = str(beat.get("spoken_text") or "")
+
+    beat_cursors: Dict[str, int] = {}
+    enriched_segments: List[Dict[str, Any]] = []
+    any_measured = False
+    prev_seg_start = 0.0
+
+    for seg in segments:
+        if not isinstance(seg, dict):
+            enriched_segments.append(seg)
+            continue
+        copy_seg = dict(seg)
+        beat_id = str(seg.get("beat_id") or seg.get("id") or "").strip()
+        beat_tokens = by_beat.get(beat_id)
+        seg_text = str(seg.get("text") or "")
+        if not beat_tokens or not seg_text:
+            enriched_segments.append(copy_seg)
+            continue
+
+        full_text = beat_spoken.get(beat_id, "")
+        cursor = beat_cursors.get(beat_id, 0)
+        if full_text:
+            pos = full_text.find(seg_text, cursor)
+            if pos >= 0:
+                seg_cp_start = pos
+                seg_cp_end = pos + len(seg_text)
+                beat_cursors[beat_id] = seg_cp_end
+            else:
+                seg_cp_start = cursor
+                seg_cp_end = cursor + len(seg_text)
+                beat_cursors[beat_id] = seg_cp_end
+        else:
+            seg_cp_start = cursor
+            seg_cp_end = cursor + len(seg_text)
+            beat_cursors[beat_id] = seg_cp_end
+
+        seg_tokens = [
+            tok
+            for tok in beat_tokens
+            if tok["range"][0] < seg_cp_end and tok["range"][1] > seg_cp_start
+        ]
+        if not seg_tokens:
+            enriched_segments.append(copy_seg)
+            continue
+
+        # Map each codepoint in [seg_cp_start, seg_cp_end) to its measured [start, end]
+        cp_times: Dict[int, Tuple[float, float]] = {}
+        for tok in seg_tokens:
+            lo = max(seg_cp_start, tok["range"][0])
+            hi = min(seg_cp_end, tok["range"][1])
+            for cp in range(lo, hi):
+                if cp in cp_times:
+                    prev_s, prev_e = cp_times[cp]
+                    cp_times[cp] = (min(prev_s, tok["start"]), max(prev_e, tok["end"]))
+                else:
+                    cp_times[cp] = (tok["start"], tok["end"])
+
+        if not cp_times:
+            enriched_segments.append(copy_seg)
+            continue
+
+        measured_start = max(prev_seg_start, min(t[0] for t in cp_times.values()))
+        measured_end = max(measured_start + 0.05, max(t[1] for t in cp_times.values()))
+        prev_seg_start = measured_start
+
+        # Build continuous character/span word list preserving exact original text & punctuation
+        words: List[Dict[str, Any]] = []
+        last_time = measured_start
+        idx = 0
+        n_chars = len(seg_text)
+        while idx < n_chars:
+            cp = seg_cp_start + idx
+            span_time = cp_times.get(cp)
+            if span_time is not None:
+                # Group consecutive chars sharing identical measured span (e.g. English word or 20%)
+                j = idx + 1
+                while j < n_chars and cp_times.get(seg_cp_start + j) == span_time:
+                    j += 1
+                s_val = round(max(last_time, span_time[0]), 3)
+                e_val = round(max(s_val, span_time[1]), 3)
+                words.append({"text": seg_text[idx:j], "start": s_val, "end": e_val})
+                last_time = e_val
+                idx = j
+            else:
+                # Punctuation or whitespace inherits adjacent acoustic boundary without advancing time
+                j = idx + 1
+                while j < n_chars and cp_times.get(seg_cp_start + j) is None:
+                    j += 1
+                t_val = round(last_time, 3)
+                words.append({"text": seg_text[idx:j], "start": t_val, "end": t_val})
+                idx = j
+
+        copy_seg["start"] = round(measured_start, 3)
+        copy_seg["end"] = round(measured_end, 3)
+        copy_seg["words"] = words
+        copy_seg["timing_source"] = "word_alignment_measured"
+        any_measured = True
+        enriched_segments.append(copy_seg)
+
+    out = dict(audio_timeline)
+    out["segments"] = enriched_segments
+    if any_measured:
+        out["word_alignment_enriched"] = True
+    return out

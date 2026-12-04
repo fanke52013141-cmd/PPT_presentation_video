@@ -60,4 +60,9 @@ def readable_ai_style(image_path: str | Path, polygons, default):
         return default
     palette = ("#1456B8", "#B42318", "#FDE047", "#FFFFFF", "#111827", "#767676")
     color = max(palette, key=lambda value: min(contrast_ratio(background, tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))) for background in backgrounds))
-    return replace(default, type="underline", color=color, opacity=.95, width=3, padding=2)
+    # Translucent highlighter washes disappear on similar/dark fills, so fall back
+    # to a crisp contrasting underline. Opaque strokes (ellipse / underline) keep
+    # their planned shape and only adapt ink color & opacity for legibility.
+    if default.type == "highlighter":
+        return replace(default, type="underline", color=color, opacity=.95, width=3, padding=2)
+    return replace(default, color=color, opacity=.95)

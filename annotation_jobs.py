@@ -384,6 +384,20 @@ class AnnotationJobManager:
                 if previous != result:
                     write_json_atomic(directory / "word_alignment.json", result)
                     changed_slides.append(slide_id)
+                # Feed verified word-level speech onsets back into animation_timeline.json
+                # without mutating audio_timeline.json (preserving audio confirmation hashes).
+                if (directory / "animation_timeline.json").is_file() and (directory / "audio_timeline.json").is_file():
+                    try:
+                        from scripts.bind_reveal_timeline import bind_slide as bind_reveal_slide
+
+                        bind_reveal_slide(
+                            directory,
+                            lead_sec=0.45,
+                            preserve_existing_at=False,
+                            preserve_audio_timeline=True,
+                        )
+                    except Exception:
+                        pass
             results.append({"slide_id": slide_id, "status": "aligned", "tokens": len(result.get("tokens", []))})
             store.update_progress(job_id, int(95 * (index + 1) / len(slide_ids)), stage="align")
         if changed_slides:

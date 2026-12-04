@@ -118,12 +118,35 @@ def linked_segment_for_event(
     return infer_segment_for_beat(event_index, segments) or ""
 
 
-def bind_slide(slide_dir: Path, lead_sec: float, preserve_existing_at: bool) -> bool:
+def bind_slide(
+    slide_dir: Path,
+    lead_sec: float,
+    preserve_existing_at: bool,
+    *,
+    preserve_audio_timeline: bool = False,
+) -> bool:
     animation_path = slide_dir / "animation_timeline.json"
     audio_path = slide_dir / "audio_timeline.json"
     timeline = read_json(animation_path)
     audio_timeline = read_json(audio_path)
     segment_by_id, segments = segment_starts(audio_timeline)
+    try:
+        repo_root = str(Path(__file__).resolve().parents[1])
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+        from annotation_alignment import measured_beat_starts_from_alignment
+
+        measured_starts = measured_beat_starts_from_alignment(slide_dir)
+        if measured_starts:
+            for seg in segments:
+                seg_id = str(seg.get("id", "")).strip()
+                beat_id = str(seg.get("beat_id") or seg_id).strip()
+                if beat_id in measured_starts and seg_id:
+                    segment_by_id[seg_id] = measured_starts[beat_id]
+            for beat_id, start_val in measured_starts.items():
+                segment_by_id.setdefault(beat_id, start_val)
+    except Exception:
+        pass
     beat_map = load_beat_map(slide_dir)
     events = timeline.get("events")
     if not isinstance(events, list):
@@ -158,12 +181,12 @@ def bind_slide(slide_dir: Path, lead_sec: float, preserve_existing_at: bool) -> 
             # it. A positive lead therefore means "reveal this many seconds
             # before speech", not a delay after speech has already begun.
             needed_delay = visual_lead - segment_by_id[linked_segment_id]
-            if needed_delay > final_audio_delay:
+            if not preserve_audio_timeline and needed_delay > final_audio_delay:
                 final_audio_delay = needed_delay
             bound_events.append((event, linked_segment_id))
             changed = True
 
-    if changed and final_audio_delay > initial_audio_delay:
+    if changed and not preserve_audio_timeline and final_audio_delay > initial_audio_delay:
         audio_timeline["audio_start_sec"] = round(final_audio_delay, 3)
 
     # Pass 2: assign consistent `at` and `narration_start_at` using final_audio_delay,
@@ -213,7 +236,8 @@ def bind_slide(slide_dir: Path, lead_sec: float, preserve_existing_at: bool) -> 
         timeline["duration_sec"] = round(max(audio_content_duration + final_audio_delay, event_end + 0.25), 3)
     if changed:
         write_json(animation_path, timeline)
-        write_json(audio_path, audio_timeline)
+        if not preserve_audio_timeline:
+            write_json(audio_path, audio_timeline)
     return changed
 
 

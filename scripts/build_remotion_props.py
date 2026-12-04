@@ -640,6 +640,30 @@ def build_slide(
     audio_file = asset_store.copy(str(voice_path), slide_dir, repo_root, subdir="audio", required_suffix=".mp3")
     converted_audio_timeline = dict(audio_timeline)
     converted_audio_timeline["audio_file"] = audio_file
+    try:
+        from annotation_alignment import (
+            enrich_audio_timeline_with_word_alignment,
+            verified_word_alignment_for_slide,
+        )
+
+        verified_alignment = verified_word_alignment_for_slide(slide_dir)
+        if verified_alignment:
+            beats_path = slide_dir / "narration_beats.json"
+            beats_data = None
+            if beats_path.is_file():
+                try:
+                    raw_beats = read_json(beats_path)
+                    if isinstance(raw_beats.get("beats"), list):
+                        beats_data = raw_beats["beats"]
+                except BuildError:
+                    beats_data = None
+            converted_audio_timeline = enrich_audio_timeline_with_word_alignment(
+                converted_audio_timeline,
+                verified_alignment,
+                beats=beats_data,
+            )
+    except Exception:
+        pass
     slide_id = require_slide_id(
         slide_dir,
         scene.get("slide_id"),

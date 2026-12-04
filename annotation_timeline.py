@@ -142,6 +142,7 @@ def build_annotation_timeline(
     image_hash, narration_hash, audio_hash, confirmed_input_hashes,
     audio_start_sec=0.0, anchor_times=None, target_ready_times=None,
     require_precise=False, fps=30, max_concurrent_draws=2,
+    max_ready_defer_sec=0.15,
 ):
     """Compile audio-relative anchors into a deterministic slide clock.
 
@@ -192,11 +193,13 @@ def build_annotation_timeline(
         if ready is None:
             issues.append({"annotation_id": item.annotation_id, "reason": "target_visibility_unresolved"})
             continue
-        if ready - nominal_start > 0.15 + 1e-7:
+        ready_limit = max(0.15, float(max_ready_defer_sec or 0.15))
+        if ready - nominal_start > ready_limit + 1e-7:
             issues.append({"annotation_id": item.annotation_id, "reason": "target_not_ready",
                            "phrase_start_sec": nominal_start, "target_ready_sec": ready,
                            "delay_sec": ready - nominal_start})
             continue
+        deferred_to_ready = ready - nominal_start > 0.15 + 1e-7
         start = math.ceil(max(nominal_start, ready) * fps - 1e-7) / fps
         strokes = tuple(getattr(item, "strokes", ()) or ())
         gaps = sum(math.ceil(max(0, float(s.get("start_offset_sec", 0))) * fps) / fps for s in strokes)
@@ -229,7 +232,7 @@ def build_annotation_timeline(
         if source != "manual" and len(active) >= max_concurrent_draws:
             issues.append({"annotation_id": item.annotation_id, "reason": "drawing_concurrency_exceeded"})
             continue
-        note = "compressed" if draw_frames / fps + 1e-7 < requested_draw else ""
+        note = "compressed" if draw_frames / fps + 1e-7 < requested_draw else ("deferred_to_ready" if deferred_to_ready else "")
         event = TimelineEvent(
             annotation_id=item.annotation_id, beat_id=item.anchor.beat_id if item.anchor else None,
             target_kind=item.target.kind, token_ids=tuple(item.target.token_ids),

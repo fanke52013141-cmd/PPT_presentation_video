@@ -220,7 +220,7 @@ def compile_slide(slide_dir, page, *, canvas, fps=30, alignment=None, cancel_eve
         image_hash=snapshot["image_hash"], narration_hash=snapshot["narration_hash"],
         audio_hash=snapshot["audio_hash"], confirmed_input_hashes={}, audio_start_sec=delay,
         anchor_times=anchors, target_ready_times=target_ready_times(slide_dir, active, canvas),
-        require_precise=True, fps=fps,
+        require_precise=True, fps=fps, max_ready_defer_sec=2.0,
     )
     if issues:
         raise AnnotationBuildError(issues)

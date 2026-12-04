@@ -110,10 +110,10 @@ def test_valid_suggestion_becomes_ai_item(tmp_path):
     assert len(item.target.token_ids) == 5
     assert len(item.target.polygons) == 5
     assert item.anchor.range_start == 7 and item.anchor.range_end == 12
-    # 系统生成字段不在模型输出中,种子/颜色由程序填充
-    assert item.style.type == "highlighter"
-    assert item.style.color == "#F6CE46"
-    assert item.style.opacity == 0.28
+    # 系统生成字段不在模型输出中,样式类型按建议保留,种子/颜色由程序填充
+    assert item.style.type == "ellipse"
+    assert item.style.color == "#D9480F"
+    assert item.style.opacity == 0.90
     assert item.recommendation == {"category": "concept", "priority": 3, "reason": "关键截止日期"}
     # 快照保留原始建议
     assert snapshot["suggestions"][0]["quote"] == "9月30日"

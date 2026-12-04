@@ -61,6 +61,11 @@ export type TimelineSegment = {
   start: number;
   end: number;
   text: string;
+  words?: Array<{
+    text: string;
+    start: number;
+    end: number;
+  }>;
 };
 
 export type AnimationAction =
@@ -256,12 +261,29 @@ const subtitleTextUnits = (text: string): number => Array.from(text).reduce((tot
   return total + 1;
 }, 0);
 
+const segmentToTokens = (segment: TimelineSegment): CaptionToken[] => {
+  if (Array.isArray(segment.words) && segment.words.length > 0) {
+    const measured: CaptionToken[] = [];
+    for (const w of segment.words) {
+      if (!w || typeof w.text !== 'string' || !w.text) continue;
+      const fromMs = Number(w.start) * 1000;
+      const toMs = Number(w.end) * 1000;
+      if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) continue;
+      measured.push({text: w.text, fromMs, toMs: Math.max(fromMs, toMs)});
+    }
+    if (measured.length > 0) {
+      return measured;
+    }
+  }
+  return splitSentenceToTokens(segment.text, segment.start * 1000, segment.end * 1000);
+};
+
 const splitSegmentForCapacity = (
   segment: TimelineSegment,
   maxTextUnits: number,
 ): TimelineSegment[] => {
   if (subtitleTextUnits(segment.text) <= maxTextUnits) return [segment];
-  const tokens = splitSentenceToTokens(segment.text, segment.start * 1000, segment.end * 1000);
+  const tokens = segmentToTokens(segment);
   const chunks: TimelineSegment[] = [];
   let chunkTokens: CaptionToken[] = [];
   let chunkUnits = 0;
@@ -272,6 +294,13 @@ const splitSegmentForCapacity = (
       start: chunkTokens[0].fromMs / 1000,
       end: chunkTokens[chunkTokens.length - 1].toMs / 1000,
       text: chunkTokens.map((token) => token.text).join(''),
+      words: Array.isArray(segment.words) && segment.words.length > 0
+        ? chunkTokens.map((token) => ({
+            text: token.text,
+            start: token.fromMs / 1000,
+            end: token.toMs / 1000,
+          }))
+        : undefined,
     });
     chunkTokens = [];
     chunkUnits = 0;
@@ -345,7 +374,7 @@ const buildCaptionPages = (
       currentTokens.push({text: currentSeparator, fromMs: segStartMs, toMs: segStartMs});
     }
     if (tokenize) {
-      const tokens = splitSentenceToTokens(segment.text, segStartMs, segEndMs);
+      const tokens = segmentToTokens(segment);
       currentTokens.push(...tokens);
     } else {
       // 不切 token：整句作为一个 token
@@ -1094,6 +1123,7 @@ const SubtitleView: React.FC<{
   const bottom = subtitleStyle?.bottom ?? 0;
   const enableHighlight = subtitleStyle?.token_highlight !== false;
   const highlightFontWeight = Math.min(700, baseFontWeight + 100);
+  const sameHighlightColor = baseColor.trim().toLowerCase() === highlightColor.trim().toLowerCase();
 
   return (
     <div
@@ -1115,6 +1145,7 @@ const SubtitleView: React.FC<{
         fontWeight: baseFontWeight,
         lineHeight,
         textAlign: 'center',
+        textShadow: '0 0 8px rgba(254, 253, 249, 0.92), 0 1px 2px rgba(254, 253, 249, 0.85)',
         // 分页器已按可用宽度和行数控量，这里不再裁切文字。
         whiteSpace: 'pre-wrap',
         wordBreak: 'keep-all',
@@ -1125,12 +1156,20 @@ const SubtitleView: React.FC<{
     >
       {page.tokens.map((token, i) => {
         const isHighlighted = enableHighlight && i < highlightCount;
+        const tokenOpacity = !enableHighlight
+          ? 1
+          : isHighlighted
+            ? 1
+            : sameHighlightColor
+              ? 0.38
+              : 0.72;
         return (
           <span
             key={i}
             style={{
               color: isHighlighted ? highlightColor : baseColor,
               fontWeight: isHighlighted ? highlightFontWeight : baseFontWeight,
+              opacity: tokenOpacity,
             }}
           >
             {token.text}
@@ -1147,8 +1186,10 @@ const SlideView: React.FC<{
   audioMix?: AudioMixConfig;
   slideIndex: number;
   totalSlides: number;
-  durationInFrames: number;
-}> = ({slide, subtitleStyle, audioMix, slideIndex, totalSlides, durationInFrames}) => {
+  baseDurationFrames: number;
+  overlapInFrames: number;
+  overlapOutFrames: number;
+}> = ({slide, subtitleStyle, audioMix, slideIndex, totalSlides, baseDurationFrames, overlapInFrames, overlapOutFrames}) => {
   const segments = slide.audio_timeline?.segments ?? [];
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
@@ -1156,18 +1197,25 @@ const SlideView: React.FC<{
   const audioStartSec = slide.audio_timeline?.audio_start_sec ?? 0;
   const audioSeconds = seconds - audioStartSec;
 
-  // Soft slide transition envelope (crossfade across canvas background)
-  const transitionEnabled = totalSlides > 1 && audioMix?.transition_type !== 'none';
-  const transitionSec = audioMix?.transition_sec ?? 0.35;
-  const transitionFrames = transitionEnabled ? Math.min(Math.round(transitionSec * fps), Math.floor(durationInFrames / 3)) : 0;
+  // True overlapping cross-dissolve: outgoing slide holds full opacity until
+  // baseDurationFrames and fades out underneath the incoming slide, eliminating
+  // the blank flash-to-white gap between consecutive slides.
+  const isOutgoingTail = overlapOutFrames > 0 && frame >= baseDurationFrames;
   let slideOpacity = 1;
-  if (transitionFrames > 1) {
-    if (slideIndex > 0 && frame < transitionFrames) {
-      slideOpacity = Math.min(slideOpacity, interpolate(frame, [0, transitionFrames], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}));
-    }
-    if (slideIndex < totalSlides - 1 && frame > durationInFrames - transitionFrames) {
-      slideOpacity = Math.min(slideOpacity, interpolate(frame, [durationInFrames - transitionFrames, durationInFrames], [1, 0], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}));
-    }
+  if (slideIndex > 0 && overlapInFrames > 1 && frame < overlapInFrames) {
+    slideOpacity = Math.min(
+      slideOpacity,
+      interpolate(frame, [0, overlapInFrames], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}),
+    );
+  }
+  if (slideIndex < totalSlides - 1 && overlapOutFrames > 1 && frame >= baseDurationFrames) {
+    slideOpacity = Math.min(
+      slideOpacity,
+      interpolate(frame, [baseDurationFrames, baseDurationFrames + overlapOutFrames], [1, 0], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      }),
+    );
   }
 
   // Subtle SFX events (only when explicitly enabled) & scratch-pen gate
@@ -1230,8 +1278,8 @@ const SlideView: React.FC<{
   const subtitlesEnabled = subtitleStyle?.enabled !== false;
 
   return (
-    <AbsoluteFill style={{background: slide.scene.canvas.background || '#FEFDF9'}}>
-      <AbsoluteFill style={{opacity: slideOpacity}}>
+    <AbsoluteFill style={{background: slide.scene.canvas.background || '#FEFDF9', opacity: slideOpacity}}>
+      <AbsoluteFill>
         {background ? <Img src={background} style={{position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover'}} /> : null}
         {layers
           .slice()
@@ -1252,14 +1300,14 @@ const SlideView: React.FC<{
         {/* 勾画标注层:背景与正文/Reveal 之上、数字人/字幕之下(交接 7.3) */}
         <AnnotationOverlay timeline={slide.annotation_timeline} />
       </AbsoluteFill>
-      {subtitlesEnabled && activePage ? (
+      {subtitlesEnabled && !isOutgoingTail && activePage ? (
         <SubtitleView
           page={activePage}
           highlightCount={highlightCount}
           subtitleStyle={subtitleStyle}
           fontFamily={subtitleFont}
         />
-      ) : subtitlesEnabled && fallbackSubtitle ? (
+      ) : subtitlesEnabled && !isOutgoingTail && fallbackSubtitle ? (
         <div
           style={{
             position: 'absolute',
@@ -1345,19 +1393,38 @@ export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_styl
     return intervals;
   }, [slides]);
 
+  const transitionEnabled = slides.length > 1 && audio_mix?.transition_type !== 'none';
+  const transitionSec = audio_mix?.transition_sec ?? 0.35;
+  const rawTransitionFrames = transitionEnabled ? Math.max(0, Math.round(transitionSec * fps)) : 0;
+
   return (
     <AbsoluteFill style={{background: slides[0]?.scene?.canvas?.background || '#FEFDF9'}}>
       {slides.map((slide, index) => {
         const from = startFrames[index];
-        const durationInFrames =
+        const baseDurationFrames =
           index < slides.length - 1
             ? Math.max(1, startFrames[index + 1] - from)
             : Math.max(1, Math.round(slide.duration_sec * fps));
+        const nextBaseFrames =
+          index < slides.length - 1
+            ? index + 1 < slides.length - 1
+              ? Math.max(1, startFrames[index + 2] - startFrames[index + 1])
+              : Math.max(1, Math.round(slides[index + 1].duration_sec * fps))
+            : 0;
+        const overlapOutFrames =
+          index < slides.length - 1
+            ? Math.min(rawTransitionFrames, Math.floor(baseDurationFrames / 3), Math.floor(nextBaseFrames / 3))
+            : 0;
+        const prevBaseFrames = index > 0 ? Math.max(1, startFrames[index] - startFrames[index - 1]) : 0;
+        const overlapInFrames =
+          index > 0
+            ? Math.min(rawTransitionFrames, Math.floor(baseDurationFrames / 3), Math.floor(prevBaseFrames / 3))
+            : 0;
         return (
           <Sequence
             key={slide.slide_id}
             from={from}
-            durationInFrames={durationInFrames}
+            durationInFrames={baseDurationFrames + overlapOutFrames}
           >
             <SlideView
               slide={slide}
@@ -1365,7 +1432,9 @@ export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_styl
               audioMix={audio_mix}
               slideIndex={index}
               totalSlides={slides.length}
-              durationInFrames={durationInFrames}
+              baseDurationFrames={baseDurationFrames}
+              overlapInFrames={overlapInFrames}
+              overlapOutFrames={overlapOutFrames}
             />
           </Sequence>
         );

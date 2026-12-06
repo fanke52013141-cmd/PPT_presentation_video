@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "3.5.0",
+  "agent_api_version": "3.5.4",
   "capabilities": [
     {
       "behavior_version": "3",
@@ -2279,7 +2279,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "5",
       "bindings": {
         "idempotency_key": "body",
         "mode": "body",
@@ -2292,7 +2292,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "782048a9f8d40173a40c9983",
+      "contract_revision": "a36c2080b76ba04dc8dd41ed",
       "description": "Start or resume the automated pipeline. Supports stop_at checkpoints.",
       "destructive": false,
       "domain": "pipeline",
@@ -2397,7 +2397,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path"
       },
@@ -2406,7 +2406,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "dc862946aed1a8bbbda171b5",
+      "contract_revision": "dc53b0a9d227e688f9547ed1",
       "description": "Get current pipeline status including stage progress and blocking errors.",
       "destructive": false,
       "domain": "pipeline",
@@ -2510,7 +2510,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "5",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path",
@@ -2521,7 +2521,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c37cb330c44438ebafe82a3e",
+      "contract_revision": "bd9d55663db24d69d673c494",
       "description": "Resume a paused or failed pipeline from the last checkpoint.",
       "destructive": false,
       "domain": "pipeline",
@@ -2615,7 +2615,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path"
       },
@@ -2624,7 +2624,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9a9f433a98f90dcb5882df02",
+      "contract_revision": "5c71f949901efa688297bc17",
       "description": "Stream real-time pipeline progress via Server-Sent Events (SSE).",
       "destructive": false,
       "domain": "pipeline",
@@ -12606,7 +12606,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path",
         "settings": "body",
@@ -12617,7 +12617,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2b8e88f4f05ebb4a9c6cc0a6",
+      "contract_revision": "7210bcce0b532e6f6c474667",
       "description": "Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks); honors the generation governor and cooperative stop signals.",
       "destructive": false,
       "domain": "mask",
@@ -12751,7 +12751,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path"
       },
@@ -12760,7 +12760,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "35ceb958cbef789fdd49f71b",
+      "contract_revision": "f7eebb3c70c8641e312d298d",
       "description": "Read the stored Step 5 reveal manifest workspace result.",
       "destructive": false,
       "domain": "mask",
@@ -13202,7 +13202,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -13211,7 +13211,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e2f259883b371744a4fb3f7a",
+      "contract_revision": "06e06ec708f1e26cd923b865",
       "description": "Read the project annotation summary: enable decision, per-slide revision and confirm state.",
       "destructive": false,
       "domain": "annotation",
@@ -13309,7 +13309,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "slide_id": "path"
@@ -13319,7 +13319,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "32eb90e7515d5909d1409a47",
+      "contract_revision": "03c8fae252215ba27566c003",
       "description": "Read one slide's structured annotation state and revision.",
       "destructive": false,
       "domain": "annotation",
@@ -13366,7 +13366,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -13377,7 +13377,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d7f8d4b92e56724251b7808d",
+      "contract_revision": "43adcf1839921af570a9ba90",
       "description": "Apply a structured annotation patch (operations, undo) with revision-conflict handling; commits once.",
       "destructive": false,
       "domain": "annotation",
@@ -13487,7 +13487,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -13498,7 +13498,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d39a94585524387fa8c17c05",
+      "contract_revision": "9b9a442513aef380b73d2702",
       "description": "Patch one slide's text layout; index units follow annotations_core conventions.",
       "destructive": false,
       "domain": "annotation",
@@ -13551,7 +13551,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path",
         "slide_id": "query"
@@ -13561,7 +13561,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "f3d74887aa3b41dc3fccaf44",
+      "contract_revision": "1fe0f9348106cb29c06e0f61",
       "description": "Read annotation prompts with an optional slide filter.",
       "destructive": false,
       "domain": "annotation",
@@ -13671,7 +13671,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "6",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -13682,7 +13682,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "39b0b1ae636fd161b30a6932",
+      "contract_revision": "1b2204527c473e10dca281b4",
       "description": "Prepare one slide for annotation review (scene context binding).",
       "destructive": false,
       "domain": "annotation",
@@ -13735,7 +13735,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "6",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -13746,7 +13746,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "31ecf3e545dd498f7855b880",
+      "contract_revision": "a7112a3e56913879c0f01224",
       "description": "Confirm one slide's annotations; the confirmation binds the reviewed revision and commits once.",
       "destructive": false,
       "domain": "annotation",
@@ -13799,7 +13799,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "6",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -13809,7 +13809,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "326184de43cb9d3728a1907e",
+      "contract_revision": "a64a7148c58b8cb9f5d561a0",
       "description": "Submit an OCR/annotation planning job; poll via annotation.jobs.get or operation.get when durable.",
       "destructive": false,
       "domain": "annotation",
@@ -13856,7 +13856,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "3",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -13866,7 +13866,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "4f4100982e97233e0b4dc074",
+      "contract_revision": "9884b4ca6754f63b44c629dd",
       "description": "Read one annotation job by id; ownership is validated against the account.",
       "destructive": false,
       "domain": "annotation",
@@ -13970,7 +13970,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "6",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -13981,7 +13981,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b419f421ab975a888b2fb967",
+      "contract_revision": "251fcdd18ceb9f838c5a6e7a",
       "description": "Export an annotation preview video for one slide; returns a token addressable by the download transport.",
       "destructive": false,
       "domain": "annotation",
@@ -14098,7 +14098,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "annotation_id": "path",
         "project_id": "path",
@@ -14111,7 +14111,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "79ff71887c367a3a6878a79e",
+      "contract_revision": "86e1d7166c5c149840b49a7a",
       "description": "Download one editor ink stroke as binary PNG content (not a JSON tool result).",
       "destructive": false,
       "domain": "annotation",
@@ -19039,5 +19039,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "084b466bf21b845d"
+  "contract_hash": "79a9bf184ef569b4"
 }

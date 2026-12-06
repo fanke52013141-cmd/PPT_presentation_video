@@ -673,7 +673,7 @@ def update_step5_draft(
     return {"success": True, "changed": changed}
 
 
-def validate_current_reveal_assets(project: Any) -> None:
+def validate_current_reveal_assets(project: Any, *, slide_id: str = "") -> None:
     dependencies = _deps()
     canvas = get_project_canvas(project)
     with dependencies.reveal_lock_for(project):
@@ -681,8 +681,8 @@ def validate_current_reveal_assets(project: Any) -> None:
         command = [
             dependencies.python_executable,
             str(validator),
-            "--run-dir",
-            project.run_dir,
+            *(["--slide-dir", str(Path(project.run_dir) / "slides" / slide_id)]
+              if slide_id else ["--run-dir", project.run_dir]),
             "--repo-root",
             str(dependencies.repo_root),
             "--width",
@@ -714,7 +714,7 @@ def validate_current_reveal_assets(project: Any) -> None:
             )
 
 
-def build_current_reveal_assets(project: Any) -> None:
+def build_current_reveal_assets(project: Any, *, slide_id: str = "") -> None:
     dependencies = _deps()
     with dependencies.reveal_lock_for(project):
         manifest_path = Path(project.run_dir) / "reveal_manifest.json"
@@ -735,6 +735,8 @@ def build_current_reveal_assets(project: Any) -> None:
             "--repo-root",
             str(dependencies.repo_root),
         ]
+        if slide_id:
+            command.extend(["--slide-id", slide_id])
         build_mark = time.perf_counter()
         result = run_subprocess_killable(
             command,
@@ -763,8 +765,12 @@ def build_current_reveal_assets(project: Any) -> None:
                 500,
                 f"构建精确 Mask 素材失败: {result.stderr}",
             )
-        dependencies.apply_storyboard_background(manifest_path.resolve())
-        validate_current_reveal_assets(project)
+        if slide_id:
+            dependencies.apply_storyboard_background(manifest_path.resolve(), slide_id=slide_id)
+            validate_current_reveal_assets(project, slide_id=slide_id)
+        else:
+            dependencies.apply_storyboard_background(manifest_path.resolve())
+            validate_current_reveal_assets(project)
         dependencies.write_project_log(
             project,
             "step5_reveal_build",

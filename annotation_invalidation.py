@@ -53,7 +53,7 @@ def invalidate_for_layout_correction(project, slide_id, layout, changed_token_id
     if not changed:
         return False
     store.write_page(str(project.run_dir), slide_id, replace(page, revision=page.revision + 1, items=tuple(updated),
-        updated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
+        updated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")), canvas=canvas)
     if active_changed:
         _timeline_file(str(project.run_dir), slide_id).unlink(missing_ok=True)
     return active_changed
@@ -131,7 +131,7 @@ def invalidate_for_image_change(
         items=tuple(updated),
         updated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
-    store.write_page(run_dir, slide_id, new_page)
+    store.write_page(run_dir, slide_id, new_page, canvas=canvas)
     removed.append(_page_path(run_dir, slide_id))
     return removed
 
@@ -183,7 +183,7 @@ def invalidate_for_narration_change(
         items=tuple(updated),
         updated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
-    store.write_page(run_dir, slide_id, new_page)
+    store.write_page(run_dir, slide_id, new_page, canvas=canvas)
     removed.append(_page_path(run_dir, slide_id))
     return removed
 
@@ -240,7 +240,7 @@ def invalidate_for_audio_change(
         items=tuple(updated),
         updated_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
-    store.write_page(run_dir, slide_id, new_page)
+    store.write_page(run_dir, slide_id, new_page, canvas=canvas)
     removed.append(_page_path(run_dir, slide_id))
     return removed
 

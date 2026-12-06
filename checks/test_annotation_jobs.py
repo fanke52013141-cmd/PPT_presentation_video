@@ -266,7 +266,7 @@ def test_partial_failure_keeps_job_succeeded(store, manager, clean_jobs):
     assert "ALTAK-secret-key" not in (result["slides"][1].get("error") or "")
 
 
-def test_plan_job_merges_suggestions_and_snapshots(store, manager, clean_jobs, tmp_path):
+def test_plan_job_merges_suggestions_and_snapshots(store, manager, clean_jobs, tmp_path, monkeypatch):
     """plan 任务:短锁读→stub LLM→发布合并,AI 条目入页且快照可恢复。"""
     import json as _json
 
@@ -321,6 +321,14 @@ def test_plan_job_merges_suggestions_and_snapshots(store, manager, clean_jobs, t
         annotation_store=AnnotationStore(AnnotationStoreDependencies(write_json_atomic=_wja)),
     )
 
+    plan_slide = planner.plan_slide
+
+    def mixed_plan(*args, **kwargs):
+        items, snapshot, issues = plan_slide(*args, **kwargs)
+        invalid_target = _dc_replace(items[0].target, polygons=(((1, 1),) * 4,))
+        return [*items, _dc_replace(items[0], target=invalid_target)], snapshot, issues
+
+    monkeypatch.setattr(planner, "plan_slide", mixed_plan)
     job, created = manager.submit_plan("annojobtest1", ["slide_001"], request_key="plan-1")
     assert created is True
     final = _wait_terminal(store, job.id)
@@ -328,6 +336,7 @@ def test_plan_job_merges_suggestions_and_snapshots(store, manager, clean_jobs, t
     result = final.get_payload().get("result", {})
     page = result["slides"][0]
     assert page["status"] == "planned" and page["added"] == 1
+    assert page["review_issues"] == ["degenerate"]
 
     # 发布的页面:AI 条目已分配 ID 且快照保存
     persisted = manager._deps.annotation_store.read_page(str(run_dir), "slide_001", canvas=(1920, 1080))

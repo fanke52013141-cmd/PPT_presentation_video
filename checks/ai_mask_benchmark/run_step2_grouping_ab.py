@@ -20,7 +20,7 @@ import statistics
 import sys
 import tempfile
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 
 ROOT = Path(__file__).resolve().parents[2]

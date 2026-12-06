@@ -76,7 +76,7 @@ def _apply_to_static_full_slide(full_path: Path, background: Image.Image) -> boo
     return True
 
 
-def apply_storyboard_background(manifest_path: Path) -> int:
+def apply_storyboard_background(manifest_path: Path, *, slide_id: str = "") -> int:
     manifest = _read_json(manifest_path)
     run_dir = manifest_path.parent
     config = _read_json(run_dir / "planning" / CONFIG_NAME)
@@ -88,7 +88,7 @@ def apply_storyboard_background(manifest_path: Path) -> int:
     fit = str(config.get("image_fit") or "cover")
     changed = 0
     for slide in manifest.get("slides", []) or []:
-        if not isinstance(slide, dict):
+        if not isinstance(slide, dict) or (slide_id and slide.get("slide_id") != slide_id):
             continue
         slide_dir = _resolve_slide_dir(slide.get("slide_dir"), manifest_path.parent, run_dir)
         scene_path = slide_dir / "scene.json"

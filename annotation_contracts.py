@@ -94,6 +94,7 @@ MODIFIABLE_FIELDS = (
 LIMITS = {
     "max_items_per_slide": 40,
     "max_polygons_per_target": 12,
+    "max_text_polygons_per_target": 200,
     "max_path_points_per_target": 512,
     "max_ops_per_request": 80,
     "quote_max_chars": 200,
@@ -199,13 +200,13 @@ def _check_hash(issues: List[Issue], path: str, value: Any) -> Optional[str]:
 
 
 def _check_points(
-    issues: List[Issue], path: str, value: Any, canvas: Tuple[int, int]
+    issues: List[Issue], path: str, value: Any, canvas: Tuple[int, int], *, polygon_limit: int
 ) -> Optional[List[List[int]]]:
     if not isinstance(value, list) or not value:
         issues.append(Issue(path, "bad_polygon", f"{path} 必须是非空多边形数组"))
         return None
-    if len(value) > LIMITS["max_polygons_per_target"]:
-        issues.append(Issue(path, "too_many", f"{path} 多边形数量超过 {LIMITS['max_polygons_per_target']}"))
+    if len(value) > polygon_limit:
+        issues.append(Issue(path, "too_many", f"{path} 多边形数量超过 {polygon_limit}"))
         return None
     result: List[List[int]] = []
     for index, polygon in enumerate(value):
@@ -285,7 +286,10 @@ class AnnotationTarget:
                     or str(v)
                     for i, v in enumerate(raw_token_ids)
                 )
-        polygons = _check_points(issues, f"{path}.polygons", data.get("polygons"), canvas)
+        # Text targets retain individual OCR boxes while region targets carry
+        # manually selected shapes. Keep their separate resource limits.
+        polygon_limit = LIMITS["max_text_polygons_per_target" if kind == "text" else "max_polygons_per_target"]
+        polygons = _check_points(issues, f"{path}.polygons", data.get("polygons"), canvas, polygon_limit=polygon_limit)
         raw_path = data.get("path_points", [])
         path_points: Tuple[Tuple[int, int], ...] = ()
         if raw_path:

@@ -142,7 +142,8 @@ def _review_issues(match_payload: dict[str, Any]) -> list[dict[str, Any]]:
                 "severity": "blocking",
                 "group_id": "",
                 "message": f"检测到 {overlap_count} 个跨语块重叠像素。",
-                "metrics": {"overlap_pixel_count": overlap_count},
+                "metrics": {"overlap_pixel_count": overlap_count,
+                            "pairs": match_payload.get("saved_mask_overlap_pairs", [])},
             })
     semantic_quality = match_payload.get("semantic_quality") if isinstance(match_payload.get("semantic_quality"), dict) else {}
     # A request budget that ran out is not a silent omission: the objects the
@@ -172,6 +173,7 @@ def _review_issues(match_payload: dict[str, Any]) -> list[dict[str, Any]]:
         })
     issue_messages = {
         "dynamic_group_enters_subtitle_safe_zone": "动态语块进入字幕安全区，请检查。",
+        "detached_title_grounding": "标题定位还包含与主标题分离的画面内容，请核对归属。",
         "dynamic_group_owns_title_region_pixels": "正文语块包含标题区域像素，请检查。",
         "group_crosses_left_and_right_regions": "该语块横跨页面左右区域，请确认它是否属于同一叙事单元。",
         "too_many_residual_components": "该语块包含较多自动吸附的小组件，请检查。",
@@ -240,6 +242,58 @@ def _migrate_legacy_default_reveal(
         duration = 0.0
     if reveal_type == "wipe_left_to_right" and abs(duration - 0.75) <= 0.001:
         group["reveal"] = {**effective_default, "auto_migrated": True}
+
+
+def _audit_saved_masks(groups, elements, match_payload, width, height):
+    import numpy as np
+    from ai_mask_pixel_snap import rle_to_binary_mask
+    from scripts.build_reveal_scene import manual_mask_alpha
+
+    quality = match_payload.get("quality")
+    if not isinstance(quality, dict) or not quality:
+        return
+    occupied = np.zeros((height, width), dtype=bool)
+    collisions = np.zeros_like(occupied)
+    overlaps = []
+    saved = []
+    for group in groups:
+        alpha = manual_mask_alpha(group.get("manual_mask"), width, height)
+        if alpha is None:
+            continue
+        gid, mask = str(group["id"]), np.asarray(alpha) > 0
+        hit = occupied & mask
+        if hit.any():
+            collisions |= hit
+            for other_id, other in saved:
+                count = int((other & mask).sum())
+                if count:
+                    overlaps.append({"group_ids": [other_id, gid], "overlap_pixel_count": count})
+        occupied |= mask
+        saved.append((gid, mask))
+
+    detected = _merge_row_runs(elements, width, height)
+    foreground = rle_to_binary_mask(detected, width, height)
+    total = int(foreground.sum())
+    covered = int((occupied & foreground).sum())
+    coverage = covered / total if total else 0.0
+    unassigned = 0
+    for element in elements:
+        runs = (element.get("mask_rle") or {}).get("runs") or []
+        if runs and not any(occupied[y, x0:x1].any() for y, x0, x1 in runs):
+            unassigned += 1
+    overlap_count = int(collisions.sum())
+    pixel_passed = bool(saved) and coverage >= AI_MASK_MIN_FOREGROUND_COVERAGE and not unassigned and not overlap_count
+    quality.update(
+        foreground_pixel_count=total,
+        assigned_foreground_pixel_count=covered,
+        foreground_coverage_ratio=round(coverage, 6),
+        unassigned_component_count=unassigned,
+        overlap_pixel_count=overlap_count,
+        exclusive_component_ownership=not overlap_count,
+        pixel_contract_passed=pixel_passed,
+        passed=pixel_passed and bool(quality.get("semantic_quality_passed")),
+    )
+    match_payload["saved_mask_overlap_pairs"] = overlaps
 
 
 def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: dict[str, Any], match_payload: dict[str, Any], settings: dict[str, Any]) -> dict[str, int]:
@@ -423,6 +477,10 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
             updated += 1
         else:
             skipped += 1
+    if skipped or match_payload.get("unmatched_groups") or any(
+        _has_manual(group) and not _replaceable_ai_mask(group) for group in groups
+    ):
+        _audit_saved_masks(groups, list(by_element.values()), match_payload, width, height)
     mslide["ai_mask_status"] = {
         "version": "ai_mask_annotation_v4_provenance",
         "updated_group_count": updated,

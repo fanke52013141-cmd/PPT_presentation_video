@@ -2,6 +2,7 @@
 """annotation_store 持久化测试:原子写、损坏诊断、revision 语义、写失败保护。"""
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from annotation_contracts import (  # noqa: E402
     AnnotationItem,
     AnnotationPage,
     AnnotationSettings,
+    AnnotationTarget,
     default_annotation_settings,
 )
 from annotation_store import (  # noqa: E402
@@ -70,7 +72,7 @@ def test_page_round_trip_with_items(tmp_path: Path):
     item = AnnotationItem.from_payload(item_payload, issues, canvas=CANVAS)
     assert item is not None and not issues
     page = AnnotationPage(slide_id="slide_001", revision=5, items=(item,))
-    store.write_page(str(tmp_path), "slide_001", page)
+    store.write_page(str(tmp_path), "slide_001", page, canvas=(1920, 1080))
 
     loaded = store.read_page(str(tmp_path), "slide_001", canvas=CANVAS)
     assert loaded is not None
@@ -98,6 +100,54 @@ def test_corrupt_json_is_diagnostic_not_empty_success(tmp_path: Path):
     with pytest.raises(AnnotationStoreError) as page_exc:
         store.read_page(str(tmp_path), "slide_001", canvas=CANVAS)
     assert page_exc.value.code == "schema"
+
+
+@pytest.mark.parametrize("size", [13, 20, 200])
+def test_text_boxes_round_trip_and_existing_file_is_read_only(tmp_path, size):
+    store = _make_store()
+    payload = {
+        "annotation_id": "ann_001",
+        "target": {
+            "kind": "text",
+            "token_ids": [f"tok_{i}" for i in range(size)],
+            "polygons": [[[i, 1200], [i + 1, 1200], [i + 1, 1210], [i, 1210]] for i in range(size)],
+            "quote": "字" * size, "granularity": "word",
+        },
+        "style": {"type": "underline", "color": "#123456", "opacity": .5, "width": 4, "padding": 2, "seed": 7},
+        "timing": {"trigger_mode": "anchor_start", "offset_sec": 0, "draw_duration_sec": .4,
+                   "hold_mode": "beat_end", "exit_duration_sec": .1},
+    }
+    canvas = (1080, 1920)
+    issues = []
+    item = AnnotationItem.from_payload(payload, issues, canvas=canvas)
+    assert not issues and item is not None
+    store.write_page(str(tmp_path), "slide_001", replace(_page(), items=(item,)), canvas=canvas)
+    path = store.page_path(str(tmp_path), "slide_001")
+    written = path.read_bytes()
+    page = store.read_page(str(tmp_path), "slide_001", canvas=canvas)
+    assert page.items[0].target == item.target and path.read_bytes() == written
+
+
+def test_write_rejects_invalid_geometry_without_replacing_page(tmp_path):
+    store = _make_store()
+    store.write_page(str(tmp_path), "slide_001", _page(1), canvas=CANVAS)
+    path = store.page_path(str(tmp_path), "slide_001")
+    before = path.read_bytes()
+    polygon = ((10, 10), (20, 10), (20, 20), (10, 20))
+    from checks.test_annotation_routes import MANUAL_REGION_ITEM
+    issues = []
+    valid = AnnotationItem.from_payload({**MANUAL_REGION_ITEM, "annotation_id": "ann_001"}, issues, canvas=CANVAS)
+    assert not issues and valid is not None
+    for target in (
+        AnnotationTarget(kind="region", layout_revision=None, token_ids=(), polygons=(polygon,) * 13,
+                         quote=None, granularity="region", mask_group_ids=()),
+        AnnotationTarget(kind="text", layout_revision=None, token_ids=("tok",), polygons=(polygon,) * 201,
+                         quote="字", granularity="word", mask_group_ids=()),
+    ):
+        with pytest.raises(AnnotationStoreError, match="多边形数量超过"):
+            store.write_page(str(tmp_path), "slide_001",
+                             replace(_page(2), items=(replace(valid, target=target),)), canvas=CANVAS)
+        assert path.read_bytes() == before
 
 
 def test_schema_version_mismatch_rejected(tmp_path: Path):

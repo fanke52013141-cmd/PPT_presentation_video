@@ -557,6 +557,26 @@ def snap_grounding_and_masks(
         if isinstance(g, dict) and str(g.get("role") or "").strip().lower() == "title"
     }
     title_ginfo = next((g for g in group_infos if g["group_id"] in title_group_ids), None)
+    if slide.get("show_title") is False:
+        title_ginfo = None
+    header_roles = {"title", "subtitle"}
+    header_ids = {
+        str(g.get("id") or "") for g in slide.get("visual_groups", []) or []
+        if isinstance(g, dict) and str(g.get("role") or "").strip().lower() in header_roles
+    }
+    header_boxes = [box for group in group_infos if group["group_id"] in header_ids for box in group["boxes"]]
+    # A tall or off-band box is insufficient evidence to override the layout rules.
+    top_title_anchor = None
+    if title_ginfo and title_ginfo["confidence"] >= 0.85:
+        top_title_anchor = max(
+            (box for box in title_ginfo["boxes"]
+             if box["y1"] < title_band_y * 0.65 and box["y2"] <= title_band_y),
+            key=lambda box: (box["x2"] - box["x1"]) * (box["y2"] - box["y1"]),
+            default=None,
+        )
+    separated_body_owners: dict[str, str] = {}
+    exclusive_grounding_owners: dict[str, str] = {}
+    detached_title_elements: list[str] = []
 
     # Detect thin full/wide horizontal decorative divider lines right below the
     # title band (e.g., y=190..245 on 1080p) so they stay with the title group
@@ -689,9 +709,31 @@ def snap_grounding_and_masks(
             acy = (ay1 + ay2) / 2.0
             aw = ax2 - ax1
             ah = ay2 - ay1
+            in_divider = _in_title_divider_band(ay1, ay2, aw, ah)
+            if top_title_anchor and acy < title_band_y and not in_divider:
+                clearance = max(6, round(0.005 * min(width, height)))
+                box_scores = sorted(scored, key=lambda value: value[2], reverse=True)
+                if box_scores:
+                    _, _, hit, best = box_scores[0]
+                    runner_up = box_scores[1][2] if len(box_scores) > 1 else 0.0
+                    if (
+                        best["group_id"] not in header_ids and best["confidence"] >= 0.85
+                        and hit >= 0.90 and runner_up <= 0.10
+                        and _box_edge_distance(ax1, ay1, ax2, ay2, header_boxes) >= clearance
+                    ):
+                        gid = best["group_id"]
+                        separated_body_owners[eid] = gid
+                        group_eids[gid].append(eid)
+                        group_origins[gid][eid] = ASSIGNMENT_SOURCE_MODEL
+                        snapped_atom_count += 1
+                        continue
+                    if (best["group_id"] == title_ginfo["group_id"] and hit >= 0.90
+                            and _box_edge_distance(ax1, ay1, ax2, ay2, [top_title_anchor]) >= clearance
+                            and atom_px >= 120):
+                        detached_title_elements.append(eid)
             if (
                 (acy < title_band_y and ay2 <= title_band_y * 1.18 and ah <= title_band_y)
-                or _in_title_divider_band(ay1, ay2, aw, ah)
+                or in_divider
             ):
                 gid = title_ginfo["group_id"]
                 group_eids[gid].append(eid)
@@ -716,9 +758,16 @@ def snap_grounding_and_masks(
                 ):
                     chosen = alt
                     break
-            best_score, _, _, winner = chosen
+            best_score, _, box_ratio, winner = chosen
             if best_score >= 0.25:
                 gid = winner["group_id"]
+                if (
+                    not complex_background
+                    and winner["confidence"] >= 0.85
+                    and box_ratio >= 0.90
+                    and all(other is winner or other_ratio <= 0.10 for _, _, other_ratio, other in scored)
+                ):
+                    exclusive_grounding_owners[eid] = gid
                 group_eids[gid].append(eid)
                 group_origins[gid][eid] = ASSIGNMENT_SOURCE_MODEL
                 snapped_atom_count += 1
@@ -807,6 +856,9 @@ def snap_grounding_and_masks(
     raw_match = {
         "slide_id": slide.get("slide_id"),
         "matches": matches,
+        "separated_body_owners": separated_body_owners,
+        "exclusive_grounding_owners": exclusive_grounding_owners,
+        "detached_title_elements": detached_title_elements,
         "unmatched_elements": sorted(unclaimed_eids),
         "unmatched_groups": unmatched_groups,
         "warnings": [

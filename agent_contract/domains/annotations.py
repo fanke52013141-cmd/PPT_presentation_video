@@ -24,7 +24,7 @@ class AnnotationEditorInkRequest(BaseModel):
 
 CAPABILITIES = [
     AgentCapability(
-        id="annotation.summary.get", version="1.0", behavior_version="1",
+        id="annotation.summary.get", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Read the project annotation summary: enable decision, per-slide revision and confirm state.",
         request_model=BaseModel, response_model=BaseModel,
@@ -42,7 +42,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.update_settings",
     ),
     AgentCapability(
-        id="annotation.slide.get", version="1.0", behavior_version="1",
+        id="annotation.slide.get", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Read one slide's structured annotation state and revision.",
         request_model=BaseModel, response_model=BaseModel,
@@ -51,7 +51,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.get_slide",
     ),
     AgentCapability(
-        id="annotation.slide.patch", version="1.1", behavior_version="2",
+        id="annotation.slide.patch", version="1.1", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Apply a structured annotation patch (operations, undo) with revision-conflict handling; commits once.",
         request_model=FreeFormRequest, response_model=BaseModel,
@@ -69,7 +69,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.get_text_layout",
     ),
     AgentCapability(
-        id="annotation.text_layout.patch", version="1.2", behavior_version="3",
+        id="annotation.text_layout.patch", version="1.2", behavior_version="4",
         status=CapabilityStatus.stable,
         description="Patch one slide's text layout; index units follow annotations_core conventions.",
         request_model=FreeFormRequest, response_model=BaseModel,
@@ -78,7 +78,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.patch_text_layout",
     ),
     AgentCapability(
-        id="annotation.prompts.get", version="1.1", behavior_version="2",
+        id="annotation.prompts.get", version="1.1", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Read annotation prompts with an optional slide filter.",
         request_model=AnnotationPromptsGetRequest, response_model=BaseModel,
@@ -96,7 +96,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.put_prompts",
     ),
     AgentCapability(
-        id="annotation.slide.prepare", version="1.3", behavior_version="4",
+        id="annotation.slide.prepare", version="1.3", behavior_version="6",
         status=CapabilityStatus.stable,
         description="Prepare one slide for annotation review (scene context binding).",
         request_model=FreeFormRequest, response_model=BaseModel,
@@ -105,7 +105,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.prepare_slide",
     ),
     AgentCapability(
-        id="annotation.slide.confirm", version="1.3", behavior_version="4",
+        id="annotation.slide.confirm", version="1.3", behavior_version="6",
         status=CapabilityStatus.stable,
         description="Confirm one slide's annotations; the confirmation binds the reviewed revision and commits once.",
         request_model=FreeFormRequest, response_model=BaseModel,
@@ -114,7 +114,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.3", behavior_version="4",
+        id="annotation.jobs.submit", version="1.3", behavior_version="6",
         status=CapabilityStatus.stable,
         description="Submit an OCR/annotation planning job; poll via annotation.jobs.get or operation.get when durable.",
         request_model=FreeFormRequest, response_model=BaseModel,
@@ -124,7 +124,7 @@ CAPABILITIES = [
         long_running=True,
     ),
     AgentCapability(
-        id="annotation.jobs.get", version="1.0", behavior_version="1",
+        id="annotation.jobs.get", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Read one annotation job by id; ownership is validated against the account.",
         request_model=BaseModel, response_model=BaseModel,
@@ -142,7 +142,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.cancel_job",
     ),
     AgentCapability(
-        id="annotation.preview.export", version="1.3", behavior_version="4",
+        id="annotation.preview.export", version="1.3", behavior_version="6",
         status=CapabilityStatus.stable,
         description="Export an annotation preview video for one slide; returns a token addressable by the download transport.",
         request_model=FreeFormRequest, response_model=BaseModel,
@@ -163,7 +163,7 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     AgentCapability(
-        id="annotation.editor_ink.get", version="1.2", behavior_version="3",
+        id="annotation.editor_ink.get", version="1.2", behavior_version="4",
         status=CapabilityStatus.stable,
         description="Download one editor ink stroke as binary PNG content (not a JSON tool result).",
         request_model=AnnotationEditorInkRequest, response_model=BaseModel,

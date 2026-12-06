@@ -202,7 +202,11 @@ def _validate_annotation(project: Any) -> list[str]:
         return []
     settings_path = run_dir(project) / "planning" / "annotation_settings.json"
     settings = read_json(settings_path, {})
-    if not settings or settings.get("enabled") is not True:
+    if not isinstance(settings, dict):
+        return ["annotation_not_enabled"]
+    if settings.get("decision") == "no_annotations":
+        return []
+    if settings.get("enabled") is not True:
         return ["annotation_not_enabled"]
     return []
 
@@ -236,6 +240,9 @@ def _project_state_reasons(project: Any, stage_id: str) -> list[str]:
         from project_config_runtime import get_config_value
 
         if get_config_value(project, "automation.annotation_annotation", False) is not True:
+            return []
+        settings = read_json(run_dir(project) / "planning" / "annotation_settings.json", {})
+        if isinstance(settings, dict) and settings.get("decision") == "no_annotations":
             return []
     get_status = getattr(project, "get_step_status", None)
     if not callable(get_status):

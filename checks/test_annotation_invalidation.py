@@ -72,7 +72,7 @@ def _confirmed_page(run_dir: Path, *, anchored=True, temporal="word_aligned"):
     store = _store()
     from annotation_contracts import AnnotationPage
 
-    store.write_page(str(run_dir), "slide_001", AnnotationPage(slide_id="slide_001", revision=3, items=(item,)))
+    store.write_page(str(run_dir), "slide_001", AnnotationPage(slide_id="slide_001", revision=3, items=(item,)), canvas=(1920, 1080))
     (run_dir / "slides" / "slide_001" / "text_layout.json").write_text("{}", encoding="utf-8")
     (run_dir / "slides" / "slide_001" / "annotation_timeline.json").write_text("{}", encoding="utf-8")
 
@@ -161,7 +161,7 @@ def test_audio_change_keeps_manual_point_and_idempotent_stale_marker(tmp_path):
     item = page.items[0]
     item = replace(item, timing=replace(item.timing, trigger_mode="manual", manual_start_sec=1.234,
                                        time_reference="audio"))
-    store.write_page(str(run_dir), "slide_001", replace(page, items=(item,)))
+    store.write_page(str(run_dir), "slide_001", replace(page, items=(item,)), canvas=(1920, 1080))
     invalidate_for_audio_change(_Project(run_dir), "slide_001", store=store)
     updated = store.read_page(str(run_dir), "slide_001", canvas=CANVAS)
     assert updated.items[0].timing.manual_start_sec == 1.234

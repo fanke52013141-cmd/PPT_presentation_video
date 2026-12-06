@@ -52,7 +52,7 @@ CAPABILITIES = [
         service_ref="ai_mask_config.save_ai_mask_settings",
     ),
     AgentCapability(
-        id="mask.annotate", version="1.1", behavior_version="2",
+        id="mask.annotate", version="1.1", behavior_version="5",
         status=CapabilityStatus.stable,
         description="Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks); honors the generation governor and cooperative stop signals.",
         request_model=MaskAnnotateRequest, response_model=BaseModel,
@@ -71,7 +71,7 @@ CAPABILITIES = [
         service_ref="mask_manifest_service.semantic_blocks_project",
     ),
     AgentCapability(
-        id="mask.result.get", version="1.0", behavior_version="1",
+        id="mask.result.get", version="1.0", behavior_version="4",
         status=CapabilityStatus.stable,
         description="Read the stored Step 5 reveal manifest workspace result.",
         request_model=BaseModel, response_model=BaseModel,

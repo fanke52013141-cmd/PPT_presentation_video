@@ -984,6 +984,9 @@ def _annotate_project(
     for item in prepared:
         slide_id = item["slide_id"]
         match = matches[slide_id]
+        apply_mark = time.perf_counter()
+        applied = _apply(manifest, item["slide"], item["elements"], match, settings)
+        item["stage_ms"]["apply"] = _elapsed_ms(apply_mark)
         _write_json(item["slide_dir"] / "auto_mask" / "auto_match.json", match)
         _write_json(item["slide_dir"] / "auto_mask" / "semantic_quality_report.json", {
             "slide_id": slide_id,
@@ -991,9 +994,6 @@ def _annotate_project(
             "semantic_quality": match.get("semantic_quality", {}),
             "residual_assignment_report": match.get("residual_assignment_report", []),
         })
-        apply_mark = time.perf_counter()
-        applied = _apply(manifest, item["slide"], item["elements"], match, settings)
-        item["stage_ms"]["apply"] = _elapsed_ms(apply_mark)
         for stage, value in item["stage_ms"].items():
             stage_totals[stage] = round(stage_totals.get(stage, 0.0) + float(value), 1)
         total_updated += applied["updated"]

@@ -548,7 +548,6 @@ def _wavefront_fill_region(
     conflicts = int(np.count_nonzero(r_min != r_max))
     labels[reached] = r_min
     fy, fx = np.nonzero(reached)
-    f_flat = (fy.astype(np.int64) * w + fx.astype(np.int64))
     f_lbl = r_min.astype(np.int32)
     rounds = 1
 

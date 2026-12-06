@@ -9,7 +9,7 @@
 - 服务端从不静默吞错:失败写入 job.error(脱敏)。
 """
 from __future__ import annotations
-from annotation_contracts import EMPHASIS_LEVELS
+from annotation_contracts import EMPHASIS_LEVELS, LIMITS, Issue
 
 import hashlib
 import logging
@@ -494,9 +494,20 @@ class AnnotationJobManager:
                         return {"slide_id": slide_id, "status": "stale_input"}
                     merged = list(current_page.items) if current_page else []
                     assigned = []
-                    for item in items:
-                        assigned.append(_with_id(item, _next_id(merged)))
-                        merged.append(assigned[-1])
+                    for index, item in enumerate(items):
+                        if len(merged) >= LIMITS["max_items_per_slide"]:
+                            issues.append(Issue("items", "page_item_limit", "本页勾画已达到条目上限"))
+                            break
+                        candidate = _with_id(item, _next_id(merged))
+                        validation_issues: List[Issue] = []
+                        validated = AnnotationItem.from_payload(
+                            candidate.to_dict(), validation_issues, canvas=canvas, path=f"suggestions[{index}]",
+                        )
+                        if validated is None or validation_issues:
+                            issues.extend(validation_issues)
+                            continue
+                        assigned.append(validated)
+                        merged.append(validated)
                     if assigned:
                         updated_page = _page_with(
                             revision=page_revision + 1,
@@ -505,7 +516,7 @@ class AnnotationJobManager:
                             snapshot=snapshot,
                             now=self._deps.now_iso(),
                         )
-                        annotation_store.write_page(run_dir, slide_id, updated_page)
+                        annotation_store.write_page(run_dir, slide_id, updated_page, canvas=canvas)
                 return {
                     "slide_id": slide_id,
                     "status": "planned",

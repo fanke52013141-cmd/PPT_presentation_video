@@ -101,6 +101,10 @@ class AnnotationStore:
             raise error
         if payload is None:
             return None
+        return self._validated_page(path, payload, canvas)
+
+    @staticmethod
+    def _validated_page(path: Path, payload: Any, canvas: Tuple[int, int]) -> AnnotationPage:
         issues: List[Issue] = []
         page = AnnotationPage.from_payload(payload, issues, canvas=canvas)
         if page is None or issues:
@@ -111,10 +115,12 @@ class AnnotationStore:
             )
         return page
 
-    def write_page(self, run_dir: str, slide_id: str, page: AnnotationPage) -> None:
+    def write_page(self, run_dir: str, slide_id: str, page: AnnotationPage, *, canvas: Tuple[int, int]) -> None:
         path = self.page_path(run_dir, slide_id)
+        payload = page.to_dict()
+        self._validated_page(path, payload, canvas)
         try:
-            self._write_json_atomic(Path(path), page.to_dict())
+            self._write_json_atomic(path, payload)
         except Exception as exc:
             raise AnnotationStoreError("io", f"写入 {ANNOTATION_PAGE_FILE} 失败: {exc}", path=str(path)) from exc
 

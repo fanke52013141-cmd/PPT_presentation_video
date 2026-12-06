@@ -135,5 +135,8 @@ def _annotation_prepare_playback(project, slide_id):
         return
     if not (Path(project.run_dir) / "reveal_manifest.json").is_file():
         return
-    build_current_reveal_assets(project)
-    bind_slide(directory, REVEAL_VISUAL_LEAD_SEC, False)
+    from project_runtime_service import reveal_lock_for
+
+    with reveal_lock_for(project):
+        build_current_reveal_assets(project, slide_id=slide_id)
+        bind_slide(directory, REVEAL_VISUAL_LEAD_SEC, False)

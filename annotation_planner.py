@@ -450,7 +450,10 @@ class AnnotationPlanner:
                         polygons=tuple(tuple((p[0], p[1]) for p in poly) for poly in polygons if len(poly) == 4),
                         quote=screen_quote,
                         granularity=granularity,
-                        mask_group_ids=tuple(selected_group_ids),
+                        mask_group_ids=tuple(dict.fromkeys(
+                            str(candidate_map[tid].get("mask_group_id") or candidate_map[tid]["group_id"])
+                            for tid in token_ids if candidate_map[tid].get("group_id")
+                        )),
                     ),
                     anchor=AnnotationAnchor(
                         beat_id=str(beat_id),

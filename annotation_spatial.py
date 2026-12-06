@@ -40,7 +40,13 @@ def _read_json_optional(path: Path) -> Optional[Dict[str, Any]]:
 
 
 def _decode_rle_mask(group: Dict[str, Any], width: int, height: int) -> Optional[np.ndarray]:
-    rle = ((group.get("manual_mask") or {}).get("rle") or {})
+    from scripts.build_reveal_scene import manual_mask_alpha
+
+    manual = group.get("manual_mask") or {}
+    if (manual.get("rle") or {}).get("encoding") == "row_runs_v1" or manual.get("strokes"):
+        alpha = manual_mask_alpha(manual, width, height)
+        return np.asarray(alpha) > 0 if alpha is not None else None
+    rle = manual.get("rle") or {}
     runs = rle.get("runs")
     if not isinstance(runs, list) or not runs:
         return None
@@ -50,7 +56,7 @@ def _decode_rle_mask(group: Dict[str, Any], width: int, height: int) -> Optional
             y, x0, x1 = int(run[0]), int(run[1]), int(run[2])
             if 0 <= y < height:
                 xa = max(0, min(width, x0))
-                xb = max(0, min(width, x1 + 1))
+                xb = max(0, min(width, x1))
                 if xb > xa:
                     mask[y, xa:xb] = True
     return mask if np.any(mask) else None
@@ -103,16 +109,17 @@ def enrich_candidates_with_mask_groups(
     group_masks: Dict[str, np.ndarray] = {}
     group_bboxes: Dict[str, Tuple[int, int, int, int]] = {}
     group_roles: Dict[str, str] = {}
+    canonical_ids = {str(g["id"]): str(g.get("visual_group_id") or g["id"]) for g in groups}
     for g in groups:
         gid = str(g["id"])
         role_raw = str(g.get("role") or "").strip().lower()
-        group_roles[gid] = "title" if role_raw == "title" else "body"
+        group_roles[canonical_ids[gid]] = "title" if role_raw == "title" else "body"
         mask = _decode_rle_mask(g, width, height)
         if mask is not None:
             group_masks[gid] = mask
             ys, xs = np.nonzero(mask)
             group_bboxes[gid] = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max()))
-        else:
+        elif not g.get("manual_mask"):
             bbox = g.get("bbox")
             if isinstance(bbox, dict) and bbox.get("w") and bbox.get("h"):
                 bx = int(bbox.get("x", 0))
@@ -132,6 +139,9 @@ def enrich_candidates_with_mask_groups(
             None,
         )
         if isinstance(vslide, dict):
+            for g in vslide.get("visual_groups") or []:
+                if isinstance(g, dict) and g.get("id"):
+                    group_roles[str(g["id"])] = "title" if g.get("role") == "title" else "body"
             for idx, nb in enumerate(vslide.get("narration_beats") or []):
                 if not isinstance(nb, dict):
                     continue
@@ -165,7 +175,7 @@ def enrich_candidates_with_mask_groups(
                 if hits > best_hits:
                     best_hits = hits
                     owner_gid = gid
-            if not owner_gid and group_bboxes:
+            if not owner_gid and group_bboxes and not group_masks:
                 cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
                 best_dist = float("inf")
                 for gid, (gx0, gy0, gx1, gy1) in group_bboxes.items():
@@ -176,6 +186,8 @@ def enrich_candidates_with_mask_groups(
                         best_dist = d
                         owner_gid = gid
         if owner_gid:
+            copy_c["mask_group_id"] = owner_gid
+            owner_gid = canonical_ids[owner_gid]
             copy_c["group_id"] = owner_gid
             copy_c["group_role"] = group_roles.get(owner_gid, "body")
             if owner_gid in group_reveal_order:

@@ -457,7 +457,7 @@ class AnnotationService:
                     updated_at=self._now_iso(),
                 )
                 try:
-                    self._store.write_page(run_dir, slide_id, updated_page)
+                    self._store.write_page(run_dir, slide_id, updated_page, canvas=canvas)
                 except AnnotationStoreError as exc:
                     raise self._store_error_to_http(exc) from exc
                 if events.get("confirmed_reset"):
@@ -866,7 +866,7 @@ class AnnotationService:
                 page = replace(page, revision=page.revision + 1, items=items, updated_at=self._now_iso())
                 # Publish only complete immutable assets; a crash between files is blocked by readiness.
                 write_json_atomic(directory / "annotation_timeline.json", compiled)
-                self._store.write_page(run_dir, slide_id, page)
+                self._store.write_page(run_dir, slide_id, page, canvas=canvas)
         if changed:
             self._annotation_content_changed(project, (slide_id,))
         resolve_impacts(run_dir, affected=("annotation geometry", "annotation timing"), slide_ids=(slide_id,), snapshot=impact)

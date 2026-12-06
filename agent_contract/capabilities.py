@@ -222,6 +222,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.run",
         version="1.1",
+        behavior_version="5",
         status=CapabilityStatus.stable,
         description="Start or resume the automated pipeline. Supports stop_at checkpoints.",
         request_model=PipelineRunRequest,
@@ -236,6 +237,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.status",
         version="1.1",
+        behavior_version="5",
         status=CapabilityStatus.stable,
         description="Get current pipeline status including stage progress and blocking errors.",
         request_model=BaseModel,
@@ -249,6 +251,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.resume",
         version="1.1",
+        behavior_version="5",
         status=CapabilityStatus.stable,
         description="Resume a paused or failed pipeline from the last checkpoint.",
         request_model=PipelineResumeRequest,
@@ -263,6 +266,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.stream",
         version="1.1",
+        behavior_version="5",
         status=CapabilityStatus.stable,
         description="Stream real-time pipeline progress via Server-Sent Events (SSE).",
         request_model=BaseModel,

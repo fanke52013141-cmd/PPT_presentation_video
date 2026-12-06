@@ -257,6 +257,9 @@ def _clean_match(
     # The batching record has to survive cleanup: "budget exhausted" and "a
     # later batch failed" are review facts, and dropping them here would hide
     # exactly the objects a human must look at.
+    for field in ("separated_body_owners", "detached_title_elements", "exclusive_grounding_owners"):
+        if field in result:
+            payload[field] = result[field]
     if isinstance(result.get("vision_batches"), dict):
         payload["vision_batches"] = dict(result["vision_batches"])
     return payload
@@ -614,6 +617,15 @@ def _consolidate_title_regions(
         if str(slide.get("subtitle") or "").strip()
         else set()
     )
+    separate_owners = {
+        eid: str(item["group_id"])
+        for item in match_payload.get("matches", [])
+        if not item.get("below_threshold")
+        for eid in item.get("element_ids", [])
+        if (match_payload.get("separated_body_owners") or {}).get(eid) == item.get("group_id")
+    }
+    main_ids.difference_update(separate_owners)
+    subtitle_ids.difference_update(separate_owners)
     header_ids = main_ids | subtitle_ids
     dynamic_owners: dict[str, str] = {}
     if main_target:
@@ -724,9 +736,11 @@ def _consolidate_title_regions(
         if str(element_id) not in header_ids
     }
     forced_owners.update(dynamic_owners)
+    forced_owners.update(separate_owners)
     result = dict(match_payload)
     result["matches"] = matches
     result["forced_element_owners"] = forced_owners
+    result["separated_body_owners"] = separate_owners
     result["static_element_ids"] = sorted(static_ids)
     result["static_group_ids"] = sorted(title_group_ids) if not dynamic_owners else []
     result["title_region_policy"] = (
@@ -1104,6 +1118,8 @@ def _complete_component_coverage(
         return best
 
     moves: list[tuple[str, str, str]] = []
+    exclusive_owners = match_payload.get("exclusive_grounding_owners") or {}
+    retained_grounding = []
     for item in accepted:
         current_group = str(item.get("group_id") or "")
         current_anchor = anchors.get(current_group)
@@ -1134,7 +1150,15 @@ def _complete_component_coverage(
             best_distance, best_group = distances[0]
             current_distance = anchor_distance(element, current_anchor)
             if current_distance >= max(24.0, best_distance * 1.5):
-                moves.append((element_id, current_group, best_group))
+                if exclusive_owners.get(element_id) == current_group:
+                    retained_grounding.append({
+                        "element_id": element_id, "group_id": current_group,
+                        "nearest_group_id": best_group,
+                    })
+                else:
+                    moves.append((element_id, current_group, best_group))
+    if retained_grounding:
+        match_payload["retained_grounding"] = retained_grounding
     for element_id, old_group, new_group in moves:
         old_item = next((item for item in accepted if str(item.get("group_id") or "") == old_group), None)
         new_item = next((item for item in accepted if str(item.get("group_id") or "") == new_group), None)
@@ -1174,12 +1198,6 @@ def _complete_component_coverage(
         group_roles.get(str(item.get("group_id") or "")) not in {"title", "subtitle"}
         for item in accepted
     )
-    body_group_ids = {
-        str(item.get("group_id") or "")
-        for item in accepted
-        if group_roles.get(str(item.get("group_id") or "")) not in {"title", "subtitle"}
-    }
-
     def _effective_anchor_region(group_id: str, anchor: dict[str, float]) -> str:
         # When body groups exist, a title/subtitle group's anchor must stay
         # anchored to the title region so a stray seed near the divider cannot
@@ -1531,6 +1549,13 @@ def _complete_component_coverage(
             "component_area": component["component_area"],
             "group_area_ratio": component["group_area_ratio"],
         })
+    detached_title = match_payload.get("detached_title_elements") or []
+    if detached_title:
+        semantic_warnings.append({
+            "type": "detached_title_grounding",
+            "group_id": next((gid for gid, role in group_roles.items() if role == "title"), ""),
+            "element_ids": detached_title,
+        })
     existing_warnings = list(match_payload.get("warnings", []) or [])
     structural_model_warnings = [
         dict(warning)
@@ -1622,7 +1647,9 @@ def _complete_component_coverage(
                 )
             )
         )
-        if effective_has_title and "title" in regions and not narrated_title_ownership:
+        separated = match_payload.get("separated_body_owners") or {}
+        has_unexplained_title_pixels = any(separated.get(eid) != group_id for eid in title_element_ids)
+        if effective_has_title and has_unexplained_title_pixels and not narrated_title_ownership:
             blocking_errors.append({"type": "dynamic_group_owns_title_region_pixels", "group_id": group_id})
         content_regions = [region for region in regions if region.startswith("content_")]
         if (

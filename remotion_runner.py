@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -441,6 +444,440 @@ class RemotionRunner:
             pass
         return "src/index.tsx"
 
+    def _slide_clip_cache_enabled(
+        self,
+        project: Project,
+        props: dict[str, Any],
+        ffmpeg: str | None,
+    ) -> bool:
+        """Use per-slide MP4 caching + ffmpeg concat when safe to do so.
+
+        Falls back to monolithic Remotion render when explicitly disabled, when
+        ffmpeg is unavailable, or when a global ducked BGM track spans slides.
+        """
+        if os.environ.get("PPT_STUDIO_REMOTION_SLIDE_CACHE", "1").strip() == "0":
+            return False
+        if get_config_value(project, "render.slide_clip_cache", True) is False:
+            return False
+        if not ffmpeg:
+            return False
+        slides = props.get("slides")
+        if not isinstance(slides, list) or not slides:
+            return False
+        audio_mix = props.get("audio_mix") if isinstance(props.get("audio_mix"), dict) else {}
+        if bool(audio_mix.get("bgm_enabled")):
+            return False
+        return True
+
+    @staticmethod
+    def _hash_public_asset(public_dir: Path, asset_rel: Any) -> str:
+        if not isinstance(asset_rel, str) or not asset_rel or re.match(r"^https?://", asset_rel):
+            return str(asset_rel or "")
+        path = (public_dir / asset_rel.replace("/", os.sep)).resolve()
+        if not path.is_file():
+            return f"missing:{asset_rel}"
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def _slide_clip_fingerprint(
+        self,
+        props: dict[str, Any],
+        slide: dict[str, Any],
+        public_dir: Path,
+        *,
+        bundle_key: str,
+        image_format: str,
+        remotion_hardware_acceleration: str,
+    ) -> str:
+        normalized_slide = dict(slide)
+        normalized_slide["start_sec"] = 0.0
+        asset_hashes: dict[str, str] = {}
+        scene = slide.get("scene") if isinstance(slide.get("scene"), dict) else {}
+        canvas = scene.get("canvas") if isinstance(scene.get("canvas"), dict) else {}
+        bg = canvas.get("background_asset")
+        if bg:
+            asset_hashes["background_asset"] = self._hash_public_asset(public_dir, bg)
+        layers = scene.get("layers") if isinstance(scene.get("layers"), list) else []
+        for idx, layer in enumerate(layers):
+            if not isinstance(layer, dict):
+                continue
+            for field in ("asset", "cutout_asset"):
+                val = layer.get(field)
+                if val:
+                    asset_hashes[f"layer_{idx}_{field}"] = self._hash_public_asset(public_dir, val)
+        audio_file = slide.get("audio_file")
+        if audio_file:
+            asset_hashes["audio_file"] = self._hash_public_asset(public_dir, audio_file)
+        dh = slide.get("digital_human") if isinstance(slide.get("digital_human"), dict) else {}
+        if dh.get("video_asset"):
+            asset_hashes["digital_human_video"] = self._hash_public_asset(public_dir, dh.get("video_asset"))
+
+        audio_mix = props.get("audio_mix") if isinstance(props.get("audio_mix"), dict) else {}
+        per_slide_audio_mix = {
+            "sfx_enabled": bool(audio_mix.get("sfx_enabled", True)),
+            "scratch_pen_enabled": bool(audio_mix.get("scratch_pen_enabled", False)),
+            "scratch_sfx_hash": self._hash_public_asset(public_dir, audio_mix.get("scratch_sfx_asset")),
+            "pen_sfx_hash": self._hash_public_asset(public_dir, audio_mix.get("pen_sfx_asset")),
+        }
+        payload = {
+            "cache_version": "slide_clip_v1",
+            "bundle_key": bundle_key,
+            "fps": props.get("fps", 30),
+            "width": props.get("width", 1920),
+            "height": props.get("height", 1080),
+            "image_format": image_format,
+            "hardware_acceleration": remotion_hardware_acceleration,
+            "subtitle_style": props.get("subtitle_style") or {},
+            "audio_mix": per_slide_audio_mix,
+            "slide": normalized_slide,
+            "assets": asset_hashes,
+        }
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+
+    @staticmethod
+    def _is_pure_static_slide(
+        props: dict[str, Any],
+        slide: dict[str, Any],
+        public_dir: Path,
+    ) -> tuple[Path, Path] | None:
+        """Return (bg_png, audio_path) when a slide needs zero dynamic frame overlays."""
+        if os.environ.get("PPT_STUDIO_STATIC_SLIDE_FFMPEG", "1").strip() == "0":
+            return None
+        subtitle_style = props.get("subtitle_style") if isinstance(props.get("subtitle_style"), dict) else {}
+        if bool(subtitle_style.get("enabled", True)):
+            return None
+        scene = slide.get("scene") if isinstance(slide.get("scene"), dict) else {}
+        layers = scene.get("layers") if isinstance(scene.get("layers"), list) else []
+        anim_events = (slide.get("animation_timeline") or {}).get("events") or []
+        ann_events = (slide.get("annotation_timeline") or {}).get("events") or []
+        if layers or anim_events or ann_events:
+            return None
+        if slide.get("digital_human"):
+            return None
+        canvas = scene.get("canvas") if isinstance(scene.get("canvas"), dict) else {}
+        bg_rel = canvas.get("background_asset")
+        audio_rel = slide.get("audio_file")
+        if not isinstance(bg_rel, str) or not bg_rel or not isinstance(audio_rel, str) or not audio_rel:
+            return None
+        bg_path = (public_dir / bg_rel.replace("/", os.sep)).resolve()
+        audio_path = (public_dir / audio_rel.replace("/", os.sep)).resolve()
+        if not bg_path.is_file() or not audio_path.is_file():
+            return None
+        return bg_path, audio_path
+
+    def _render_static_slide_ffmpeg(
+        self,
+        ffmpeg: str,
+        props: dict[str, Any],
+        slide: dict[str, Any],
+        bg_path: Path,
+        audio_path: Path,
+        tmp_output: Path,
+        encoder_selection: VideoEncoderSelection,
+    ) -> bool:
+        fps = int(props.get("fps", 30) or 30)
+        width = int(props.get("width", 1920) or 1920)
+        height = int(props.get("height", 1080) or 1080)
+        duration_sec = max(0.1, float(slide.get("duration_sec") or 1.0))
+        enc_args = [
+            "-c:v",
+            encoder_selection.encoder,
+            *encoder_reencode_arguments(encoder_selection.encoder),
+        ]
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-loop", "1",
+            "-framerate", str(fps),
+            "-i", str(bg_path),
+            "-i", str(audio_path),
+            "-t", f"{duration_sec:.3f}",
+            "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+            *enc_args,
+            "-r", str(fps),
+            "-colorspace", "bt709",
+            "-color_trc", "bt709",
+            "-color_primaries", "bt709",
+            "-c:a", "aac",
+            "-ar", "48000",
+            "-ac", "2",
+            "-b:a", "128k",
+            "-movflags", "+faststart",
+            str(tmp_output),
+        ]
+        res = run_subprocess_killable(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout_sec=max(60, int(duration_sec * 4) + 30),
+        )
+        return res.returncode == 0 and tmp_output.is_file() and tmp_output.stat().st_size > 0
+
+    def _concat_slide_clips(
+        self,
+        ffmpeg: str,
+        clip_paths: list[Path],
+        output_path: Path,
+        concat_list_path: Path,
+    ) -> bool:
+        lines = []
+        for p in clip_paths:
+            escaped = p.resolve().as_posix().replace("'", "'\\''")
+            lines.append(f"file '{escaped}'")
+        concat_list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", str(concat_list_path),
+            "-c", "copy",
+            "-movflags", "+faststart",
+            str(output_path),
+        ]
+        res = run_subprocess_killable(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout_sec=180,
+        )
+        return res.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0
+
+    def _render_video_with_slide_cache(
+        self,
+        *,
+        project: Project,
+        props: dict[str, Any],
+        public_dir: Path,
+        output_path: Path,
+        remotion_dir: Path,
+        npx_cmd: str,
+        serve_entry: str,
+        image_format: str,
+        format_args: list[str],
+        concurrency: int,
+        remotion_hardware_acceleration: str,
+        encoder_selection: VideoEncoderSelection,
+        ffmpeg: str,
+        set_stage: Callable[[str], None],
+    ) -> Path | None:
+        slides = props.get("slides") or []
+        cache_dir = Path(project.run_dir) / "output" / ".slide_clip_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        bundle_key = Path(serve_entry).name if Path(serve_entry).is_dir() else str(serve_entry)
+
+        set_stage("rendering")
+        started = time.time()
+        self.dependencies.write_project_log(
+            project,
+            "step8_remotion_render_start",
+            output=str(output_path),
+            timeout_sec=self.config.render_timeout_sec,
+            total_duration_sec=props.get("total_duration_sec"),
+            hardware_acceleration=remotion_hardware_acceleration,
+            encoder=encoder_selection.encoder,
+            slide_clip_cache=True,
+            total_slides=len(slides),
+        )
+
+        clip_paths: list[Path] = []
+        misses: list[tuple[dict[str, Any], str, str, Path]] = []
+        cache_hits = 0
+        static_fastpath_count = 0
+        audio_mix = dict(props.get("audio_mix") or {})
+        audio_mix["transition_type"] = "none"
+        audio_mix["transition_sec"] = 0.0
+
+        for slide in slides:
+            sid = str(slide.get("slide_id") or "slide")
+            fp = self._slide_clip_fingerprint(
+                props,
+                slide,
+                public_dir,
+                bundle_key=bundle_key,
+                image_format=image_format,
+                remotion_hardware_acceleration=remotion_hardware_acceleration,
+            )
+            clip_path = cache_dir / f"{sid}_{fp[:16]}.mp4"
+            clip_paths.append(clip_path)
+            if clip_path.is_file() and clip_path.stat().st_size > 0:
+                cache_hits += 1
+            else:
+                misses.append((slide, sid, fp, clip_path))
+
+        cache_misses = len(misses)
+        try:
+            configured_workers = int(
+                get_config_value(
+                    project,
+                    "render.slide_workers",
+                    os.environ.get("PPT_STUDIO_REMOTION_SLIDE_WORKERS", "2"),
+                )
+                or 2
+            )
+        except (TypeError, ValueError):
+            configured_workers = 2
+        slide_workers = max(1, min(3, configured_workers, max(1, cache_misses)))
+        per_worker_concurrency = max(1, concurrency // slide_workers)
+
+        def _render_one_miss(item: tuple[dict[str, Any], str, str, Path]) -> bool:
+            slide, sid, fp, clip_path = item
+            tmp_clip = cache_dir / f"{sid}_{fp[:16]}.{uuid.uuid4().hex[:6]}.tmp.mp4"
+            rendered_ok = False
+            used_static = False
+            try:
+                static_inputs = self._is_pure_static_slide(props, slide, public_dir)
+                if static_inputs is not None:
+                    bg_path, audio_path = static_inputs
+                    if self._render_static_slide_ffmpeg(
+                        ffmpeg, props, slide, bg_path, audio_path, tmp_clip, encoder_selection,
+                    ):
+                        rendered_ok = True
+                        used_static = True
+                    else:
+                        tmp_clip.unlink(missing_ok=True)
+
+                if not rendered_ok:
+                    single_slide = dict(slide)
+                    single_slide["start_sec"] = 0.0
+                    single_props = {
+                        "fps": props.get("fps", 30),
+                        "width": props.get("width", 1920),
+                        "height": props.get("height", 1080),
+                        "total_duration_sec": round(float(single_slide.get("duration_sec") or 1.0), 3),
+                        "subtitle_style": props.get("subtitle_style"),
+                        "audio_mix": audio_mix,
+                        "slides": [single_slide],
+                    }
+                    tmp_props = cache_dir / f"{sid}_{fp[:16]}.{uuid.uuid4().hex[:6]}.props.json"
+                    try:
+                        tmp_props.write_text(
+                            json.dumps(single_props, ensure_ascii=False, indent=2) + "\n",
+                            encoding="utf-8",
+                        )
+                        args = [
+                            npx_cmd,
+                            "remotion",
+                            "render",
+                            serve_entry,
+                            "ArticleVideo",
+                            str(tmp_clip),
+                            f"--props={tmp_props}",
+                            "--codec=h264",
+                            *format_args,
+                            "--pixel-format=yuv420p",
+                            "--color-space=bt709",
+                            f"--concurrency={per_worker_concurrency}",
+                            f"--hardware-acceleration={remotion_hardware_acceleration}",
+                        ]
+                        res = run_subprocess_killable(
+                            args,
+                            cwd=str(remotion_dir),
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            timeout_sec=self.config.render_timeout_sec,
+                        )
+                        if res.returncode == 124:
+                            self.dependencies.write_project_log(
+                                project,
+                                "step8_remotion_render_timeout",
+                                timeout_sec=self.config.render_timeout_sec,
+                                slide_id=sid,
+                            )
+                            raise RuntimeError("视频渲染超时")
+                        if res.returncode != 0 or not tmp_clip.is_file() or tmp_clip.stat().st_size == 0:
+                            self.dependencies.write_project_log(
+                                project,
+                                "step8_remotion_render_error",
+                                returncode=res.returncode,
+                                slide_id=sid,
+                                stdout=(res.stdout or "")[-4000:],
+                                stderr=(res.stderr or "")[-4000:],
+                            )
+                            raise RuntimeError("视频渲染失败：" + str(res.stderr or ""))
+                    finally:
+                        tmp_props.unlink(missing_ok=True)
+
+                os.replace(tmp_clip, clip_path)
+                # Prune stale cached clips for the same slide_id
+                for stale in cache_dir.glob(f"{sid}_*.mp4"):
+                    if stale != clip_path and not stale.name.endswith(".tmp.mp4"):
+                        stale.unlink(missing_ok=True)
+                return used_static
+            except BaseException:
+                tmp_clip.unlink(missing_ok=True)
+                raise
+
+        if slide_workers <= 1:
+            for item in misses:
+                if _render_one_miss(item):
+                    static_fastpath_count += 1
+        else:
+            with ThreadPoolExecutor(max_workers=slide_workers, thread_name_prefix="slide-render") as pool:
+                futures = [pool.submit(_render_one_miss, item) for item in misses]
+                try:
+                    for fut in as_completed(futures):
+                        if fut.result():
+                            static_fastpath_count += 1
+                except BaseException:
+                    for pending in futures:
+                        pending.cancel()
+                    raise
+
+        concat_started = time.time()
+        if len(clip_paths) == 1:
+            shutil.copy2(clip_paths[0], output_path)
+            concat_ok = True
+        else:
+            concat_list = cache_dir / f"concat_{uuid.uuid4().hex[:8]}.txt"
+            try:
+                concat_ok = self._concat_slide_clips(ffmpeg, clip_paths, output_path, concat_list)
+            finally:
+                concat_list.unlink(missing_ok=True)
+        concat_elapsed = round(time.time() - concat_started, 3)
+
+        if not concat_ok:
+            output_path.unlink(missing_ok=True)
+            self.dependencies.write_project_log(
+                project,
+                "step8_slide_clip_concat_fallback",
+                total_slides=len(slides),
+                cache_hits=cache_hits,
+                cache_misses=cache_misses,
+            )
+            return None
+
+        total_elapsed = round(time.time() - started, 3)
+        self.dependencies.write_project_log(
+            project,
+            "step8_slide_clip_cache_summary",
+            total_slides=len(slides),
+            cache_hits=cache_hits,
+            cache_misses=cache_misses,
+            slide_workers=slide_workers,
+            per_worker_concurrency=per_worker_concurrency,
+            static_fastpath_count=static_fastpath_count,
+            concat_elapsed_sec=concat_elapsed,
+            total_elapsed_sec=total_elapsed,
+        )
+        self.dependencies.write_project_log(
+            project,
+            "step8_remotion_render_success",
+            elapsed_sec=total_elapsed,
+            stdout=f"slide_clip_cache hits={cache_hits}/{len(slides)} static_fastpath={static_fastpath_count} concat={concat_elapsed}s",
+        )
+        return output_path
+
     def _render_video(
         self,
         project: Project,
@@ -516,6 +953,27 @@ class RemotionRunner:
             if image_format == "png"
             else ["--image-format=jpeg", "--jpeg-quality=96"]
         )
+        ffmpeg = self.dependencies.resolve_media_tool("ffmpeg")
+        if self._slide_clip_cache_enabled(project, props, ffmpeg):
+            cached_out = self._render_video_with_slide_cache(
+                project=project,
+                props=props,
+                public_dir=public_dir,
+                output_path=output_path,
+                remotion_dir=remotion_dir,
+                npx_cmd=npx_cmd,
+                serve_entry=serve_entry,
+                image_format=image_format,
+                format_args=format_args,
+                concurrency=concurrency,
+                remotion_hardware_acceleration=remotion_hardware_acceleration,
+                encoder_selection=encoder_selection,
+                ffmpeg=str(ffmpeg),
+                set_stage=set_stage,
+            )
+            if cached_out is not None:
+                return cached_out, output_filename
+
         args = [
             npx_cmd,
             "remotion",

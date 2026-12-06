@@ -508,6 +508,64 @@ def _probe_duration_sec(path: Path) -> float:
         return 0.0
 
 
+def _probe_audio_codec(path: Path) -> str:
+    cmd = [
+        "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=codec_name",
+        "-of", "csv=s=x:p=0", str(path),
+    ]
+    try:
+        return _run_subprocess_safe(cmd, timeout=15).stdout.strip().lower()
+    except Exception:
+        return ""
+
+
+_CACHED_COMPOSITE_ENCODERS: Optional[frozenset[str]] = None
+
+
+def _select_composite_video_encoder():
+    from video_acceleration import parse_ffmpeg_video_encoders, select_video_encoder
+
+    global _CACHED_COMPOSITE_ENCODERS
+    mode = os.environ.get("PPT_STUDIO_DIGITAL_HUMAN_ACCEL", "auto").strip().lower() or "auto"
+    if _CACHED_COMPOSITE_ENCODERS is None:
+        try:
+            proc = _run_subprocess_safe(["ffmpeg", "-hide_banner", "-encoders"], timeout=15)
+            if proc.returncode == 0:
+                _CACHED_COMPOSITE_ENCODERS = parse_ffmpeg_video_encoders(
+                    (proc.stdout or "") + "\n" + (proc.stderr or "")
+                )
+            else:
+                _CACHED_COMPOSITE_ENCODERS = frozenset({"libx264"})
+        except Exception:
+            _CACHED_COMPOSITE_ENCODERS = frozenset({"libx264"})
+    return select_video_encoder(mode, _CACHED_COMPOSITE_ENCODERS)
+
+
+def _composite_video_encoder_args(encoder: str) -> list[str]:
+    from video_acceleration import encoder_reencode_arguments
+
+    return ["-c:v", encoder, *encoder_reencode_arguments(encoder), "-pix_fmt", "yuv420p"]
+
+
+def _build_static_circle_mask_png(diameter: int, out_path: Path) -> Path:
+    """Pre-render an anti-aliased static circular grayscale mask PNG.
+
+    Replaces ffmpeg's per-frame CPU `geq` expression evaluator with a single
+    pre-computed mask consumed via `alphamerge`.
+    """
+    from PIL import Image, ImageDraw
+
+    ss = 4 if diameter <= 768 else 2
+    hi = diameter * ss
+    img = Image.new("L", (hi, hi), 0)
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((0, 0, hi - 1, hi - 1), fill=255)
+    mask = img.resize((diameter, diameter), Image.Resampling.LANCZOS)
+    mask.save(out_path, format="PNG")
+    return out_path
+
+
 def composite_circle(
     *,
     digi_video: Path,
@@ -590,9 +648,9 @@ def composite_circle(
     radius = diameter / 2
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    inputs = [str(digi_video)]
-    if base_video is not None:
-        inputs.append(str(base_video))
+    use_fast_mask = os.environ.get("PPT_STUDIO_DIGITAL_HUMAN_FAST_MASK", "1").strip() != "0"
+    mask_png_path: Optional[Path] = None
+    extra_inputs: list[str] = []
 
     # digi 缩放到 target（≥窗口直径），再按 ox/oy 裁出窗口；圆形额外加 alpha 遮罩
     base_digi = (
@@ -601,6 +659,18 @@ def composite_circle(
     )
     if shape == "rect":
         digi_filter = f"{base_digi},format=yuv420p[digi]"
+    elif use_fast_mask:
+        mask_png_path = _build_static_circle_mask_png(
+            diameter,
+            output.parent / f".circle_mask_{diameter}_{uuid.uuid4().hex[:8]}.png",
+        )
+        mask_idx = 2 if base_video is not None else 1
+        extra_inputs = ["-loop", "1", "-i", str(mask_png_path)]
+        digi_filter = (
+            f"{base_digi},format=rgba[digi_rgb];"
+            f"[{mask_idx}:v]format=gray[digi_mask];"
+            f"[digi_rgb][digi_mask]alphamerge=shortest=1[digi]"
+        )
     else:
         alpha_expr = (
             f"if(lt((X-{cx_local:.2f})^2+(Y-{cy_local:.2f})^2,{radius:.2f}^2),255,0)"
@@ -610,35 +680,65 @@ def composite_circle(
             f"geq=a='{alpha_expr}':r='r(X,Y)':g='g(X,Y)':b='b(X,Y)'[digi]"
         )
 
-    if base_video is not None:
-        # Keep the lesson's full duration when the presenter is shorter, while
-        # preventing a longer uploaded presenter from extending the lesson.
-        base_duration = _probe_duration_sec(base_video)
-        if base_duration <= 0:
-            raise RuntimeError("无法读取课程视频时长，数字人合成已停止。")
-        # Allow the standard 0.4s presentation tail and frame rounding.
-        if short_video_policy == "reject" and presenter_duration - start_sec + 0.5 < base_duration:
-            raise RuntimeError("讲师视频短于课程，请更换视频或明确启用循环播放")
-        fc = f"{digi_filter};[1:v][digi]overlay={x}:{y}[v]"
-        cmd = ["ffmpeg", "-y", *presenter_input, "-i", str(base_video),
-               "-filter_complex", fc, "-map", "[v]", "-map", "1:a?",
-               "-t", f"{base_duration:.6f}",
-               "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-               "-c:a", "aac", "-movflags", "+faststart", str(output)]
-    else:
-        # 只输出圆形 digi 视频（透明背景会变黑，保持纯色底以便预览）
-        fc = f"{digi_filter};[digi]format=yuv420p[v]"
-        cmd = ["ffmpeg", "-y", "-ss", str(start_sec), "-i", str(digi_video),
-               "-filter_complex", fc, "-map", "[v]", "-map", "0:a?",
-               "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-               "-c:a", "aac", "-shortest", "-movflags", "+faststart", str(output)]
+    v_enc_selection = _select_composite_video_encoder()
+    v_enc_args = _composite_video_encoder_args(v_enc_selection.encoder)
+    cpu_fallback_args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
 
-    _log("[composite] run:", " ".join(cmd), level="debug")
-    proc = _run_subprocess_safe(cmd, timeout=600)
-    if proc.returncode != 0:
-        raise RuntimeError(
-            "圆形合成失败（需 ffmpeg）:\n" + (proc.stderr or "")[-2000:]
-        )
+    def _build_composite_cmd(enc_args: list[str], audio_args: list[str]) -> list[str]:
+        if base_video is not None:
+            fc = f"{digi_filter};[1:v][digi]overlay={x}:{y}[v]"
+            return [
+                "ffmpeg", "-y", *presenter_input, "-i", str(base_video), *extra_inputs,
+                "-filter_complex", fc, "-map", "[v]", "-map", "1:a?",
+                "-t", f"{base_duration:.6f}",
+                *enc_args,
+                *audio_args,
+                "-movflags", "+faststart", str(output),
+            ]
+        fc = f"{digi_filter};[digi]format=yuv420p[v]"
+        return [
+            "ffmpeg", "-y", "-ss", str(start_sec), "-i", str(digi_video), *extra_inputs,
+            "-filter_complex", fc, "-map", "[v]", "-map", "0:a?",
+            *enc_args,
+            *audio_args,
+            "-shortest", "-movflags", "+faststart", str(output),
+        ]
+
+    try:
+        if base_video is not None:
+            # Keep the lesson's full duration when the presenter is shorter, while
+            # preventing a longer uploaded presenter from extending the lesson.
+            base_duration = _probe_duration_sec(base_video)
+            if base_duration <= 0:
+                raise RuntimeError("无法读取课程视频时长，数字人合成已停止。")
+            # Allow the standard 0.4s presentation tail and frame rounding.
+            if short_video_policy == "reject" and presenter_duration - start_sec + 0.5 < base_duration:
+                raise RuntimeError("讲师视频短于课程，请更换视频或明确启用循环播放")
+            audio_args = ["-c:a", "copy"] if _probe_audio_codec(base_video) == "aac" else ["-c:a", "aac"]
+        else:
+            base_duration = 0.0
+            audio_args = ["-c:a", "aac"]
+
+        cmd = _build_composite_cmd(v_enc_args, audio_args)
+        _log("[composite] run:", " ".join(cmd), level="debug")
+        proc = _run_subprocess_safe(cmd, timeout=600)
+        if proc.returncode != 0 and (v_enc_selection.hardware or audio_args == ["-c:a", "copy"]):
+            _log(
+                f"[composite] fast encode ({v_enc_selection.encoder}/{audio_args[-1]}) failed, retrying CPU fallback",
+                level="warning",
+            )
+            cmd = _build_composite_cmd(cpu_fallback_args, ["-c:a", "aac"])
+            proc = _run_subprocess_safe(cmd, timeout=600)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                "圆形合成失败（需 ffmpeg）:\n" + (proc.stderr or "")[-2000:]
+            )
+    finally:
+        if mask_png_path is not None:
+            try:
+                mask_png_path.unlink(missing_ok=True)
+            except OSError:
+                pass
     return {
         "output": str(output),
         "diameter": diameter,

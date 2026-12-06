@@ -370,7 +370,8 @@ def _lines_horizontally_adjacent(
         ax0, ay0, ax1, ay1, bx0, by0, bx1, by1 = bx0, by0, bx1, by1, ax0, ay0, ax1, ay1
 
     dx = bx0 - ax1
-    if dx < -0.5 * lh or dx > max(6.0 * lh, 420.0):
+    max_horiz_gap = min(max(3.0 * lh, 72.0), 180.0)
+    if dx < -0.5 * lh or dx > max_horiz_gap:
         return False
 
     uy0, uy1 = min(ay0, by0), max(ay1, by1)
@@ -589,7 +590,7 @@ def check_spatial_target_continuity(
     if not selected_lids:
         return False
 
-    # 1. Intra-line strict contiguity (never allow skipping real characters inside a line)
+    # 1. Intra-line strict contiguity + horizontal cross-card jump guard
     line_sel_bounds: Dict[str, Tuple[int, int]] = {}
     for lid in selected_lids:
         toks = by_line[lid]
@@ -599,6 +600,17 @@ def check_spatial_target_continuity(
             t = toks[mid]
             if str(t.get("token_id")) not in selected_set and str(t.get("text") or "").strip():
                 return False
+        # Guard against OCR lines that merge tokens across separate cards with a wide horizontal gap
+        prev_box: Optional[Tuple[int, int, int, int]] = None
+        for idx in idxs:
+            box = _poly_bbox(toks[idx].get("polygon"))
+            if box is not None and prev_box is not None:
+                ch = max(1.0, ((prev_box[3] - prev_box[1]) + (box[3] - box[1])) * 0.5)
+                gap = box[0] - prev_box[2]
+                if gap > min(max(3.0 * ch, 72.0), 180.0):
+                    return False
+            if box is not None:
+                prev_box = box
         line_sel_bounds[lid] = (lo, hi)
 
     if len(selected_lids) == 1:

@@ -921,12 +921,15 @@ const animatedStyle = (
       style = {...style, opacity: progress, transform: `scale(${0.97 + springProgress * 0.03})`};
     } else if (entryEvent.action === 'sticker_pop') {
       const rotation = numericParam(entryEvent, 'rotation', -4);
+      const settleRem = Math.max(0, 1 - springProgress);
       style = {
         ...style,
         opacity: progress,
         transformOrigin: '50% 50%',
-        transform: `scale(${0.72 + springProgress * 0.28}) rotate(${rotation * (1 - springProgress)}deg)`,
-        filter: `drop-shadow(0 ${10 * (1 - springProgress)}px ${14 * (1 - springProgress)}px rgba(0,0,0,0.22))`,
+        transform: `scale(${0.72 + springProgress * 0.28}) rotate(${rotation * settleRem}deg)`,
+        ...(settleRem > 0.01
+          ? {filter: `drop-shadow(0 ${10 * settleRem}px ${14 * settleRem}px rgba(0,0,0,0.22))`}
+          : {}),
       };
     } else if (entryEvent.action === 'stamp_in') {
       const rotation = numericParam(entryEvent, 'rotation', 2);
@@ -938,12 +941,15 @@ const animatedStyle = (
       };
     } else if (entryEvent.action === 'paper_drop') {
       const rotation = numericParam(entryEvent, 'rotation', -3);
+      const settleRem = Math.max(0, 1 - springProgress);
       style = {
         ...style,
         opacity: progress,
         transformOrigin: '50% 20%',
-        transform: `translateY(${(1 - springProgress) * -48}px) rotate(${rotation * (1 - springProgress)}deg)`,
-        filter: `drop-shadow(0 ${8 * (1 - springProgress)}px ${12 * (1 - springProgress)}px rgba(0,0,0,0.18))`,
+        transform: `translateY(${settleRem * -48}px) rotate(${rotation * settleRem}deg)`,
+        ...(settleRem > 0.01
+          ? {filter: `drop-shadow(0 ${8 * settleRem}px ${12 * settleRem}px rgba(0,0,0,0.18))`}
+          : {}),
       };
     } else {
       style = {...style, opacity: progress};
@@ -965,6 +971,9 @@ const animatedStyle = (
       });
     })
   );
+  if (glow <= 0.01) {
+    return style;
+  }
   return {
     ...style,
     filter: `drop-shadow(0 0 ${18 * glow}px rgba(249,214,92,${0.38 * glow}))`,

@@ -130,6 +130,7 @@ STAGES = [
 ]
 
 _RUNNING_LOCK = threading.Lock()
+_STATUS_IO_LOCK = threading.RLock()
 _RUNNING: dict[str, threading.Thread] = {}
 _PAUSE_REQUESTS: set[str] = set()
 
@@ -375,37 +376,41 @@ def _status_for_project(project: Any, project_id: str) -> dict[str, Any]:
 
 
 def _save_status(project: Any, status: dict[str, Any]) -> None:
-    now = _now()
-    status["updated_at"] = now
-    _refresh_run_timing(status, now)
-    # The per-run record is the exact-operation history; the existing file is
-    # the current-run mirror used by the Web workspace.
-    if status.get("run_id"):
-        _write_json(_run_status_path(project, str(status["run_id"])), status)
-    _write_json(_status_path(project), status)
+    with _STATUS_IO_LOCK:
+        now = _now()
+        status["updated_at"] = now
+        _refresh_run_timing(status, now)
+        # The per-run record is the exact-operation history; the existing file is
+        # the current-run mirror used by the Web workspace.
+        if status.get("run_id"):
+            _write_json(_run_status_path(project, str(status["run_id"])), status)
+        _write_json(_status_path(project), status)
 
 
 def _stage(status: dict[str, Any], stage_id: str) -> dict[str, Any]:
-    for item in status.get("stages", []):
-        if item.get("id") == stage_id:
-            return item
-    item = {"id": stage_id, "title": stage_id, "status": "pending", "started_at": "", "finished_at": "", "message": "", "progress": 0, "warnings": [], "blocking_errors": []}
-    status.setdefault("stages", []).append(item)
-    return item
+    with _STATUS_IO_LOCK:
+        for item in status.get("stages", []):
+            if item.get("id") == stage_id:
+                return item
+        item = {"id": stage_id, "title": stage_id, "status": "pending", "started_at": "", "finished_at": "", "message": "", "progress": 0, "warnings": [], "blocking_errors": []}
+        status.setdefault("stages", []).append(item)
+        return item
 
 
 def _start_stage(project: Any, status: dict[str, Any], stage_id: str, message: str = "") -> None:
-    item = _stage(status, stage_id)
-    item.update({"status": "running", "started_at": item.get("started_at") or _now(), "finished_at": "", "message": message, "progress": 0, "blocking_errors": []})
-    status["status"] = "running"
-    status["current_stage"] = stage_id
-    _save_status(project, status)
+    with _STATUS_IO_LOCK:
+        item = _stage(status, stage_id)
+        item.update({"status": "running", "started_at": item.get("started_at") or _now(), "finished_at": "", "message": message, "progress": 0, "blocking_errors": []})
+        status["status"] = "running"
+        status["current_stage"] = stage_id
+        _save_status(project, status)
 
 
 def _finish_stage(project: Any, status: dict[str, Any], stage_id: str, message: str = "", progress: float = 1.0) -> None:
-    item = _stage(status, stage_id)
-    item.update({"status": "done", "finished_at": _now(), "message": message, "progress": max(0, min(1, float(progress)))})
-    _save_status(project, status)
+    with _STATUS_IO_LOCK:
+        item = _stage(status, stage_id)
+        item.update({"status": "done", "finished_at": _now(), "message": message, "progress": max(0, min(1, float(progress)))})
+        _save_status(project, status)
 
 
 def _pause_at_stage_boundary(
@@ -538,9 +543,10 @@ def _pause_for_manual_step(
 
 
 def _warn_stage(project: Any, status: dict[str, Any], stage_id: str, warning: str) -> None:
-    item = _stage(status, stage_id)
-    item.setdefault("warnings", []).append(_safe_text(warning, 1200))
-    _save_status(project, status)
+    with _STATUS_IO_LOCK:
+        item = _stage(status, stage_id)
+        item.setdefault("warnings", []).append(_safe_text(warning, 1200))
+        _save_status(project, status)
 
 
 def _fail_stage(
@@ -551,13 +557,57 @@ def _fail_stage(
     *,
     pause: bool = True,
 ) -> None:
-    item = _stage(status, stage_id)
-    item.update({"status": "failed", "finished_at": _now(), "progress": item.get("progress") or 0})
-    item.setdefault("blocking_errors", []).append(_safe_text(error, 3000))
-    status["status"] = "paused" if pause else "failed"
-    status["current_stage"] = stage_id
-    status["completed_at"] = _now()
-    _save_status(project, status)
+    with _STATUS_IO_LOCK:
+        item = _stage(status, stage_id)
+        item.update({"status": "failed", "finished_at": _now(), "progress": item.get("progress") or 0})
+        item.setdefault("blocking_errors", []).append(_safe_text(error, 3000))
+        status["status"] = "paused" if pause else "failed"
+        status["current_stage"] = stage_id
+        status["completed_at"] = _now()
+        _save_status(project, status)
+
+
+_PARALLEL_AV_CHECKPOINTS = frozenset({"image_review", "mask_review", "narration_review", "audio_review"})
+_PARALLEL_AV_STAGES = frozenset({"images", "confirm_images", "ai_mask", "narration", "tts"})
+
+
+def _can_parallelize_visual_and_audio(
+    project: Any,
+    status: dict[str, Any],
+    should_run_fn: Callable[[str], bool],
+    services: Any = None,
+) -> bool:
+    """Return True when Visual (images/confirm/ai_mask) and Audio (narration/tts)
+    branches can safely overlap without violating any review or manual pause gate.
+    """
+    if os.environ.get("PPT_STUDIO_ONE_CLICK_PARALLEL_AV", "1").strip() == "0":
+        return False
+    if get_config_value(project, "automation.parallel_audio_visual", True) is False:
+        return False
+    # Only parallelize when both long-running branches (images & tts) actually run.
+    if not (should_run_fn("images") and should_run_fn("tts")):
+        return False
+    if services is not None and not (
+        hasattr(services, "synthesize_audio") and hasattr(services, "confirm_audio")
+    ):
+        return False
+    if str(status.get("stop_at") or "").strip() in _PARALLEL_AV_CHECKPOINTS:
+        return False
+    raw = getattr(project, "manual_pause_steps", "[]") or "[]"
+    try:
+        pause_modules = json.loads(raw)
+    except (ValueError, TypeError):
+        pause_modules = []
+    if isinstance(pause_modules, list) and pause_modules:
+        confirmed = set(status.get("manual_pause_resumed") or [])
+        for raw_name in pause_modules:
+            normalized = "ai_mask" if raw_name == "mask" else str(raw_name or "")
+            if normalized in confirmed:
+                continue
+            target = _MANUAL_PAUSE_BEFORE_STAGE.get(normalized, normalized)
+            if target in _PARALLEL_AV_STAGES and should_run_fn(target):
+                return False
+    return True
 
 
 def _complete(
@@ -1352,352 +1402,11 @@ def _run_pipeline(
             if _pause_for_requested_review(project, status, "storyboard"):
                 return
 
-        if _pause_for_manual_step(project, status, "images", should_run):
-            return
-        if should_run("images"):
-            _start_stage(project, status, "images", "生成缺失或过期的 slide 图片")
-            prompts_payload = _invoke(services.image_prompts, "Step 3 prompts")
-            prompts_by_slide = {str(item.get("slide_id") or ""): str(item.get("prompt") or "") for item in prompts_payload.get("prompts", []) if isinstance(item, dict)}
-            requiring_images = _slides_requiring_images(project)
-            image_jobs: list[tuple[int, str, str]] = []
-            for index, slide_id in enumerate(requiring_images, start=1):
-                prompt = prompts_by_slide.get(slide_id)
-                if not prompt:
-                    raise RuntimeError(f"缺少 {slide_id} 的生图 Prompt")
-                image_jobs.append((index, slide_id, prompt))
-
-            image_workers = min(
-                _bounded_parallelism(
-                    project,
-                    config_path="automation.image_concurrency",
-                    environment_name="PPT_STUDIO_IMAGE_CONCURRENCY",
-                    default=5,
-                    maximum=12,
-                ),
-                len(image_jobs),
-            ) if image_jobs else 1
-            account_id = str(getattr(project, "account_id", "") or get_current_account_id())
-
-            def generate_one_image(
-                index: int,
-                slide_id: str,
-                prompt: str,
-            ) -> tuple[int, str, dict[str, Any], float]:
-                worker_db = dependencies.session_factory()
-                account_token = set_current_account_id(account_id)
-                started = time.monotonic()
-                try:
-                    worker_services = dependencies.pipeline_service_factory(
-                        worker_db,
-                        project_id,
-                    )
-                    result = _require_quality_gate(
-                        lambda: worker_services.generate_image(
-                            slide_id,
-                            prompt,
-                            defer_invalidation=True,
-                        ),
-                        f"Step 3 image {slide_id}",
-                        gates,
-                        "pause_on_image_generation_failure",
-                    )
-                    return index, slide_id, result, round(time.monotonic() - started, 3)
-                finally:
-                    reset_current_account_id(account_token)
-                    worker_db.close()
-
-            generated = 0
-            page_outcomes: list[dict[str, Any]] = []
-            completed_slide_ids: list[str] = []
-            if image_jobs:
-                dependencies.write_project_log(
-                    project,
-                    "step3_parallel_image_start",
-                    submitted=len(image_jobs),
-                    concurrency=image_workers,
-                )
-
-                # 上游额度治理（网关全局 RPM + 全局并发 + FIFO 排队）由
-                # generation_governor 在 provider 层统一负责，这里只保留**本项目**
-                # 的并发扇出上限。原先的 _AdaptiveImageLimiter 用"每项目一个、
-                # 只降不升、归 1 即抛错"的方式模拟限流，既无法约束跨账号叠加的
-                # 请求速率，又会在额度紧张时直接判死整条流水线。
-                def generate_limited_image(
-                    index: int,
-                    slide_id: str,
-                    prompt: str,
-                ) -> tuple[int, str, dict[str, Any], float]:
-                    try:
-                        return generate_one_image(index, slide_id, prompt)
-                    except Exception as exc:
-                        if generation_governor.is_rate_limit_error(exc) or isinstance(
-                            exc, generation_governor.GovernorTimeout
-                        ):
-                            dependencies.write_project_log(
-                                project,
-                                "step3_parallel_image_throttled",
-                                slide_id=slide_id,
-                                reason=type(exc).__name__,
-                                detail=_safe_text(exc, 500),
-                            )
-                        raise
-
-                # 首图风格锚定（#2）：若未设置手动风格参考图且开启 auto_style_anchor，
-                # 且首页在待生图队列中，则先生成首页作为后续 2..N 页并行的视觉风格锚点。
-                all_contract_slides = _slide_ids(project)
-                first_contract_sid = all_contract_slides[0] if all_contract_slides else ""
-                auto_anchor_enabled = (
-                    os.environ.get("PPT_STUDIO_STEP3_AUTO_STYLE_ANCHOR", "1").strip() != "0"
-                    and get_config_value(project, "image_style.auto_style_anchor", True) is not False
-                    and len(image_jobs) >= 2
-                    and first_contract_sid
-                    and any(sid == first_contract_sid for _, sid, _ in image_jobs)
-                )
-                if auto_anchor_enabled:
-                    try:
-                        from project_style_reference_service import project_reference_paths
-
-                        if project_reference_paths(project):
-                            auto_anchor_enabled = False
-                    except Exception:
-                        pass
-
-                remaining_jobs = list(image_jobs)
-                if auto_anchor_enabled:
-                    anchor_job = next(job for job in image_jobs if job[1] == first_contract_sid)
-                    remaining_jobs = [job for job in image_jobs if job[1] != first_contract_sid]
-                    try:
-                        _, _, _, elapsed_sec = generate_limited_image(*anchor_job)
-                        generated += 1
-                        completed_slide_ids.append(first_contract_sid)
-                        page_outcomes.append({"slide_id": first_contract_sid, "ok": True, "elapsed_sec": elapsed_sec})
-                        dependencies.write_project_log(
-                            project,
-                            "step3_parallel_image_success",
-                            slide_id=first_contract_sid,
-                            elapsed_sec=elapsed_sec,
-                            role="auto_style_anchor",
-                        )
-                        item = _stage(status, "images")
-                        item["progress"] = generated / len(image_jobs)
-                        item["message"] = f"已生成首图风格锚点 {first_contract_sid}（{generated}/{len(image_jobs)}），开始并行生成其余页面"
-                        _save_status(project, status)
-                    except Exception as exc:
-                        page_outcomes.append(_image_failure_outcome(first_contract_sid, exc))
-
-                # 显式的 future -> slide_id 映射：任何一页的最终结果都能准确
-                # 归位，成功页保留、失败页聚合，批次不在中途因单页错误提前结束。
-                if remaining_jobs:
-                    with ThreadPoolExecutor(
-                        max_workers=min(image_workers, len(remaining_jobs)),
-                        thread_name_prefix="one-click-image",
-                    ) as executor:
-                        future_to_slide = {
-                            executor.submit(
-                                generate_limited_image, index, slide_id, prompt
-                            ): slide_id
-                            for index, slide_id, prompt in remaining_jobs
-                        }
-                        for future in as_completed(future_to_slide):
-                            slide_id = future_to_slide[future]
-                            try:
-                                _, _, _, elapsed_sec = future.result()
-                            except Exception as exc:
-                                page_outcomes.append(
-                                    _image_failure_outcome(slide_id, exc)
-                                )
-                                continue
-                            generated += 1
-                            completed_slide_ids.append(slide_id)
-                            page_outcomes.append(
-                                {
-                                    "slide_id": slide_id,
-                                    "ok": True,
-                                    "elapsed_sec": elapsed_sec,
-                                }
-                            )
-                            dependencies.write_project_log(
-                                project,
-                                "step3_parallel_image_success",
-                                slide_id=slide_id,
-                                elapsed_sec=elapsed_sec,
-                            )
-                            item = _stage(status, "images")
-                            item["progress"] = generated / len(image_jobs)
-                            item["message"] = (
-                                f"已生成 {generated}/{len(image_jobs)} 张（刚完成 {slide_id}）"
-                            )
-                            _save_status(project, status)
-                if completed_slide_ids:
-                    # 已成功图片统一收尾（延迟失效 + 单次项目级失效提交），
-                    # 与失败页解耦：失败页不影响成功页的下游状态。
-                    _invoke(
-                        lambda: services.finalize_images(completed_slide_ids),
-                        "Step 3 finalize images",
-                    )
-            failed_outcomes = [
-                outcome for outcome in page_outcomes if not outcome.get("ok")
-            ]
-            if failed_outcomes:
-                # 批次末尾统一汇总：列出全部失败页、尝试次数和原因，默认暂停；
-                # 用户点击继续后按图片完整性只补缺失页，成功页不会重做。
-                blocking_lines = [
-                    "{slide_id}: 已尝试 {attempts} 次仍未成功（{code}{saved}）：{message}".format(
-                        slide_id=outcome.get("slide_id"),
-                        attempts=outcome.get("attempts") or 1,
-                        code=outcome.get("code") or "unknown",
-                        saved="，图片已保存仅收尾缺失" if outcome.get("image_saved") else "",
-                        message=_safe_text(outcome.get("message") or "", 400),
-                    )
-                    for outcome in failed_outcomes
-                ]
-                dependencies.write_project_log(
-                    project,
-                    "step3_image_batch_failed",
-                    requested=len(image_jobs),
-                    generated=generated,
-                    failed=failed_outcomes,
-                )
-                item = _stage(status, "images")
-                item.setdefault("blocking_errors", []).extend(
-                    _safe_text(line, 600) for line in blocking_lines
-                )
-                _save_status(project, status)
-                attempt_summary = "、".join(
-                    f"{outcome.get('slide_id')}（{outcome.get('attempts') or 1} 次）"
-                    for outcome in failed_outcomes
-                )
-                raise QualityGateFailure(
-                    (
-                        f"已完成 {generated}/{len(image_jobs)} 张图片，其余失败页已保留失败原因。"
-                        f"{attempt_summary} 自动尝试后仍未成功，已保留其他成功图片；"
-                        "点击继续可补齐缺失页。"
-                    ),
-                    pause=bool(gates.get("pause_on_image_generation_failure", True)),
-                )
-            _finish_stage(project, status, "images", f"图片已就绪，新增或刷新 {generated} 张")
-            if _pause_at_stage_boundary(project, status, project_id):
-                return
-            if _pause_for_requested_review(project, status, "images"):
-                return
-
-        if _pause_for_manual_step(project, status, "confirm_images", should_run):
-            return
-        if should_run("confirm_images"):
-            _start_stage(project, status, "confirm_images", "确认整页图片并准备视频场景")
-            _invoke(services.confirm_images, "Step 3 confirm")
-            manifest_payload = _invoke(services.mask_manifest, "Static scene manifest")
-            if manifest_payload.get("repair", {}).get("required"):
-                manifest_payload = _invoke(services.repair_mask_manifest, "Static scene repair")
-            manifest = manifest_payload.get("manifest")
-            if not isinstance(manifest, dict):
-                raise RuntimeError("整页场景清单返回为空")
-            # When ai_mask will run immediately next, skip the throwaway full-frame
-            # reveal build here (ai_mask will rewrite reveal_manifest and build once).
-            will_run_ai_mask = should_run("ai_mask") and _should_annotate_ai_mask(project)
-            if not will_run_ai_mask:
-                _invoke(lambda: services.build_mask_assets(manifest), "Build full-frame scenes")
-            _finish_stage(project, status, "confirm_images", "图片已确认，整页场景已准备")
-            if _pause_at_stage_boundary(project, status, project_id):
-                return
-
-        if _pause_for_manual_step(project, status, "ai_mask", should_run):
-            return
-        if should_run("ai_mask"):
-            ai_mask_enabled = _should_annotate_ai_mask(project)
-            if not ai_mask_enabled:
-                # Persist the explicit no-op. A skipped optional stage is
-                # complete rather than pending so status, resume, and Agent
-                # progress all reflect that the creation package chose the
-                # full-frame path.
-                _finish_stage(
-                    project,
-                    status,
-                    "ai_mask",
-                    "已跳过（创作包未启用 AI Mask 标注，使用整页展示）",
-                )
-            else:
-                _start_stage(project, status, "ai_mask", "自动标注页面元素并构建 Reveal 场景")
-                slide_ids = _slide_ids(project)
-                if not slide_ids:
-                    raise RuntimeError("AI Mask 标注前未找到可处理的 slide")
-                existing_mask_count = _existing_mask_count(project, slide_ids)
-                annotation_settings = {
-                    # Re-run automatically generated Masks on resume, while
-                    # preserving deliberate manual painting and locked groups.
-                    "overwrite_existing_manual_mask": False,
-                    "overwrite_existing_ai_mask": True,
-                    "skip_locked_groups": True,
-                }
-                result = _require_quality_gate(
-                    lambda: services.annotate_ai_mask(
-                        {"settings": annotation_settings, "slide_ids": slide_ids}
-                    ),
-                    "Step 5 AI Mask annotate",
-                    gates,
-                    "pause_on_ai_mask_low_confidence",
-                )
-                quota_timeout_slides = [
-                    _safe_text(slide_id, 100)
-                    for slide_id in (result.get("quota_wait_timeout_slide_ids") or [])
-                    if _safe_text(slide_id, 100)
-                ]
-                if quota_timeout_slides:
-                    # 额度排队超时不能悄悄改变质量策略：确定性回退被明确记录，
-                    # 用户可据此选择继续或稍后重跑这些页面。
-                    _warn_stage(
-                        project,
-                        status,
-                        "ai_mask",
-                        "以下页面因 LLM 额度排队超时按确定性回退标注（结果已区分，可稍后重跑）："
-                        + ", ".join(quota_timeout_slides),
-                    )
-                quality_errors = _ai_mask_quality_errors(result, existing_mask_count)
-                if quality_errors:
-                    retry_slide_ids = _ai_mask_failed_slide_ids(result, slide_ids)
-                    retry_result = _require_quality_gate(
-                        lambda: services.annotate_ai_mask(
-                            {"settings": annotation_settings, "slide_ids": retry_slide_ids}
-                        ),
-                        "Step 5 AI Mask retry",
-                        gates,
-                        "pause_on_ai_mask_low_confidence",
-                    )
-                    result = retry_result
-                    quality_errors = _ai_mask_quality_errors(
-                        retry_result,
-                        _existing_mask_count(project, retry_slide_ids),
-                    )
-                if quality_errors:
-                    raise QualityGateFailure(
-                        "；".join(quality_errors),
-                        pause=bool(gates.get("pause_on_ai_mask_low_confidence", True)),
-                    )
-                manifest_payload = _invoke(services.mask_manifest, "AI Mask scene manifest")
-                if manifest_payload.get("repair", {}).get("required"):
-                    manifest_payload = _invoke(
-                        services.repair_mask_manifest,
-                        "AI Mask scene repair",
-                    )
-                manifest = manifest_payload.get("manifest")
-                if not isinstance(manifest, dict):
-                    raise RuntimeError("AI Mask 场景清单返回为空")
-                _invoke(lambda: services.build_mask_assets(manifest), "Build AI Mask scenes")
-                updated = _safe_int(result.get("updated_group_count"), 0)
-                _finish_stage(
-                    project,
-                    status,
-                    "ai_mask",
-                    f"AI Mask 标注已完成，更新 {updated} 个语义元素",
-                )
-            if _pause_at_stage_boundary(project, status, project_id):
-                return
-            if _pause_for_requested_review(project, status, "ai_mask"):
-                return
-
-        if _pause_for_manual_step(project, status, "narration", should_run):
-            return
-        if should_run("narration"):
+        def _run_narration_stage(active_services: Any, *, parallel_mode: bool = False) -> bool:
+            if not parallel_mode and _pause_for_manual_step(project, status, "narration", should_run):
+                return False
+            if not should_run("narration"):
+                return True
             _start_stage(project, status, "narration", "生成或复用演讲稿")
             narration_backed_up = False
 
@@ -1707,7 +1416,7 @@ def _run_pipeline(
                     _backup_narration(project, run_id)
                     narration_backed_up = True
 
-            existing_payload = _load_existing_narration(services, backup_narration_once)
+            existing_payload = _load_existing_narration(active_services, backup_narration_once)
             if existing_payload is not None:
                 backup_narration_once()
             if (
@@ -1720,33 +1429,38 @@ def _run_pipeline(
                 init = {"beats": existing_payload["beats"]}
                 _warn_stage(project, status, "narration", "已保留并复用现有演讲稿")
             else:
-                init = _invoke(services.init_narration, "Step 6 init")
+                init = _invoke(active_services.init_narration, "Step 6 init")
             narration_beats = init.get("beats") or {}
             annotation_enabled = _should_annotate_narration(project)
             if annotation_enabled:
                 try:
                     annotated = _invoke(
-                        lambda: services.annotate_narration(narration_beats),
+                        lambda: active_services.annotate_narration(narration_beats),
                         "Step 6 annotate",
                     )
                     narration_beats = annotated.get("beats") or narration_beats
                 except Exception as exc:
                     _warn_stage(project, status, "narration", f"AI TTS 标记失败，继续使用原演讲稿：{_error_text(exc)}")
-            _invoke(lambda: services.save_narration(narration_beats), "Step 6 confirm narration")
+            _invoke(lambda: active_services.save_narration(narration_beats), "Step 6 confirm narration")
             _finish_stage(
                 project,
                 status,
                 "narration",
                 "演讲稿已就绪" if annotation_enabled else "演讲稿已就绪（未启用 AI 语音标注）",
             )
+            if parallel_mode:
+                return project_id not in _PAUSE_REQUESTS
             if _pause_at_stage_boundary(project, status, project_id):
-                return
+                return False
             if _pause_for_requested_review(project, status, "narration"):
-                return
+                return False
+            return True
 
-        if _pause_for_manual_step(project, status, "tts", should_run):
-            return
-        if should_run("tts"):
+        def _run_tts_stage(active_services: Any, *, parallel_mode: bool = False) -> bool:
+            if not parallel_mode and _pause_for_manual_step(project, status, "tts", should_run):
+                return False
+            if not should_run("tts"):
+                return True
             _start_stage(
                 project,
                 status,
@@ -1759,21 +1473,459 @@ def _run_pipeline(
                 ),
             )
             _require_quality_gate(
-                services.synthesize_audio,
+                active_services.synthesize_audio,
                 "Step 7 synthesize",
                 gates,
                 "pause_on_tts_failure",
             )
             _require_quality_gate(
-                services.confirm_audio,
+                active_services.confirm_audio,
                 "Step 7 confirm",
                 gates,
                 "pause_on_tts_failure",
             )
             _finish_stage(project, status, "tts", "音频已生成并通过自动技术检查（未人工试听）")
+            if parallel_mode:
+                return project_id not in _PAUSE_REQUESTS
             if _pause_at_stage_boundary(project, status, project_id):
-                return
+                return False
             if _pause_for_requested_review(project, status, "tts"):
+                return False
+            return True
+
+        parallel_av = _can_parallelize_visual_and_audio(project, status, should_run, services)
+        audio_thread: threading.Thread | None = None
+        audio_state: dict[str, Any] = {"error": None, "stage": "", "elapsed_sec": 0.0}
+        parallel_started_at = time.monotonic()
+        visual_elapsed_sec = 0.0
+        visual_exc: BaseException | None = None
+        visual_current_stage = "images"
+        visual_stage_at_error = ""
+        visual_paused = False
+
+        if parallel_av:
+            audio_account_id = str(getattr(project, "account_id", "") or get_current_account_id())
+
+            def _run_audio_branch() -> None:
+                a_started = time.monotonic()
+                audio_db = dependencies.session_factory()
+                acct_token = set_current_account_id(audio_account_id)
+                cur_stage = "narration"
+                try:
+                    audio_services = dependencies.pipeline_service_factory(audio_db, project_id)
+                    if not _run_narration_stage(audio_services, parallel_mode=True):
+                        return
+                    cur_stage = "tts"
+                    _run_tts_stage(audio_services, parallel_mode=True)
+                except Exception as exc:
+                    audio_state["error"] = exc
+                    audio_state["stage"] = cur_stage
+                finally:
+                    audio_state["elapsed_sec"] = round(time.monotonic() - a_started, 3)
+                    reset_current_account_id(acct_token)
+                    try:
+                        audio_db.close()
+                    except Exception:
+                        pass
+
+            dependencies.write_project_log(
+                project,
+                "one_click_parallel_av_start",
+                visual_stages=[s for s in ("images", "confirm_images", "ai_mask") if should_run(s)],
+                audio_stages=[s for s in ("narration", "tts") if should_run(s)],
+            )
+            audio_thread = threading.Thread(
+                target=_run_audio_branch,
+                name=f"one-click-audio-{project_id}",
+                daemon=True,
+            )
+            audio_thread.start()
+
+        try:
+            if _pause_for_manual_step(project, status, "images", should_run):
+                visual_paused = True
+            if not visual_paused and should_run("images"):
+                _start_stage(project, status, "images", "生成缺失或过期的 slide 图片")
+                prompts_payload = _invoke(services.image_prompts, "Step 3 prompts")
+                prompts_by_slide = {str(item.get("slide_id") or ""): str(item.get("prompt") or "") for item in prompts_payload.get("prompts", []) if isinstance(item, dict)}
+                requiring_images = _slides_requiring_images(project)
+                image_jobs: list[tuple[int, str, str]] = []
+                for index, slide_id in enumerate(requiring_images, start=1):
+                    prompt = prompts_by_slide.get(slide_id)
+                    if not prompt:
+                        raise RuntimeError(f"缺少 {slide_id} 的生图 Prompt")
+                    image_jobs.append((index, slide_id, prompt))
+
+                image_workers = min(
+                    _bounded_parallelism(
+                        project,
+                        config_path="automation.image_concurrency",
+                        environment_name="PPT_STUDIO_IMAGE_CONCURRENCY",
+                        default=5,
+                        maximum=12,
+                    ),
+                    len(image_jobs),
+                ) if image_jobs else 1
+                account_id = str(getattr(project, "account_id", "") or get_current_account_id())
+
+                def generate_one_image(
+                    index: int,
+                    slide_id: str,
+                    prompt: str,
+                ) -> tuple[int, str, dict[str, Any], float]:
+                    worker_db = dependencies.session_factory()
+                    account_token = set_current_account_id(account_id)
+                    started = time.monotonic()
+                    try:
+                        worker_services = dependencies.pipeline_service_factory(
+                            worker_db,
+                            project_id,
+                        )
+                        result = _require_quality_gate(
+                            lambda: worker_services.generate_image(
+                                slide_id,
+                                prompt,
+                                defer_invalidation=True,
+                            ),
+                            f"Step 3 image {slide_id}",
+                            gates,
+                            "pause_on_image_generation_failure",
+                        )
+                        return index, slide_id, result, round(time.monotonic() - started, 3)
+                    finally:
+                        reset_current_account_id(account_token)
+                        worker_db.close()
+
+                generated = 0
+                page_outcomes: list[dict[str, Any]] = []
+                completed_slide_ids: list[str] = []
+                if image_jobs:
+                    dependencies.write_project_log(
+                        project,
+                        "step3_parallel_image_start",
+                        submitted=len(image_jobs),
+                        concurrency=image_workers,
+                    )
+
+                    # 上游额度治理（网关全局 RPM + 全局并发 + FIFO 排队）由
+                    # generation_governor 在 provider 层统一负责，这里只保留**本项目**
+                    # 的并发扇出上限。原先的 _AdaptiveImageLimiter 用"每项目一个、
+                    # 只降不升、归 1 即抛错"的方式模拟限流，既无法约束跨账号叠加的
+                    # 请求速率，又会在额度紧张时直接判死整条流水线。
+                    def generate_limited_image(
+                        index: int,
+                        slide_id: str,
+                        prompt: str,
+                    ) -> tuple[int, str, dict[str, Any], float]:
+                        try:
+                            return generate_one_image(index, slide_id, prompt)
+                        except Exception as exc:
+                            if generation_governor.is_rate_limit_error(exc) or isinstance(
+                                exc, generation_governor.GovernorTimeout
+                            ):
+                                dependencies.write_project_log(
+                                    project,
+                                    "step3_parallel_image_throttled",
+                                    slide_id=slide_id,
+                                    reason=type(exc).__name__,
+                                    detail=_safe_text(exc, 500),
+                                )
+                            raise
+
+                    # 首图风格锚定（#2）：若未设置手动风格参考图且开启 auto_style_anchor，
+                    # 且首页在待生图队列中，则先生成首页作为后续 2..N 页并行的视觉风格锚点。
+                    all_contract_slides = _slide_ids(project)
+                    first_contract_sid = all_contract_slides[0] if all_contract_slides else ""
+                    auto_anchor_enabled = (
+                        os.environ.get("PPT_STUDIO_STEP3_AUTO_STYLE_ANCHOR", "1").strip() != "0"
+                        and get_config_value(project, "image_style.auto_style_anchor", True) is not False
+                        and len(image_jobs) >= 2
+                        and first_contract_sid
+                        and any(sid == first_contract_sid for _, sid, _ in image_jobs)
+                    )
+                    if auto_anchor_enabled:
+                        try:
+                            from project_style_reference_service import project_reference_paths
+
+                            if project_reference_paths(project):
+                                auto_anchor_enabled = False
+                        except Exception:
+                            pass
+
+                    remaining_jobs = list(image_jobs)
+                    if auto_anchor_enabled:
+                        anchor_job = next(job for job in image_jobs if job[1] == first_contract_sid)
+                        remaining_jobs = [job for job in image_jobs if job[1] != first_contract_sid]
+                        try:
+                            _, _, _, elapsed_sec = generate_limited_image(*anchor_job)
+                            generated += 1
+                            completed_slide_ids.append(first_contract_sid)
+                            page_outcomes.append({"slide_id": first_contract_sid, "ok": True, "elapsed_sec": elapsed_sec})
+                            dependencies.write_project_log(
+                                project,
+                                "step3_parallel_image_success",
+                                slide_id=first_contract_sid,
+                                elapsed_sec=elapsed_sec,
+                                role="auto_style_anchor",
+                            )
+                            item = _stage(status, "images")
+                            item["progress"] = generated / len(image_jobs)
+                            item["message"] = f"已生成首图风格锚点 {first_contract_sid}（{generated}/{len(image_jobs)}），开始并行生成其余页面"
+                            _save_status(project, status)
+                        except Exception as exc:
+                            page_outcomes.append(_image_failure_outcome(first_contract_sid, exc))
+
+                    # 显式的 future -> slide_id 映射：任何一页的最终结果都能准确
+                    # 归位，成功页保留、失败页聚合，批次不在中途因单页错误提前结束。
+                    if remaining_jobs:
+                        with ThreadPoolExecutor(
+                            max_workers=min(image_workers, len(remaining_jobs)),
+                            thread_name_prefix="one-click-image",
+                        ) as executor:
+                            future_to_slide = {
+                                executor.submit(
+                                    generate_limited_image, index, slide_id, prompt
+                                ): slide_id
+                                for index, slide_id, prompt in remaining_jobs
+                            }
+                            for future in as_completed(future_to_slide):
+                                slide_id = future_to_slide[future]
+                                try:
+                                    _, _, _, elapsed_sec = future.result()
+                                except Exception as exc:
+                                    page_outcomes.append(
+                                        _image_failure_outcome(slide_id, exc)
+                                    )
+                                    continue
+                                generated += 1
+                                completed_slide_ids.append(slide_id)
+                                page_outcomes.append(
+                                    {
+                                        "slide_id": slide_id,
+                                        "ok": True,
+                                        "elapsed_sec": elapsed_sec,
+                                    }
+                                )
+                                dependencies.write_project_log(
+                                    project,
+                                    "step3_parallel_image_success",
+                                    slide_id=slide_id,
+                                    elapsed_sec=elapsed_sec,
+                                )
+                                item = _stage(status, "images")
+                                item["progress"] = generated / len(image_jobs)
+                                item["message"] = (
+                                    f"已生成 {generated}/{len(image_jobs)} 张（刚完成 {slide_id}）"
+                                )
+                                _save_status(project, status)
+                    if completed_slide_ids:
+                        # 已成功图片统一收尾（延迟失效 + 单次项目级失效提交），
+                        # 与失败页解耦：失败页不影响成功页的下游状态。
+                        _invoke(
+                            lambda: services.finalize_images(completed_slide_ids),
+                            "Step 3 finalize images",
+                        )
+                failed_outcomes = [
+                    outcome for outcome in page_outcomes if not outcome.get("ok")
+                ]
+                if failed_outcomes:
+                    # 批次末尾统一汇总：列出全部失败页、尝试次数和原因，默认暂停；
+                    # 用户点击继续后按图片完整性只补缺失页，成功页不会重做。
+                    blocking_lines = [
+                        "{slide_id}: 已尝试 {attempts} 次仍未成功（{code}{saved}）：{message}".format(
+                            slide_id=outcome.get("slide_id"),
+                            attempts=outcome.get("attempts") or 1,
+                            code=outcome.get("code") or "unknown",
+                            saved="，图片已保存仅收尾缺失" if outcome.get("image_saved") else "",
+                            message=_safe_text(outcome.get("message") or "", 400),
+                        )
+                        for outcome in failed_outcomes
+                    ]
+                    dependencies.write_project_log(
+                        project,
+                        "step3_image_batch_failed",
+                        requested=len(image_jobs),
+                        generated=generated,
+                        failed=failed_outcomes,
+                    )
+                    item = _stage(status, "images")
+                    item.setdefault("blocking_errors", []).extend(
+                        _safe_text(line, 600) for line in blocking_lines
+                    )
+                    _save_status(project, status)
+                    attempt_summary = "、".join(
+                        f"{outcome.get('slide_id')}（{outcome.get('attempts') or 1} 次）"
+                        for outcome in failed_outcomes
+                    )
+                    raise QualityGateFailure(
+                        (
+                            f"已完成 {generated}/{len(image_jobs)} 张图片，其余失败页已保留失败原因。"
+                            f"{attempt_summary} 自动尝试后仍未成功，已保留其他成功图片；"
+                            "点击继续可补齐缺失页。"
+                        ),
+                        pause=bool(gates.get("pause_on_image_generation_failure", True)),
+                    )
+                _finish_stage(project, status, "images", f"图片已就绪，新增或刷新 {generated} 张")
+                if _pause_at_stage_boundary(project, status, project_id):
+                    return
+                if _pause_for_requested_review(project, status, "images"):
+                    return
+
+            if _pause_for_manual_step(project, status, "confirm_images", should_run):
+                return
+            if should_run("confirm_images"):
+                visual_current_stage = "confirm_images"
+                _start_stage(project, status, "confirm_images", "确认整页图片并准备视频场景")
+                _invoke(services.confirm_images, "Step 3 confirm")
+                manifest_payload = _invoke(services.mask_manifest, "Static scene manifest")
+                if manifest_payload.get("repair", {}).get("required"):
+                    manifest_payload = _invoke(services.repair_mask_manifest, "Static scene repair")
+                manifest = manifest_payload.get("manifest")
+                if not isinstance(manifest, dict):
+                    raise RuntimeError("整页场景清单返回为空")
+                # When ai_mask will run immediately next, skip the throwaway full-frame
+                # reveal build here (ai_mask will rewrite reveal_manifest and build once).
+                will_run_ai_mask = should_run("ai_mask") and _should_annotate_ai_mask(project)
+                if not will_run_ai_mask:
+                    _invoke(lambda: services.build_mask_assets(manifest), "Build full-frame scenes")
+                _finish_stage(project, status, "confirm_images", "图片已确认，整页场景已准备")
+                if _pause_at_stage_boundary(project, status, project_id):
+                    return
+
+            if _pause_for_manual_step(project, status, "ai_mask", should_run):
+                return
+            if should_run("ai_mask"):
+                visual_current_stage = "ai_mask"
+                ai_mask_enabled = _should_annotate_ai_mask(project)
+                if not ai_mask_enabled:
+                    # Persist the explicit no-op. A skipped optional stage is
+                    # complete rather than pending so status, resume, and Agent
+                    # progress all reflect that the creation package chose the
+                    # full-frame path.
+                    _finish_stage(
+                        project,
+                        status,
+                        "ai_mask",
+                        "已跳过（创作包未启用 AI Mask 标注，使用整页展示）",
+                    )
+                else:
+                    _start_stage(project, status, "ai_mask", "自动标注页面元素并构建 Reveal 场景")
+                    slide_ids = _slide_ids(project)
+                    if not slide_ids:
+                        raise RuntimeError("AI Mask 标注前未找到可处理的 slide")
+                    existing_mask_count = _existing_mask_count(project, slide_ids)
+                    annotation_settings = {
+                        # Re-run automatically generated Masks on resume, while
+                        # preserving deliberate manual painting and locked groups.
+                        "overwrite_existing_manual_mask": False,
+                        "overwrite_existing_ai_mask": True,
+                        "skip_locked_groups": True,
+                    }
+                    result = _require_quality_gate(
+                        lambda: services.annotate_ai_mask(
+                            {"settings": annotation_settings, "slide_ids": slide_ids}
+                        ),
+                        "Step 5 AI Mask annotate",
+                        gates,
+                        "pause_on_ai_mask_low_confidence",
+                    )
+                    quota_timeout_slides = [
+                        _safe_text(slide_id, 100)
+                        for slide_id in (result.get("quota_wait_timeout_slide_ids") or [])
+                        if _safe_text(slide_id, 100)
+                    ]
+                    if quota_timeout_slides:
+                        # 额度排队超时不能悄悄改变质量策略：确定性回退被明确记录，
+                        # 用户可据此选择继续或稍后重跑这些页面。
+                        _warn_stage(
+                            project,
+                            status,
+                            "ai_mask",
+                            "以下页面因 LLM 额度排队超时按确定性回退标注（结果已区分，可稍后重跑）："
+                            + ", ".join(quota_timeout_slides),
+                        )
+                    quality_errors = _ai_mask_quality_errors(result, existing_mask_count)
+                    if quality_errors:
+                        retry_slide_ids = _ai_mask_failed_slide_ids(result, slide_ids)
+                        retry_result = _require_quality_gate(
+                            lambda: services.annotate_ai_mask(
+                                {"settings": annotation_settings, "slide_ids": retry_slide_ids}
+                            ),
+                            "Step 5 AI Mask retry",
+                            gates,
+                            "pause_on_ai_mask_low_confidence",
+                        )
+                        result = retry_result
+                        quality_errors = _ai_mask_quality_errors(
+                            retry_result,
+                            _existing_mask_count(project, retry_slide_ids),
+                        )
+                    if quality_errors:
+                        raise QualityGateFailure(
+                            "；".join(quality_errors),
+                            pause=bool(gates.get("pause_on_ai_mask_low_confidence", True)),
+                        )
+                    manifest_payload = _invoke(services.mask_manifest, "AI Mask scene manifest")
+                    if manifest_payload.get("repair", {}).get("required"):
+                        manifest_payload = _invoke(
+                            services.repair_mask_manifest,
+                            "AI Mask scene repair",
+                        )
+                    manifest = manifest_payload.get("manifest")
+                    if not isinstance(manifest, dict):
+                        raise RuntimeError("AI Mask 场景清单返回为空")
+                    _invoke(lambda: services.build_mask_assets(manifest), "Build AI Mask scenes")
+                    updated = _safe_int(result.get("updated_group_count"), 0)
+                    _finish_stage(
+                        project,
+                        status,
+                        "ai_mask",
+                        f"AI Mask 标注已完成，更新 {updated} 个语义元素",
+                    )
+            if _pause_at_stage_boundary(project, status, project_id):
+                visual_paused = True
+            elif _pause_for_requested_review(project, status, "ai_mask"):
+                visual_paused = True
+        except Exception as exc:
+            visual_exc = exc
+            visual_stage_at_error = visual_current_stage
+        finally:
+            visual_elapsed_sec = round(time.monotonic() - parallel_started_at, 3)
+            if audio_thread is not None:
+                audio_thread.join()
+                wall_elapsed_sec = round(time.monotonic() - parallel_started_at, 3)
+                audio_elapsed_sec = float(audio_state.get("elapsed_sec") or 0.0)
+                saved_sec = round(max(0.0, (visual_elapsed_sec + audio_elapsed_sec) - wall_elapsed_sec), 3)
+                dependencies.write_project_log(
+                    project,
+                    "one_click_parallel_av_completed",
+                    visual_elapsed_sec=visual_elapsed_sec,
+                    audio_elapsed_sec=audio_elapsed_sec,
+                    wall_elapsed_sec=wall_elapsed_sec,
+                    saved_sec=saved_sec,
+                    visual_ok=visual_exc is None,
+                    audio_ok=audio_state["error"] is None,
+                )
+
+        if visual_exc is not None:
+            if visual_stage_at_error:
+                status["current_stage"] = visual_stage_at_error
+                _save_status(project, status)
+            raise visual_exc
+        if audio_state["error"] is not None:
+            if audio_state["stage"]:
+                status["current_stage"] = audio_state["stage"]
+                _save_status(project, status)
+            raise audio_state["error"]
+        if visual_paused:
+            return
+        if parallel_av and _pause_at_stage_boundary(project, status, project_id):
+            return
+
+        if not parallel_av:
+            if not _run_narration_stage(services, parallel_mode=False):
+                return
+            if not _run_tts_stage(services, parallel_mode=False):
                 return
 
         if _pause_for_manual_step(project, status, "annotation", should_run):

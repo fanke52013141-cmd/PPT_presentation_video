@@ -1099,3 +1099,182 @@ def test_write_json_failure_keeps_old_state(tmp_path) -> None:
     assert json.loads(target.read_text(encoding="utf-8")) == {"running": True}, (
         "旧状态文件必须原样保留"
     )
+
+
+def test_parallel_av_eligibility_respects_review_and_manual_pauses(monkeypatch) -> None:
+    svc = SimpleNamespace(synthesize_audio=lambda: {}, confirm_audio=lambda: {})
+    project = SimpleNamespace(manual_pause_steps="[]")
+    should_all = lambda _s: True
+
+    monkeypatch.delenv("PPT_STUDIO_ONE_CLICK_PARALLEL_AV", raising=False)
+    assert one_click._can_parallelize_visual_and_audio(project, {"stop_at": ""}, should_all, svc) is True
+    assert one_click._can_parallelize_visual_and_audio(project, {"stop_at": "image_review"}, should_all, svc) is False
+    assert one_click._can_parallelize_visual_and_audio(project, {"stop_at": "audio_review"}, should_all, svc) is False
+    assert one_click._can_parallelize_visual_and_audio(project, {"stop_at": "video_review"}, should_all, svc) is True
+
+    paused_project = SimpleNamespace(manual_pause_steps='["tts"]')
+    assert one_click._can_parallelize_visual_and_audio(paused_project, {"stop_at": ""}, should_all, svc) is False
+
+    monkeypatch.setenv("PPT_STUDIO_ONE_CLICK_PARALLEL_AV", "0")
+    assert one_click._can_parallelize_visual_and_audio(project, {"stop_at": ""}, should_all, svc) is False
+
+
+def test_parallel_av_overlaps_images_and_tts_and_logs_savings(monkeypatch, tmp_path: Path) -> None:
+    import time as _time
+
+    project = SimpleNamespace(id="parallel-av-proj", run_dir=str(tmp_path), account_id="acct-a", manual_pause_steps="[]")
+    (tmp_path / "inputs").mkdir(parents=True)
+    (tmp_path / "inputs" / "article.md").write_text("article", encoding="utf-8")
+    (tmp_path / "planning").mkdir(parents=True)
+    (tmp_path / "planning" / "visual_contract.json").write_text(
+        '{"slides":[{"slide_id":"slide_001"}]}',
+        encoding="utf-8",
+    )
+    events: list[tuple[str, dict]] = []
+
+    class Db:
+        def query(self, _model):
+            return self
+        def filter(self, _criterion):
+            return self
+        def first(self):
+            return project
+        def refresh(self, _obj):
+            return None
+        def close(self):
+            return None
+
+    def slow_generate_image(slide_id, prompt, defer_invalidation=True):
+        _time.sleep(0.35)
+        out = tmp_path / "slides" / slide_id / "visual_draft.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"png")
+        return {"success": True}
+
+    def slow_tts():
+        _time.sleep(0.30)
+        return {"success": True}
+
+    services = SimpleNamespace(
+        storyboard_script=lambda: {"success": True},
+        storyboard_visual=lambda: {"success": True},
+        storyboard_compose=lambda: {"success": True},
+        image_prompts=lambda: {"prompts": [{"slide_id": "slide_001", "prompt": "p"}]},
+        generate_image=slow_generate_image,
+        finalize_images=lambda _ids: {"success": True},
+        confirm_images=lambda: {"success": True},
+        mask_manifest=lambda: {"manifest": {"slides": [{"slide_id": "slide_001"}]}},
+        build_mask_assets=lambda _m: {"success": True},
+        narration=lambda: {"success": False, "message": "尚未生成"},
+        init_narration=lambda: {"success": True, "beats": {"slide_001": []}},
+        save_narration=lambda _b: {"success": True},
+        synthesize_audio=slow_tts,
+        confirm_audio=lambda: {"success": True},
+        render_video=lambda: {"job_id": "r1", "status": "completed", "video": {"url": "/v.mp4"}},
+        render_status=lambda _jid: {"status": "completed", "video": {"url": "/v.mp4"}},
+    )
+    dependencies = one_click.OneClickDependencies(
+        session_factory=Db,
+        project_model=SimpleNamespace(id="id"),
+        get_setting=lambda _k, _d="": "configured",
+        resolve_media_tool=lambda _n: "available",
+        repo_root=ROOT,
+        read_project_article_source=lambda *_a, **_k: None,
+        write_project_log=lambda _p, ev, **kw: events.append((ev, kw)),
+        inspect_tts_preflight=lambda _w: {"success": True},
+        pipeline_service_factory=lambda *_a: services,
+    )
+    monkeypatch.setattr(one_click, "_should_annotate_ai_mask", lambda _p: False)
+    monkeypatch.setattr(one_click, "_should_annotate_narration", lambda _p: False)
+    monkeypatch.setattr(one_click, "_should_annotate_handdrawn_markup", lambda _p: False)
+    monkeypatch.setattr(one_click, "_run_auto_annotation_stage", lambda *_a, **_k: "未启用勾画标注，已跳过")
+    monkeypatch.setattr(one_click, "_wait_for_render_terminal", lambda *_a, **_k: {"video": {"url": "/v.mp4"}})
+    monkeypatch.setattr(one_click, "_slides_requiring_images", lambda _p: ["slide_001"])
+    monkeypatch.delenv("PPT_STUDIO_ONE_CLICK_PARALLEL_AV", raising=False)
+
+    t0 = _time.monotonic()
+    one_click._run_pipeline(dependencies, project.id, "run-par", mode="restart", start_from="images")
+    wall = _time.monotonic() - t0
+    status = one_click._status_for_project(project, project.id)
+
+    assert status["status"] == "completed", status
+    assert wall < 0.58, f"Expected parallel overlap (<0.58s), got {wall:.3f}s"
+    par_ev = [kw for ev, kw in events if ev == "one_click_parallel_av_completed"]
+    assert len(par_ev) == 1
+    assert par_ev[0]["saved_sec"] >= 0.20
+    assert par_ev[0]["visual_ok"] is True and par_ev[0]["audio_ok"] is True
+
+
+def test_parallel_av_reports_tts_failure_while_preserving_completed_images(monkeypatch, tmp_path: Path) -> None:
+    project = SimpleNamespace(id="parallel-av-fail", run_dir=str(tmp_path), account_id="acct-a", manual_pause_steps="[]")
+    (tmp_path / "inputs").mkdir(parents=True)
+    (tmp_path / "inputs" / "article.md").write_text("article", encoding="utf-8")
+    (tmp_path / "planning").mkdir(parents=True)
+    (tmp_path / "planning" / "visual_contract.json").write_text(
+        '{"slides":[{"slide_id":"slide_001"}]}',
+        encoding="utf-8",
+    )
+
+    class Db:
+        def query(self, _model):
+            return self
+        def filter(self, _criterion):
+            return self
+        def first(self):
+            return project
+        def refresh(self, _obj):
+            return None
+        def close(self):
+            return None
+
+    def ok_generate_image(slide_id, prompt, defer_invalidation=True):
+        out = tmp_path / "slides" / slide_id / "visual_draft.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"png")
+        return {"success": True}
+
+    services = SimpleNamespace(
+        storyboard_script=lambda: {"success": True},
+        storyboard_visual=lambda: {"success": True},
+        storyboard_compose=lambda: {"success": True},
+        image_prompts=lambda: {"prompts": [{"slide_id": "slide_001", "prompt": "p"}]},
+        generate_image=ok_generate_image,
+        finalize_images=lambda _ids: {"success": True},
+        confirm_images=lambda: {"success": True},
+        mask_manifest=lambda: {"manifest": {"slides": [{"slide_id": "slide_001"}]}},
+        build_mask_assets=lambda _m: {"success": True},
+        narration=lambda: {"success": False, "message": "尚未生成"},
+        init_narration=lambda: {"success": True, "beats": {"slide_001": []}},
+        save_narration=lambda _b: {"success": True},
+        synthesize_audio=lambda: {"success": False, "error": "tts quota exceeded"},
+        confirm_audio=lambda: {"success": True},
+        render_video=lambda: {"job_id": "r1", "status": "completed", "video": {"url": "/v.mp4"}},
+        render_status=lambda _jid: {"status": "completed", "video": {"url": "/v.mp4"}},
+    )
+    dependencies = one_click.OneClickDependencies(
+        session_factory=Db,
+        project_model=SimpleNamespace(id="id"),
+        get_setting=lambda _k, _d="": "configured",
+        resolve_media_tool=lambda _n: "available",
+        repo_root=ROOT,
+        read_project_article_source=lambda *_a, **_k: None,
+        write_project_log=lambda *_a, **_k: None,
+        inspect_tts_preflight=lambda _w: {"success": True},
+        pipeline_service_factory=lambda *_a: services,
+    )
+    monkeypatch.setattr(one_click, "_should_annotate_ai_mask", lambda _p: False)
+    monkeypatch.setattr(one_click, "_should_annotate_narration", lambda _p: False)
+    monkeypatch.setattr(one_click, "_should_annotate_handdrawn_markup", lambda _p: False)
+    monkeypatch.setattr(one_click, "_run_auto_annotation_stage", lambda *_a, **_k: "未启用勾画标注，已跳过")
+    monkeypatch.setattr(one_click, "_slides_requiring_images", lambda _p: ["slide_001"])
+    monkeypatch.delenv("PPT_STUDIO_ONE_CLICK_PARALLEL_AV", raising=False)
+
+    one_click._run_pipeline(dependencies, project.id, "run-par-fail", mode="restart", start_from="images")
+    status = one_click._status_for_project(project, project.id)
+
+    assert status["status"] == "paused", status
+    assert status["current_stage"] == "tts", status
+    assert one_click._stage(status, "images")["status"] == "done"
+    assert one_click._stage(status, "tts")["status"] == "failed"
+
+

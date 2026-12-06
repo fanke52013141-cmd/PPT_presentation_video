@@ -733,3 +733,34 @@ def test_spatial_continuity_still_rejects_same_column_skipped_line_and_cross_gro
     assert items == []
     assert [i.code for i in issues] == ["discontinuous_target", "cross_mask_group_target", "target_text_not_found"]
 
+
+def test_spatial_continuity_rejects_horizontal_cross_card_jump_but_allows_inline_gap() -> None:
+    from annotation_spatial import check_spatial_target_continuity
+
+    def _tok(tid: str, lid: str, text: str, x0: int, y0: int, x1: int, y1: int) -> dict:
+        return {
+            "token_id": tid,
+            "line_id": lid,
+            "text": text,
+            "granularity": "line",
+            "polygon": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+        }
+
+    # Real 5841d4aa_220036/slide_003 geometry: 4 sub-badges on same row separated by ~260px (lh=25px)
+    cands = [
+        _tok("t52", "l52", "1个token", 360, 879, 486, 904),
+        _tok("t53", "l53", "1个token", 750, 879, 876, 904),
+        _tok("t54", "l54", "1个token", 1134, 879, 1262, 904),
+        # Legitimate inline continuation (dx=30px <= 3*25=75px)
+        _tok("t_a", "la", "常见单词", 172, 299, 280, 324),
+        _tok("t_b", "lb", "对应1个token", 310, 299, 460, 324),
+        # Intra-line wide gap across two cards
+        _tok("m0", "lm", "左", 100, 500, 125, 525),
+        _tok("m1", "lm", "右", 350, 500, 375, 525),
+    ]
+    assert check_spatial_target_continuity(cands, ["t52", "t53"]) is False
+    assert check_spatial_target_continuity(cands, ["t52", "t53", "t54"]) is False
+    assert check_spatial_target_continuity(cands, ["m0", "m1"]) is False
+    assert check_spatial_target_continuity(cands, ["t_a", "t_b"]) is True
+
+

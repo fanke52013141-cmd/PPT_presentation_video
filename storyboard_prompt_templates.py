@@ -321,7 +321,8 @@ def step2_visual_prompt_uses_legacy_contract(system_content: str) -> bool:
     """Detect prompts that depend on Step 2A fields no longer sent to Step 2B."""
     text = str(system_content or "")
     if (
-        "step2_visual_v11_diagram_layout" in text
+        "step2_visual_v12_layout_modes" in text
+        or "step2_visual_v11_diagram_layout" in text
         or "step2_visual_v10_optional_title" in text
         or "step2_visual_v9_canvas_atomic" in text
         or "step2_visual_v8_mapping_only" in text

@@ -61,6 +61,96 @@ function resetStep2ScriptState() {
   state.step2Stage = 'script';
 }
 
+const STEP2_DEFAULT_DIAGRAM_LAYOUTS = [
+  { id: 'linear_flow', family_label: '流程与演化', label: '横向递进流' },
+  { id: 'cycle_loop', family_label: '流程与演化', label: '顺时针闭环循环' },
+  { id: 'timeline_milestones', family_label: '流程与演化', label: '时间轴演进' },
+  { id: 'funnel_filter', family_label: '流程与演化', label: '漏斗筛选转化' },
+  { id: 'versus_split', family_label: '对比与决策', label: '左右二元对比' },
+  { id: 'top_flow_bottom_contrast', family_label: '对比与决策', label: '上因下果破局' },
+  { id: 'fork_branching', family_label: '对比与决策', label: '起点双路径分叉' },
+  { id: 'radial_anatomy', family_label: '拆解与层级', label: '中心放射解剖' },
+  { id: 'pyramid_layers', family_label: '拆解与层级', label: '层级架构/金字塔' },
+  { id: 'tree_breakdown', family_label: '拆解与层级', label: '总分树状拆解' },
+  { id: 'quadrant_matrix', family_label: '矩阵与聚焦', label: '2×2 四象限/矩阵' },
+  { id: 'hero_focus', family_label: '矩阵与聚焦', label: '单核聚焦/左图右文' },
+];
+
+function populateStep2DiagramLayoutSelect(catalog) {
+  const select = document.getElementById('step2-slide-diagram-layout');
+  if (!select) return;
+  const items = Array.isArray(catalog) && catalog.length ? catalog : STEP2_DEFAULT_DIAGRAM_LAYOUTS;
+  state.step2DiagramLayoutCatalog = items;
+  const currentValue = select.value || '';
+  const groups = new Map();
+  items.forEach(item => {
+    const family = String(item?.family_label || '信息图蓝图');
+    if (!groups.has(family)) groups.set(family, []);
+    groups.get(family).push(item);
+  });
+  const optionsHtml = ['<option value="">自动匹配（不指定）</option>'];
+  groups.forEach((entries, family) => {
+    optionsHtml.push(
+      `<optgroup label="${escHtml(family)}">${entries.map(
+        entry => `<option value="${escHtml(entry.id)}">${escHtml(entry.label)}（${escHtml(entry.id)}）</option>`,
+      ).join('')}</optgroup>`,
+    );
+  });
+  select.innerHTML = optionsHtml.join('');
+  select.value = currentValue;
+}
+
+function syncStep2LayoutModeControl(mode, diagramLayouts) {
+  const resolved = mode === 'open_canvas' ? 'open_canvas' : 'classic_ppt';
+  state.step2LayoutMode = resolved;
+  const select = document.getElementById('step2-layout-mode-select');
+  if (select) select.value = resolved;
+  if (Array.isArray(diagramLayouts) && diagramLayouts.length) {
+    populateStep2DiagramLayoutSelect(diagramLayouts);
+  } else if (!state.step2DiagramLayoutCatalog?.length) {
+    populateStep2DiagramLayoutSelect(STEP2_DEFAULT_DIAGRAM_LAYOUTS);
+  }
+  const field = document.getElementById('step2-diagram-layout-field');
+  if (field) field.hidden = resolved !== 'open_canvas';
+}
+
+async function changeStep2LayoutMode(mode) {
+  const projectId = step2CurrentProjectId();
+  const nextMode = mode === 'open_canvas' ? 'open_canvas' : 'classic_ppt';
+  const prevMode = state.step2LayoutMode || 'classic_ppt';
+  syncStep2LayoutModeControl(nextMode);
+  if (!projectId) return;
+  try {
+    const res = await API.put(`/api/projects/${projectId}/steps/3/visual-settings`, {
+      layout: { mode: nextMode },
+    });
+    syncStep2LayoutModeControl(res?.layout?.mode || nextMode, res?.diagram_layouts);
+    const activeSlide = state.slides?.[state.activeSlideIndex];
+    const blueprintSelect = document.getElementById('step2-slide-diagram-layout');
+    if (blueprintSelect && activeSlide) {
+      blueprintSelect.value = nextMode === 'open_canvas' ? String(activeSlide.diagram_layout || '') : '';
+    }
+    showToast(
+      nextMode === 'open_canvas'
+        ? '已切换为开放画布模式（启用 12 种信息图蓝图，重新生成可视化或图片后生效）'
+        : '已切换为经典 PPT 模式（标题 + 规整分栏/卡片/网格，重新生成可视化或图片后生效）',
+      'success',
+    );
+  } catch (err) {
+    syncStep2LayoutModeControl(prevMode);
+    showToast(err?.message || '更新版式模式失败', 'error');
+  }
+}
+
+function handleStep2DiagramLayoutChange(value) {
+  const slide = state.slides?.[state.activeSlideIndex];
+  if (!slide) return;
+  const normalized = String(value || '').trim();
+  if (normalized) slide.diagram_layout = normalized;
+  else delete slide.diagram_layout;
+  scheduleStep2AutoSave();
+}
+
 function syncStep2SlideTitleToggle(enabled) {
   const value = enabled !== false;
   state.step2SlideTitleEnabled = value;
@@ -102,9 +192,15 @@ async function loadStep2Data() {
   try {
     const visualSettings = await API.getOptional(`/api/projects/${projectId}/steps/3/visual-settings`);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-    syncStep2SlideTitleToggle(visualSettings?.slide_title?.enabled !== false);
+    const titleOn = visualSettings?.slide_title?.enabled !== false;
+    syncStep2SlideTitleToggle(titleOn);
+    syncStep2LayoutModeControl(
+      visualSettings?.layout?.mode || (titleOn ? 'classic_ppt' : 'open_canvas'),
+      visualSettings?.diagram_layouts,
+    );
   } catch (e) {
     syncStep2SlideTitleToggle(true);
+    syncStep2LayoutModeControl('classic_ppt');
   }
   try {
     const configRes = await API.get(`/api/projects/${projectId}/steps/2/rules`);
@@ -1070,6 +1166,19 @@ function renderStep2Workspace() {
 
     const titleInput = document.getElementById('step2-slide-title-input');
     const narrationInput = document.getElementById('step2-slide-narration-input');
+    const diagramField = document.getElementById('step2-diagram-layout-field');
+    const diagramSelect = document.getElementById('step2-slide-diagram-layout');
+    if (diagramField) {
+      diagramField.hidden = state.step2LayoutMode !== 'open_canvas';
+    }
+    if (diagramSelect) {
+      if (!state.step2DiagramLayoutCatalog?.length) {
+        populateStep2DiagramLayoutSelect(STEP2_DEFAULT_DIAGRAM_LAYOUTS);
+      }
+      diagramSelect.value = state.step2LayoutMode === 'open_canvas'
+        ? String(slide.diagram_layout || '')
+        : '';
+    }
     if (titleInput) {
       titleInput.readOnly = !manual;
       titleInput.setAttribute('aria-readonly', titleInput.readOnly ? 'true' : 'false');
@@ -1542,6 +1651,11 @@ function saveCurrentSlideInputToState() {
   if (slide) {
     slide.main_title = document.getElementById('step2-slide-title-input')?.value
       ?? document.getElementById('step2-main-title').value;
+    if (state.step2LayoutMode === 'open_canvas') {
+      const selectedBlueprint = String(document.getElementById('step2-slide-diagram-layout')?.value || '').trim();
+      if (selectedBlueprint) slide.diagram_layout = selectedBlueprint;
+      else delete slide.diagram_layout;
+    }
     slide.subtitle = '';
     slide.core_message = document.getElementById('step2-core-message').value;
     if (isManualMode() && !step2SlideHasStructuredVisuals(slide)) {
@@ -1801,17 +1915,21 @@ async function saveStep2Contract(options = {}) {
   }
   const pureManualContract = isManualMode()
     && state.slides.every(slide => !step2SlideHasStructuredVisuals(slide));
+  const resolvedPolicy = pureManualContract ? {
+    subtitle_policy: 'forbidden',
+    subtitle_decided_by: 'manual_mode',
+    visual_narration_mapping: 'manual_free_v1'
+  } : { ...(state.step2PresentationPolicy || {}) };
+  if (state.step2LayoutMode === 'open_canvas' || state.step2LayoutMode === 'classic_ppt') {
+    resolvedPolicy.layout_mode = state.step2LayoutMode;
+  }
   const payload = {
     version: "visual_contract_v1",
     topic: state.currentProject.topic || {
       topic_id: "topic_" + projectId,
       topic_name: state.currentProject.name
     },
-    presentation_policy: pureManualContract ? {
-      subtitle_policy: 'forbidden',
-      subtitle_decided_by: 'manual_mode',
-      visual_narration_mapping: 'manual_free_v1'
-    } : (state.step2PresentationPolicy || {}),
+    presentation_policy: resolvedPolicy,
     slides: state.slides
   };
   

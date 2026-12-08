@@ -886,11 +886,12 @@ def _execute_step2_visual_plan(
         for s in all_script_slides
     ]
     from canvas_profile_service import get_project_canvas
-    from project_config_runtime import project_slide_title_enabled
+    from project_config_runtime import project_layout_mode, project_slide_title_enabled
     from scripts.visual_group_semantics import independent_visual_island_signals
 
     project_canvas = get_project_canvas(project)
     title_enabled = project_slide_title_enabled(project)
+    layout_mode = project_layout_mode(project)
     max_retries = 0 if is_targeted_repair else 2
     last_error: Optional[str] = None
     for attempt in range(1, max_retries + 2):
@@ -906,12 +907,14 @@ def _execute_step2_visual_plan(
                 repair_validation_error,
                 canvas_profile=project_canvas,
                 title_enabled=title_enabled,
+                layout_mode=layout_mode,
             )
             if is_targeted_repair
             else build_step2_visual_user_prompt(
                 script_plan,
                 canvas_profile=project_canvas,
                 title_enabled=title_enabled,
+                layout_mode=layout_mode,
             )
         )
         if attempt > 1:
@@ -944,7 +947,12 @@ def _execute_step2_visual_plan(
         )
         try:
             plan = _apply_project_reveal_mode(
-                normalize_slide_visual_plan(raw_plan, script_plan, require_title=title_enabled),
+                normalize_slide_visual_plan(
+                    raw_plan,
+                    script_plan,
+                    require_title=title_enabled,
+                    layout_mode=layout_mode,
+                ),
                 project,
             )
         except PlanningError as exc:
@@ -1055,14 +1063,20 @@ def get_step2_visual_plan(project_id: str, db: Session):
 
 
 def update_step2_visual_plan(project_id: str, payload: Dict[str, Any], db: Session):
-    from project_config_runtime import project_slide_title_enabled
+    from project_config_runtime import project_layout_mode, project_slide_title_enabled
 
     project = project_or_404(db, project_id)
     script_plan = read_plan_json(step2_script_plan_path(project), "请先生成演讲稿规划")
     title_enabled = project_slide_title_enabled(project)
+    layout_mode = project_layout_mode(project)
     try:
         plan = _apply_project_reveal_mode(
-            normalize_slide_visual_plan(payload, script_plan, require_title=title_enabled),
+            normalize_slide_visual_plan(
+                payload,
+                script_plan,
+                require_title=title_enabled,
+                layout_mode=layout_mode,
+            ),
             project,
         )
     except PlanningError as exc:
@@ -1073,10 +1087,11 @@ def update_step2_visual_plan(project_id: str, payload: Dict[str, Any], db: Sessi
 
 
 def compose_step2_visual_contract(project_id: str, db: Session):
-    from project_config_runtime import project_slide_title_enabled
+    from project_config_runtime import project_layout_mode, project_slide_title_enabled
 
     project = project_or_404(db, project_id)
     title_enabled = project_slide_title_enabled(project)
+    layout_mode = project_layout_mode(project)
     article_source = read_project_article_source(project)
     project_title = article_source["title"]
     article_summary = article_source["summary"]
@@ -1087,7 +1102,12 @@ def compose_step2_visual_contract(project_id: str, db: Session):
         if stored_script_hash and stored_script_hash != _step2_script_plan_fingerprint(script_plan):
             raise HTTPException(status_code=409, detail="演讲稿已修改，可视化映射已过期，请重新生成可视化。")
         visual_plan = _apply_project_reveal_mode(
-            normalize_slide_visual_plan(stored_visual_plan, script_plan, require_title=title_enabled),
+            normalize_slide_visual_plan(
+                stored_visual_plan,
+                script_plan,
+                require_title=title_enabled,
+                layout_mode=layout_mode,
+            ),
             project,
         )
         contract = compose_visual_contract_from_plans(
@@ -1096,6 +1116,7 @@ def compose_step2_visual_contract(project_id: str, db: Session):
             project_id,
             project_title,
             title_enabled=title_enabled,
+            layout_mode=layout_mode,
         )
     except PlanningError as exc:
         raise _planning_http_error(exc, 400)
@@ -1135,6 +1156,7 @@ def compose_step2_visual_contract(project_id: str, db: Session):
                 project_id,
                 project_title,
                 title_enabled=title_enabled,
+                layout_mode=layout_mode,
             )
         except PlanningError as exc:
             raise _planning_http_error(exc, 502)

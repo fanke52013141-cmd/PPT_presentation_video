@@ -208,18 +208,161 @@ def normalize_slide_script_plan(
     return {"title": str(plan.get("title") or project_title).strip() or project_title, "slides": normalized_slides}
 
 
-VALID_DIAGRAM_LAYOUTS = (
-    "linear_flow",
-    "top_flow_bottom_contrast",
-    "radial_anatomy",
-    "fork_branching",
-    "cycle_loop",
+DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
+    # 家族 A：流程与演化类
+    {
+        "id": "linear_flow",
+        "family": "process",
+        "family_label": "流程与演化",
+        "label": "横向递进流",
+        "min_body": 2,
+        "max_body": 4,
+        "step2_hint": "2–4 个按顺序推进的步骤或因果链（A → B → C）",
+    },
+    {
+        "id": "cycle_loop",
+        "family": "process",
+        "family_label": "流程与演化",
+        "label": "顺时针闭环循环",
+        "min_body": 3,
+        "max_body": 4,
+        "step2_hint": "3–4 个首尾相连的循环机制、飞轮或反馈闭环",
+    },
+    {
+        "id": "timeline_milestones",
+        "family": "process",
+        "family_label": "流程与演化",
+        "label": "时间轴演进",
+        "min_body": 3,
+        "max_body": 5,
+        "step2_hint": "3–5 个历史阶段、发展时间线或成长里程碑（过去 → 现在 → 未来）",
+    },
+    {
+        "id": "funnel_filter",
+        "family": "process",
+        "family_label": "流程与演化",
+        "label": "漏斗筛选转化",
+        "min_body": 3,
+        "max_body": 4,
+        "step2_hint": "3–4 个逐级收窄的筛选、过滤、转化或提炼流程",
+    },
+    # 家族 B：对比与决策类
+    {
+        "id": "versus_split",
+        "family": "comparison",
+        "family_label": "对比与决策",
+        "label": "左右二元对比",
+        "min_body": 2,
+        "max_body": 4,
+        "step2_hint": "2 个（或 2 组）直接对照：误区 vs 正解、传统 vs 新法、A vs B",
+    },
+    {
+        "id": "top_flow_bottom_contrast",
+        "family": "comparison",
+        "family_label": "对比与决策",
+        "label": "上因下果破局",
+        "min_body": 3,
+        "max_body": 4,
+        "step2_hint": "上排 2–3 个痛点/前因横向递进，经居中向下总箭头引出底部 1 个破局正解",
+    },
+    {
+        "id": "fork_branching",
+        "family": "comparison",
+        "family_label": "对比与决策",
+        "label": "起点双路径分叉",
+        "min_body": 3,
+        "max_body": 5,
+        "step2_hint": "第 1 个为共同起点，分叉为上路径（旧法/误区）与下路径（新法/正解）两条对比流",
+    },
+    # 家族 C：拆解与层级类
+    {
+        "id": "radial_anatomy",
+        "family": "structure",
+        "family_label": "拆解与层级",
+        "label": "中心放射解剖",
+        "min_body": 3,
+        "max_body": 5,
+        "step2_hint": "第 1 个为居中核心主图，其余 2–4 个为四周外圈引线批注（严禁描述箭头穿过内部）",
+    },
+    {
+        "id": "pyramid_layers",
+        "family": "structure",
+        "family_label": "拆解与层级",
+        "label": "层级架构/金字塔",
+        "min_body": 3,
+        "max_body": 4,
+        "step2_hint": "3–4 层由底向上或由顶向下的层级结构、原理分层或架构层次",
+    },
+    {
+        "id": "tree_breakdown",
+        "family": "structure",
+        "family_label": "拆解与层级",
+        "label": "总分树状拆解",
+        "min_body": 3,
+        "max_body": 5,
+        "step2_hint": "第 1 个为总概念/根因，向右侧（或下方）发散拆解出 2–4 个并列子维度",
+    },
+    # 家族 D：矩阵、要点与聚焦类
+    {
+        "id": "quadrant_matrix",
+        "family": "matrix_focus",
+        "family_label": "矩阵与聚焦",
+        "label": "2×2 四象限/矩阵",
+        "min_body": 4,
+        "max_body": 4,
+        "step2_hint": "4 个按双维度划分的象限类别，或 4 个平级无流向箭头的并列要点",
+    },
+    {
+        "id": "hero_focus",
+        "family": "matrix_focus",
+        "family_label": "矩阵与聚焦",
+        "label": "单核聚焦/左图右文",
+        "min_body": 1,
+        "max_body": 3,
+        "step2_hint": "1 个核心大视觉（引入/隐喻/金句），或 1 个大主视觉配右侧 1–2 个精炼要点",
+    },
 )
+
+VALID_DIAGRAM_LAYOUTS = tuple(item["id"] for item in DIAGRAM_LAYOUT_CATALOG)
+
+_PORTRAIT_PREFERRED_LAYOUTS = (
+    "linear_flow",
+    "timeline_milestones",
+    "funnel_filter",
+    "versus_split",
+    "top_flow_bottom_contrast",
+    "pyramid_layers",
+    "tree_breakdown",
+    "radial_anatomy",
+    "hero_focus",
+)
+
+
+def diagram_layout_catalog_summary() -> List[Dict[str, Any]]:
+    return [dict(item) for item in DIAGRAM_LAYOUT_CATALOG]
 
 
 def normalize_diagram_layout(value: Any) -> str:
     raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
     return raw if raw in VALID_DIAGRAM_LAYOUTS else ""
+
+
+def build_step2_diagram_layout_guide(*, is_portrait: bool = False) -> str:
+    lines = [
+        "请为每页按逻辑关系从以下 12 种信息图蓝图（`diagram_layout`）中选择最贴合的唯一枚举值（无合适结构时可省略）："
+    ]
+    current_family = ""
+    for item in DIAGRAM_LAYOUT_CATALOG:
+        if item["family_label"] != current_family:
+            current_family = item["family_label"]
+            lines.append(f"【{current_family}】")
+        lines.append(f"- `{item['id']}`（{item['label']}）：{item['step2_hint']}；")
+    if is_portrait:
+        preferred = " / ".join(_PORTRAIT_PREFERRED_LAYOUTS)
+        lines.append(
+            f"竖屏 9:16 优先选用纵向友好蓝图（{preferred}），系统会自动将其映射为纵向展开结构。"
+        )
+    return "\n".join(lines)
 
 
 def normalize_visual_elements(value: Any) -> List[Dict[str, str]]:
@@ -426,6 +569,7 @@ def normalize_slide_visual_plan(
     script_plan: Optional[Dict[str, Any]] = None,
     *,
     require_title: bool = True,
+    layout_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     slides = plan.get("slides") if isinstance(plan, dict) else []
     if not isinstance(slides, list) or not slides:
@@ -461,9 +605,11 @@ def normalize_slide_visual_plan(
             require_title=require_title,
         )
         slide_record: Dict[str, Any] = {"slide_id": slide_id, "visual_elements": elements}
-        diagram_layout = normalize_diagram_layout(slide.get("diagram_layout"))
-        if diagram_layout:
-            slide_record["diagram_layout"] = diagram_layout
+        allow_diagram_layout = str(layout_mode or "").strip().lower() != "classic_ppt"
+        if allow_diagram_layout:
+            diagram_layout = normalize_diagram_layout(slide.get("diagram_layout"))
+            if diagram_layout:
+                slide_record["diagram_layout"] = diagram_layout
         normalized_slides.append(slide_record)
     if not normalized_slides:
         raise PlanningError("AI 没有返回可用的 slide_visual_plan.slides")
@@ -714,6 +860,7 @@ def build_step2_visual_user_prompt(
     *,
     canvas_profile: Any = None,
     title_enabled: bool = True,
+    layout_mode: Optional[str] = None,
 ) -> str:
     minimal_script_plan = {
         "title": str(script_plan.get("title") or "").strip(),
@@ -728,10 +875,13 @@ def build_step2_visual_user_prompt(
         ],
     }
     base = json.dumps({"slide_script_plan": minimal_script_plan}, ensure_ascii=False, indent=2)
+    resolved_layout_mode = str(layout_mode or "").strip().lower()
+    if resolved_layout_mode not in {"classic_ppt", "open_canvas"}:
+        resolved_layout_mode = "open_canvas" if not title_enabled else "classic_ppt"
     if not title_enabled:
         base += (
             "\n\n<TitleDisplayMode>disabled</TitleDisplayMode>\n"
-            "当前项目已关闭画面主标题（无标题开放画布模式，如白底手绘科普）：\n"
+            "当前项目已关闭画面主标题：\n"
             "- 每页不要输出 `role=\"title\"` 元素，`slide_title` 仅作后台页名不画进画面；\n"
             "- `el_001` 直接从第一个 `role=\"body\"` 正文视觉元素开始，全部 `body` 元素的 `narration` 连续无缝拼接逐字还原整页演讲稿（含开场句）。"
         )
@@ -741,6 +891,17 @@ def build_step2_visual_user_prompt(
     elif isinstance(canvas_profile, str):
         lowered = canvas_profile.lower()
         orientation = "portrait" if ("portrait" in lowered or "9_16" in lowered or "9:16" in lowered) else ""
+    if resolved_layout_mode == "open_canvas":
+        base += (
+            "\n\n<LayoutMode>open_canvas</LayoutMode>\n"
+            "当前项目启用开放画布信息图模式：\n"
+            + build_step2_diagram_layout_guide(is_portrait=(orientation == "portrait"))
+        )
+    elif not title_enabled:
+        base += (
+            "\n\n<LayoutMode>classic_ppt</LayoutMode>\n"
+            "当前项目使用经典 PPT 版式（规整分栏/卡片/网格）：不要输出 `diagram_layout` 字段。"
+        )
     if orientation == "portrait":
         base += (
             "\n\n<CanvasLayoutHint>\n"
@@ -759,6 +920,7 @@ def build_step2_visual_repair_user_prompt(
     *,
     canvas_profile: Any = None,
     title_enabled: bool = True,
+    layout_mode: Optional[str] = None,
 ) -> str:
     """Ask the planner for one bounded, full-plan repair after an atomicity failure."""
     previous_mapping = {
@@ -770,6 +932,11 @@ def build_step2_visual_repair_user_prompt(
                     for element in (slide.get("visual_elements") or [])
                     if isinstance(element, dict)
                 ],
+                **(
+                    {"diagram_layout": slide.get("diagram_layout")}
+                    if slide.get("diagram_layout") and str(layout_mode or "").strip().lower() != "classic_ppt"
+                    else {}
+                ),
             }
             for slide in (previous_visual_plan.get("slides") or [])
             if isinstance(slide, dict)
@@ -780,6 +947,7 @@ def build_step2_visual_repair_user_prompt(
             script_plan,
             canvas_profile=canvas_profile,
             title_enabled=title_enabled,
+            layout_mode=layout_mode,
         )
         + "\n\n<PreviousVisualPlan>\n"
         + json.dumps(previous_mapping, ensure_ascii=False, indent=2)
@@ -808,6 +976,7 @@ def compose_visual_contract_from_plans(
     project_title: str,
     *,
     title_enabled: bool = True,
+    layout_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     script_slides = script_plan.get("slides") if isinstance(script_plan, dict) else []
     visual_slides = visual_plan.get("slides") if isinstance(visual_plan, dict) else []
@@ -902,16 +1071,24 @@ def compose_visual_contract_from_plans(
             "visual_groups": visual_groups,
             "narration_beats": narration_beats,
         }
-        diagram_layout = normalize_diagram_layout(visual_slide.get("diagram_layout"))
-        if diagram_layout:
-            slide_payload["diagram_layout"] = diagram_layout
+        resolved_layout_mode = str(layout_mode or "").strip().lower()
+        if resolved_layout_mode not in {"classic_ppt", "open_canvas"}:
+            resolved_layout_mode = "open_canvas" if not title_enabled else "classic_ppt"
+        if resolved_layout_mode == "open_canvas":
+            diagram_layout = normalize_diagram_layout(visual_slide.get("diagram_layout"))
+            if diagram_layout:
+                slide_payload["diagram_layout"] = diagram_layout
         slides.append(slide_payload)
+    effective_policy_layout_mode = str(layout_mode or "").strip().lower()
+    if effective_policy_layout_mode not in {"classic_ppt", "open_canvas"}:
+        effective_policy_layout_mode = "open_canvas" if not title_enabled else "classic_ppt"
     return {
         "version": "visual_contract_v1",
         "presentation_policy": {
             "subtitle_policy": subtitle_policy,
             "subtitle_decided_by": "system_no_subtitle_contract",
             "title_policy": "required" if title_enabled else "disabled",
+            "layout_mode": effective_policy_layout_mode,
             "visual_narration_mapping": "one_visual_element_to_one_narration_beat_v1",
         },
         "topic": {

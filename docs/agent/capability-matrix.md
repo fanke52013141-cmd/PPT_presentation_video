@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 3.5.4
-- **Contract Hash**: `79a9bf184ef569b4`
+- **Agent API Version**: 3.6.0
+- **Contract Hash**: `9ee75bcd71c454a1`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -371,8 +371,8 @@ The registry contributes **231** stable capability tools, plus the fixed search/
 - `ppt_tts_sync_synthesize` — Legacy synchronous TTS synthesis kept in parity with the business route; Agents should prefer tts.synthesize which returns a durable operation_id.
 - `ppt_tts_audio_status_get` — Read per-slide TTS audio status including freshness and confirmation state.
 - `ppt_tts_audio_confirm` — Confirm generated slide audio; confirmation validates artifact hashes and is required before rendering.
-- `ppt_media_background_get` — Read the project video-background settings and their manifest synchronization state.
-- `ppt_media_background_update` — Update project video-background settings; downstream invalidation follows the registered impact rules.
+- `ppt_media_background_get` — Read project visual settings (video_background, slide_title, layout.mode classic_ppt|open_canvas, 12-blueprint diagram_layouts catalog) and manifest synchronization state.
+- `ppt_media_background_update` — Update project visual settings (video_background, slide_title.enabled, layout.mode classic_ppt|open_canvas); downstream invalidation follows the registered impact rules.
 - `ppt_media_subtitles_get` — Read project subtitle settings (font, color, position) with preview selection.
 - `ppt_media_subtitles_update` — Update project subtitle settings; identical saves are no-ops.
 - `ppt_video_list` — List rendered videos with freshness metadata; exact artifacts are addressed via artifacts.list.

@@ -594,16 +594,87 @@ def test_built_in_creation_presets_are_valid() -> None:
     import creation_config_service
 
     presets = creation_config_defaults.built_in_creation_presets()
-    assert "standard_ppt" in presets and "whiteboard_handdrawn" in presets and "handdrawn_science" in presets
+    assert {
+        "standard_ppt",
+        "whiteboard_handdrawn",
+        "handdrawn_science",
+        "modern_infographic",
+    }.issubset(presets)
+    assert presets["standard_ppt"]["payload"]["layout"] == {"mode": "classic_ppt"}
     assert presets["standard_ppt"]["payload"]["slide_title"]["enabled"] is True
+    assert presets["whiteboard_handdrawn"]["payload"]["layout"] == {"mode": "open_canvas"}
     assert presets["whiteboard_handdrawn"]["payload"]["slide_title"]["enabled"] is False
     assert presets["whiteboard_handdrawn"]["payload"]["mask"]["default_reveal"] == "scratch_reveal"
     assert presets["whiteboard_handdrawn"]["payload"]["audio_mix"]["scratch_pen_enabled"] is True
+    assert presets["handdrawn_science"]["payload"]["layout"] == {"mode": "open_canvas"}
     assert presets["handdrawn_science"]["payload"]["slide_title"]["enabled"] is False
     assert presets["handdrawn_science"]["payload"]["image_style"]["template_id"] == "handdrawn_science"
     assert presets["handdrawn_science"]["payload"]["automation"]["ai_mask_annotation"] is True
     assert presets["handdrawn_science"]["payload"]["automation"]["annotation_annotation"] is True
+    assert presets["modern_infographic"]["payload"]["layout"] == {"mode": "open_canvas"}
+    assert presets["modern_infographic"]["payload"]["slide_title"]["enabled"] is False
+    assert presets["modern_infographic"]["payload"]["image_style"]["template_id"] == "science_fresh"
     for entry in presets.values():
         validated = creation_config_service.validate_payload(entry["payload"])
         assert isinstance(validated, dict)
+
+
+def test_layout_mode_validation_and_runtime_precedence(tmp_path: Path) -> None:
+    from project_config_runtime import project_layout_mode
+
+    default_payload = creation_config_defaults.default_creation_config_payload()
+    assert default_payload["layout"] == {"mode": "classic_ppt"}
+    assert creation_config_service.validate_payload(
+        {"schema_version": "creation_config_v1", "layout": {"mode": "open_canvas"}}
+    )["layout"] == {"mode": "open_canvas"}
+
+    with pytest.raises(creation_config_service.CreationConfigValidationError):
+        creation_config_service.validate_payload(
+            {"schema_version": "creation_config_v1", "layout": {"mode": "unknown_mode"}}
+        )
+
+    run_dir = tmp_path / "layout_proj"
+    (run_dir / "planning").mkdir(parents=True)
+    proj = SimpleNamespace(run_dir=str(run_dir))
+
+    # 1. Legacy project with no config defaults to classic_ppt.
+    assert project_layout_mode(proj) == "classic_ppt"
+
+    # 2. Legacy untitled project without explicit layout.mode infers open_canvas.
+    (run_dir / "planning" / "project_config.json").write_text(
+        json.dumps(
+            {
+                "payload": {
+                    "schema_version": "creation_config_v1",
+                    "slide_title": {"enabled": False},
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    assert project_layout_mode(proj) == "open_canvas"
+
+    # 3. Explicit creation package layout.mode takes precedence over slide_title=False.
+    (run_dir / "planning" / "project_config.json").write_text(
+        json.dumps(
+            {
+                "payload": {
+                    "schema_version": "creation_config_v1",
+                    "slide_title": {"enabled": False},
+                    "layout": {"mode": "classic_ppt"},
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    assert project_layout_mode(proj) == "classic_ppt"
+
+    # 4. Project-level visual_settings.json override beats creation package.
+    (run_dir / "visual_settings.json").write_text(
+        json.dumps({"layout": {"mode": "open_canvas"}, "layout_source": "project"}),
+        encoding="utf-8",
+    )
+    assert project_layout_mode(proj) == "open_canvas"
 

@@ -196,6 +196,12 @@ function initGlobalEvents() {
   document.getElementById('btn-step2-generation-confirm')?.addEventListener('click', () => confirmStep2Generation());
   document.getElementById('step2-btn-script-prompt')?.addEventListener('click', () => openStoryboardRulesModal('script'));
   document.getElementById('step2-btn-visual-prompt')?.addEventListener('click', () => openStoryboardRulesModal('visual'));
+  document.getElementById('step2-layout-mode-select')?.addEventListener('change', event => {
+    changeStep2LayoutMode(String(event.target?.value || 'classic_ppt'));
+  });
+  document.getElementById('step2-slide-diagram-layout')?.addEventListener('change', event => {
+    handleStep2DiagramLayoutChange(String(event.target?.value || ''));
+  });
   document.getElementById('step2-slide-title-enabled')?.addEventListener('change', event => {
     toggleStep2SlideTitleSetting(Boolean(event.target?.checked));
   });

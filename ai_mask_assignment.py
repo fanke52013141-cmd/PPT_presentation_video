@@ -1104,6 +1104,148 @@ def _rebind_intergroup_flow_connectors(
                 "to_group_id": next_gid,
                 "axis": axis,
             })
+
+    diagram_layout = str((slide or {}).get("diagram_layout") or "").strip().lower()
+
+    def _move_component(from_gid: str, to_gid: str, eid: str, axis: str) -> None:
+        src_item = by_group[from_gid]
+        dst_item = by_group[to_gid]
+        src_item["element_ids"] = [v for v in (src_item.get("element_ids") or []) if str(v) != eid]
+        src_item["residual_element_ids"] = [v for v in (src_item.get("residual_element_ids") or []) if str(v) != eid]
+        if isinstance(src_item.get("element_origins"), dict):
+            src_item["element_origins"].pop(eid, None)
+        dst_item["element_ids"] = list(dict.fromkeys([*(dst_item.get("element_ids") or []), eid]))
+        dst_origins = dst_item.setdefault("element_origins", {})
+        if isinstance(dst_origins, dict):
+            dst_origins[eid] = ASSIGNMENT_SOURCE_RULE
+        rebinds.append({
+            "element_id": eid,
+            "from_group_id": from_gid,
+            "to_group_id": to_gid,
+            "axis": axis,
+        })
+
+    # Layout-aware pass A: diverging branch arrows from root (group 0) to any later target
+    # in fork_branching / tree_breakdown layouts.
+    if diagram_layout in {"fork_branching", "tree_breakdown"} and len(ordered_body_ids) >= 3:
+        root_gid = ordered_body_ids[0]
+        root_bounds = dominant_bounds.get(root_gid)
+        if root_bounds:
+            rx1, ry1, rx2, ry2 = root_bounds
+            rcy = (ry1 + ry2) * 0.5
+            rcx = (rx1 + rx2) * 0.5
+            root_item = by_group[root_gid]
+            branch_moves: list[tuple[str, str]] = []
+            for raw_eid in list(root_item.get("element_ids", []) or []):
+                eid = str(raw_eid)
+                if eid not in by_id or eid == dominant_ids.get(root_gid) or eid in forced_owners:
+                    continue
+                elem = by_id[eid]
+                area = int(elem.get("area", 0))
+                box = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
+                eb = _box_xyxy(box)
+                if not eb or area <= 0:
+                    continue
+                ex1, ey1, ex2, ey2 = eb
+                ew, eh = max(1.0, ex2 - ex1), max(1.0, ey2 - ey1)
+                cx, cy = (ex1 + ex2) * 0.5, (ey1 + ey2) * 0.5
+                fill_ratio = area / max(1.0, ew * eh)
+                if max(ew, eh) < 16.0 or max(ew, eh) > 260.0 or fill_ratio > 0.65:
+                    continue
+                best_target: tuple[float, str] | None = None
+                for target_gid in ordered_body_ids[1:]:
+                    tb = dominant_bounds.get(target_gid)
+                    if not tb:
+                        continue
+                    tx1, ty1, tx2, ty2 = tb
+                    min_dom_area = min(dominant_areas.get(root_gid, 1), dominant_areas.get(target_gid, 1))
+                    if area > min_dom_area * 0.12:
+                        continue
+                    # Horizontal branching (root on left, target on right)
+                    if tx1 >= rx2 - 12.0 and (rx2 - 6.0) <= cx <= (tx1 + 12.0):
+                        sx, sy = rx2, rcy
+                        dx, dy = tx1, (ty1 + ty2) * 0.5
+                        band_min_y = min(ry1, ty1) - 24.0
+                        band_max_y = max(ry2, ty2) + 24.0
+                        if not (band_min_y <= cy <= band_max_y):
+                            continue
+                    # Vertical branching (root on top, target below)
+                    elif ty1 >= ry2 - 12.0 and (ry2 - 6.0) <= cy <= (ty1 + 12.0):
+                        sx, sy = rcx, ry2
+                        dx, dy = (tx1 + tx2) * 0.5, ty1
+                        band_min_x = min(rx1, tx1) - 24.0
+                        band_max_x = max(rx2, tx2) + 24.0
+                        if not (band_min_x <= cx <= band_max_x):
+                            continue
+                    else:
+                        continue
+                    seg_dx, seg_dy = dx - sx, dy - sy
+                    seg_len_sq = max(1.0, seg_dx * seg_dx + seg_dy * seg_dy)
+                    t = max(0.0, min(1.0, ((cx - sx) * seg_dx + (cy - sy) * seg_dy) / seg_len_sq))
+                    proj_x, proj_y = sx + t * seg_dx, sy + t * seg_dy
+                    perp_dist = ((cx - proj_x) ** 2 + (cy - proj_y) ** 2) ** 0.5
+                    max_perp = max(65.0, 0.45 * min(max(1.0, ty2 - ty1), max(1.0, tx2 - tx1)))
+                    if perp_dist <= max_perp:
+                        score = perp_dist + 0.25 * (((cx - dx) ** 2 + (cy - dy) ** 2) ** 0.5)
+                        if best_target is None or score < best_target[0]:
+                            best_target = (score, target_gid)
+                if best_target is not None:
+                    branch_moves.append((eid, best_target[1]))
+            for eid, target_gid in branch_moves:
+                _move_component(root_gid, target_gid, eid, "branch")
+
+    # Layout-aware pass B: centered vertical summary arrow from any upper-row group to
+    # the bottom solution group in top_flow_bottom_contrast.
+    if diagram_layout == "top_flow_bottom_contrast" and len(ordered_body_ids) >= 3:
+        bottom_gid = ordered_body_ids[-1]
+        bottom_bounds = dominant_bounds.get(bottom_gid)
+        if bottom_bounds:
+            bx1, by1, bx2, by2 = bottom_bounds
+            bw = max(1.0, bx2 - bx1)
+            for upper_gid in ordered_body_ids[:-1]:
+                ub = dominant_bounds.get(upper_gid)
+                if not ub:
+                    continue
+                ux1, uy1, ux2, uy2 = ub
+                uw = max(1.0, ux2 - ux1)
+                x_overlap = min(ux2, bx2) - max(ux1, bx1)
+                if not (by1 >= uy2 - 16.0 and x_overlap >= 0.20 * min(uw, bw)):
+                    continue
+                corridor_h = max(1.0, by1 - uy2)
+                min_dom_area = min(dominant_areas.get(upper_gid, 1), dominant_areas.get(bottom_gid, 1))
+                upper_item = by_group[upper_gid]
+                summary_moves: list[str] = []
+                for raw_eid in list(upper_item.get("element_ids", []) or []):
+                    eid = str(raw_eid)
+                    if eid not in by_id or eid == dominant_ids.get(upper_gid) or eid in forced_owners:
+                        continue
+                    elem = by_id[eid]
+                    area = int(elem.get("area", 0))
+                    if area <= 0 or area > min_dom_area * 0.12:
+                        continue
+                    box = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
+                    eb = _box_xyxy(box)
+                    if not eb:
+                        continue
+                    ex1, ey1, ex2, ey2 = eb
+                    ew, eh = max(1.0, ex2 - ex1), max(1.0, ey2 - ey1)
+                    cx, cy = (ex1 + ex2) * 0.5, (ey1 + ey2) * 0.5
+                    fill_ratio = area / max(1.0, ew * eh)
+                    if (
+                        eh >= 16.0
+                        and ew >= 10.0
+                        and eh >= ew * 0.75
+                        and eh <= max(180.0, corridor_h * 1.4 + 40.0)
+                        and fill_ratio <= 0.75
+                        and ey1 >= uy2 - 16.0
+                        and ey2 <= by1 + 24.0
+                        and (uy2 - 4.0) <= cy <= (by1 + 4.0)
+                        and max(ux1, bx1) <= cx <= min(ux2, bx2)
+                    ):
+                        summary_moves.append(eid)
+                for eid in summary_moves:
+                    _move_component(upper_gid, bottom_gid, eid, "vertical_summary")
+
     return rebinds
 
 

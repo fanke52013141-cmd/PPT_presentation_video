@@ -232,7 +232,13 @@
                 <button id="step2-btn-visual-prompt" class="secondary">
                   可视化 Prompt
                 </button>
-                <label class="step2-title-toggle" title="开启后每页生成顶部主标题并保留标题隔离带；关闭后为无标题开放画布（白底手绘科普推荐关闭）">
+                <label class="step2-layout-mode-control" title="经典 PPT：标题 + 规整分栏/卡片/网格；开放画布：启用 12 种信息图结构蓝图">
+                  <select id="step2-layout-mode-select" class="step2-layout-mode-select" aria-label="版式模式">
+                    <option value="classic_ppt">经典 PPT</option>
+                    <option value="open_canvas">开放画布</option>
+                  </select>
+                </label>
+                <label class="step2-title-toggle" title="开启后每页生成顶部主标题并保留标题隔离带；关闭后释放顶部空间">
                   <input id="step2-slide-title-enabled" type="checkbox" checked>
                   <span>画面主标题</span>
                 </label>
@@ -301,6 +307,12 @@
                 <label>
                   <span>主标题</span>
                   <input id="step2-slide-title-input" class="step2-soft-input" type="text">
+                </label>
+                <label id="step2-diagram-layout-field" class="step2-diagram-layout-field" hidden>
+                  <span>信息图蓝图（开放画布模式）</span>
+                  <select id="step2-slide-diagram-layout" class="step2-soft-input" aria-label="本页信息图蓝图">
+                    <option value="">自动匹配（不指定）</option>
+                  </select>
                 </label>
                 <label class="step2-full-narration-field">
                   <span>完整演讲稿</span>
@@ -1177,17 +1189,28 @@
               <section id="creation-config-panel-output" class="creation-config-section creation-config-section--options" role="tabpanel" aria-labelledby="creation-config-tab-output" data-creation-config-panel="output">
                 <div class="creation-config-option-group creation-config-output-group">
                   <h5>输出设置</h5>
+                  <div class="creation-config-options-row creation-config-layout-mode-row" role="radiogroup" aria-label="版式模式" style="margin-bottom:8px;gap:14px;align-items:center;flex-wrap:wrap;">
+                    <span class="config-editor-note" style="margin:0;font-weight:600;">版式模式：</span>
+                    <label class="creation-config-check" title="经典标题 + 规整分栏/卡片/网格，不启用开放画布信息图蓝图">
+                      <input name="creation-config-layout-mode" type="radio" value="classic_ppt" checked> 经典 PPT 模式
+                    </label>
+                    <label class="creation-config-check" title="开放白纸画布 + 12 种信息图结构蓝图（可自由搭配手绘或扁平画风）">
+                      <input name="creation-config-layout-mode" type="radio" value="open_canvas"> 开放画布信息图（12 种蓝图）
+                    </label>
+                  </div>
                   <div class="creation-config-options-row creation-config-output-options" aria-label="输出类型">
                     <label class="creation-config-check"><input data-creation-config-output="video" type="checkbox" checked> 视频</label>
                     <label class="creation-config-check"><input data-creation-config-output="pptx" type="checkbox"> PPT</label>
                     <label class="creation-config-check"><input id="creation-config-subtitle-enabled" type="checkbox"> 字幕</label>
-                    <label class="creation-config-check" title="开启后每页生成顶部主标题；关闭后释放顶部空间为无标题开放画布（白底手绘科普推荐关闭）"><input id="creation-config-slide-title-enabled" type="checkbox" checked> 页面主标题</label>
+                    <label class="creation-config-check" title="开启后每页生成顶部主标题；关闭后释放顶部空间（开放画布模式推荐关闭）"><input id="creation-config-slide-title-enabled" type="checkbox" checked> 页面主标题</label>
                     <label class="creation-config-check" title="未上传参考图时自动用首页作为风格锚点，保持整套视频画风统一"><input id="creation-config-auto-style-anchor" type="checkbox" checked> 首图风格锚定</label>
                   </div>
-                  <div class="creation-config-options-row" style="margin-top:8px;gap:8px;align-items:center;">
+                  <div class="creation-config-options-row" style="margin-top:8px;gap:8px;align-items:center;flex-wrap:wrap;">
                     <span class="config-editor-note" style="margin:0;">一键套用场景模板：</span>
                     <button id="btn-creation-preset-ppt" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">标准 PPT 精讲</button>
                     <button id="btn-creation-preset-whiteboard" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">白底手绘科普</button>
+                    <button id="btn-creation-preset-handdrawn-science" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">手绘科普信息图</button>
+                    <button id="btn-creation-preset-modern-infographic" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">现代扁平信息图</button>
                   </div>
                 </div>
                 <div class="creation-config-option-group creation-config-subtitle-option">

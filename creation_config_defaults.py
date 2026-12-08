@@ -70,6 +70,7 @@ def default_creation_config_payload() -> dict[str, Any]:
         },
         "subtitle": {"enabled": True},
         "slide_title": {"enabled": True},
+        "layout": {"mode": "classic_ppt"},
         "mask": {"enabled": True, "default_reveal": "crop_fade_up"},
         "audio_mix": {
             "sfx_enabled": True,
@@ -108,8 +109,9 @@ def default_creation_config_payload() -> dict[str, Any]:
 
 
 def built_in_creation_presets() -> dict[str, dict[str, Any]]:
-    """Return the two ready-to-use system creation package presets."""
+    """Return ready-to-use system creation package presets."""
     base_ppt = default_creation_config_payload()
+    base_ppt["layout"] = {"mode": "classic_ppt"}
     base_ppt["slide_title"] = {"enabled": True}
     base_ppt["mask"] = {"enabled": True, "default_reveal": "crop_fade_up"}
     base_ppt["automation"]["ai_mask_annotation"] = True
@@ -121,6 +123,7 @@ def built_in_creation_presets() -> dict[str, dict[str, Any]]:
     }
 
     base_wb = default_creation_config_payload()
+    base_wb["layout"] = {"mode": "open_canvas"}
     base_wb["slide_title"] = {"enabled": False}
     base_wb["image_style"]["template_id"] = "handdrawn"
     base_wb["image_style"]["auto_style_anchor"] = True
@@ -134,6 +137,7 @@ def built_in_creation_presets() -> dict[str, dict[str, Any]]:
     }
 
     base_hs = default_creation_config_payload()
+    base_hs["layout"] = {"mode": "open_canvas"}
     base_hs["slide_title"] = {"enabled": False}
     base_hs["image_style"]["template_id"] = "handdrawn_science"
     base_hs["image_style"]["auto_style_anchor"] = True
@@ -146,17 +150,35 @@ def built_in_creation_presets() -> dict[str, dict[str, Any]]:
         "transition_type": "crossfade",
     }
 
+    base_infographic = default_creation_config_payload()
+    base_infographic["layout"] = {"mode": "open_canvas"}
+    base_infographic["slide_title"] = {"enabled": False}
+    base_infographic["image_style"]["template_id"] = "science_fresh"
+    base_infographic["image_style"]["auto_style_anchor"] = True
+    base_infographic["mask"] = {"enabled": True, "default_reveal": "crop_fade_up"}
+    base_infographic["automation"]["ai_mask_annotation"] = True
+    base_infographic["automation"]["annotation_annotation"] = True
+    base_infographic["audio_mix"] = {
+        "sfx_enabled": True,
+        "scratch_pen_enabled": None,
+        "transition_type": "crossfade",
+    }
+
     return {
         "standard_ppt": {
-            "name": "标准 PPT 精讲（带标题 + 淡入 + AI 勾画）",
+            "name": "标准 PPT 精讲（经典模式 + 标题 + 淡入 + AI 勾画）",
             "payload": base_ppt,
         },
         "whiteboard_handdrawn": {
-            "name": "白底手绘科普（无标题 + 45° 粗马克笔 + 纸面音效）",
+            "name": "白底手绘科普（开放画布 + 45° 粗马克笔 + 纸面音效）",
             "payload": base_wb,
         },
         "handdrawn_science": {
-            "name": "手绘科普风格（无标题 + 独立完整元素 + AI Mask + 批注）",
+            "name": "手绘科普信息图（开放画布 + 12 蓝图 + AI Mask + 批注）",
             "payload": base_hs,
+        },
+        "modern_infographic": {
+            "name": "现代扁平信息图（开放画布 + 12 蓝图 + 清新扁平风）",
+            "payload": base_infographic,
         },
     }

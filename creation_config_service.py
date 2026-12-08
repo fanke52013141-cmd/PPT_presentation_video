@@ -43,6 +43,7 @@ _ALLOWED_TOP_LEVEL_KEYS = frozenset(
         "subtitle",
         "subtitles",
         "slide_title",
+        "layout",
         "automation",
         "render",
         "audio_mix",
@@ -50,6 +51,7 @@ _ALLOWED_TOP_LEVEL_KEYS = frozenset(
         "mask",
     }
 )
+ALLOWED_LAYOUT_MODES = frozenset({"classic_ppt", "open_canvas"})
 ALLOWED_DEFAULT_REVEAL_PRESETS = frozenset(
     {
         "crop_fade_up",
@@ -670,6 +672,22 @@ def validate_payload(payload: Any) -> dict[str, Any]:
         if "enabled" in slide_title and not isinstance(slide_title["enabled"], bool):
             raise CreationConfigValidationError("slide_title.enabled 必须是布尔值")
         normalized["slide_title"] = {"enabled": bool(slide_title.get("enabled", True))}
+
+    layout = normalized.get("layout")
+    if layout is not None:
+        if not isinstance(layout, dict):
+            raise CreationConfigValidationError("layout 必须是对象")
+        unknown_layout_keys = sorted(set(layout) - {"mode"})
+        if unknown_layout_keys:
+            raise CreationConfigValidationError(
+                "layout 包含不支持的字段: " + ", ".join(unknown_layout_keys)
+            )
+        raw_mode = layout.get("mode", "classic_ppt")
+        if not isinstance(raw_mode, str) or raw_mode.strip() not in ALLOWED_LAYOUT_MODES:
+            raise CreationConfigValidationError(
+                "layout.mode 必须是 classic_ppt 或 open_canvas"
+            )
+        normalized["layout"] = {"mode": raw_mode.strip()}
 
     mask = normalized.get("mask")
     if mask is not None:

@@ -179,6 +179,32 @@ def test_visual_settings_reject_invalid_background(
     assert exc_info.value.status_code == 400
 
 
+def test_visual_settings_layout_mode_override_and_catalog(
+    tmp_path: Path,
+) -> None:
+    service = _visual_service(tmp_path)
+    project = SimpleNamespace(id="project-1", run_dir=str(tmp_path))
+    initial = service.read_settings(project)
+    assert initial["layout"] == {"mode": "classic_ppt"}
+    assert len(initial["diagram_layouts"]) == 12
+
+    updated = service.update_background(
+        "project-1",
+        {"layout": {"mode": "open_canvas"}},
+        _Db(project),
+    )
+    assert updated["layout"] == {"mode": "open_canvas"}
+    assert service.read_settings(project)["layout"] == {"mode": "open_canvas"}
+
+    with pytest.raises(HTTPException) as bad_exc:
+        service.update_background(
+            "project-1",
+            {"layout": {"mode": "invalid_layout_mode"}},
+            _Db(project),
+        )
+    assert bad_exc.value.status_code == 400
+
+
 def test_visual_settings_sync_manifest_and_select_preview(
     tmp_path: Path,
 ) -> None:

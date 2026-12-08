@@ -45,7 +45,7 @@ def test_step2_prompt_contracts_are_minimal() -> None:
     assert "认知旅程" in script_system
     assert "完整演讲稿" in script_system
     assert "visual_groups" not in script_example["slides"][0]
-    assert "step2_visual_v10_optional_title" in visual_system
+    assert "step2_visual_v12_layout_modes" in visual_system
     assert "画面内容与原文演讲片段的一对一对应关系" in visual_system
     assert "role" in visual_system and "visual_type" in visual_system
     assert "逐字还原整页演讲稿" in visual_system

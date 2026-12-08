@@ -186,7 +186,9 @@ def test_step3_production_rules_enforce_title_isolation_and_island_gap() -> None
     assert "纯白水平隔离带" in landscape_rules
     assert "body_elements" in landscape_rules and "60px" in landscape_rules
     assert "箭头外轮廓止步" in landscape_rules
-    assert "支持插图配文字批注" in landscape_rules
+    assert "经典 PPT 结构规范" in landscape_rules
+    open_rules = step3_non_overridable_rules_prompt("16:9", title_enabled=False, layout_mode="open_canvas")
+    assert "开放画布信息图规范" in open_rules
 
     portrait_rules = step3_non_overridable_rules_prompt("9:16")
     assert "y=170..180" in portrait_rules
@@ -257,7 +259,7 @@ def test_step3_prompt_migration_layout_skeleton_and_image_audit(tmp_path) -> Non
         proj_dir / "planning" / image_workflow.STEP3_IMAGE_PROMPTS_FILE,
         {"version": "step3_image_prompt_settings_v1", "system_content": legacy_v3},
     )
-    assert "step3_image_v7_blueprint_no_overlap" in image_workflow.read_step3_image_system_content(proj)
+    assert "step3_image_v8_decoupled_layout_and_style" in image_workflow.read_step3_image_system_content(proj)
     write_json_atomic(
         proj_dir / "planning" / image_workflow.STEP3_IMAGE_PROMPTS_FILE,
         {"version": "step3_image_prompt_settings_v1", "system_content": "CUSTOM USER STEP3 PROMPT"},
@@ -398,5 +400,194 @@ def test_ai_mask_rebinds_intergroup_flow_arrow_to_successor() -> None:
     assert "arrow_23" not in accepted[1]["element_ids"]
     assert "label_2" in accepted[1]["element_ids"]
     assert "arrow_23" in accepted[2]["element_ids"]
+
+
+def test_layout_mode_decoupling_and_twelve_blueprints() -> None:
+    import json
+    import image_workflow_service as image_workflow
+    import storyboard_planning
+    import visual_contract_service
+
+    assert len(storyboard_planning.VALID_DIAGRAM_LAYOUTS) == 12
+    assert len(storyboard_planning.diagram_layout_catalog_summary()) == 12
+
+    script_plan = {
+        "title": "测试课程",
+        "slides": [
+            {"slide_id": "slide_001", "slide_title": "第一页", "narration": "先看左边。再看右边。"}
+        ],
+    }
+
+    # Default classic_ppt Step 2 user prompt stays pure minimal JSON without open_canvas catalog.
+    classic_prompt = storyboard_planning.build_step2_visual_user_prompt(
+        script_plan, canvas_profile="16:9", title_enabled=True, layout_mode="classic_ppt"
+    )
+    assert json.loads(classic_prompt)["slide_script_plan"]["title"] == "测试课程"
+    assert "<LayoutMode>open_canvas</LayoutMode>" not in classic_prompt
+
+    # open_canvas Step 2 user prompt injects all 12 blueprints.
+    open_prompt = storyboard_planning.build_step2_visual_user_prompt(
+        script_plan, canvas_profile="16:9", title_enabled=True, layout_mode="open_canvas"
+    )
+    assert "<LayoutMode>open_canvas</LayoutMode>" in open_prompt
+    for layout_id in storyboard_planning.VALID_DIAGRAM_LAYOUTS:
+        assert layout_id in open_prompt
+
+    # Scheme A: classic_ppt strips diagram_layout during plan normalization, contract compose, and contract normalization.
+    raw_visual = {
+        "slides": [
+            {
+                "slide_id": "slide_001",
+                "diagram_layout": "versus_split",
+                "visual_elements": [
+                    {"element_id": "el_001", "role": "title", "visual_type": "text", "visual_description": "第一页", "narration": "先看左边。"},
+                    {"element_id": "el_002", "role": "body", "visual_type": "picture", "visual_description": "右侧要点“要点”", "narration": "再看右边。"},
+                ],
+            }
+        ]
+    }
+    norm_classic = storyboard_planning.normalize_slide_visual_plan(
+        raw_visual, script_plan, require_title=True, layout_mode="classic_ppt"
+    )
+    assert "diagram_layout" not in norm_classic["slides"][0]
+    norm_open = storyboard_planning.normalize_slide_visual_plan(
+        raw_visual, script_plan, require_title=True, layout_mode="open_canvas"
+    )
+    assert norm_open["slides"][0]["diagram_layout"] == "versus_split"
+
+    contract_classic = storyboard_planning.compose_visual_contract_from_plans(
+        script_plan, norm_open, "p1", "测试课程", title_enabled=True, layout_mode="classic_ppt"
+    )
+    assert contract_classic["presentation_policy"]["layout_mode"] == "classic_ppt"
+    assert "diagram_layout" not in contract_classic["slides"][0]
+
+    contract_open = storyboard_planning.compose_visual_contract_from_plans(
+        script_plan, norm_open, "p1", "测试课程", title_enabled=True, layout_mode="open_canvas"
+    )
+    assert contract_open["presentation_policy"]["layout_mode"] == "open_canvas"
+    assert contract_open["slides"][0]["diagram_layout"] == "versus_split"
+    # Direct normalize_visual_contract also enforces classic_ppt stripping.
+    mutated = deepcopy(contract_open)
+    mutated["presentation_policy"]["layout_mode"] = "classic_ppt"
+    cleaned = visual_contract_service.normalize_visual_contract(mutated)
+    assert "diagram_layout" not in cleaned["slides"][0]
+
+    # Step 3 classic_ppt ignores diagram_layout and contains zero handdrawn/handwritten bias words.
+    sample_slide = {
+        "slide_id": "slide_001",
+        "main_title": "政务对比",
+        "show_title": True,
+        "diagram_layout": "radial_anatomy",
+        "visual_groups": [
+            {"role": "title", "visual_type": "text", "display_text": "政务对比"},
+            {"role": "content_body", "visual_type": "picture", "visual_anchor": "左栏方案A"},
+            {"role": "content_body", "visual_type": "picture", "visual_anchor": "右栏方案B"},
+        ],
+    }
+    classic_step3 = image_workflow.compose_step3_single_slide_prompt(
+        "扁平政务风", sample_slide, canvas_profile="16:9", layout_mode="classic_ppt"
+    )
+    assert "经典 PPT" in classic_step3
+    assert "中心放射解剖" not in classic_step3
+    assert "手绘" not in classic_step3
+    assert "手写" not in classic_step3
+
+    # Step 3 open_canvas expands all 12 blueprints in both 16:9 and 9:16 with zero art-style bias words.
+    for layout_id in storyboard_planning.VALID_DIAGRAM_LAYOUTS:
+        bp_slide = {
+            "slide_id": "slide_bp",
+            "show_title": False,
+            "diagram_layout": layout_id,
+            "visual_groups": [
+                {"role": "content_body", "visual_type": "picture", "visual_anchor": f"模块{i}"}
+                for i in range(1, 5)
+            ],
+        }
+        for ratio in ("16:9", "9:16"):
+            expanded = image_workflow.compose_step3_single_slide_prompt(
+                "扁平现代信息图", bp_slide, canvas_profile=ratio, layout_mode="open_canvas"
+            )
+            assert "手绘" not in expanded, f"{layout_id} ({ratio}) leaked handdrawn wording"
+            assert "手写" not in expanded, f"{layout_id} ({ratio}) leaked handwritten wording"
+            assert "开放画布" in expanded
+
+    # Targeted anti-merge retry hints adapt per blueprint.
+    assert "共享大三角形外框" in image_workflow._step3_anti_merge_retry_hint("pyramid_layers")
+    assert "通长实线" in image_workflow._step3_anti_merge_retry_hint("timeline_milestones")
+    assert "长竖分割线" in image_workflow._step3_anti_merge_retry_hint("versus_split")
+    assert "十字边框线" in image_workflow._step3_anti_merge_retry_hint("quadrant_matrix")
+
+
+def test_ai_mask_rebinds_branch_and_vertical_summary_arrows() -> None:
+    from ai_mask_assignment import _rebind_intergroup_flow_connectors
+
+    # 1. fork_branching / tree_breakdown: diagonal arrows from root (g1) to upper (g2) & lower (g3)
+    branch_slide = {
+        "slide_id": "slide_branch",
+        "diagram_layout": "fork_branching",
+        "visual_groups": [
+            {"id": "g1", "role": "content_body"},
+            {"id": "g2", "role": "content_body"},
+            {"id": "g3", "role": "content_body"},
+        ],
+    }
+    by_id = {
+        "dom_1": {"element_id": "dom_1", "area": 60000, "raw_bbox": {"x": 120, "y": 320, "w": 260, "h": 260}},
+        "dom_2": {"element_id": "dom_2", "area": 60000, "raw_bbox": {"x": 620, "y": 100, "w": 280, "h": 240}},
+        "dom_3": {"element_id": "dom_3", "area": 60000, "raw_bbox": {"x": 620, "y": 540, "w": 280, "h": 240}},
+        "arrow_up": {"element_id": "arrow_up", "area": 1400, "raw_bbox": {"x": 455, "y": 290, "w": 85, "h": 65}},
+        "arrow_down": {"element_id": "arrow_down", "area": 1400, "raw_bbox": {"x": 455, "y": 530, "w": 85, "h": 65}},
+        "root_label": {"element_id": "root_label", "area": 2200, "raw_bbox": {"x": 170, "y": 600, "w": 160, "h": 42}},
+    }
+    accepted = [
+        {
+            "group_id": "g1",
+            "element_ids": ["dom_1", "arrow_up", "arrow_down", "root_label"],
+            "element_origins": {"dom_1": "model", "arrow_up": "completion", "arrow_down": "completion", "root_label": "model"},
+        },
+        {"group_id": "g2", "element_ids": ["dom_2"], "element_origins": {"dom_2": "model"}},
+        {"group_id": "g3", "element_ids": ["dom_3"], "element_origins": {"dom_3": "model"}},
+    ]
+    rebinds = _rebind_intergroup_flow_connectors(
+        accepted, by_id, {"g1": "dom_1", "g2": "dom_2", "g3": "dom_3"}, {}, slide=branch_slide
+    )
+    moved_map = {item["element_id"]: item["to_group_id"] for item in rebinds}
+    assert moved_map == {"arrow_up": "g2", "arrow_down": "g3"}
+    assert "root_label" in accepted[0]["element_ids"]
+    assert "arrow_up" in accepted[1]["element_ids"]
+    assert "arrow_down" in accepted[2]["element_ids"]
+
+    # 2. top_flow_bottom_contrast: centered vertical summary arrow under middle upper card (g2) -> bottom (g4)
+    contrast_slide = {
+        "slide_id": "slide_contrast",
+        "diagram_layout": "top_flow_bottom_contrast",
+        "visual_groups": [
+            {"id": "g1", "role": "content_body"},
+            {"id": "g2", "role": "content_body"},
+            {"id": "g3", "role": "content_body"},
+            {"id": "g4", "role": "content_body"},
+        ],
+    }
+    by_id2 = {
+        "d1": {"element_id": "d1", "area": 60000, "raw_bbox": {"x": 160, "y": 100, "w": 320, "h": 260}},
+        "d2": {"element_id": "d2", "area": 60000, "raw_bbox": {"x": 800, "y": 100, "w": 320, "h": 260}},
+        "d3": {"element_id": "d3", "area": 60000, "raw_bbox": {"x": 1440, "y": 100, "w": 320, "h": 260}},
+        "d4": {"element_id": "d4", "area": 70000, "raw_bbox": {"x": 760, "y": 540, "w": 400, "h": 280}},
+        "arrow_down_center": {"element_id": "arrow_down_center", "area": 1500, "raw_bbox": {"x": 935, "y": 410, "w": 50, "h": 85}},
+    }
+    accepted2 = [
+        {"group_id": "g1", "element_ids": ["d1"], "element_origins": {"d1": "model"}},
+        {"group_id": "g2", "element_ids": ["d2", "arrow_down_center"], "element_origins": {"d2": "model", "arrow_down_center": "completion"}},
+        {"group_id": "g3", "element_ids": ["d3"], "element_origins": {"d3": "model"}},
+        {"group_id": "g4", "element_ids": ["d4"], "element_origins": {"d4": "model"}},
+    ]
+    rebinds2 = _rebind_intergroup_flow_connectors(
+        accepted2, by_id2, {"g1": "d1", "g2": "d2", "g3": "d3", "g4": "d4"}, {}, slide=contrast_slide
+    )
+    assert len(rebinds2) == 1
+    assert rebinds2[0]["element_id"] == "arrow_down_center"
+    assert rebinds2[0]["from_group_id"] == "g2"
+    assert rebinds2[0]["to_group_id"] == "g4"
+    assert "arrow_down_center" in accepted2[3]["element_ids"]
 
 

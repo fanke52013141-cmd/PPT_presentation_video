@@ -7240,3 +7240,25 @@ body:not(.workspace-open) #page-home [data-bulk-project-id]:focus-visible {
   accent-color: #ee5d36;
   cursor: pointer;
 }
+.step2-layout-mode-control {
+  display: inline-flex;
+  align-items: center;
+}
+.step2-layout-mode-select {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #374151;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.step2-layout-mode-select:focus {
+  outline: none;
+  border-color: #ee5d36;
+}
+.step2-diagram-layout-field[hidden] {
+  display: none !important;
+}

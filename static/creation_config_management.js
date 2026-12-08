@@ -659,6 +659,10 @@
 
     payload.subtitle = subtitleFromForm(payload.subtitle || payload.subtitles);
     delete payload.subtitles;
+    const layoutModeChecked = document.querySelector('input[name="creation-config-layout-mode"]:checked')?.value;
+    payload.layout = {
+      mode: layoutModeChecked === 'open_canvas' ? 'open_canvas' : 'classic_ppt',
+    };
     const slideTitleEl = element('creation-config-slide-title-enabled');
     payload.slide_title = { enabled: slideTitleEl ? !!slideTitleEl.checked : true };
     const autoStyleAnchorEl = element('creation-config-auto-style-anchor');
@@ -726,8 +730,15 @@
     setStringField('creation-config-tts-rpm', String(Math.max(1, Math.min(600, Number(tts.requests_per_minute) || 10))));
     setImageStyleValue(value.image_style);
     loadSubtitleIntoForm(value.subtitle || value.subtitles);
+    const slideTitleEnabled = objectValue(value.slide_title).enabled !== false;
     const slideTitleToggle = element('creation-config-slide-title-enabled');
-    if (slideTitleToggle) slideTitleToggle.checked = objectValue(value.slide_title).enabled !== false;
+    if (slideTitleToggle) slideTitleToggle.checked = slideTitleEnabled;
+    const rawLayoutMode = objectValue(value.layout).mode;
+    const resolvedLayoutMode = (rawLayoutMode === 'open_canvas' || rawLayoutMode === 'classic_ppt')
+      ? rawLayoutMode
+      : (slideTitleEnabled ? 'classic_ppt' : 'open_canvas');
+    const layoutModeControl = document.querySelector(`input[name="creation-config-layout-mode"][value="${resolvedLayoutMode}"]`);
+    if (layoutModeControl) layoutModeControl.checked = true;
     const autoStyleAnchorToggle = element('creation-config-auto-style-anchor');
     if (autoStyleAnchorToggle) autoStyleAnchorToggle.checked = objectValue(value.image_style).auto_style_anchor !== false;
     setStringField(
@@ -1719,28 +1730,84 @@
     };
     element('creation-config-structured-editor')?.addEventListener('input', syncEditor);
     element('creation-config-structured-editor')?.addEventListener('change', syncEditor);
+    document.querySelectorAll('input[name="creation-config-layout-mode"]').forEach(input => {
+      input.addEventListener('change', () => {
+        const slideTitleToggle = element('creation-config-slide-title-enabled');
+        if (slideTitleToggle) {
+          slideTitleToggle.checked = input.value !== 'open_canvas';
+        }
+        syncEditor();
+      });
+    });
     const applyScenePreset = kind => {
-      const isWhiteboard = kind === 'whiteboard';
+      const presetMap = {
+        ppt: {
+          label: '标准 PPT 精讲（经典模式）',
+          layoutMode: 'classic_ppt',
+          slideTitle: true,
+          styleTemplate: 'government_brief',
+          reveal: 'crop_fade_up',
+          scratchPen: 'auto',
+          annotation: true,
+        },
+        whiteboard: {
+          label: '白底手绘科普（开放画布）',
+          layoutMode: 'open_canvas',
+          slideTitle: false,
+          styleTemplate: 'handdrawn',
+          reveal: 'scratch_reveal',
+          scratchPen: 'always',
+          annotation: false,
+        },
+        handdrawn_science: {
+          label: '手绘科普信息图（开放画布）',
+          layoutMode: 'open_canvas',
+          slideTitle: false,
+          styleTemplate: 'handdrawn_science',
+          reveal: 'crop_fade_up',
+          scratchPen: 'auto',
+          annotation: true,
+        },
+        modern_infographic: {
+          label: '现代扁平信息图（开放画布）',
+          layoutMode: 'open_canvas',
+          slideTitle: false,
+          styleTemplate: 'science_fresh',
+          reveal: 'crop_fade_up',
+          scratchPen: 'auto',
+          annotation: true,
+        },
+      };
+      const preset = presetMap[kind] || presetMap.ppt;
+      const layoutRadio = document.querySelector(`input[name="creation-config-layout-mode"][value="${preset.layoutMode}"]`);
+      if (layoutRadio) layoutRadio.checked = true;
       const slideTitleToggle = element('creation-config-slide-title-enabled');
-      if (slideTitleToggle) slideTitleToggle.checked = !isWhiteboard;
+      if (slideTitleToggle) slideTitleToggle.checked = preset.slideTitle;
+      const styleSelect = element('creation-config-image-style-template');
+      if (styleSelect && [...styleSelect.options].some(opt => opt.value === preset.styleTemplate)) {
+        styleSelect.value = preset.styleTemplate;
+        updateImageStyleSummary();
+      }
       const autoAnchorToggle = element('creation-config-auto-style-anchor');
       if (autoAnchorToggle) autoAnchorToggle.checked = true;
-      setStringField('creation-config-mask-default-reveal', isWhiteboard ? 'scratch_reveal' : 'crop_fade_up');
-      setStringField('creation-config-scratch-pen-mode', isWhiteboard ? 'always' : 'auto');
+      setStringField('creation-config-mask-default-reveal', preset.reveal);
+      setStringField('creation-config-scratch-pen-mode', preset.scratchPen);
       const sfxToggle = element('creation-config-sfx-enabled');
       if (sfxToggle) sfxToggle.checked = true;
       setStringField('creation-config-transition-type', 'crossfade');
       const maskRadio = document.querySelector('input[name="creation-config-mask-annotation"][value="true"]');
       if (maskRadio) maskRadio.checked = true;
       const annRadio = document.querySelector(
-        `input[name="creation-config-annotation-annotation"][value="${isWhiteboard ? 'false' : 'true'}"]`,
+        `input[name="creation-config-annotation-annotation"][value="${preset.annotation ? 'true' : 'false'}"]`,
       );
       if (annRadio) annRadio.checked = true;
       syncEditor();
-      toast(isWhiteboard ? '已套用「白底手绘科普」场景预设' : '已套用「标准 PPT 精讲」场景预设');
+      toast(`已套用「${preset.label}」场景预设`);
     };
     element('btn-creation-preset-ppt')?.addEventListener('click', () => applyScenePreset('ppt'));
     element('btn-creation-preset-whiteboard')?.addEventListener('click', () => applyScenePreset('whiteboard'));
+    element('btn-creation-preset-handdrawn-science')?.addEventListener('click', () => applyScenePreset('handdrawn_science'));
+    element('btn-creation-preset-modern-infographic')?.addEventListener('click', () => applyScenePreset('modern_infographic'));
     element('modal-creation-config-management')?.addEventListener('click', event => {
       if (event.target?.id === 'modal-creation-config-management') closeCreationConfigManagement();
     });

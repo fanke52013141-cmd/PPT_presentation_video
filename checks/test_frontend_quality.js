@@ -1347,3 +1347,27 @@ if (!fs.readFileSync(path.join(root, 'static/ui_foundation.js'), 'utf8').include
 if (app.includes('function setUiTaskState(')) throw new Error('Task presentation must not enter workflow_state');
 
 if (!fs.readFileSync(path.join(root, 'static/index.html'), 'utf8').includes('video_controls.js')) throw new Error('Shared video controls must load explicitly');
+
+for (const layoutId of [
+  'name="creation-config-layout-mode"',
+  'id="btn-creation-preset-handdrawn-science"',
+  'id="btn-creation-preset-modern-infographic"',
+  'id="step2-layout-mode-select"',
+  'id="step2-diagram-layout-field"',
+  'id="step2-slide-diagram-layout"',
+]) {
+  if (!html.includes(layoutId)) {
+    throw new Error(`Layout mode / 12-blueprint UI control missing from index.html: ${layoutId}`);
+  }
+}
+for (const storyboardFn of ['function syncStep2LayoutModeControl(', 'async function changeStep2LayoutMode(', 'function handleStep2DiagramLayoutChange(']) {
+  if (!storyboard.includes(storyboardFn)) {
+    throw new Error(`storyboard.js is missing layout/blueprint control owner: ${storyboardFn}`);
+  }
+  if (app.includes(storyboardFn)) {
+    throw new Error(`layout/blueprint control must not enter workflow_state.js: ${storyboardFn}`);
+  }
+}
+if (!creationConfigManagement.includes('creation-config-layout-mode') || !creationConfigManagement.includes('modern_infographic')) {
+  throw new Error('creation_config_management.js must wire layout.mode and modern_infographic preset');
+}

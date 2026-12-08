@@ -17,7 +17,9 @@ from sqlalchemy.orm import Session
 from database import Project
 import invalidation_service
 from project_config_runtime import (
+    ALLOWED_LAYOUT_MODES,
     get_config_value,
+    project_layout_mode,
     project_slide_title_enabled,
     project_subtitles_enabled,
 )
@@ -320,6 +322,8 @@ class VisualSettingsService:
         subtitle_override = inherited_subtitle_override(project, payload)
         if isinstance(subtitle_override, dict):
             base_subtitle.update(subtitle_override)
+        from storyboard_planning import diagram_layout_catalog_summary
+
         return {
             "generation_background": IMAGE_GENERATION_BACKGROUND,
             "video_background": normalize_hex_color(
@@ -329,6 +333,10 @@ class VisualSettingsService:
             "slide_title": {
                 "enabled": project_slide_title_enabled(project),
             },
+            "layout": {
+                "mode": project_layout_mode(project),
+            },
+            "diagram_layouts": diagram_layout_catalog_summary(),
         }
 
     def write_settings(
@@ -337,6 +345,7 @@ class VisualSettingsService:
         video_background: str | None = None,
         subtitle_style: dict[str, Any] | None = None,
         slide_title: dict[str, Any] | None = None,
+        layout: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         current = self.read_settings(project)
         settings: dict[str, Any] = {
@@ -378,6 +387,20 @@ class VisualSettingsService:
                 settings["slide_title"] = previous_raw["slide_title"]
             if "slide_title_source" in previous_raw:
                 settings["slide_title_source"] = previous_raw["slide_title_source"]
+        if layout is not None:
+            raw_mode = layout.get("mode") if isinstance(layout, dict) else None
+            if not isinstance(raw_mode, str) or raw_mode.strip().lower() not in ALLOWED_LAYOUT_MODES:
+                raise HTTPException(
+                    status_code=400,
+                    detail="layout.mode 必须是 classic_ppt 或 open_canvas",
+                )
+            settings["layout"] = {"mode": raw_mode.strip().lower()}
+            settings["layout_source"] = "project"
+        else:
+            if isinstance(previous_raw.get("layout"), dict):
+                settings["layout"] = previous_raw["layout"]
+            if "layout_source" in previous_raw:
+                settings["layout_source"] = previous_raw["layout_source"]
         self.dependencies.write_json_atomic(
             project_visual_settings_path(project),
             settings,
@@ -393,8 +416,9 @@ class VisualSettingsService:
         project = self._project(project_id, db)
         has_bg = "video_background" in payload and payload.get("video_background") is not None
         has_title = "slide_title" in payload and payload.get("slide_title") is not None
+        has_layout = "layout" in payload and payload.get("layout") is not None
         raw_color: str | None = None
-        if has_bg or not has_title:
+        if has_bg or (not has_title and not has_layout):
             raw_color = str(
                 payload.get("video_background") or ""
             ).strip().upper()
@@ -404,13 +428,15 @@ class VisualSettingsService:
                     detail="视频背景色必须是 #RRGGBB 格式",
                 )
         slide_title_payload = payload.get("slide_title") if has_title else None
+        layout_payload = payload.get("layout") if has_layout else None
         previous = self.read_settings(project)
         settings = self.write_settings(
             project,
             video_background=raw_color,
             slide_title=slide_title_payload,
+            layout=layout_payload,
         )
-        if has_bg or not has_title:
+        if has_bg or (not has_title and not has_layout):
             self.sync_background(project)
         if (
             previous["video_background"]

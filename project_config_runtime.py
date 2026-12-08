@@ -205,6 +205,50 @@ def project_slide_title_enabled(project: Any, default: bool = True) -> bool:
     return enabled
 
 
+ALLOWED_LAYOUT_MODES = frozenset({"classic_ppt", "open_canvas"})
+
+
+def normalize_layout_mode(value: Any, fallback: str = "classic_ppt") -> str:
+    raw = str(value or "").strip().lower()
+    if raw in ALLOWED_LAYOUT_MODES:
+        return raw
+    return fallback if fallback in ALLOWED_LAYOUT_MODES else "classic_ppt"
+
+
+def project_layout_mode(project: Any, default: str | None = None) -> str:
+    """Return the effective canvas/layout strategy for a project.
+
+    Precedence mirrors ``project_slide_title_enabled``:
+    1. Explicit project override in ``visual_settings.json`` (``layout.mode``).
+    2. Creation configuration package default (``layout.mode``).
+    3. Backward-compatible fallback: if ``default`` is explicitly supplied,
+       use it; otherwise legacy projects with ``slide_title.enabled == False``
+       infer ``open_canvas`` while standard projects stay ``classic_ppt``.
+    """
+    run_dir = getattr(project, "run_dir", None)
+    if isinstance(run_dir, str) and run_dir.strip():
+        path = Path(run_dir) / PROJECT_VISUAL_SETTINGS_FILENAME
+        try:
+            if path.is_file() and path.stat().st_size <= MAX_PROJECT_CONFIG_BYTES:
+                payload = json.loads(path.read_text(encoding="utf-8-sig"))
+                if isinstance(payload, dict):
+                    layout = payload.get("layout")
+                    if isinstance(layout, dict) and layout.get("mode"):
+                        raw_override = str(layout.get("mode") or "").strip().lower()
+                        if raw_override in ALLOWED_LAYOUT_MODES:
+                            return raw_override
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+
+    package_mode = str(get_config_value(project, "layout.mode", "") or "").strip().lower()
+    if package_mode in ALLOWED_LAYOUT_MODES:
+        return package_mode
+
+    if isinstance(default, str) and default.strip().lower() in ALLOWED_LAYOUT_MODES:
+        return default.strip().lower()
+    return "open_canvas" if not project_slide_title_enabled(project, default=True) else "classic_ppt"
+
+
 REVEAL_PRESET_CONFIGS: dict[str, dict[str, Any]] = {
     "crop_fade_up": {"type": "crop_fade_up", "duration": 0.25},
     "wipe_left_to_right": {"type": "wipe_left_to_right", "duration": 0.75},

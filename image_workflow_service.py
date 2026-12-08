@@ -96,7 +96,7 @@ from repository_paths import (
     STEP3_IMAGE_PROMPT_TEMPLATE_PATH,
 )
 from repository_paths import REPO_ROOT as REPO_ROOT  # noqa: F401 - public path-registry compatibility export
-from project_config_runtime import get_config_value, project_slide_title_enabled
+from project_config_runtime import get_config_value, project_layout_mode, project_slide_title_enabled
 
 try:
     from project_config_runtime import project_subtitles_enabled
@@ -709,6 +709,8 @@ LEGACY_STEP3_IMAGE_SYSTEM_HASHES = {
     "d85b912d682361bee4f818d4033dbb247c2cf12b999f3000789c5eaa5b87e269",
     # step3_image_v6_structured_atomic_elements (superseded by step3_image_v7_blueprint_no_overlap)
     "7e125d54c023d22d7de8ae52ffbb164586d23616bd638daf95d02f42b7af2179",
+    # step3_image_v7_blueprint_no_overlap (superseded by step3_image_v8_decoupled_layout_and_style)
+    "c04126ce5f12a540854b9bb0e045060648e83250c5444d4b94dc525762436f71",
 }
 
 
@@ -798,6 +800,22 @@ def slide_shows_title(slide: Any, project: Any = None) -> bool:
     if project is not None and hasattr(project, "run_dir"):
         return project_slide_title_enabled(project)
     return True
+
+
+def slide_layout_mode(
+    slide: Any,
+    project: Any = None,
+    *,
+    title_enabled: Optional[bool] = None,
+) -> str:
+    """Resolve whether a slide uses classic_ppt or open_canvas layout strategy."""
+    if project is not None and hasattr(project, "run_dir"):
+        return project_layout_mode(project)
+    if title_enabled is not None:
+        return "open_canvas" if not title_enabled else "classic_ppt"
+    if isinstance(slide, dict) and slide.get("show_title") is False:
+        return "open_canvas"
+    return "classic_ppt"
 
 
 # 辅助生成某一页 PPT 生图的 Prompt。
@@ -892,101 +910,232 @@ def build_step3_global_image_prompt(
     )
 
 
+def _expand_open_canvas_blueprint(
+    layout_key: str,
+    count: int,
+    *,
+    is_portrait: bool,
+    title_enabled: bool,
+) -> str:
+    """Expand a style-agnostic geometric & arrow topology blueprint for open_canvas mode."""
+    ratio_tag = "竖版 9:16" if is_portrait else "横版 16:9"
+    canvas_tag = f"{ratio_tag} · 无标题开放画布" if not title_enabled else f"{ratio_tag} · 开放画布"
+
+    if layout_key == "linear_flow":
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 纵向递进流）：锁定唯一结构——{count} 个模块自上而下垂直一字排开，"
+                "相邻模块间各画 1 条居中简短垂直向下连接箭头 ↓（尾端离上模块稍远、尖端靠近下模块，双端留清晰纯白空隙绝不碰线）；"
+                "全页严格统一“图形在左或上、主标签与简短标注居中对齐”的节奏，模块内部不再额外画弯曲小引线。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 横向递进流）：锁定唯一结构——{count} 个模块从左到右水平一字排开，"
+            "相邻模块间各画 1 条简短水平连接箭头（尾端离前模块稍远、尖端靠近后模块，两端均留清晰纯白空隙绝不碰线）；"
+            "全页严格统一“主体图形在上、主标签与简短标注居中在正下方”的对齐节奏，模块内部不再额外画弯曲小引线。"
+        )
+    if layout_key == "cycle_loop":
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 顺时针闭环循环）：锁定唯一闭环结构——{count} 个模块呈紧凑 2×2 环形/菱形顺时针排布，"
+                "中央区域保持纯白留空；相邻模块间沿外侧画简短弧形连接箭头串联（箭头靠目标端、双端留纯白空隙绝不碰线），各模块统一“图形在上、标注在下”。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 顺时针闭环循环）：锁定唯一闭环结构——{count} 个模块沿大圆周顺时针均匀排布，"
+            "中央区域保持大面积纯白留空；相邻模块间沿外环画流畅弧形连接箭头串联（箭头靠目标端、双端留纯白空隙绝不碰线），各模块统一“图形在上、标注在下”。"
+        )
+    if layout_key == "timeline_milestones":
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 纵向时间轴演进）：锁定唯一时间轴结构——{count} 个阶段模块沿左侧纵轴自上而下依次展开，"
+                "轴线或短指向箭头必须在每个模块外轮廓外侧断开留纯白间隙，严禁贯穿图形或文字；各阶段统一左标时间节点、右排图形与简短标注。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 横向时间轴演进）：锁定唯一时间轴结构——{count} 个里程碑模块从左到右沿水平时间主轴依次排开，"
+            "模块间以简短水平分段轴线与短箭头衔接（每段轴线须在模块外轮廓外侧约 25~40px 处断开留白，严禁画贯穿插图或文字的通长实线）；全页统一“时间节点与图形在上、简短标注居中在下”。"
+        )
+    if layout_key == "funnel_filter":
+        return (
+            f"版式骨架（{canvas_tag} · 漏斗筛选转化）：锁定唯一漏斗结构——{count} 个模块自上而下水平居中排布，宽度由宽到窄阶梯递减，"
+            "相邻层级之间留出 ≥60px 纯白水平走廊并在正中画 1 条简短垂直向下连接箭头 ↓（双端留白绝不碰线）；"
+            "严禁画连接各层的共享连续斜边外框，确保每一层都是独立完整模块。"
+        )
+    if layout_key == "versus_split":
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 上下二元对比）：锁定唯一对称对比结构——上半区与下半区 50/50 均衡分置对比双方，"
+                "中部保留宽阔纯白水平走廊（可居中悬空极简 VS 符号，严禁画贯通左右的水平分割长线）；上下模块各自独立、图文对齐统一。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 左右二元对比）：锁定唯一对称对比结构——左半区与右半区 50/50 均衡分置对比双方，"
+            "画面正中保留宽阔纯白垂直走廊（可居中悬空极简 VS 符号，严禁画贯通上下的长竖分割线或共享对比大外框）；左右模块彼此独立、统一“图形在上、标注在下”，不强加流程箭头。"
+        )
+    if layout_key == "top_flow_bottom_contrast":
+        top_count = max(2, count - 1)
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 上因下果对照结构）：锁定唯一结构——上方自上而下排布前 {top_count} 个痛点/前因模块（节点间用居中垂直短箭头串联、双端留白），"
+                "其下方居中画 1 条醒目垂直向下总箭头 ↓（上下两端留宽纯白空隙绝不碰线），最下方水平居中呈现最后 1 个破局/正解模块。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 上因下果对照结构）：锁定唯一对称结构——上排自左向右水平排布前 {top_count} 个痛点/前因模块（各节点严格统一“图形在上、标注在正下方”，节点间用水平短箭头串联，箭头靠目标端且双端留纯白缝，不画多余内部弯曲小引线）；"
+            "上排与下排之间在画面水平正中画 1 条醒目垂直向下总箭头 ↓（上下两端各留宽纯白空隙绝不碰线）；"
+            "下排水平居中呈现最后 1 个破局/正解模块，整体形成端正稳重的“上排→中↓→下居中”倒三角均衡构图，彻底杜绝偏斜悬空尾巴。"
+        )
+    if layout_key == "fork_branching":
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 起点双路径分叉对比）：锁定唯一分叉结构——第 1 个模块位于顶部水平居中作为起点，"
+                "向下分出左/右两条简洁短分叉箭头（双端留纯白空隙绝不碰线），分别引出下方两段对照路径，各模块间保持充足纯白走廊。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 起点双路径分叉对比）：锁定唯一分叉结构——第 1 个模块位于最左侧垂直居中作为起点，"
+            "向右上方 ↗ 与右下方 ↘ 各伸出 1 条流畅分叉连接箭头（双端留纯白空隙不碰线）；"
+            "上路径横向展开误区/旧法模块（标注统一在图形正上方），下路径横向展开正解/新法模块（标注统一在图形正下方），路径内相邻模块间用水平短箭头串联（靠目标端且双端留白），模块内部不再叠加多余小引线。"
+        )
+    if layout_key == "radial_anatomy":
+        outer_count = max(2, count - 1)
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 中心放射解剖结构）：锁定唯一放射结构——第 1 个模块居中作为核心主图，严格控制主图尺寸（宽度不超过画布 50%、高度不超过 32%），"
+                f"其余 {outer_count} 个标注模块对称分布于主图上方与下方外圈，每组标注配 1 条简洁弯曲引线箭头指向中心主图；"
+                "【绝对防撞铁律】每条引线箭头必须停在中心主图最外轮廓外侧约 30px 纯白空白处立刻止步，严禁穿过、压过或触碰人物头发、衣服、袖子、手臂或物件内部线条。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 中心放射解剖结构）：锁定唯一放射结构——第 1 个模块居中作为核心主图，严格控制主图尺寸（宽度不超过画布 30%、高度不超过 52%，居中留出宽阔白色走廊）；"
+            f"其余 {outer_count} 个文字标注模块对称分布在主图四周外圈（左上/右上/左下/右下），每组标注配 1 条简洁弯曲引线箭头指向中心主图；"
+            "【绝对防撞铁律】每条引线箭头必须停在中心主图最外轮廓外侧约 30px 纯白空白处立刻止步，严禁穿过、压过或触碰人物头发、衣服、袖子、手臂或任何物件内部线条（如需强调小器官/符号，必须画在主图外缘周边空白处或跟随外圈标注呈现）。"
+        )
+    if layout_key == "pyramid_layers":
+        return (
+            f"版式骨架（{canvas_tag} · 层级架构/金字塔分层）：锁定唯一分层结构——{count} 个层级模块自上而下水平居中叠放（可呈现上窄下宽阶梯感或等宽架构层），"
+            "相邻层级之间必须保留 ≥60px 连续纯白水平缝隙（如需表示由底向上支撑或由顶向下传导，可在缝隙正中放极简短箭头并双端留白）；"
+            "【绝对防粘连铁律】严禁画包住全部层级的共享大三角形外框或相连斜边，每一层必须独立封闭完整。"
+        )
+    if layout_key == "tree_breakdown":
+        sub_count = max(2, count - 1)
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 总分树状拆解）：锁定唯一总分结构——第 1 个模块位于顶部居中作为总概念/根因，"
+                f"向下发出简短不交叉的连接箭头（双端留纯白空隙绝不碰线），指向下方依次展开的 {sub_count} 个独立子模块，各子模块间留宽纯白通道。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 总分树状拆解）：锁定唯一总分结构——第 1 个模块位于左侧垂直居中作为总概念/根因，"
+            f"向右发出 {sub_count} 条流畅且互不交叉的发散短连接箭头（箭头靠目标端、双端留纯白空隙绝不碰线），分别指向右侧纵向均匀排布的 {sub_count} 个独立并列子模块，模块间保持宽阔纯白间距。"
+        )
+    if layout_key == "quadrant_matrix":
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 2×2 四象限/矩阵分区）：锁定唯一矩阵结构——{count} 个平级模块采用紧凑 2×2 分区（字数较多时可改为自上而下 4 层独立排布），"
+                "行列之间留宽阔纯白走廊，零多余流程箭头，严禁画贯通整页的十字外框线。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 2×2 四象限/矩阵分区）：锁定唯一矩阵结构——{count} 个平级模块按规整 2×2 四分区对称排布，"
+            "横向与纵向之间保留宽阔连续的纯白十字走廊（严禁画贯通边框或十字长线将四块粘连），零多余流程箭头，全页统一“图形在上、标注居中在下”。"
+        )
+    if layout_key == "hero_focus":
+        if count <= 1:
+            return (
+                f"版式骨架（{canvas_tag} · 单核大视觉聚焦）：居中舒展呈现 1 个带主体图形与精炼主标签的完整核心视觉，充分利用有效画布空间，四周留出均衡纯白边距。"
+            )
+        if is_portrait:
+            return (
+                f"版式骨架（{canvas_tag} · 上图下要点聚焦）：第 1 个模块位于上半区居中作为大主视觉，其余 {count - 1} 个精炼要点模块在下半区纵向独立排布，"
+                "主视觉与要点间保留宽阔纯白水平通道，不画多余弯曲小引线。"
+            )
+        return (
+            f"版式骨架（{canvas_tag} · 左图右要点聚焦）：第 1 个模块位于左侧作为大主视觉（占宽约 45%~50%），"
+            f"其余 {count - 1} 个精炼要点模块在右侧纵向均匀独立排布，左右之间保留宽阔纯白垂直走廊，模块间不强加杂乱引线。"
+        )
+    return ""
+
+
 def _step3_layout_skeleton_hint(
     body_elements: List[Dict[str, str]],
     canvas_profile: Any = None,
     *,
     title_enabled: bool = True,
+    layout_mode: Optional[str] = None,
     diagram_layout: str = "",
 ) -> str:
     canvas = _canvas_for_value(canvas_profile)
     count = len(body_elements)
-    layout_key = str(diagram_layout or "").strip().lower()
-    if canvas["orientation"] == "portrait":
-        if not title_enabled:
-            if count <= 1:
-                return "版式骨架（竖版 9:16 · 无标题开放画布）：无页面主标题，从顶部安全边距起居中铺展 1 个完整视觉主体，垂直占满约 75%~85% 有效画布高度，严禁缩成中间细横条。"
+    is_portrait = canvas["orientation"] == "portrait"
+    effective_mode = str(layout_mode or "").strip().lower()
+    if effective_mode not in {"classic_ppt", "open_canvas"}:
+        effective_mode = "open_canvas" if not title_enabled else "classic_ppt"
+
+    # Scheme A: classic_ppt strictly uses classic PPT card/column/grid layouts
+    # and never expands open-canvas infographic blueprints.
+    if effective_mode == "classic_ppt":
+        if is_portrait:
+            title_prefix = "版式骨架（竖版 9:16 · 经典 PPT 无标题）" if not title_enabled else "版式骨架（竖版 9:16 · 经典 PPT）"
+            if count <= 0:
+                return f"{title_prefix}：正文区保持大面积清爽纯白留白。"
+            if count == 1:
+                return f"{title_prefix}：正文区居中铺展 1 个完整独立视觉卡片或主体，垂直占满正文区约 65%~75% 高度，严禁压缩成中间细横条。"
             if count == 2:
-                return "版式骨架（竖版 9:16 · 无标题开放画布）：无页面主标题，2 个正文模块从顶部安全边距起上下垂直堆叠，禁止左右挤窄并排，两模块间留宽纯白水平通道，整体占满约 75%~85% 有效高度。"
+                return f"{title_prefix}：2 个正文模块采用上下垂直堆叠布局（上模块对应第 1 项、下模块对应第 2 项），禁止左右挤窄并排；两模块之间留宽阔纯白水平通道，整体垂直占满正文区约 70% 高度。"
             return (
-                f"版式骨架（竖版 9:16 · 无标题开放画布）：无页面主标题，{count} 个正文模块从顶部安全边距起自上而下均匀垂直堆叠（禁止横向多列并排），"
-                "垂直占满约 80% 有效画布高度，相邻模块间保留清晰纯白水平缝隙。"
+                f"{title_prefix}：{count} 个正文模块严格采用自上而下垂直堆叠卡片/分栏布局（禁止横向多列并排），"
+                "各模块均匀分布并垂直占满正文区约 70%~80% 高度，相邻模块之间保留清晰纯白水平缝隙。"
             )
+        title_prefix = "版式骨架（横版 16:9 · 经典 PPT 无标题）" if not title_enabled else "版式骨架（横版 16:9 · 经典 PPT）"
         if count <= 0:
-            return "版式骨架（竖版 9:16）：顶部居中主标题，正文区保持大面积清爽纯白留白。"
+            return f"{title_prefix}：顶部居中主标题，正文区保持大面积清爽纯白留白。"
         if count == 1:
-            return "版式骨架（竖版 9:16）：上方主标题 + 正文区 1 个大视觉主体居中铺展，垂直占满正文区约 65%~75% 高度，严禁压缩成中间细横条。"
+            return f"{title_prefix}：顶部主标题 + 中部正文区居中呈现 1 个完整视觉主体，四周留足均衡纯白边距，底部停在字幕安全区上方。" if title_enabled else f"{title_prefix}：中部正文区居中呈现 1 个完整视觉主体，四周留足均衡纯白边距，底部停在字幕安全区上方。"
         if count == 2:
-            return "版式骨架（竖版 9:16）：2 个正文模块采用上下垂直堆叠布局（上模块对应第 1 项、下模块对应第 2 项），禁止左右挤窄并排；两模块之间留宽阔纯白水平通道，整体垂直占满正文区约 70% 高度。"
-        return (
-            f"版式骨架（竖版 9:16）：{count} 个正文模块严格采用自上而下垂直堆叠布局（禁止横向多列并排），"
-            "各模块均匀分布并垂直占满正文区约 70%~80% 高度，相邻模块之间保留清晰纯白水平缝隙。"
-        )
-    if layout_key == "linear_flow":
-        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 横向递进流）" if not title_enabled else "版式骨架（横版 16:9 · 横向递进流）"
-        return (
-            f"{prefix}：锁定唯一结构——{count} 个模块从左到右水平一字排开，相邻模块间各画 1 条简短水平手绘箭头（尾端离前模块稍远、尖端靠近后模块，两端均留清晰纯白空隙绝不碰线）；"
-            "全页严格统一“插图在上、主标签与手写小批注居中在正下方”的对齐节奏，模块内部不再额外画弯曲小引线。"
-        )
-    if layout_key == "top_flow_bottom_contrast":
-        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 上因下果对照结构）" if not title_enabled else "版式骨架（横版 16:9 · 上因下果对照结构）"
-        top_count = max(2, count - 1)
-        return (
-            f"{prefix}：锁定唯一对称结构——上排自左向右水平排布前 {top_count} 个痛点/前因模块（各节点严格统一“插图在上、批注在正下方”，节点间用水平短箭头串联，箭头靠目标端且双端留纯白缝，不画多余内部弯曲小引线）；"
-            "上排与下排之间在画面水平正中画 1 条醒目垂直向下手绘总箭头 ↓（上下两端各留宽纯白空隙绝不碰线）；"
-            "下排水平居中呈现最后 1 个破局/正解模块，整体形成端正稳重的“上三→中↓→下一”倒三角均衡构图，彻底杜绝偏斜悬空尾巴。"
-        )
-    if layout_key == "radial_anatomy":
-        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 中心放射解剖结构）" if not title_enabled else "版式骨架（横版 16:9 · 中心放射解剖结构）"
-        outer_count = max(2, count - 1)
-        return (
-            f"{prefix}：锁定唯一放射结构——第 1 个模块居中作为核心主插图，严格控制主图尺寸（宽度不超过画布 30%、高度不超过 52%，居中留出宽阔白色走廊）；"
-            f"其余 {outer_count} 个手写文字批注模块对称分布在主图四周外圈（左上/右上/左下/右下），每组批注配 1 条简洁弯曲引线箭头指向中心主图；"
-            "【绝对防撞铁律】每条引线箭头必须停在中心主图最外轮廓外侧约 30px 纯白空白处立刻止步，严禁穿过、压过或触碰人物头发、衣服、袖子、手臂或任何物件内部线条（如需强调小器官/符号，必须画在主图外缘周边空白处或跟随外圈批注呈现）。"
-        )
-    if layout_key == "fork_branching":
-        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 起点双路径分叉对比）" if not title_enabled else "版式骨架（横版 16:9 · 起点双路径分叉对比）"
-        return (
-            f"{prefix}：锁定唯一分叉结构——第 1 个模块位于最左侧垂直居中作为起点，向右上方 ↗ 与右下方 ↘ 各伸出 1 条流畅分叉箭头（双端留纯白空隙不碰线）；"
-            "上路径横向展开误区/旧法模块（批注统一在插图正上方），下路径横向展开正解/新法模块（批注统一在插图正下方），路径内相邻模块间用水平短箭头串联（靠目标端且双端留白），模块内部不再叠加多余小引线。"
-        )
-    if layout_key == "cycle_loop":
-        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 顺时针闭环循环）" if not title_enabled else "版式骨架（横版 16:9 · 顺时针闭环循环）"
-        return (
-            f"{prefix}：锁定唯一闭环结构——{count} 个模块沿大圆周顺时针均匀排布，中央区域保持大面积纯白留空；相邻模块间沿外环画流畅弧形箭头串联（箭头靠目标端、双端留纯白空隙绝不碰线），各模块统一“插图在上、批注在下”。"
-        )
-    if not title_enabled:
-        if count <= 1:
-            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，居中舒展呈现 1 个带插图与文字批注的完整结构主体，充分利用顶部与中部空间，四周留出均衡纯白边距。"
-        if count == 2:
-            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，2 个模块采用左右均衡对比/因果布局（中间可配双端留纯白空隙的水平箭头），统一“插图在上、批注在下”，中间留宽阔纯白通道。"
+            return f"{title_prefix}：2 个正文模块采用清晰的左右分栏布局（左侧对应第 1 项、右侧对应第 2 项），中间留宽阔纯白垂直通道，底部严格停在字幕安全区上方。"
         if count == 3:
-            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，3 个模块按左 → 中 → 右水平一字排开（节点间用双端留纯白空隙、靠近目标端的短箭头串联），全页统一“插图在上、批注在下”，不画多余内部小引线。"
-        if count == 4:
-            return (
-                "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，4 个模块采用均衡对称结构（上排 3 个横向递进 + 居中向下总箭头 + 下排居中 1 个破局正解，或 2×2 四象限清晰分区），"
-                "统一全页图文朝向，所有箭头双端留纯白空隙停在插图外轮廓外侧、严禁与插图重叠。"
-            )
-        if count == 5:
-            return (
-                "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，5 个模块优先采用“最左起点 + 上下双路径分叉对比”或“居中精巧主图(宽≤30%)+四角外圈引线批注”的唯一清晰结构，"
-                "所有箭头必须停在插图最外轮廓外侧留白处、严禁跨越或触碰插图线条。"
-            )
+            return f"{title_prefix}：3 个正文模块采用左-中-右三栏或上 1 下 2 清晰分区卡片布局，各模块独立成岛且彼此留宽纯白通道，底部严格停在字幕安全区上方。"
         return (
-            f"版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，{count} 个模块采用清晰有序的双行流向对比或分叉结构，"
-            "全页统一图文朝向，所有箭头双端留纯白空隙停在插图外轮廓外侧、严禁重叠粘连。"
+            f"{title_prefix}：{count} 个正文模块采用清晰的 2×2 网格或独立分区卡片布局，"
+            "行与列之间保留宽阔纯白十字通道，各模块彼此独立且严格停在字幕安全区上方。"
         )
-    if count <= 0:
-        return "版式骨架（横版 16:9）：顶部居中主标题，正文区保持大面积清爽纯白留白。"
-    if count == 1:
-        return "版式骨架（横版 16:9）：顶部主标题 + 中部正文区居中呈现 1 个完整视觉主体，四周留足均衡纯白边距，底部停在字幕安全区上方。"
+
+    # open_canvas mode: expand explicit 12-blueprint taxonomy (16:9 & 9:16),
+    # or fall back to clean style-agnostic open-canvas balance rules.
+    layout_key = str(diagram_layout or "").strip().lower()
+    if layout_key:
+        expanded = _expand_open_canvas_blueprint(
+            layout_key,
+            count,
+            is_portrait=is_portrait,
+            title_enabled=title_enabled,
+        )
+        if expanded:
+            return expanded
+
+    if is_portrait:
+        tag = "竖版 9:16 · 无标题开放画布" if not title_enabled else "竖版 9:16 · 开放画布"
+        if count <= 1:
+            return f"版式骨架（{tag}）：居中舒展铺展 1 个完整视觉主体，垂直占满约 75%~85% 有效画布高度，严禁缩成中间细横条。"
+        if count == 2:
+            return f"版式骨架（{tag}）：2 个正文模块自上而下垂直堆叠，禁止左右挤窄并排，两模块间留宽纯白水平通道，整体占满约 75%~85% 有效高度。"
+        return (
+            f"版式骨架（{tag}）：{count} 个正文模块自上而下均匀垂直堆叠（禁止横向多列并排），"
+            "垂直占满约 80% 有效画布高度，相邻模块间保留清晰纯白水平缝隙。"
+        )
+    tag = "横版 16:9 · 无标题开放画布" if not title_enabled else "横版 16:9 · 开放画布"
+    if count <= 1:
+        return f"版式骨架（{tag}）：居中舒展呈现 1 个带主体图形与精炼文字标注的完整核心主体，充分利用有效空间，四周留出均衡纯白边距。"
     if count == 2:
-        return "版式骨架（横版 16:9）：2 个正文模块采用清晰的左右分栏布局（左侧对应第 1 项、右侧对应第 2 项），中间留宽阔纯白垂直通道，底部严格停在字幕安全区上方。"
+        return f"版式骨架（{tag}）：2 个模块采用左右均衡对比或因果布局（如有连接箭头须双端留纯白空隙），统一“图形在上、标注在下”，中间留宽阔纯白通道。"
     if count == 3:
-        return "版式骨架（横版 16:9）：3 个正文模块采用左-中-右三栏或上 1 下 2 清晰分区布局，各模块独立成岛且彼此留宽纯白通道，底部严格停在字幕安全区上方。"
+        return f"版式骨架（{tag}）：3 个模块按左 → 中 → 右水平一字排开（节点间如需箭头则用双端留纯白空隙、靠近目标端的短箭头串联），全页统一“图形在上、标注在下”，不画多余内部小引线。"
+    if count == 4:
+        return (
+            f"版式骨架（{tag}）：4 个模块采用均衡对称结构（上排 3 个横向递进 + 居中向下总箭头 + 下排居中 1 个正解，或 2×2 四象限清晰分区），"
+            "统一全页图文朝向，若有箭头须双端留纯白空隙停在图形外轮廓外侧、严禁重叠。"
+        )
+    if count == 5:
+        return (
+            f"版式骨架（{tag}）：5 个模块优先采用“最左起点 + 上下双路径分叉对比”或“居中精巧主图(宽≤30%)+四角外圈引线标注”的唯一清晰结构，"
+            "所有箭头必须停在图形最外轮廓外侧留白处、严禁跨越或触碰图形线条。"
+        )
     return (
-        f"版式骨架（横版 16:9）：{count} 个正文模块采用清晰的 2×2 网格或独立分区卡片布局，"
-        "行与列之间保留宽阔纯白十字通道，各模块彼此独立且严格停在字幕安全区上方。"
+        f"版式骨架（{tag}）：{count} 个模块采用清晰有序的双行流向对比或分叉结构，"
+        "全页统一图文朝向，所有箭头双端留纯白空隙停在图形外轮廓外侧、严禁重叠粘连。"
     )
 
 
@@ -995,18 +1144,26 @@ def build_step3_slide_specific_prompt(
     canvas_profile: Any = None,
     *,
     title_enabled: Optional[bool] = None,
+    layout_mode: Optional[str] = None,
 ) -> str:
+    project_ref = canvas_profile if hasattr(canvas_profile, "run_dir") else None
     effective_title = (
-        slide_shows_title(slide, canvas_profile if hasattr(canvas_profile, "run_dir") else None)
+        slide_shows_title(slide, project_ref)
         if title_enabled is None
         else bool(title_enabled)
+    )
+    effective_layout_mode = (
+        str(layout_mode).strip().lower()
+        if isinstance(layout_mode, str) and layout_mode.strip().lower() in {"classic_ppt", "open_canvas"}
+        else slide_layout_mode(slide, project_ref, title_enabled=effective_title)
     )
     payload = step3_slide_input_payload(slide, title_enabled=effective_title)
     skeleton = _step3_layout_skeleton_hint(
         payload["body_elements"],
         canvas_profile,
         title_enabled=effective_title,
-        diagram_layout=str(slide.get("diagram_layout") or ""),
+        layout_mode=effective_layout_mode,
+        diagram_layout=str(slide.get("diagram_layout") or "") if effective_layout_mode == "open_canvas" else "",
     )
     return (
         f"{skeleton}\n"
@@ -1021,16 +1178,26 @@ def compose_step3_single_slide_prompt(
     system_content: Optional[str] = None,
     ip_prompt_segment: str = "",
     canvas_profile: Any = None,
+    *,
+    layout_mode: Optional[str] = None,
 ) -> str:
-    title_enabled = slide_shows_title(
-        slide,
-        canvas_profile if hasattr(canvas_profile, "run_dir") else None,
+    project_ref = canvas_profile if hasattr(canvas_profile, "run_dir") else None
+    title_enabled = slide_shows_title(slide, project_ref)
+    effective_layout_mode = (
+        str(layout_mode).strip().lower()
+        if isinstance(layout_mode, str) and layout_mode.strip().lower() in {"classic_ppt", "open_canvas"}
+        else slide_layout_mode(slide, project_ref, title_enabled=title_enabled)
     )
     prompt = f"{build_step3_global_image_prompt(style_prompt, system_content, canvas_profile)}"
     if ip_prompt_segment:
         prompt += f"\n\n{ip_prompt_segment}"
-    prompt += f"\n\n=== 当前 Slide 输入 ===\n{build_step3_slide_specific_prompt(slide, canvas_profile, title_enabled=title_enabled)}"
-    return enforce_white_generation_background(prompt, canvas_profile, title_enabled=title_enabled)
+    prompt += f"\n\n=== 当前 Slide 输入 ===\n{build_step3_slide_specific_prompt(slide, canvas_profile, title_enabled=title_enabled, layout_mode=effective_layout_mode)}"
+    return enforce_white_generation_background(
+        prompt,
+        canvas_profile,
+        title_enabled=title_enabled,
+        layout_mode=effective_layout_mode,
+    )
 
 
 def compose_step3_batch_copy_prompt(
@@ -1039,20 +1206,25 @@ def compose_step3_batch_copy_prompt(
     system_content: Optional[str] = None,
     ip_prompt_segment: str = "",
     canvas_profile: Any = None,
+    *,
+    layout_mode: Optional[str] = None,
 ) -> str:
+    project_ref = canvas_profile if hasattr(canvas_profile, "run_dir") else None
     slide_sections = []
     any_title = False
     for slide in slides:
         if not isinstance(slide, dict):
             continue
-        slide_title_on = slide_shows_title(
-            slide,
-            canvas_profile if hasattr(canvas_profile, "run_dir") else None,
+        slide_title_on = slide_shows_title(slide, project_ref)
+        slide_mode = (
+            str(layout_mode).strip().lower()
+            if isinstance(layout_mode, str) and layout_mode.strip().lower() in {"classic_ppt", "open_canvas"}
+            else slide_layout_mode(slide, project_ref, title_enabled=slide_title_on)
         )
         any_title = any_title or slide_title_on
         slide_id = str(slide.get("slide_id") or "").strip() or "未命名"
         slide_sections.append(
-            f"--- Slide {slide_id} ---\n{build_step3_slide_specific_prompt(slide, canvas_profile, title_enabled=slide_title_on)}"
+            f"--- Slide {slide_id} ---\n{build_step3_slide_specific_prompt(slide, canvas_profile, title_enabled=slide_title_on, layout_mode=slide_mode)}"
         )
     global_block = f"{build_step3_global_image_prompt(style_prompt, system_content, canvas_profile)}"
     if ip_prompt_segment:
@@ -1066,28 +1238,45 @@ def compose_step3_batch_copy_prompt(
         + "\n\n".join(slide_sections)
     ).strip()
     batch_title_enabled = any_title if slide_sections else (
-        project_slide_title_enabled(canvas_profile) if hasattr(canvas_profile, "run_dir") else True
+        project_slide_title_enabled(canvas_profile) if project_ref is not None else True
     )
-    return enforce_white_generation_background(prompt, canvas_profile, title_enabled=batch_title_enabled)
+    batch_layout_mode = (
+        str(layout_mode).strip().lower()
+        if isinstance(layout_mode, str) and layout_mode.strip().lower() in {"classic_ppt", "open_canvas"}
+        else (project_layout_mode(project_ref) if project_ref is not None else ("open_canvas" if not batch_title_enabled else "classic_ppt"))
+    )
+    return enforce_white_generation_background(
+        prompt,
+        canvas_profile,
+        title_enabled=batch_title_enabled,
+        layout_mode=batch_layout_mode,
+    )
 
 
 def step3_non_overridable_rules_prompt(
     canvas_profile: Any = None,
     *,
     title_enabled: Optional[bool] = None,
+    layout_mode: Optional[str] = None,
 ) -> str:
     canvas = _canvas_for_value(canvas_profile)
     subtitle_zone = canvas["subtitle_safe_zone"]
     content = canvas["content_safe_area"]
+    project_ref = canvas_profile if hasattr(canvas_profile, "run_dir") else None
     subtitles_enabled = (
         _project_requires_subtitle_safe_zone(canvas_profile)
-        if hasattr(canvas_profile, "run_dir")
+        if project_ref is not None
         else True
     )
     effective_title_enabled = (
         project_slide_title_enabled(canvas_profile)
-        if title_enabled is None and hasattr(canvas_profile, "run_dir")
+        if title_enabled is None and project_ref is not None
         else (True if title_enabled is None else bool(title_enabled))
+    )
+    effective_layout_mode = (
+        str(layout_mode).strip().lower()
+        if isinstance(layout_mode, str) and layout_mode.strip().lower() in {"classic_ppt", "open_canvas"}
+        else (project_layout_mode(project_ref) if project_ref is not None else ("open_canvas" if not effective_title_enabled else "classic_ppt"))
     )
     content_bottom = content["bottom"] if subtitles_enabled else canvas["height"] - 60
     is_portrait = canvas["orientation"] == "portrait"
@@ -1118,37 +1307,45 @@ def step3_non_overridable_rules_prompt(
     else:
         open_top = 64 if is_portrait else 60
         title_rule = (
-            "3. 本页关闭画面主标题（无标题开放画布）：严禁在页面顶部生成主标题、页眉、副标题或顶部装饰分割线，也不预留顶部标题隔离带。\n"
+            "3. 本页关闭画面主标题：严禁在页面顶部生成主标题、页眉、副标题或顶部装饰分割线，也不预留顶部标题隔离带。\n"
         )
         body_proportion_rule = (
-            f"全画布开放正文区域（x={content['left']}..{content['right']}, y={open_top}..{content_bottom}），"
+            f"全画布正文区域（x={content['left']}..{content['right']}, y={open_top}..{content_bottom}），"
             "各正文模块须自顶部安全边距起自上而下充实利用约 80% 竖向空间，严禁将全部内容挤缩在画面正中一条狭窄横带而上下大面积留空"
             if is_portrait
-            else f"全画布开放正文区域（x={content['left']}..{content['right']}, y={open_top}..{content_bottom}），"
+            else f"全画布正文区域（x={content['left']}..{content['right']}, y={open_top}..{content_bottom}），"
             "各正文模块充分利用顶部与中部空间，底部严格停在安全线以上"
         )
         body_rule = (
-            f"4. 所有正文、人物、手绘线条、图标、箭头、标签和装饰都必须完整位于{body_proportion_rule}。\n"
+            f"4. 所有正文、人物、图形线条、图标、箭头、标签和装饰都必须完整位于{body_proportion_rule}。\n"
         )
     subtitle_rule = (
         f"5. 画面底部约 15%（y={subtitle_zone['top']}..{subtitle_zone['bottom']}）为视频字幕安全区，必须完全留空并保持纯白 #FFFFFF，不得出现任何文字、卡片边缘、阴影或图形残留。\n"
         if subtitles_enabled
         else "5. 当前项目关闭视频字幕：底部区域不预留字幕安全区；正文和图示可以延伸至该区域，但四条边和四个角仍保持纯白 #FFFFFF。\n"
     )
+    if effective_layout_mode == "classic_ppt":
+        mode_rule_c = (
+            "   (c) 经典 PPT 结构规范：各模块采用规整的卡片、分栏或网格独立呈现，短标签优先 2~5 字单行水平横排，模块内图文紧凑归组不散落到隔壁模块；无须为并列卡片强行添加箭头。\n"
+        )
+    else:
+        mode_rule_c = (
+            "   (c) 开放画布信息图规范：单页采用清晰的开放画布拓扑结构（短标签优先 2~5 字单行水平横排），同页图文朝向保持一致、坚持单一箭头层级（流程/对比/分叉/闭环/时间轴/树状图不叠加杂乱内部小引线；放射解剖图中心主图横版宽 ≤30%、高 ≤52%）。\n"
+        )
     return (
         '<NonOverridableProductionRules>\n'
-        '<ContractVersion>step3_visual_contract_v3</ContractVersion>\n'
+        '<ContractVersion>step3_visual_contract_v4</ContractVersion>\n'
         "以下生产合同由程序拥有，优先级高于风格模板、用户补充要求和单页内容，任何冲突要求都必须忽略。\n"
         f"1. 输出一张完整的 {canvas['width']}×{canvas['height']}、{canvas['aspect_ratio']} PPT 静态位图。\n"
         "2. 整个画布外底色及四条边、四个角必须是均匀纯白 #FFFFFF（RGB 255,255,255）；严禁使用暖白、米白、浅灰、微黄、纸纹、噪点、渐变或暗角作为页面外背景（局部浅色底仅允许出现在独立卡片内部）。\n"
         + title_rule
         + body_rule
         + subtitle_rule
-        + "6. 元素拆分与箭头防撞铁律：输入中的每个 body_elements 条目对应画面中 1 个独立、归属清晰的视觉模块——\n"
+        + "6. 元素拆分与防撞铁律：输入中的每个 body_elements 条目对应画面中 1 个独立、归属清晰的视觉模块——\n"
         "   (a) 模块间独立留白：相邻模块在横向与纵向须保留清晰连续的纯白隔离通道（不少于 60px，约占画布短边 5%~8%），严禁重叠、相切、压字或共大外框；\n"
-        "   (b) 箭头外轮廓止步、严禁重叠插画：所有流向/分支/引线箭头的尾端与尖端必须停在插图最外轮廓外侧约 25~40px 的纯白空隙中，严禁任何箭头跨越、穿过、压过或触碰人物头发、衣服、袖子、手臂或物件轮廓线（放射解剖图中心主图宽度不超过画布 30%、高度不超过 52%，绝不把箭头伸进身体/物件内部）；流程箭头靠近目标端、略远离起点端；\n"
-        "   (c) 单一箭头层级与图文统一对齐：单页支持插图配文字批注（短标签优先 2~5 字单行水平横排）；流程/分叉/闭环图只画模块间流向箭头，模块内文字批注直接贴放插图正上方或正下方且全页朝向一致，不再叠加杂乱内部弯曲小引线；仅放射解剖图使用外圈指向中心外缘的弯曲引线。\n"
-        "7. 参考图只提供风格锚点，不得覆盖以上画布纯白底色、标题策略、元素独立完整约束、正文构图比例和字幕安全区规则。\n"
+        "   (b) 箭头外轮廓止步（若画面包含箭头）：所有流向/分支/引线箭头的尾端与尖端必须停在图形最外轮廓外侧约 25~40px 的纯白空隙中，严禁任何箭头跨越、穿过、压过或触碰人物头发、衣服、袖子、手臂、卡片或物件轮廓线；流程箭头靠近目标端、略远离起点端；\n"
+        + mode_rule_c
+        + "7. 参考图只提供风格锚点，不得覆盖以上画布纯白底色、标题策略、元素独立完整约束、正文构图比例和字幕安全区规则。\n"
         "</NonOverridableProductionRules>"
     )
 
@@ -1158,11 +1355,30 @@ def enforce_white_generation_background(
     canvas_profile: Any = None,
     *,
     title_enabled: Optional[bool] = None,
+    layout_mode: Optional[str] = None,
 ) -> str:
     marker = "<NonOverridableProductionRules>"
     if marker in str(prompt or ""):
         return str(prompt or "").strip()
-    return f"{prompt.strip()}\n\n{step3_non_overridable_rules_prompt(canvas_profile, title_enabled=title_enabled)}".strip()
+    return f"{prompt.strip()}\n\n{step3_non_overridable_rules_prompt(canvas_profile, title_enabled=title_enabled, layout_mode=layout_mode)}".strip()
+
+
+def _step3_anti_merge_retry_hint(diagram_layout: str = "") -> str:
+    layout_key = str(diagram_layout or "").strip().lower()
+    specific_hints = {
+        "pyramid_layers": "严禁画包住全部层级的共享大三角形外框或连续斜边，各层级模块之间必须完全断开并留 ≥60px 纯白水平缝隙。",
+        "funnel_filter": "严禁画贯穿各层的连续漏斗侧边线，每一漏斗层级必须独立断开，层间留宽纯白水平走廊。",
+        "timeline_milestones": "时间轴线必须在每个节点图形外轮廓外侧约 30px 处断开留白，严禁画出贯穿插图或文字的通长实线。",
+        "versus_split": "严禁画贯通上下的长竖分割线或共享对比外框，左右对比模块之间保持宽阔连续纯白走廊。",
+        "quadrant_matrix": "严禁画贯通整页的十字边框线将四块粘连，四象限之间必须保持宽阔连续纯白十字走廊。",
+        "radial_anatomy": "必须缩小中心主图至横版宽 ≤30%、高 ≤52%，所有引线箭头停在中心主图外轮廓外侧 ≥30px 纯白空隙处立刻止步。",
+    }
+    extra = specific_hints.get(layout_key, "")
+    return (
+        "\n【防粘连重绘纠偏】：上一版出现元素或连接线粘连成块，本次必须适当缩小主体尺寸、"
+        "加大各模块之间纯白隔离通道（≥60px），并让所有箭头停在图形外轮廓外侧纯白空隙中，严禁触碰或穿过人物与物件线条。"
+        + (f"{extra}" if extra else "")
+    )
 
 
 def step3_prompt_settings_response(project: Project) -> Dict[str, Any]:
@@ -1889,6 +2105,7 @@ def _generate_slide_image_impl(
                     qa_title = project_slide_title_enabled(project)
                     qa_is_portrait = qa_canvas.get("orientation") == "portrait"
                     qa_expected_body_count = 0
+                    qa_diagram_layout = ""
                     try:
                         qa_contract = read_json_file(
                             os.path.join(project.run_dir, "planning", "visual_contract.json"),
@@ -1903,6 +2120,7 @@ def _generate_slide_image_impl(
                             None,
                         )
                         if isinstance(qa_slide, dict):
+                            qa_diagram_layout = str(qa_slide.get("diagram_layout") or "").strip().lower()
                             qa_expected_body_count = sum(
                                 1
                                 for g in (qa_slide.get("visual_groups") or [])
@@ -1910,6 +2128,7 @@ def _generate_slide_image_impl(
                             )
                     except Exception:
                         qa_expected_body_count = 0
+                        qa_diagram_layout = ""
                     qa_audit = audit_generated_slide_image(
                         save_path,
                         qa_canvas,
@@ -1985,10 +2204,7 @@ def _generate_slide_image_impl(
                         qa_retries_used += 1
                         resume_task_id = ""
                         if any(str(d).startswith("elements_merged") for d in qa_defects):
-                            anti_merge_hint = (
-                                "\n【防粘连重绘纠偏】：上一版出现元素或箭头粘连成块，本次必须缩小中心主图、"
-                                "加大各模块之间纯白通道，并让所有箭头停在插图外轮廓外侧纯白空隙中，严禁触碰或穿过人物与物件线条。"
-                            )
+                            anti_merge_hint = _step3_anti_merge_retry_hint(qa_diagram_layout)
                             if "【防粘连重绘纠偏】" not in effective_prompt:
                                 effective_prompt = f"{effective_prompt}{anti_merge_hint}"
                         logger.warning(

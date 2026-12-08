@@ -151,10 +151,22 @@ def normalize_visual_contract(
     slides = contract.get("slides")
     if not isinstance(slides, list):
         return contract
+    from storyboard_planning import normalize_diagram_layout
+
+    policy_layout_mode = str(presentation_policy.get("layout_mode") or "").strip().lower()
     for slide in slides:
         if not isinstance(slide, dict):
             continue
         slide["subtitle"] = ""
+        if "diagram_layout" in slide:
+            if policy_layout_mode == "classic_ppt":
+                slide.pop("diagram_layout", None)
+            else:
+                normalized_dl = normalize_diagram_layout(slide.get("diagram_layout"))
+                if normalized_dl:
+                    slide["diagram_layout"] = normalized_dl
+                else:
+                    slide.pop("diagram_layout", None)
         groups = slide.get("visual_groups")
         if not isinstance(groups, list):
             continue

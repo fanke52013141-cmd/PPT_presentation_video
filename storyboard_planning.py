@@ -208,6 +208,20 @@ def normalize_slide_script_plan(
     return {"title": str(plan.get("title") or project_title).strip() or project_title, "slides": normalized_slides}
 
 
+VALID_DIAGRAM_LAYOUTS = (
+    "linear_flow",
+    "top_flow_bottom_contrast",
+    "radial_anatomy",
+    "fork_branching",
+    "cycle_loop",
+)
+
+
+def normalize_diagram_layout(value: Any) -> str:
+    raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return raw if raw in VALID_DIAGRAM_LAYOUTS else ""
+
+
 def normalize_visual_elements(value: Any) -> List[Dict[str, str]]:
     elements = value if isinstance(value, list) else []
     normalized: List[Dict[str, str]] = []
@@ -446,7 +460,11 @@ def normalize_slide_visual_plan(
             script_slide,
             require_title=require_title,
         )
-        normalized_slides.append({"slide_id": slide_id, "visual_elements": elements})
+        slide_record: Dict[str, Any] = {"slide_id": slide_id, "visual_elements": elements}
+        diagram_layout = normalize_diagram_layout(slide.get("diagram_layout"))
+        if diagram_layout:
+            slide_record["diagram_layout"] = diagram_layout
+        normalized_slides.append(slide_record)
     if not normalized_slides:
         raise PlanningError("AI 没有返回可用的 slide_visual_plan.slides")
     # Completeness check: all script_plan slides must be present.
@@ -874,18 +892,20 @@ def compose_visual_contract_from_plans(
                 if group.get("role") == "content_body" and str(group.get("visible_text") or "").strip()
             ]
         has_title_group = any(group.get("role") == "title" for group in visual_groups)
-        slides.append(
-            {
-                "slide_id": slide_id,
-                "main_title": str(script_slide.get("slide_title") or f"第 {slide_index} 页").strip(),
-                "show_title": has_title_group,
-                "subtitle": "",
-                "core_message": "；".join(body_content),
-                "body_content": body_content,
-                "visual_groups": visual_groups,
-                "narration_beats": narration_beats,
-            }
-        )
+        slide_payload: Dict[str, Any] = {
+            "slide_id": slide_id,
+            "main_title": str(script_slide.get("slide_title") or f"第 {slide_index} 页").strip(),
+            "show_title": has_title_group,
+            "subtitle": "",
+            "core_message": "；".join(body_content),
+            "body_content": body_content,
+            "visual_groups": visual_groups,
+            "narration_beats": narration_beats,
+        }
+        diagram_layout = normalize_diagram_layout(visual_slide.get("diagram_layout"))
+        if diagram_layout:
+            slide_payload["diagram_layout"] = diagram_layout
+        slides.append(slide_payload)
     return {
         "version": "visual_contract_v1",
         "presentation_policy": {

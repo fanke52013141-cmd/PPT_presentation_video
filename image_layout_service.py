@@ -13,12 +13,161 @@ from ai_mask_contracts import mask_source_raw_path
 from ai_provider_service import save_image_atomically
 
 
+def audit_step3_component_separation(
+    rgb: np.ndarray,
+    *,
+    c_top: int,
+    c_bot: int,
+    is_portrait: bool = False,
+    expected_body_count: int = 0,
+) -> Dict[str, Any]:
+    """Fast (~30ms) pure-NumPy connected-component anti-merge check for Step 3 QA.
+
+    Catches severe structural merges where arrows pierce into a center hero or
+    multiple independent elements fuse into one giant connected island.
+    Only flags merges when ``expected_body_count >= 2``.
+    """
+    if expected_body_count < 2 or c_bot <= c_top + 4 or rgb.size == 0:
+        return {
+            "checked": False,
+            "major_component_count": 0,
+            "largest_component_span_ratio": 0.0,
+            "largest_component_area_share": 0.0,
+            "elements_merged": False,
+            "elements_merged_defect": None,
+        }
+    body_rgb = rgb[c_top:c_bot, :, :]
+    bh, bw = body_rgb.shape[:2]
+    scale = min(1.0, 480.0 / float(max(1, bw)))
+    nw = max(1, int(round(bw * scale)))
+    nh = max(1, int(round(bh * scale)))
+    if scale < 1.0:
+        small = np.asarray(
+            Image.fromarray(body_rgb, "RGB").resize((nw, nh), Image.Resampling.BILINEAR),
+            dtype=np.uint8,
+        )
+    else:
+        small = body_rgb
+    fg = small.min(axis=2) < 238
+    total_fg = int(fg.sum())
+    if total_fg < 120:
+        return {
+            "checked": True,
+            "major_component_count": 0,
+            "largest_component_span_ratio": 0.0,
+            "largest_component_area_share": 0.0,
+            "elements_merged": False,
+            "elements_merged_defect": None,
+        }
+
+    # 8-connected row-run Union-Find over downsampled body bitmap.
+    parent: Dict[int, int] = {}
+
+    def _find(node: int) -> int:
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    prev_runs: List[tuple[int, int, int]] = []
+    next_id = 1
+    run_meta: Dict[int, List[int]] = {}
+    for y in range(nh):
+        row = fg[y]
+        if not row.any():
+            prev_runs = []
+            continue
+        padded = np.concatenate(([False], row, [False]))
+        diff = np.diff(padded.astype(np.int8))
+        starts = np.flatnonzero(diff == 1).tolist()
+        ends = np.flatnonzero(diff == -1).tolist()
+        cur_runs: List[tuple[int, int, int]] = []
+        pi = 0
+        for s, e in zip(starts, ends):
+            rid = next_id
+            next_id += 1
+            parent[rid] = rid
+            run_meta[rid] = [s, y, e, y + 1, e - s]
+            while pi < len(prev_runs) and prev_runs[pi][1] < s - 1:
+                pi += 1
+            pj = pi
+            while pj < len(prev_runs) and prev_runs[pj][0] <= e:
+                _union(rid, prev_runs[pj][2])
+                pj += 1
+            cur_runs.append((s, e, rid))
+        prev_runs = cur_runs
+
+    merged: Dict[int, List[int]] = {}
+    for rid, (x1, y1, x2, y2, area) in run_meta.items():
+        root = _find(rid)
+        box = merged.get(root)
+        if box is None:
+            merged[root] = [x1, y1, x2, y2, area]
+        else:
+            if x1 < box[0]:
+                box[0] = x1
+            if y1 < box[1]:
+                box[1] = y1
+            if x2 > box[2]:
+                box[2] = x2
+            if y2 > box[3]:
+                box[3] = y2
+            box[4] += area
+
+    major = sorted((m for m in merged.values() if m[4] >= 40), key=lambda m: -m[4])
+    if not major:
+        return {
+            "checked": True,
+            "major_component_count": 0,
+            "largest_component_span_ratio": 0.0,
+            "largest_component_area_share": 0.0,
+            "elements_merged": False,
+            "elements_merged_defect": None,
+        }
+
+    fg_cols = np.flatnonzero(fg.any(axis=0))
+    fg_rows = np.flatnonzero(fg.any(axis=1))
+    content_w = int(fg_cols[-1] - fg_cols[0] + 1) if fg_cols.size else nw
+    content_h = int(fg_rows[-1] - fg_rows[0] + 1) if fg_rows.size else nh
+    tx1, ty1, tx2, ty2, tarea = major[0]
+    span_ratio = (
+        (ty2 - ty1) / max(1, content_h)
+        if is_portrait
+        else (tx2 - tx1) / max(1, content_w)
+    )
+    area_share = tarea / max(1, total_fg)
+    severe_collapse = span_ratio >= 0.72 and area_share >= 0.65
+    radial_overshoot_merge = (
+        expected_body_count >= 3 and area_share >= 0.68 and span_ratio >= 0.46
+    )
+    is_merged = bool(severe_collapse or radial_overshoot_merge)
+    defect = (
+        f"elements_merged(span={span_ratio:.2f},share={area_share:.2f})"
+        if is_merged
+        else None
+    )
+    return {
+        "checked": True,
+        "major_component_count": len(major),
+        "largest_component_span_ratio": round(float(span_ratio), 4),
+        "largest_component_area_share": round(float(area_share), 4),
+        "elements_merged": is_merged,
+        "elements_merged_defect": defect,
+    }
+
+
 def audit_generated_slide_image(
     image_path: str | Path,
     canvas: Dict[str, Any],
     *,
     subtitles_enabled: bool = True,
     title_enabled: bool = True,
+    expected_body_count: int = 0,
 ) -> Dict[str, Any]:
     """Fast pure-NumPy quality audit for a generated Step 3 slide bitmap (~15ms).
 
@@ -94,6 +243,14 @@ def audit_generated_slide_image(
     else:
         sub_overflow = 0.0
 
+    sep = audit_step3_component_separation(
+        rgb,
+        c_top=c_top,
+        c_bot=c_bot,
+        is_portrait=portrait,
+        expected_body_count=expected_body_count,
+    )
+
     return {
         "width": w,
         "height": h,
@@ -103,6 +260,11 @@ def audit_generated_slide_image(
         "title_isolation_white_ratio": title_isolation_white_ratio,
         "vertical_content_fill_ratio": round(vertical_fill, 4),
         "subtitle_overflow_ratio": round(sub_overflow, 5),
+        "major_component_count": sep["major_component_count"],
+        "largest_component_span_ratio": sep["largest_component_span_ratio"],
+        "largest_component_area_share": sep["largest_component_area_share"],
+        "elements_merged": sep["elements_merged"],
+        "elements_merged_defect": sep["elements_merged_defect"],
     }
 
 
@@ -126,6 +288,8 @@ def detect_severe_step3_image_defects(
     # Require v_fill > 0.02 so blank synthetic stubs in unit tests never trigger redraws.
     if is_portrait and 0.02 < v_fill < 0.50:
         defects.append(f"portrait_vertical_collapse({v_fill:.2f})")
+    if audit_report.get("elements_merged") is True:
+        defects.append(str(audit_report.get("elements_merged_defect") or "elements_merged"))
     return defects
 
 
@@ -303,6 +467,8 @@ def step3_image_qa_score(
     ocr_avg = audit_report.get("ocr_text_avg_ratio")
     if ocr_avg is not None:
         score += (float(ocr_avg) - 1.0) * 1.5
+    if audit_report.get("elements_merged") is True:
+        score -= 1.5
     return round(score, 4)
 
 

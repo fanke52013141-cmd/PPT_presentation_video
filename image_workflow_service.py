@@ -707,6 +707,8 @@ LEGACY_STEP3_IMAGE_SYSTEM_HASHES = {
     "6c533038c175312c7ad0983cfed0f6e1acb245e7a10fe5240953e8cc2c26c339",
     # step3_image_v5_atomic_elements (superseded by step3_image_v6_structured_atomic_elements)
     "d85b912d682361bee4f818d4033dbb247c2cf12b999f3000789c5eaa5b87e269",
+    # step3_image_v6_structured_atomic_elements (superseded by step3_image_v7_blueprint_no_overlap)
+    "7e125d54c023d22d7de8ae52ffbb164586d23616bd638daf95d02f42b7af2179",
 }
 
 
@@ -895,9 +897,11 @@ def _step3_layout_skeleton_hint(
     canvas_profile: Any = None,
     *,
     title_enabled: bool = True,
+    diagram_layout: str = "",
 ) -> str:
     canvas = _canvas_for_value(canvas_profile)
     count = len(body_elements)
+    layout_key = str(diagram_layout or "").strip().lower()
     if canvas["orientation"] == "portrait":
         if not title_enabled:
             if count <= 1:
@@ -918,26 +922,59 @@ def _step3_layout_skeleton_hint(
             f"版式骨架（竖版 9:16）：{count} 个正文模块严格采用自上而下垂直堆叠布局（禁止横向多列并排），"
             "各模块均匀分布并垂直占满正文区约 70%~80% 高度，相邻模块之间保留清晰纯白水平缝隙。"
         )
+    if layout_key == "linear_flow":
+        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 横向递进流）" if not title_enabled else "版式骨架（横版 16:9 · 横向递进流）"
+        return (
+            f"{prefix}：锁定唯一结构——{count} 个模块从左到右水平一字排开，相邻模块间各画 1 条简短水平手绘箭头（尾端离前模块稍远、尖端靠近后模块，两端均留清晰纯白空隙绝不碰线）；"
+            "全页严格统一“插图在上、主标签与手写小批注居中在正下方”的对齐节奏，模块内部不再额外画弯曲小引线。"
+        )
+    if layout_key == "top_flow_bottom_contrast":
+        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 上因下果对照结构）" if not title_enabled else "版式骨架（横版 16:9 · 上因下果对照结构）"
+        top_count = max(2, count - 1)
+        return (
+            f"{prefix}：锁定唯一对称结构——上排自左向右水平排布前 {top_count} 个痛点/前因模块（各节点严格统一“插图在上、批注在正下方”，节点间用水平短箭头串联，箭头靠目标端且双端留纯白缝，不画多余内部弯曲小引线）；"
+            "上排与下排之间在画面水平正中画 1 条醒目垂直向下手绘总箭头 ↓（上下两端各留宽纯白空隙绝不碰线）；"
+            "下排水平居中呈现最后 1 个破局/正解模块，整体形成端正稳重的“上三→中↓→下一”倒三角均衡构图，彻底杜绝偏斜悬空尾巴。"
+        )
+    if layout_key == "radial_anatomy":
+        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 中心放射解剖结构）" if not title_enabled else "版式骨架（横版 16:9 · 中心放射解剖结构）"
+        outer_count = max(2, count - 1)
+        return (
+            f"{prefix}：锁定唯一放射结构——第 1 个模块居中作为核心主插图，严格控制主图尺寸（宽度不超过画布 30%、高度不超过 52%，居中留出宽阔白色走廊）；"
+            f"其余 {outer_count} 个手写文字批注模块对称分布在主图四周外圈（左上/右上/左下/右下），每组批注配 1 条简洁弯曲引线箭头指向中心主图；"
+            "【绝对防撞铁律】每条引线箭头必须停在中心主图最外轮廓外侧约 30px 纯白空白处立刻止步，严禁穿过、压过或触碰人物头发、衣服、袖子、手臂或任何物件内部线条（如需强调小器官/符号，必须画在主图外缘周边空白处或跟随外圈批注呈现）。"
+        )
+    if layout_key == "fork_branching":
+        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 起点双路径分叉对比）" if not title_enabled else "版式骨架（横版 16:9 · 起点双路径分叉对比）"
+        return (
+            f"{prefix}：锁定唯一分叉结构——第 1 个模块位于最左侧垂直居中作为起点，向右上方 ↗ 与右下方 ↘ 各伸出 1 条流畅分叉箭头（双端留纯白空隙不碰线）；"
+            "上路径横向展开误区/旧法模块（批注统一在插图正上方），下路径横向展开正解/新法模块（批注统一在插图正下方），路径内相邻模块间用水平短箭头串联（靠目标端且双端留白），模块内部不再叠加多余小引线。"
+        )
+    if layout_key == "cycle_loop":
+        prefix = "版式骨架（横版 16:9 · 无标题开放画布 · 顺时针闭环循环）" if not title_enabled else "版式骨架（横版 16:9 · 顺时针闭环循环）"
+        return (
+            f"{prefix}：锁定唯一闭环结构——{count} 个模块沿大圆周顺时针均匀排布，中央区域保持大面积纯白留空；相邻模块间沿外环画流畅弧形箭头串联（箭头靠目标端、双端留纯白空隙绝不碰线），各模块统一“插图在上、批注在下”。"
+        )
     if not title_enabled:
         if count <= 1:
             return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，居中舒展呈现 1 个带插图与文字批注的完整结构主体，充分利用顶部与中部空间，四周留出均衡纯白边距。"
         if count == 2:
-            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，2 个核心模块采用左右因果或对比结构布局（中间可配两端留白不碰线的流向/对比箭头），模块间留宽阔纯白间距、互不粘连。"
+            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，2 个模块采用左右均衡对比/因果布局（中间可配双端留纯白空隙的水平箭头），统一“插图在上、批注在下”，中间留宽阔纯白通道。"
         if count == 3:
-            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，3 个模块按内容构成左→中→右演进流、上 1 下 2 分支或主图+两侧批注结构（可用两端留白不碰线的手绘箭头串联），相邻模块间保留清晰纯白间距。"
+            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，3 个模块按左 → 中 → 右水平一字排开（节点间用双端留纯白空隙、靠近目标端的短箭头串联），全页统一“插图在上、批注在下”，不画多余内部小引线。"
         if count == 4:
             return (
-                "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，4 个模块按内容构成中心主图+四周引线批注、上总下分结构或折线因果流程图（用两端留白不碰线的手绘箭头串联，拒绝呆板贴纸网格），"
-                "充分利用顶部与中部空间，各模块之间保留清晰纯白隔离通道、互不粘连。"
+                "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，4 个模块采用均衡对称结构（上排 3 个横向递进 + 居中向下总箭头 + 下排居中 1 个破局正解，或 2×2 四象限清晰分区），"
+                "统一全页图文朝向，所有箭头双端留纯白空隙停在插图外轮廓外侧、严禁与插图重叠。"
             )
         if count == 5:
             return (
-                "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，5 个模块按内容构成中心插图+四周弯曲引线文字批注、Z 字形/双排因果流程图或上总下分对比结构（用两端留白不碰线的手绘箭头串联，拒绝呆板贴纸网格），"
-                "充分利用顶部与中部空间，横向与纵向均保留清晰纯白隔离通道、互不粘连。"
+                "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，5 个模块优先采用“最左起点 + 上下双路径分叉对比”或“居中精巧主图(宽≤30%)+四角外圈引线批注”的唯一清晰结构，"
+                "所有箭头必须停在插图最外轮廓外侧留白处、严禁跨越或触碰插图线条。"
             )
         return (
-            f"版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，{count} 个模块按内容构成顶部起点+左右双路径分支对比、中心主图+多方向引线批注或带流向箭头的因果推演图（箭头两端与插图留清晰纯白空隙不碰死，拒绝呆板贴纸网格），"
-            "充分利用顶部与中部空间，各模块之间保留清晰纯白隔离通道、互不粘连。"
+            f"版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，{count} 个模块采用清晰有序的双行流向对比或分叉结构，"
+            "全页统一图文朝向，所有箭头双端留纯白空隙停在插图外轮廓外侧、严禁重叠粘连。"
         )
     if count <= 0:
         return "版式骨架（横版 16:9）：顶部居中主标题，正文区保持大面积清爽纯白留白。"
@@ -969,6 +1006,7 @@ def build_step3_slide_specific_prompt(
         payload["body_elements"],
         canvas_profile,
         title_enabled=effective_title,
+        diagram_layout=str(slide.get("diagram_layout") or ""),
     )
     return (
         f"{skeleton}\n"
@@ -1106,9 +1144,10 @@ def step3_non_overridable_rules_prompt(
         + title_rule
         + body_rule
         + subtitle_rule
-        + "6. 元素拆分与结构完整度铁律：输入中的每个 body_elements 条目对应画面中 1 个独立、归属清晰的视觉模块——\n"
-        "   (a) 模块之间相互独立且有明显距离：相邻模块之间在横向与纵向均须保留清晰连续的纯白隔离通道（不少于 60px，约占画布短边 5%~8%），严禁重叠、相切、压字、共大外框或线条粘连；用于串联逻辑的流向/分支/指向箭头可以自然绘制，但箭头尾端与尖端必须与前后插图各保留清晰纯白呼吸空隙，严禁与插图外框碰死粘连；\n"
-        "   (b) 单个模块内部紧凑完整、支持插图配文字批注：同一模块内的主体插图、专属标签、手写文字批注与局部指向小箭头必须紧密归组（文字既可写在便签、门帘、气泡或卡片内，也可直接手写在插图旁并配弯曲小引线指向主体；短标签优先单行水平横排），严禁把同一模块的部件散落到隔壁模块附近。\n"
+        + "6. 元素拆分与箭头防撞铁律：输入中的每个 body_elements 条目对应画面中 1 个独立、归属清晰的视觉模块——\n"
+        "   (a) 模块间独立留白：相邻模块在横向与纵向须保留清晰连续的纯白隔离通道（不少于 60px，约占画布短边 5%~8%），严禁重叠、相切、压字或共大外框；\n"
+        "   (b) 箭头外轮廓止步、严禁重叠插画：所有流向/分支/引线箭头的尾端与尖端必须停在插图最外轮廓外侧约 25~40px 的纯白空隙中，严禁任何箭头跨越、穿过、压过或触碰人物头发、衣服、袖子、手臂或物件轮廓线（放射解剖图中心主图宽度不超过画布 30%、高度不超过 52%，绝不把箭头伸进身体/物件内部）；流程箭头靠近目标端、略远离起点端；\n"
+        "   (c) 单一箭头层级与图文统一对齐：单页支持插图配文字批注（短标签优先 2~5 字单行水平横排）；流程/分叉/闭环图只画模块间流向箭头，模块内文字批注直接贴放插图正上方或正下方且全页朝向一致，不再叠加杂乱内部弯曲小引线；仅放射解剖图使用外圈指向中心外缘的弯曲引线。\n"
         "7. 参考图只提供风格锚点，不得覆盖以上画布纯白底色、标题策略、元素独立完整约束、正文构图比例和字幕安全区规则。\n"
         "</NonOverridableProductionRules>"
     )
@@ -1849,11 +1888,34 @@ def _generate_slide_image_impl(
                     qa_subs = _project_requires_subtitle_safe_zone(project)
                     qa_title = project_slide_title_enabled(project)
                     qa_is_portrait = qa_canvas.get("orientation") == "portrait"
+                    qa_expected_body_count = 0
+                    try:
+                        qa_contract = read_json_file(
+                            os.path.join(project.run_dir, "planning", "visual_contract.json"),
+                            {},
+                        )
+                        qa_slide = next(
+                            (
+                                item
+                                for item in (qa_contract.get("slides") or [])
+                                if isinstance(item, dict) and str(item.get("slide_id") or "") == str(slide_id)
+                            ),
+                            None,
+                        )
+                        if isinstance(qa_slide, dict):
+                            qa_expected_body_count = sum(
+                                1
+                                for g in (qa_slide.get("visual_groups") or [])
+                                if isinstance(g, dict) and str(g.get("role") or "").strip().lower() != "title"
+                            )
+                    except Exception:
+                        qa_expected_body_count = 0
                     qa_audit = audit_generated_slide_image(
                         save_path,
                         qa_canvas,
                         subtitles_enabled=qa_subs,
                         title_enabled=qa_title,
+                        expected_body_count=qa_expected_body_count,
                     )
                     qa_raw_path = mask_source_raw_path(Path(save_path))
                     if qa_raw_path.exists():
@@ -1922,6 +1984,13 @@ def _generate_slide_image_impl(
                     ):
                         qa_retries_used += 1
                         resume_task_id = ""
+                        if any(str(d).startswith("elements_merged") for d in qa_defects):
+                            anti_merge_hint = (
+                                "\n【防粘连重绘纠偏】：上一版出现元素或箭头粘连成块，本次必须缩小中心主图、"
+                                "加大各模块之间纯白通道，并让所有箭头停在插图外轮廓外侧纯白空隙中，严禁触碰或穿过人物与物件线条。"
+                            )
+                            if "【防粘连重绘纠偏】" not in effective_prompt:
+                                effective_prompt = f"{effective_prompt}{anti_merge_hint}"
                         logger.warning(
                             "Step 3 QA severe defect detected for %s (%s); triggering bounded redraw %d/%d",
                             slide_id,

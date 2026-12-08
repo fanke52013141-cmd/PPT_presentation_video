@@ -956,6 +956,157 @@ def _finalize_ownership_provenance(
     }
 
 
+def _rebind_intergroup_flow_connectors(
+    accepted: list[dict[str, Any]],
+    by_id: dict[str, dict[str, Any]],
+    dominant_ids: dict[str, str],
+    forced_owners: dict[str, str],
+    *,
+    slide: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Reassign small standalone flow arrows between consecutive body groups to the successor.
+
+    In sequential explainer diagrams (`A -> B -> C`), a short independent arrow
+    drawn between node `k` and node `k+1` sometimes lands a few pixels closer to
+    `k`'s illustration than to `k+1`, causing `A ->` to reveal pointing at empty
+    space before `B` appears. Rebinding only small, stroke-like components that
+    sit strictly inside the corridor between consecutive dominant islands fixes
+    progressive reveal order without ever moving labels or illustration parts.
+    """
+    if len(accepted) < 2:
+        return []
+    by_group = {
+        str(item.get("group_id") or ""): item
+        for item in accepted
+        if str(item.get("group_id") or "")
+    }
+    ordered_body_ids: list[str] = []
+    if isinstance(slide, dict):
+        for group in slide.get("visual_groups", []) or []:
+            if not isinstance(group, dict):
+                continue
+            gid = str(group.get("id") or "")
+            role = str(group.get("role") or "").strip().lower()
+            if gid and gid in by_group and role not in {"title", "subtitle"}:
+                ordered_body_ids.append(gid)
+    if len(ordered_body_ids) < 2:
+        ordered_body_ids = [
+            str(item.get("group_id") or "")
+            for item in accepted
+            if str(item.get("group_id") or "")
+        ]
+    if len(ordered_body_ids) < 2:
+        return []
+
+    dominant_bounds: dict[str, tuple[float, float, float, float]] = {}
+    dominant_areas: dict[str, int] = {}
+    for gid in ordered_body_ids:
+        dom_id = dominant_ids.get(gid)
+        dom_elem = by_id.get(dom_id) if dom_id else None
+        if not dom_elem:
+            continue
+        box = dom_elem.get("raw_bbox") if isinstance(dom_elem.get("raw_bbox"), dict) else dom_elem.get("bbox", {})
+        bounds = _box_xyxy(box)
+        if bounds:
+            dominant_bounds[gid] = bounds
+            dominant_areas[gid] = max(1, int(dom_elem.get("area", 0)))
+
+    rebinds: list[dict[str, Any]] = []
+    for idx in range(len(ordered_body_ids) - 1):
+        prev_gid = ordered_body_ids[idx]
+        next_gid = ordered_body_ids[idx + 1]
+        prev_bounds = dominant_bounds.get(prev_gid)
+        next_bounds = dominant_bounds.get(next_gid)
+        if not prev_bounds or not next_bounds:
+            continue
+        dx1, dy1, dx2, dy2 = prev_bounds
+        nx1, ny1, nx2, ny2 = next_bounds
+        dw, dh = max(1.0, dx2 - dx1), max(1.0, dy2 - dy1)
+        nw, nh = max(1.0, nx2 - nx1), max(1.0, ny2 - ny1)
+        min_dom_area = min(dominant_areas.get(prev_gid, 1), dominant_areas.get(next_gid, 1))
+
+        # Detect whether consecutive body groups form a clear horizontal or vertical flow corridor.
+        y_overlap = min(dy2, ny2) - max(dy1, ny1)
+        horiz_corridor = (nx1 >= dx2 - 12.0) and (y_overlap >= 0.30 * min(dh, nh))
+        x_overlap = min(dx2, nx2) - max(dx1, nx1)
+        vert_corridor = (ny1 >= dy2 - 16.0) and (x_overlap >= 0.30 * min(dw, nw))
+        if not (horiz_corridor or vert_corridor):
+            continue
+
+        prev_item = by_group[prev_gid]
+        next_item = by_group[next_gid]
+        to_move: list[tuple[str, str]] = []
+        for raw_eid in list(prev_item.get("element_ids", []) or []):
+            eid = str(raw_eid)
+            if (
+                eid not in by_id
+                or eid == dominant_ids.get(prev_gid)
+                or eid in forced_owners
+            ):
+                continue
+            elem = by_id[eid]
+            area = int(elem.get("area", 0))
+            if area <= 0 or area > min_dom_area * 0.12:
+                continue
+            box = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
+            eb = _box_xyxy(box)
+            if not eb:
+                continue
+            ex1, ey1, ex2, ey2 = eb
+            ew, eh = max(1.0, ex2 - ex1), max(1.0, ey2 - ey1)
+            cx, cy = (ex1 + ex2) * 0.5, (ey1 + ey2) * 0.5
+            fill_ratio = area / max(1.0, ew * eh)
+
+            if horiz_corridor:
+                corridor_w = max(1.0, nx1 - dx2)
+                if (
+                    ew >= 16.0
+                    and eh >= 10.0
+                    and ew >= eh * 0.75
+                    and ew <= max(180.0, corridor_w * 1.4 + 40.0)
+                    and fill_ratio <= 0.65
+                    and ex1 >= dx2 - 16.0
+                    and ex2 <= nx1 + 24.0
+                    and (dx2 - 4.0) <= cx <= (nx1 + 4.0)
+                    and max(dy1, ny1) <= cy <= min(dy2, ny2)
+                    and max(0.0, nx1 - ex2) <= max(120.0, corridor_w * 0.75 + 24.0)
+                ):
+                    to_move.append((eid, "horizontal"))
+                    continue
+            if vert_corridor:
+                corridor_h = max(1.0, ny1 - dy2)
+                if (
+                    eh >= 16.0
+                    and ew >= 10.0
+                    and eh >= ew * 0.75
+                    and eh <= max(180.0, corridor_h * 1.4 + 40.0)
+                    and fill_ratio <= 0.75
+                    and ey1 >= dy2 - 16.0
+                    and ey2 <= ny1 + 24.0
+                    and (dy2 - 4.0) <= cy <= (ny1 + 4.0)
+                    and max(dx1, nx1) <= cx <= min(dx2, nx2)
+                    and max(0.0, ny1 - ey2) <= max(120.0, corridor_h * 0.75 + 24.0)
+                ):
+                    to_move.append((eid, "vertical"))
+
+        for eid, axis in to_move:
+            prev_item["element_ids"] = [v for v in (prev_item.get("element_ids") or []) if str(v) != eid]
+            prev_item["residual_element_ids"] = [v for v in (prev_item.get("residual_element_ids") or []) if str(v) != eid]
+            if isinstance(prev_item.get("element_origins"), dict):
+                prev_item["element_origins"].pop(eid, None)
+            next_item["element_ids"] = list(dict.fromkeys([*(next_item.get("element_ids") or []), eid]))
+            next_origins = next_item.setdefault("element_origins", {})
+            if isinstance(next_origins, dict):
+                next_origins[eid] = ASSIGNMENT_SOURCE_RULE
+            rebinds.append({
+                "element_id": eid,
+                "from_group_id": prev_gid,
+                "to_group_id": next_gid,
+                "axis": axis,
+            })
+    return rebinds
+
+
 def _complete_component_coverage(
     match_payload: dict[str, Any],
     elements_payload: dict[str, Any],
@@ -1401,6 +1552,16 @@ def _complete_component_coverage(
                     seen_element_owners[eid] = g_idx
                     deduped_eids.append(eid)
         item["element_ids"] = deduped_eids
+
+    connector_rebinds = _rebind_intergroup_flow_connectors(
+        accepted,
+        by_id,
+        dominant_ids,
+        forced_owners,
+        slide=slide,
+    )
+    if connector_rebinds:
+        match_payload["intergroup_connector_rebinds"] = connector_rebinds
 
     provenance = _finalize_ownership_provenance(
         accepted,

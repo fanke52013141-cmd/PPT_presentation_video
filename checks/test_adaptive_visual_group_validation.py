@@ -185,8 +185,8 @@ def test_step3_production_rules_enforce_title_isolation_and_island_gap() -> None
     assert "y=210..235" in landscape_rules
     assert "纯白水平隔离带" in landscape_rules
     assert "body_elements" in landscape_rules and "60px" in landscape_rules
+    assert "箭头外轮廓止步" in landscape_rules
     assert "支持插图配文字批注" in landscape_rules
-    assert "流向/分支/指向箭头" in landscape_rules
 
     portrait_rules = step3_non_overridable_rules_prompt("9:16")
     assert "y=170..180" in portrait_rules
@@ -257,7 +257,7 @@ def test_step3_prompt_migration_layout_skeleton_and_image_audit(tmp_path) -> Non
         proj_dir / "planning" / image_workflow.STEP3_IMAGE_PROMPTS_FILE,
         {"version": "step3_image_prompt_settings_v1", "system_content": legacy_v3},
     )
-    assert "step3_image_v6_structured_atomic_elements" in image_workflow.read_step3_image_system_content(proj)
+    assert "step3_image_v7_blueprint_no_overlap" in image_workflow.read_step3_image_system_content(proj)
     write_json_atomic(
         proj_dir / "planning" / image_workflow.STEP3_IMAGE_PROMPTS_FILE,
         {"version": "step3_image_prompt_settings_v1", "system_content": "CUSTOM USER STEP3 PROMPT"},
@@ -278,6 +278,24 @@ def test_step3_prompt_migration_layout_skeleton_and_image_audit(tmp_path) -> Non
     p_prompt = image_workflow.build_step3_slide_specific_prompt(two_body_slide, "9:16")
     assert "左右分栏布局" in l_prompt
     assert "上下垂直堆叠布局" in p_prompt and "禁止左右挤窄并排" in p_prompt
+
+    # 2b. Deterministic diagram_layout blueprint expands in Step 3 slide prompt.
+    radial_slide = {
+        "slide_id": "slide_003",
+        "show_title": False,
+        "diagram_layout": "radial_anatomy",
+        "visual_groups": [
+            {"role": "content_body", "visual_type": "picture", "visual_anchor": "中心女孩"},
+            {"role": "content_body", "visual_type": "picture", "visual_anchor": "左上批注"},
+            {"role": "content_body", "visual_type": "picture", "visual_anchor": "右上批注"},
+            {"role": "content_body", "visual_type": "picture", "visual_anchor": "左下批注"},
+            {"role": "content_body", "visual_type": "picture", "visual_anchor": "右下批注"},
+        ],
+    }
+    radial_prompt = image_workflow.build_step3_slide_specific_prompt(radial_slide, "16:9", title_enabled=False)
+    assert "中心放射解剖结构" in radial_prompt
+    assert "宽度不超过画布 30%" in radial_prompt
+    assert "绝对防撞铁律" in radial_prompt
 
     # 3. Fast pure-NumPy Step 3 image QA audit detects clean vs defective images.
     from PIL import ImageDraw
@@ -304,4 +322,81 @@ def test_step3_prompt_migration_layout_skeleton_and_image_audit(tmp_path) -> Non
     dirty_report = audit_generated_slide_image(dirty_path, canvas, subtitles_enabled=True)
     assert dirty_report["border_min_p10"] <= 242
     assert dirty_report["subtitle_overflow_ratio"] > 0.1
+
+    # 4. Step 3 connected-component anti-merge QA catches welded elements vs separated elements.
+    from image_layout_service import detect_severe_step3_image_defects, step3_image_qa_score
+
+    sep_img = Image.new("RGB", (1920, 1080), (255, 255, 255))
+    ds = ImageDraw.Draw(sep_img)
+    ds.rectangle((160, 120, 560, 480), fill=(40, 80, 140))
+    ds.rectangle((760, 120, 1160, 480), fill=(40, 120, 90))
+    ds.rectangle((1360, 120, 1760, 480), fill=(180, 90, 40))
+    ds.rectangle((760, 580, 1160, 880), fill=(120, 60, 160))
+    sep_path = tmp_path / "separated.png"
+    sep_img.save(sep_path)
+    sep_report = audit_generated_slide_image(sep_path, canvas, subtitles_enabled=True, title_enabled=False, expected_body_count=4)
+    assert sep_report["elements_merged"] is False
+    assert detect_severe_step3_image_defects(sep_report, subtitles_enabled=True) == []
+
+    merged_img = Image.new("RGB", (1920, 1080), (255, 255, 255))
+    dm = ImageDraw.Draw(merged_img)
+    dm.rectangle((160, 120, 560, 480), fill=(40, 80, 140))
+    dm.rectangle((760, 120, 1160, 480), fill=(40, 120, 90))
+    dm.rectangle((1360, 120, 1760, 480), fill=(180, 90, 40))
+    # Weld all three into one giant connected component via thick bar
+    dm.rectangle((540, 270, 1380, 320), fill=(30, 30, 30))
+    merged_path = tmp_path / "merged.png"
+    merged_img.save(merged_path)
+    merged_report = audit_generated_slide_image(merged_path, canvas, subtitles_enabled=True, title_enabled=False, expected_body_count=3)
+    assert merged_report["elements_merged"] is True
+    merged_defects = detect_severe_step3_image_defects(merged_report, subtitles_enabled=True)
+    assert any(d.startswith("elements_merged") for d in merged_defects)
+    assert step3_image_qa_score(sep_report) > step3_image_qa_score(merged_report)
+    # Single-element slides are never flagged as merged
+    single_report = audit_generated_slide_image(merged_path, canvas, subtitles_enabled=True, title_enabled=False, expected_body_count=1)
+    assert single_report["elements_merged"] is False
+
+
+def test_ai_mask_rebinds_intergroup_flow_arrow_to_successor() -> None:
+    from ai_mask_assignment import _rebind_intergroup_flow_connectors
+
+    slide = {
+        "slide_id": "slide_001",
+        "visual_groups": [
+            {"id": "g1", "role": "content_body"},
+            {"id": "g2", "role": "content_body"},
+            {"id": "g3", "role": "content_body"},
+        ],
+    }
+    by_id = {
+        "dom_1": {"element_id": "dom_1", "area": 74000, "raw_bbox": {"x": 360, "y": 60, "w": 330, "h": 430}},
+        "dom_2": {"element_id": "dom_2", "area": 87000, "raw_bbox": {"x": 800, "y": 90, "w": 354, "h": 355}},
+        "dom_3": {"element_id": "dom_3", "area": 71000, "raw_bbox": {"x": 1225, "y": 140, "w": 335, "h": 330}},
+        "arrow_23": {"element_id": "arrow_23", "area": 1880, "raw_bbox": {"x": 1155, "y": 216, "w": 80, "h": 57}},
+        "label_2": {"element_id": "label_2", "area": 2400, "raw_bbox": {"x": 910, "y": 460, "w": 140, "h": 48}},
+    }
+    accepted = [
+        {"group_id": "g1", "element_ids": ["dom_1"], "element_origins": {"dom_1": "model"}},
+        {
+            "group_id": "g2",
+            "element_ids": ["dom_2", "arrow_23", "label_2"],
+            "element_origins": {"dom_2": "model", "arrow_23": "completion", "label_2": "model"},
+        },
+        {"group_id": "g3", "element_ids": ["dom_3"], "element_origins": {"dom_3": "model"}},
+    ]
+    rebinds = _rebind_intergroup_flow_connectors(
+        accepted,
+        by_id,
+        {"g1": "dom_1", "g2": "dom_2", "g3": "dom_3"},
+        {},
+        slide=slide,
+    )
+    assert len(rebinds) == 1
+    assert rebinds[0]["element_id"] == "arrow_23"
+    assert rebinds[0]["from_group_id"] == "g2"
+    assert rebinds[0]["to_group_id"] == "g3"
+    assert "arrow_23" not in accepted[1]["element_ids"]
+    assert "label_2" in accepted[1]["element_ids"]
+    assert "arrow_23" in accepted[2]["element_ids"]
+
 

@@ -184,7 +184,9 @@ def test_step3_production_rules_enforce_title_isolation_and_island_gap() -> None
     landscape_rules = step3_non_overridable_rules_prompt("16:9")
     assert "y=210..235" in landscape_rules
     assert "纯白水平隔离带" in landscape_rules
-    assert "body_elements" in landscape_rules and "24px" in landscape_rules
+    assert "body_elements" in landscape_rules and "60px" in landscape_rules
+    assert "支持插图配文字批注" in landscape_rules
+    assert "流向/分支/指向箭头" in landscape_rules
 
     portrait_rules = step3_non_overridable_rules_prompt("9:16")
     assert "y=170..180" in portrait_rules
@@ -255,7 +257,7 @@ def test_step3_prompt_migration_layout_skeleton_and_image_audit(tmp_path) -> Non
         proj_dir / "planning" / image_workflow.STEP3_IMAGE_PROMPTS_FILE,
         {"version": "step3_image_prompt_settings_v1", "system_content": legacy_v3},
     )
-    assert "step3_image_v4_visual_clarity" in image_workflow.read_step3_image_system_content(proj)
+    assert "step3_image_v6_structured_atomic_elements" in image_workflow.read_step3_image_system_content(proj)
     write_json_atomic(
         proj_dir / "planning" / image_workflow.STEP3_IMAGE_PROMPTS_FILE,
         {"version": "step3_image_prompt_settings_v1", "system_content": "CUSTOM USER STEP3 PROMPT"},

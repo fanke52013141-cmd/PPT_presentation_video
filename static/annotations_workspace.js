@@ -1402,8 +1402,8 @@ function addAnnotationFromCandidate(tokenId) {
     trigger_mode: anchor ? 'anchor_start' : 'manual',
     offset_sec: 0,
     draw_duration_sec: Number(defaults.draw_duration_sec || 0.6),
-    hold_mode: anchor ? 'beat_end' : 'slide_end',
-    exit_duration_sec: Number(defaults.exit_duration_sec || 0.15),
+    hold_mode: defaults.hold_mode || 'slide_end',
+    exit_duration_sec: defaults.exit_duration_sec != null ? Number(defaults.exit_duration_sec) : 0,
   };
   if (!anchor) {
     timing.manual_start_sec = 0;

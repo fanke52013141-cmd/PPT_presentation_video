@@ -100,3 +100,14 @@ const multi = {...EVENT, strokes: [
 assert.equal(playback.rasterFrameIndex(multi,multi.strokes[1],1,.2,18),-1);
 assert.equal(playback.rasterFrameIndex(multi,multi.strokes[1],1,1,18),17);
 assert.equal(playback.sampleEvent({...EVENT,start_sec:1.011},1.0).phase,'hidden');
+
+// persist_to_slide_end=true stays visible at and beyond slide_duration (including crossfade tail)
+const persistent = {
+  ...EVENT,
+  hold_end_sec: 8.0,
+  exit_end_sec: 8.0,
+  persist_to_slide_end: true,
+};
+assert.deepEqual(playback.sampleEvent(persistent, 8.0), { phase: 'hold', pathProgress: 1, opacityScale: 1, drawProgress: 1 });
+assert.deepEqual(playback.sampleEvent(persistent, 8.35), { phase: 'hold', pathProgress: 1, opacityScale: 1, drawProgress: 1 });
+

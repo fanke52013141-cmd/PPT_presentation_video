@@ -455,6 +455,15 @@ def is_toapis_image_provider(provider: Optional[str], base_url: Optional[str] = 
     return str(provider or "").strip().lower() == "toapis" or "toapis." in str(base_url or "").lower()
 
 
+def is_minimal_generations_image_provider(base_url: Optional[str], model: Optional[str] = None) -> bool:
+    """Identify text-to-image relays that only accept POST /v1/images/generations {model,prompt,n,size}."""
+    url_l = str(base_url or "").strip().lower()
+    if "api.999555999.com" in url_l:
+        return True
+    model_l = str(model or "").strip().lower()
+    return model_l in {"gpt-image-2.5", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6"}
+
+
 def _toapis_base_url(base_url: Optional[str]) -> str:
     return (str(base_url or "").strip() or "https://toapis.cn").rstrip("/")
 
@@ -902,6 +911,12 @@ def generate_image_response(
                     size_error,
                 )
                 return _generate(**kwargs)
+
+    if is_minimal_generations_image_provider(base_url, model):
+        return _generate(
+            **kwargs,
+            size=size,
+        )
 
     try:
         return _generate(

@@ -100,7 +100,9 @@ def test_legacy_checks():
     assert "逐字还原整页演讲稿" in visual_prompt
     assert "insufficient_visual_groups_for_independent_objects" in mask.DEFAULT_METHODOLOGY
     assert "必要且最小" in image_prompt
-    assert "step3_image_v4_visual_clarity" in step3_system_prompt
+    assert "step3_image_v6_structured_atomic_elements" in step3_system_prompt
+    assert "单个元素内部完整连贯" in step3_system_prompt
+    assert "流向/分支/引线箭头" in step3_system_prompt
     assert "严禁生成国徽" in step3_system_prompt
     assert "`main_title` 和 `body_elements`" in step3_system_prompt
     assert "固定生产合同" in step3_system_prompt

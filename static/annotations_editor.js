@@ -389,15 +389,15 @@ function addAnnotationRegion(polygon) {
       offset_sec: 0,
       manual_start_sec: 0,
       draw_duration_sec: Number(defaults.draw_duration_sec || 0.6),
-      hold_mode: 'slide_end',
-      exit_duration_sec: Number(defaults.exit_duration_sec || 0.15),
+      hold_mode: defaults.hold_mode || 'slide_end',
+      exit_duration_sec: defaults.exit_duration_sec != null ? Number(defaults.exit_duration_sec) : 0,
     },
   };
   pushAnnotationHistory();
   const localId = nextLocalAnnotationId();
   if (ANNOTATIONS_WS.pendingNarrationAnchor) {
     item.anchor = ANNOTATIONS_WS.pendingNarrationAnchor;
-    item.timing = {...item.timing, trigger_mode: 'anchor_start', hold_mode: 'beat_end'};
+    item.timing = {...item.timing, trigger_mode: 'anchor_start'};
     delete item.timing.manual_start_sec;
   }
   const stored = { ...item, annotation_id: localId };
@@ -452,7 +452,7 @@ function addAnnotationFreehand(points, pathStrokes = null) {
   const localId = nextLocalAnnotationId();
   if (ANNOTATIONS_WS.pendingNarrationAnchor) {
     item.anchor = ANNOTATIONS_WS.pendingNarrationAnchor;
-    item.timing = {...item.timing, trigger_mode: 'anchor_start', hold_mode: 'beat_end'};
+    item.timing = {...item.timing, trigger_mode: 'anchor_start'};
     delete item.timing.manual_start_sec;
   }
   const stored = { ...item, annotation_id: localId };
@@ -484,8 +484,8 @@ function buildManualRegionItem(polygon) {
       offset_sec: 0,
       manual_start_sec: 0,
       draw_duration_sec: Number(defaults.draw_duration_sec || 0.6),
-      hold_mode: 'slide_end',
-      exit_duration_sec: Number(defaults.exit_duration_sec || 0.15),
+      hold_mode: defaults.hold_mode || 'slide_end',
+      exit_duration_sec: defaults.exit_duration_sec != null ? Number(defaults.exit_duration_sec) : 0,
     },
   };
 }
@@ -507,7 +507,6 @@ function annotationNarrationAnchorPicked(anchor) {
   const index = ANNOTATIONS_WS.page.items.indexOf(item);
   const timing = { ...item.timing, trigger_mode: 'anchor_start' };
   delete timing.manual_start_sec;
-  if (timing.hold_mode === 'slide_end') timing.hold_mode = 'beat_end';
   const stored = { ...item, anchor, timing };
   if (String(item.annotation_id).startsWith('local_') && item.__deferredAdd) {
     // 首次提交:文字目标必须带锚点,直接随 add 落盘
@@ -624,8 +623,8 @@ function renderAnnotationItemEditor() {
     </label>
     <label class="annotation-field">保留方式
       <select id="annotation-edit-timing-hold">
-        <option value="beat_end"${(timing.hold_mode || 'beat_end') === 'beat_end' ? ' selected' : ''}>到语块结束</option>
-        <option value="slide_end"${timing.hold_mode === 'slide_end' ? ' selected' : ''}>到页面结束</option>
+        <option value="slide_end"${(timing.hold_mode || 'slide_end') === 'slide_end' ? ' selected' : ''}>保留到本页结束（不消失）</option>
+        <option value="beat_end"${timing.hold_mode === 'beat_end' ? ' selected' : ''}>到语块结束</option>
         <option value="duration"${timing.hold_mode === 'duration' ? ' selected' : ''}>固定时长</option>
       </select>
     </label>
@@ -849,10 +848,12 @@ function bindAnnotationEditorEvents(annotationId) {
     if (triggerMode.value === 'manual') {
       timing.manual_start_sec = Number(item.timing.manual_start_sec || 0);
       timing.time_reference = 'slide';
-      if (!item.anchor && timing.hold_mode === 'beat_end') timing.hold_mode = 'slide_end';
+      if (!item.anchor && timing.hold_mode === 'beat_end') {
+        timing.hold_mode = 'slide_end';
+        timing.exit_duration_sec = 0;
+      }
     } else {
       delete timing.manual_start_sec;
-      if (timing.hold_mode === 'slide_end') timing.hold_mode = 'beat_end';
     }
     queueAnnotationItemPatch(annotationId, { timing });
     renderAnnotationItemEditor();
@@ -869,8 +870,14 @@ function bindAnnotationEditorEvents(annotationId) {
     if (holdDurationField) holdDurationField.classList.toggle('hidden', hold.value !== 'duration');
     scheduleAnnotationStyleCommit(annotationId, item => {
       const timing = { ...item.timing, hold_mode: hold.value };
-      if (hold.value !== 'duration') delete timing.hold_duration_sec;
-      else timing.hold_duration_sec = Number(editor.querySelector('#annotation-edit-timing-hold-duration')?.value || 3);
+      if (hold.value === 'slide_end') {
+        delete timing.hold_duration_sec;
+        timing.exit_duration_sec = 0;
+      } else {
+        if (hold.value !== 'duration') delete timing.hold_duration_sec;
+        else timing.hold_duration_sec = Number(editor.querySelector('#annotation-edit-timing-hold-duration')?.value || 3);
+        if (!(Number(timing.exit_duration_sec) > 0)) timing.exit_duration_sec = 0.15;
+      }
       return { timing };
     });
   });

@@ -63,7 +63,9 @@
     if (t < drawEnd) {
       return { phase: 'drawing', pathProgress: drawProgress, opacityScale: 1, drawProgress };
     }
-    if (t < holdEnd) return { phase: 'hold', pathProgress: 1, opacityScale: 1, drawProgress: 1 };
+    if (event.persist_to_slide_end === true || t < holdEnd) {
+      return { phase: 'hold', pathProgress: 1, opacityScale: 1, drawProgress: 1 };
+    }
     if (t < exitEnd) {
       const fade = 1 - (t - holdEnd) / Math.max(EPS, exitEnd - holdEnd);
       return { phase: 'exit', pathProgress: 1, opacityScale: Math.max(0, fade), drawProgress: 1 };

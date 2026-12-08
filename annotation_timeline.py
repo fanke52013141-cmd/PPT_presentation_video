@@ -61,9 +61,10 @@ class TimelineEvent:
     scheduling_note: str  # "" | delayed | needs_review 原因
     needs_review: bool
     strokes: Tuple[Dict[str, Any], ...] = ()
+    persist_to_slide_end: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload = {
             "annotation_id": self.annotation_id,
             "beat_id": self.beat_id,
             "target": {"kind": self.target_kind, "token_ids": list(self.token_ids)},
@@ -80,6 +81,9 @@ class TimelineEvent:
             "scheduling_note": self.scheduling_note,
             "needs_review": self.needs_review,
         }
+        if self.persist_to_slide_end:
+            payload["persist_to_slide_end"] = True
+        return payload
 
 
 def _resolve_start(item: Any, beat_times: Dict[str, Tuple[float, float]]) -> Tuple[Optional[float], str, bool]:
@@ -233,6 +237,9 @@ def build_annotation_timeline(
             issues.append({"annotation_id": item.annotation_id, "reason": "drawing_concurrency_exceeded"})
             continue
         note = "compressed" if draw_frames / fps + 1e-7 < requested_draw else ("deferred_to_ready" if deferred_to_ready else "")
+        persist_to_slide_end = (
+            timing.hold_mode == "slide_end" and max(0.0, float(timing.exit_duration_sec)) <= 0.0
+        )
         event = TimelineEvent(
             annotation_id=item.annotation_id, beat_id=item.anchor.beat_id if item.anchor else None,
             target_kind=item.target.kind, token_ids=tuple(item.target.token_ids),
@@ -241,6 +248,7 @@ def build_annotation_timeline(
             start_sec=start, draw_end_sec=draw_end, hold_end_sec=hold_end, exit_end_sec=exit_end,
             timing_source=source, scheduling_note=note, needs_review=review,
             strokes=schedule_strokes(strokes, draw_frames / fps, fps),
+            persist_to_slide_end=persist_to_slide_end,
         )
         events.append(event)
     payload = {

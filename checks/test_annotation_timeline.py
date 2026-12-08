@@ -261,3 +261,13 @@ def test_inputs_recorded():
     assert payload["time_reference"] == "slide"
     # 页长按帧量化(30fps 下 8.0s 不变)
     assert payload["slide_duration_sec"] == SLIDE_DURATION
+
+
+def test_slide_end_zero_exit_persists_without_disappearing():
+    payload, issues = _build([_item("ann_keep", hold="slide_end", exit=0.0)])
+    assert issues == []
+    event = payload["events"][0]
+    assert event["hold_end_sec"] == SLIDE_DURATION
+    assert event["exit_end_sec"] == SLIDE_DURATION
+    assert event["persist_to_slide_end"] is True
+

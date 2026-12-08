@@ -32,6 +32,12 @@ BUILTIN_IMAGE_STYLE_TEMPLATES: dict[str, dict[str, Any]] = {
             "references/style_reference/PPT示例.png",
         ],
     },
+    "handdrawn_science": {
+        "name": "手绘科普风格",
+        "summary": "纯白底极简手绘线稿与柔和低饱和局部上色，无标题开放构图，每页讲一个问题、由多个独立完整的手绘元素构成。",
+        "style_path": "config/builtin_image_styles/handdrawn_science.yaml",
+        "reference_dir": "references/style_reference/handdrawn_science",
+    },
     "government_brief": {
         "name": "政务教学风",
         "summary": "藏青与政务蓝主导的克制信息图，适合政策解读、案例分析和规范答题。",

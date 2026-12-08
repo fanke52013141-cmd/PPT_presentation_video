@@ -467,7 +467,7 @@ class AnnotationPlanner:
                     style=item_style,
                     timing=AnnotationTiming(
                         trigger_mode="anchor_start", offset_sec=0.0, draw_duration_sec=0.6,
-                        hold_mode="beat_end", hold_duration_sec=None, exit_duration_sec=0.15,
+                        hold_mode="slide_end", hold_duration_sec=None, exit_duration_sec=0.0,
                     ),
                     status=AnnotationStatus(
                         content="draft",

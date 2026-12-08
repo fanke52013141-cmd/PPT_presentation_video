@@ -594,11 +594,15 @@ def test_built_in_creation_presets_are_valid() -> None:
     import creation_config_service
 
     presets = creation_config_defaults.built_in_creation_presets()
-    assert "standard_ppt" in presets and "whiteboard_handdrawn" in presets
+    assert "standard_ppt" in presets and "whiteboard_handdrawn" in presets and "handdrawn_science" in presets
     assert presets["standard_ppt"]["payload"]["slide_title"]["enabled"] is True
     assert presets["whiteboard_handdrawn"]["payload"]["slide_title"]["enabled"] is False
     assert presets["whiteboard_handdrawn"]["payload"]["mask"]["default_reveal"] == "scratch_reveal"
     assert presets["whiteboard_handdrawn"]["payload"]["audio_mix"]["scratch_pen_enabled"] is True
+    assert presets["handdrawn_science"]["payload"]["slide_title"]["enabled"] is False
+    assert presets["handdrawn_science"]["payload"]["image_style"]["template_id"] == "handdrawn_science"
+    assert presets["handdrawn_science"]["payload"]["automation"]["ai_mask_annotation"] is True
+    assert presets["handdrawn_science"]["payload"]["automation"]["annotation_annotation"] is True
     for entry in presets.values():
         validated = creation_config_service.validate_payload(entry["payload"])
         assert isinstance(validated, dict)

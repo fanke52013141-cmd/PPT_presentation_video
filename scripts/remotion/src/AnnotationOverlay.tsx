@@ -38,6 +38,7 @@ export type AnnotationTimelineEvent = {
   draw_end_sec: number;
   hold_end_sec: number;
   exit_end_sec: number;
+  persist_to_slide_end?: boolean;
   style: {
     type: string;
     color: string;

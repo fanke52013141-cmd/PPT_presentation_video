@@ -133,6 +133,19 @@ def built_in_creation_presets() -> dict[str, dict[str, Any]]:
         "transition_type": "crossfade",
     }
 
+    base_hs = default_creation_config_payload()
+    base_hs["slide_title"] = {"enabled": False}
+    base_hs["image_style"]["template_id"] = "handdrawn_science"
+    base_hs["image_style"]["auto_style_anchor"] = True
+    base_hs["mask"] = {"enabled": True, "default_reveal": "crop_fade_up"}
+    base_hs["automation"]["ai_mask_annotation"] = True
+    base_hs["automation"]["annotation_annotation"] = True
+    base_hs["audio_mix"] = {
+        "sfx_enabled": True,
+        "scratch_pen_enabled": None,
+        "transition_type": "crossfade",
+    }
+
     return {
         "standard_ppt": {
             "name": "标准 PPT 精讲（带标题 + 淡入 + AI 勾画）",
@@ -141,5 +154,9 @@ def built_in_creation_presets() -> dict[str, dict[str, Any]]:
         "whiteboard_handdrawn": {
             "name": "白底手绘科普（无标题 + 45° 粗马克笔 + 纸面音效）",
             "payload": base_wb,
+        },
+        "handdrawn_science": {
+            "name": "手绘科普风格（无标题 + 独立完整元素 + AI Mask + 批注）",
+            "payload": base_hs,
         },
     }

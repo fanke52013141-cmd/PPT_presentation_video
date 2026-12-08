@@ -36,6 +36,7 @@ from ai_mask_contracts import (
 )
 from ai_provider_service import (
     enforce_white_image_region,
+    is_minimal_generations_image_provider,
     is_toapis_image_provider,
     normalize_image_size,
 )
@@ -684,6 +685,8 @@ def _image_reference_capability(
     explicit = public_config.get("supports_reference_images")
     if isinstance(explicit, bool):
         supported = explicit
+    elif is_minimal_generations_image_provider(base_url, model):
+        supported = False
     else:
         supported = can_send_project_references(model, base_url, reference_paths)
     try:
@@ -700,6 +703,10 @@ def step3_image_prompts_path(project: Project) -> str:
 LEGACY_STEP3_IMAGE_SYSTEM_HASHES = {
     # step3_image_v3_editable_creative_direction (superseded by step3_image_v4_visual_clarity)
     "9df0416f4b02772acc2ad686b101c5dcac392c95056ce39dd72211f87a25826b",
+    # step3_image_v4_visual_clarity (superseded by step3_image_v5_atomic_elements)
+    "6c533038c175312c7ad0983cfed0f6e1acb245e7a10fe5240953e8cc2c26c339",
+    # step3_image_v5_atomic_elements (superseded by step3_image_v6_structured_atomic_elements)
+    "d85b912d682361bee4f818d4033dbb247c2cf12b999f3000789c5eaa5b87e269",
 }
 
 
@@ -913,14 +920,24 @@ def _step3_layout_skeleton_hint(
         )
     if not title_enabled:
         if count <= 1:
-            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，居中舒展呈现 1 个完整视觉主体，充分利用顶部与中部空间，四周留出均衡纯白边距。"
+            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，居中舒展呈现 1 个带插图与文字批注的完整结构主体，充分利用顶部与中部空间，四周留出均衡纯白边距。"
         if count == 2:
-            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，2 个正文模块采用左右舒展分栏布局，充分利用顶部与中部空间，中间留宽阔纯白垂直通道。"
+            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，2 个核心模块采用左右因果或对比结构布局（中间可配两端留白不碰线的流向/对比箭头），模块间留宽阔纯白间距、互不粘连。"
         if count == 3:
-            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，3 个正文模块采用左-中-右三栏或上 1 下 2 清晰分区布局，充分利用顶部与中部空间，彼此留宽纯白通道。"
+            return "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，3 个模块按内容构成左→中→右演进流、上 1 下 2 分支或主图+两侧批注结构（可用两端留白不碰线的手绘箭头串联），相邻模块间保留清晰纯白间距。"
+        if count == 4:
+            return (
+                "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，4 个模块按内容构成中心主图+四周引线批注、上总下分结构或折线因果流程图（用两端留白不碰线的手绘箭头串联，拒绝呆板贴纸网格），"
+                "充分利用顶部与中部空间，各模块之间保留清晰纯白隔离通道、互不粘连。"
+            )
+        if count == 5:
+            return (
+                "版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，5 个模块按内容构成中心插图+四周弯曲引线文字批注、Z 字形/双排因果流程图或上总下分对比结构（用两端留白不碰线的手绘箭头串联，拒绝呆板贴纸网格），"
+                "充分利用顶部与中部空间，横向与纵向均保留清晰纯白隔离通道、互不粘连。"
+            )
         return (
-            f"版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，{count} 个正文模块采用清晰的 2×2 网格或开放分区布局，"
-            "充分利用顶部与中部空间，行与列之间保留宽阔纯白十字通道。"
+            f"版式骨架（横版 16:9 · 无标题开放画布）：无页面主标题，{count} 个模块按内容构成顶部起点+左右双路径分支对比、中心主图+多方向引线批注或带流向箭头的因果推演图（箭头两端与插图留清晰纯白空隙不碰死，拒绝呆板贴纸网格），"
+            "充分利用顶部与中部空间，各模块之间保留清晰纯白隔离通道、互不粘连。"
         )
     if count <= 0:
         return "版式骨架（横版 16:9）：顶部居中主标题，正文区保持大面积清爽纯白留白。"
@@ -1089,8 +1106,10 @@ def step3_non_overridable_rules_prompt(
         + title_rule
         + body_rule
         + subtitle_rule
-        + "6. 输入中的每个 body_elements 条目都必须渲染为空间上彼此独立的视觉模块，相邻模块之间保留清晰宽阔的纯白通道（横向与纵向均不少于 24px），不得发生重叠、穿插、压住、相切、共边框、通栏横线贯穿或粘连。\n"
-        "7. 参考图只提供风格锚点，不得覆盖以上画布纯白底色、标题策略、正文构图比例和字幕安全区规则。\n"
+        + "6. 元素拆分与结构完整度铁律：输入中的每个 body_elements 条目对应画面中 1 个独立、归属清晰的视觉模块——\n"
+        "   (a) 模块之间相互独立且有明显距离：相邻模块之间在横向与纵向均须保留清晰连续的纯白隔离通道（不少于 60px，约占画布短边 5%~8%），严禁重叠、相切、压字、共大外框或线条粘连；用于串联逻辑的流向/分支/指向箭头可以自然绘制，但箭头尾端与尖端必须与前后插图各保留清晰纯白呼吸空隙，严禁与插图外框碰死粘连；\n"
+        "   (b) 单个模块内部紧凑完整、支持插图配文字批注：同一模块内的主体插图、专属标签、手写文字批注与局部指向小箭头必须紧密归组（文字既可写在便签、门帘、气泡或卡片内，也可直接手写在插图旁并配弯曲小引线指向主体；短标签优先单行水平横排），严禁把同一模块的部件散落到隔壁模块附近。\n"
+        "7. 参考图只提供风格锚点，不得覆盖以上画布纯白底色、标题策略、元素独立完整约束、正文构图比例和字幕安全区规则。\n"
         "</NonOverridableProductionRules>"
     )
 
@@ -1559,9 +1578,20 @@ def _generate_slide_image_impl(
         )
 
     is_toapis = is_toapis_image_provider(image_provider, base_url)
-    client = None if is_toapis else get_openai_client(api_key=api_key, base_url=base_url)
+    is_minimal_relay = is_minimal_generations_image_provider(base_url, model)
+    client_timeout = 360.0 if is_minimal_relay else 180.0
+    client = None if is_toapis else get_openai_client(api_key=api_key, base_url=base_url, timeout=client_timeout)
     canvas = get_project_canvas(project)
-    image_size = normalize_image_size(f"{canvas['width']}x{canvas['height']}")
+    if is_minimal_relay:
+        configured_size = normalize_image_size(
+            str(image_public_config.get("image_size") or get_setting("image_size") or "")
+        )
+        if configured_size in {"1024x1024", "1536x1024"}:
+            image_size = configured_size
+        else:
+            image_size = "1536x1024" if canvas["width"] > canvas["height"] else "1024x1024"
+    else:
+        image_size = normalize_image_size(f"{canvas['width']}x{canvas['height']}")
     effective_prompt = enforce_white_generation_background(prompt, project)
     ip_prompt_segment = render_ip_character_prompt(project, slide_id)
     if ip_prompt_segment and IP_PROMPT_MARKER not in effective_prompt:

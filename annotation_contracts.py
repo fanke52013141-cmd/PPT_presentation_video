@@ -529,7 +529,7 @@ class AnnotationTiming:
         draw_duration = _check_number(
             issues, f"{path}.draw_duration_sec", data.get("draw_duration_sec"), minimum=0.05, maximum=10.0
         )
-        hold_mode = _check_enum(issues, f"{path}.hold_mode", data.get("hold_mode", "beat_end"), HOLD_MODES)
+        hold_mode = _check_enum(issues, f"{path}.hold_mode", data.get("hold_mode", "slide_end"), HOLD_MODES)
         hold_duration: Optional[float] = None
         if hold_mode == "duration":
             hold_duration = _check_number(
@@ -539,8 +539,9 @@ class AnnotationTiming:
             issues.append(
                 Issue(f"{path}.hold_duration_sec", "not_allowed", "仅 hold_mode=duration 允许 hold_duration_sec")
             )
+        default_exit = 0.0 if (hold_mode or "slide_end") == "slide_end" else 0.15
         exit_duration = _check_number(
-            issues, f"{path}.exit_duration_sec", data.get("exit_duration_sec", 0.15), minimum=0.0, maximum=5.0
+            issues, f"{path}.exit_duration_sec", data.get("exit_duration_sec", default_exit), minimum=0.0, maximum=5.0
         )
         manual_start: Optional[float] = None
         calibration_stale = data.get("calibration_stale", False)
@@ -562,7 +563,7 @@ class AnnotationTiming:
             trigger_mode=trigger or "anchor_start",
             offset_sec=float(offset or 0.0),
             draw_duration_sec=float(draw_duration or 0.6),
-            hold_mode=hold_mode or "beat_end",
+            hold_mode=hold_mode or "slide_end",
             hold_duration_sec=hold_duration,
             exit_duration_sec=float(exit_duration or 0.0),
             manual_start_sec=manual_start,
@@ -905,7 +906,8 @@ def default_annotation_settings() -> AnnotationSettings:
             "width": 5,
             "padding": 8,
             "draw_duration_sec": 0.6,
-            "exit_duration_sec": 0.15,
+            "hold_mode": "slide_end",
+            "exit_duration_sec": 0.0,
             "emphasis": "moderate",
         },
         updated_at="",

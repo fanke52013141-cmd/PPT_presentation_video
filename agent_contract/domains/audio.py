@@ -25,7 +25,7 @@ class TtsAudioConfirmRequest(BaseModel):
 class MediaSettingsUpdateRequest(BaseModel):
     payload: Dict[str, Any] = Field(
         ...,
-        description="背景/字幕/主标题/版式模式(layout.mode: classic_ppt|open_canvas)设置载荷；由 visual_settings_service 校验",
+        description="背景/字幕/主标题/版式模式(layout.mode: classic_ppt|open_canvas)与画面密度(layout.density: standard|dense)设置载荷；由 visual_settings_service 校验",
     )
 
 
@@ -123,18 +123,18 @@ CAPABILITIES = [
         service_ref="tts_service.confirm_tts_audio",
     ),
     AgentCapability(
-        id="media.background.get", version="1.0", behavior_version="2",
+        id="media.background.get", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Read project visual settings (video_background, slide_title, layout.mode classic_ppt|open_canvas, 12-blueprint diagram_layouts catalog) and manifest synchronization state.",
+        description="Read project visual settings (video_background, slide_title, layout.mode classic_ppt|open_canvas, layout.density standard|dense, 12-blueprint diagram_layouts catalog) and manifest synchronization state.",
         request_model=BaseModel, response_model=BaseModel,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/media/background",
         mcp_tool_name="ppt_media_background_get", cli_command="media background",
         service_ref="visual_settings_service.VisualSettingsService.get",
     ),
     AgentCapability(
-        id="media.background.update", version="1.0", behavior_version="2",
+        id="media.background.update", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Update project visual settings (video_background, slide_title.enabled, layout.mode classic_ppt|open_canvas); downstream invalidation follows the registered impact rules.",
+        description="Update project visual settings (video_background, slide_title.enabled, layout.mode classic_ppt|open_canvas, layout.density standard|dense); downstream invalidation follows the registered impact rules.",
         request_model=MediaSettingsUpdateRequest, response_model=BaseModel,
         agent_api_method="PUT", agent_api_path="/api/agent/v1/projects/{project_id}/media/background",
         mcp_tool_name="ppt_media_background_update", cli_command="media background --set",

@@ -917,9 +917,19 @@ def _expand_open_canvas_blueprint(
     is_portrait: bool,
     title_enabled: bool,
 ) -> str:
-    """Expand a style-agnostic geometric & arrow topology blueprint for open_canvas mode."""
+    """Expand a style-agnostic geometric & arrow topology blueprint for open_canvas mode.
+
+    Automatically adapts between standard (<=5 modules) and high-density (6–13 modules)
+    landscape topologies across all 12 blueprints while staying 100% art-style agnostic.
+    """
     ratio_tag = "竖版 9:16" if is_portrait else "横版 16:9"
     canvas_tag = f"{ratio_tag} · 无标题开放画布" if not title_enabled else f"{ratio_tag} · 开放画布"
+    is_dense_landscape = (not is_portrait) and count >= 6
+    dense_guard = (
+        "【高密度防粘连与纯净底色纪律】整页背景保持绝对纯白（#FFFFFF、零纸纹噪点与底纹），"
+        "每个模块严格控制为“简洁清晰小图标 + 3–5 字大号清晰中文短标”，任意相邻模块间留 ≥45px 纯白通道，"
+        "所有短箭头悬浮在纯白缝隙中间（双端距图形/文字 ≥15px），严禁线条触碰或画贯通大外框。"
+    )
 
     if layout_key == "linear_flow":
         if is_portrait:
@@ -927,6 +937,14 @@ def _expand_open_canvas_blueprint(
                 f"版式骨架（{canvas_tag} · 纵向递进流）：锁定唯一结构——{count} 个模块自上而下垂直一字排开，"
                 "相邻模块间各画 1 条居中简短垂直向下连接箭头 ↓（尾端离上模块稍远、尖端靠近下模块，双端留清晰纯白空隙绝不碰线）；"
                 "全页严格统一“图形在左或上、主标签与简短标注居中对齐”的节奏，模块内部不再额外画弯曲小引线。"
+            )
+        if is_dense_landscape:
+            rows = 3 if count >= 9 else 2
+            cols = (count + rows - 1) // rows
+            return (
+                f"版式骨架（{canvas_tag} · S 形多步全景路径）：锁定唯一高密度 S 形折返结构——{count} 个独立模块排成 {rows} 排 × 约 {cols} 列，"
+                "奇数排自左向右（→）、偶数排自右向左（←），每排末尾经简短向下转弯箭头 ↓ 承接下一排；"
+                "严禁画贯通整排的长轨道或共享外框，各模块统一“图标在上、短标签在下”。" + dense_guard
             )
         return (
             f"版式骨架（{canvas_tag} · 横向递进流）：锁定唯一结构——{count} 个模块从左到右水平一字排开，"
@@ -939,6 +957,12 @@ def _expand_open_canvas_blueprint(
                 f"版式骨架（{canvas_tag} · 顺时针闭环循环）：锁定唯一闭环结构——{count} 个模块呈紧凑 2×2 环形/菱形顺时针排布，"
                 "中央区域保持纯白留空；相邻模块间沿外侧画简短弧形连接箭头串联（箭头靠目标端、双端留纯白空隙绝不碰线），各模块统一“图形在上、标注在下”。"
             )
+        if is_dense_landscape:
+            return (
+                f"版式骨架（{canvas_tag} · 多阶段顺时针大闭环飞轮）：锁定唯一大椭圆闭环结构——{count} 个独立模块沿大椭圆轨道顺时针均匀分布，"
+                "中心区域保持大面积绝对纯白留空（绝不画中心大底纹或贯通大圆环线）；相邻模块间各画 1 条简短弧形顺时针箭头串联（双端留 ≥15px 纯白空隙）。"
+                + dense_guard
+            )
         return (
             f"版式骨架（{canvas_tag} · 顺时针闭环循环）：锁定唯一闭环结构——{count} 个模块沿大圆周顺时针均匀排布，"
             "中央区域保持大面积纯白留空；相邻模块间沿外环画流畅弧形连接箭头串联（箭头靠目标端、双端留纯白空隙绝不碰线），各模块统一“图形在上、标注在下”。"
@@ -949,11 +973,25 @@ def _expand_open_canvas_blueprint(
                 f"版式骨架（{canvas_tag} · 纵向时间轴演进）：锁定唯一时间轴结构——{count} 个阶段模块沿左侧纵轴自上而下依次展开，"
                 "轴线或短指向箭头必须在每个模块外轮廓外侧断开留纯白间隙，严禁贯穿图形或文字；各阶段统一左标时间节点、右排图形与简短标注。"
             )
+        if is_dense_landscape:
+            per_row = (count + 1) // 2
+            return (
+                f"版式骨架（{canvas_tag} · 双排折返历史时间轴）：锁定唯一双排折返时间轴结构——{count} 个里程碑分为上下两排（每排约 {per_row} 个，行间留 ≥90px 纯白走廊），"
+                "上排自左向右（→），右侧经 1 条向下短箭头 ↓ 折返至下排最右并自右向左（←）推进；"
+                "每块统一“上方图标 + 下方年份与精炼短标”，严禁画贯通整排的实线时间轴。" + dense_guard
+            )
         return (
             f"版式骨架（{canvas_tag} · 横向时间轴演进）：锁定唯一时间轴结构——{count} 个里程碑模块从左到右沿水平时间主轴依次排开，"
             "模块间以简短水平分段轴线与短箭头衔接（每段轴线须在模块外轮廓外侧约 25~40px 处断开留白，严禁画贯穿插图或文字的通长实线）；全页统一“时间节点与图形在上、简短标注居中在下”。"
         )
     if layout_key == "funnel_filter":
+        if is_dense_landscape and count % 2 == 0:
+            layers = count // 2
+            return (
+                f"版式骨架（{canvas_tag} · 左漏斗右批注双列筛选）：锁定唯一左右双列漏斗结构——左侧半区排布 {layers} 层自上而下逐级收窄的独立彩色漏斗横条（层间留 ≥45px 纯白空隙与居中短 ↓，严禁画共享大漏斗外框），"
+                f"右侧半区排布与左侧 {layers} 层一一水平对齐的 {layers} 个独立策略/指标批注卡片，左右之间留 ≥70px 纯白垂直通道并各悬浮 1 条向右短箭头 →。"
+                + dense_guard
+            )
         return (
             f"版式骨架（{canvas_tag} · 漏斗筛选转化）：锁定唯一漏斗结构——{count} 个模块自上而下水平居中排布，宽度由宽到窄阶梯递减，"
             "相邻层级之间留出 ≥60px 纯白水平走廊并在正中画 1 条简短垂直向下连接箭头 ↓（双端留白绝不碰线）；"
@@ -965,11 +1003,26 @@ def _expand_open_canvas_blueprint(
                 f"版式骨架（{canvas_tag} · 上下二元对比）：锁定唯一对称对比结构——上半区与下半区 50/50 均衡分置对比双方，"
                 "中部保留宽阔纯白水平走廊（可居中悬空极简 VS 符号，严禁画贯通左右的水平分割长线）；上下模块各自独立、图文对齐统一。"
             )
+        if is_dense_landscape:
+            rows = (count + 1) // 2
+            return (
+                f"版式骨架（{canvas_tag} · 左右双栏多维逐行对比）：锁定唯一左右双栏 {rows} 行对照结构——左列排布 {rows} 个旧法/对比方独立横向模块，右列一一水平对齐排布对应新法/正解模块，"
+                "左右之间留 ≥95px 宽阔纯白垂直通道（每行中间仅悬浮 1 条短箭头 → 或极简 VS，严禁画贯通竖分割线或外包大列框），行间留 ≥40px 纯白空隙。"
+                + dense_guard
+            )
         return (
             f"版式骨架（{canvas_tag} · 左右二元对比）：锁定唯一对称对比结构——左半区与右半区 50/50 均衡分置对比双方，"
             "画面正中保留宽阔纯白垂直走廊（可居中悬空极简 VS 符号，严禁画贯通上下的长竖分割线或共享对比大外框）；左右模块彼此独立、统一“图形在上、标注在下”，不强加流程箭头。"
         )
     if layout_key == "top_flow_bottom_contrast":
+        if is_dense_landscape:
+            top_n = count // 2
+            bottom_n = count - top_n
+            return (
+                f"版式骨架（{canvas_tag} · 上排痛点链下排破局链对照）：锁定唯一上下双轨破局结构——上排自左向右水平串联前 {top_n} 个痛点/前因模块（节点间悬浮短 →），"
+                f"下排自左向右水平串联后 {bottom_n} 个破局/正解模块（节点间悬浮短 →）；上下两排之间留 ≥105px 宽阔纯白水平走廊，仅在正中央悬浮 1 条醒目向下总箭头 ↓（双端留 ≥20px 纯白空隙），严禁画上下外包大横框。"
+                + dense_guard
+            )
         top_count = max(2, count - 1)
         if is_portrait:
             return (
@@ -987,6 +1040,13 @@ def _expand_open_canvas_blueprint(
                 f"版式骨架（{canvas_tag} · 起点双路径分叉对比）：锁定唯一分叉结构——第 1 个模块位于顶部水平居中作为起点，"
                 "向下分出左/右两条简洁短分叉箭头（双端留纯白空隙绝不碰线），分别引出下方两段对照路径，各模块间保持充足纯白走廊。"
             )
+        if is_dense_landscape:
+            branch_n = (count - 1) // 2
+            return (
+                f"版式骨架（{canvas_tag} · 起点双路径多步分叉对比）：锁定唯一分叉双轨结构——第 1 个模块位于最左侧垂直居中作为起点，"
+                f"向右上方 ↗ 与右下方 ↘ 各悬浮 1 条独立分叉短箭头，分别引出上路径约 {branch_n} 步旧法流与下路径约 {count - 1 - branch_n} 步正解流（同路径相邻模块间悬浮短 →）；"
+                "上下两条路径之间留 ≥95px 纯白水平通道，各模块彼此独立绝不粘连。" + dense_guard
+            )
         return (
             f"版式骨架（{canvas_tag} · 起点双路径分叉对比）：锁定唯一分叉结构——第 1 个模块位于最左侧垂直居中作为起点，"
             "向右上方 ↗ 与右下方 ↘ 各伸出 1 条流畅分叉连接箭头（双端留纯白空隙不碰线）；"
@@ -1000,12 +1060,30 @@ def _expand_open_canvas_blueprint(
                 f"其余 {outer_count} 个标注模块对称分布于主图上方与下方外圈，每组标注配 1 条简洁弯曲引线箭头指向中心主图；"
                 "【绝对防撞铁律】每条引线箭头必须停在中心主图最外轮廓外侧约 30px 纯白空白处立刻止步，严禁穿过、压过或触碰人物头发、衣服、袖子、手臂或物件内部线条。"
             )
+        if is_dense_landscape:
+            return (
+                f"版式骨架（{canvas_tag} · 中心主图多方位环绕放射结构）：锁定唯一中心放射结构——第 1 个模块居中作为精巧核心主图（宽度不超过画布 25%、高度不超过 42%，四周留宽纯白隔离环），"
+                f"其余 {outer_count} 个独立批注模块顺时针均匀环绕在外圈多方位，每个外圈模块朝向中心外缘仅画 1 条简短指向箭头；"
+                "【绝对防撞铁律】每条短箭头双端与中心主图及外圈模块均须保留 ≥20px 纯白空隙，严禁触碰中心轮廓或画整圈大环把外圈串连。" + dense_guard
+            )
         return (
             f"版式骨架（{canvas_tag} · 中心放射解剖结构）：锁定唯一放射结构——第 1 个模块居中作为核心主图，严格控制主图尺寸（宽度不超过画布 30%、高度不超过 52%，居中留出宽阔白色走廊）；"
             f"其余 {outer_count} 个文字标注模块对称分布在主图四周外圈（左上/右上/左下/右下），每组标注配 1 条简洁弯曲引线箭头指向中心主图；"
             "【绝对防撞铁律】每条引线箭头必须停在中心主图最外轮廓外侧约 30px 纯白空白处立刻止步，严禁穿过、压过或触碰人物头发、衣服、袖子、手臂或任何物件内部线条（如需强调小器官/符号，必须画在主图外缘周边空白处或跟随外圈标注呈现）。"
         )
     if layout_key == "pyramid_layers":
+        if is_dense_landscape and count % 2 == 0 and count <= 10:
+            layers = count // 2
+            return (
+                f"版式骨架（{canvas_tag} · 左金字塔右批注分层对照）：锁定唯一双列分层结构——左侧半区自上而下排布 {layers} 层逐级加宽的独立圆角阶梯块（层间留 ≥35px 纯白水平缝隙，严禁画共享大三角形外框），"
+                f"右侧半区排布与左侧 {layers} 层一一水平对齐的 {layers} 个独立场景/行动批注卡片，左右之间留 ≥70px 纯白垂直走廊并各悬浮 1 条向右短箭头 →。"
+                + dense_guard
+            )
+        if is_dense_landscape:
+            return (
+                f"版式骨架（{canvas_tag} · 多层系统架构全景）：锁定唯一 3 层水平分层架构——{count} 个独立圆角模块卡片按自上而下 3 层均衡分布（如上层交互、中层能力、底层支撑，层间悬浮少量向下短箭头 ↓），"
+                "严禁画通栏大底框把同层卡片包成一块，确保每张卡片彼此独立封闭。" + dense_guard
+            )
         return (
             f"版式骨架（{canvas_tag} · 层级架构/金字塔分层）：锁定唯一分层结构——{count} 个层级模块自上而下水平居中叠放（可呈现上窄下宽阶梯感或等宽架构层），"
             "相邻层级之间必须保留 ≥60px 连续纯白水平缝隙（如需表示由底向上支撑或由顶向下传导，可在缝隙正中放极简短箭头并双端留白）；"
@@ -1018,6 +1096,12 @@ def _expand_open_canvas_blueprint(
                 f"版式骨架（{canvas_tag} · 总分树状拆解）：锁定唯一总分结构——第 1 个模块位于顶部居中作为总概念/根因，"
                 f"向下发出简短不交叉的连接箭头（双端留纯白空隙绝不碰线），指向下方依次展开的 {sub_count} 个独立子模块，各子模块间留宽纯白通道。"
             )
+        if is_dense_landscape:
+            return (
+                f"版式骨架（{canvas_tag} · 多级水平发散思维导图）：锁定唯一左→中→右多级发散树结构——第 1 个模块位于最左列居中作为总核心，"
+                f"经中间列主干模块逐级向右发散展开其余 {sub_count} 个分支与叶子节点，所有层级间用不交叉的简短悬浮箭头串联（双端留 ≥12px 纯白空隙），"
+                "严禁画大外框或让箭头触碰图标与文字。" + dense_guard
+            )
         return (
             f"版式骨架（{canvas_tag} · 总分树状拆解）：锁定唯一总分结构——第 1 个模块位于左侧垂直居中作为总概念/根因，"
             f"向右发出 {sub_count} 条流畅且互不交叉的发散短连接箭头（箭头靠目标端、双端留纯白空隙绝不碰线），分别指向右侧纵向均匀排布的 {sub_count} 个独立并列子模块，模块间保持宽阔纯白间距。"
@@ -1027,6 +1111,13 @@ def _expand_open_canvas_blueprint(
             return (
                 f"版式骨架（{canvas_tag} · 2×2 四象限/矩阵分区）：锁定唯一矩阵结构——{count} 个平级模块采用紧凑 2×2 分区（字数较多时可改为自上而下 4 层独立排布），"
                 "行列之间留宽阔纯白走廊，零多余流程箭头，严禁画贯通整页的十字外框线。"
+            )
+        if is_dense_landscape:
+            cols = 4 if count >= 10 else 3
+            rows = (count + cols - 1) // cols
+            return (
+                f"版式骨架（{canvas_tag} · {rows}×{cols} 多宫格独立卡片矩阵）：锁定唯一规整矩阵结构——{count} 个平级独立圆角卡片按 {rows} 排 × {cols} 列整齐排布，"
+                "行列之间留 ≥50px 连续纯白通道，严禁画贯通十字坐标轴、大表格外框或任何流程箭头。" + dense_guard
             )
         return (
             f"版式骨架（{canvas_tag} · 2×2 四象限/矩阵分区）：锁定唯一矩阵结构——{count} 个平级模块按规整 2×2 四分区对称排布，"
@@ -1041,6 +1132,12 @@ def _expand_open_canvas_blueprint(
             return (
                 f"版式骨架（{canvas_tag} · 上图下要点聚焦）：第 1 个模块位于上半区居中作为大主视觉，其余 {count - 1} 个精炼要点模块在下半区纵向独立排布，"
                 "主视觉与要点间保留宽阔纯白水平通道，不画多余弯曲小引线。"
+            )
+        if is_dense_landscape:
+            return (
+                f"版式骨架（{canvas_tag} · 左核主图配右双列多要点）：第 1 个模块位于左侧作为大核心主视觉（占宽约 38%~42%），"
+                f"其余 {count - 1} 个要点模块在右侧排成规整的 2 列多行独立彩色圆角卡片（左右之间留 ≥75px 纯白垂直通道，右侧卡片行列间留 ≥45px 纯白通道，不画连接线）。"
+                + dense_guard
             )
         return (
             f"版式骨架（{canvas_tag} · 左图右要点聚焦）：第 1 个模块位于左侧作为大主视觉（占宽约 45%~50%），"

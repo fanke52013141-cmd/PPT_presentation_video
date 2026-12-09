@@ -25,6 +25,8 @@ from pipeline_lifecycle import write_json_atomic
 GROUNDING_SCHEMA_VERSION = "vlm_grounding_v1"
 GROUNDING_PROMPT_VERSION = "vlm_grounding_prompt_v2"
 GROUNDING_MAX_IMAGE_WIDTH = 960
+GROUNDING_DENSE_IMAGE_WIDTH = 1440
+GROUNDING_DENSE_GROUP_THRESHOLD = 8
 MAX_REGIONS_PER_GROUP = 4
 
 VALID_SEGMENT_STRATEGIES = frozenset(
@@ -612,7 +614,17 @@ def run_vlm_grounding(
     started = time.perf_counter()
     cache_path = slide_dir / "auto_mask" / "vlm_grounding.json"
     mode_tag = "sam3" if need_sam_concepts else "compact"
-    fingerprint = _cache_fingerprint(image_path, groups_input, f"{resolved_model}:{mode_tag}")
+    grounding_width = (
+        GROUNDING_DENSE_IMAGE_WIDTH
+        if len(groups_input) >= GROUNDING_DENSE_GROUP_THRESHOLD
+        else GROUNDING_MAX_IMAGE_WIDTH
+    )
+    cache_model_key = (
+        f"{resolved_model}:{mode_tag}:{grounding_width}"
+        if grounding_width != GROUNDING_MAX_IMAGE_WIDTH
+        else f"{resolved_model}:{mode_tag}"
+    )
+    fingerprint = _cache_fingerprint(image_path, groups_input, cache_model_key)
     if use_cache and cache_path.exists():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
@@ -627,7 +639,9 @@ def run_vlm_grounding(
         except Exception:
             pass
 
-    image_bytes, mime_type, orig_w, orig_h = _prepare_grounding_image(image_path)
+    image_bytes, mime_type, orig_w, orig_h = _prepare_grounding_image(
+        image_path, max_width=grounding_width
+    )
     # Minimal necessary user input: drop redundant narration_beat_id from model
     # prompt because the system maps beat_by_group deterministically.
     prompt_groups = [

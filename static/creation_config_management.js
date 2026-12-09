@@ -660,8 +660,10 @@
     payload.subtitle = subtitleFromForm(payload.subtitle || payload.subtitles);
     delete payload.subtitles;
     const layoutModeChecked = document.querySelector('input[name="creation-config-layout-mode"]:checked')?.value;
+    const layoutDensityChecked = document.querySelector('input[name="creation-config-layout-density"]:checked')?.value;
     payload.layout = {
       mode: layoutModeChecked === 'open_canvas' ? 'open_canvas' : 'classic_ppt',
+      density: layoutDensityChecked === 'dense' ? 'dense' : 'standard',
     };
     const slideTitleEl = element('creation-config-slide-title-enabled');
     payload.slide_title = { enabled: slideTitleEl ? !!slideTitleEl.checked : true };
@@ -739,6 +741,10 @@
       : (slideTitleEnabled ? 'classic_ppt' : 'open_canvas');
     const layoutModeControl = document.querySelector(`input[name="creation-config-layout-mode"][value="${resolvedLayoutMode}"]`);
     if (layoutModeControl) layoutModeControl.checked = true;
+    const rawLayoutDensity = objectValue(value.layout).density;
+    const resolvedLayoutDensity = rawLayoutDensity === 'dense' ? 'dense' : 'standard';
+    const layoutDensityControl = document.querySelector(`input[name="creation-config-layout-density"][value="${resolvedLayoutDensity}"]`);
+    if (layoutDensityControl) layoutDensityControl.checked = true;
     const autoStyleAnchorToggle = element('creation-config-auto-style-anchor');
     if (autoStyleAnchorToggle) autoStyleAnchorToggle.checked = objectValue(value.image_style).auto_style_anchor !== false;
     setStringField(

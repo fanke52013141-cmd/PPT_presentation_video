@@ -108,7 +108,17 @@ function populateStep2DiagramLayoutSelect(catalog) {
   select.value = currentValue;
 }
 
-function syncStep2LayoutModeControl(mode, diagramLayouts) {
+function syncStep2LayoutDensityControl(density, modeOverride) {
+  const resolved = density === 'dense' ? 'dense' : 'standard';
+  state.step2LayoutDensity = resolved;
+  const select = document.getElementById('step2-layout-density-select');
+  if (select) select.value = resolved;
+  const control = document.getElementById('step2-layout-density-control');
+  const effectiveMode = modeOverride || state.step2LayoutMode || 'classic_ppt';
+  if (control) control.hidden = effectiveMode !== 'open_canvas';
+}
+
+function syncStep2LayoutModeControl(mode, diagramLayouts, density) {
   const resolved = mode === 'open_canvas' ? 'open_canvas' : 'classic_ppt';
   state.step2LayoutMode = resolved;
   const select = document.getElementById('step2-layout-mode-select');
@@ -120,6 +130,30 @@ function syncStep2LayoutModeControl(mode, diagramLayouts) {
   }
   const field = document.getElementById('step2-diagram-layout-field');
   if (field) field.hidden = resolved !== 'open_canvas';
+  syncStep2LayoutDensityControl(density || state.step2LayoutDensity || 'standard', resolved);
+}
+
+async function changeStep2LayoutDensity(density) {
+  const projectId = step2CurrentProjectId();
+  const nextDensity = density === 'dense' ? 'dense' : 'standard';
+  const prevDensity = state.step2LayoutDensity || 'standard';
+  syncStep2LayoutDensityControl(nextDensity);
+  if (!projectId) return;
+  try {
+    const res = await API.put(`/api/projects/${projectId}/steps/3/visual-settings`, {
+      layout: { density: nextDensity },
+    });
+    syncStep2LayoutDensityControl(res?.layout?.density || nextDensity);
+    showToast(
+      nextDensity === 'dense'
+        ? '已开启高密度全景模式（单页支持 6–13 个复杂信息图元素，重新生成演讲稿与可视化后生效）'
+        : '已切换为标准密度（单页 2–5 个清爽模块，重新生成演讲稿与可视化后生效）',
+      'success',
+    );
+  } catch (err) {
+    syncStep2LayoutDensityControl(prevDensity);
+    showToast(err?.message || '更新画面密度失败', 'error');
+  }
 }
 
 async function changeStep2LayoutMode(mode) {
@@ -208,10 +242,11 @@ async function loadStep2Data() {
     syncStep2LayoutModeControl(
       visualSettings?.layout?.mode || (titleOn ? 'classic_ppt' : 'open_canvas'),
       visualSettings?.diagram_layouts,
+      visualSettings?.layout?.density || 'standard',
     );
   } catch (e) {
     syncStep2SlideTitleToggle(true);
-    syncStep2LayoutModeControl('classic_ppt');
+    syncStep2LayoutModeControl('classic_ppt', null, 'standard');
   }
   try {
     const configRes = await API.get(`/api/projects/${projectId}/steps/2/rules`);
@@ -1955,6 +1990,9 @@ async function saveStep2Contract(options = {}) {
   } : { ...(state.step2PresentationPolicy || {}) };
   if (state.step2LayoutMode === 'open_canvas' || state.step2LayoutMode === 'classic_ppt') {
     resolvedPolicy.layout_mode = state.step2LayoutMode;
+  }
+  if (state.step2LayoutDensity === 'dense' || state.step2LayoutDensity === 'standard') {
+    resolvedPolicy.layout_density = state.step2LayoutDensity;
   }
   const payload = {
     version: "visual_contract_v1",

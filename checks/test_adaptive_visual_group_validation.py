@@ -817,4 +817,160 @@ def test_image_url_download_uses_connection_close_and_retries_once(monkeypatch) 
     assert (calls[0]["kwargs"].get("headers") or {}).get("Connection") == "close"
 
 
+def test_layout_density_mode_step2_step3_and_dense_blueprints() -> None:
+    import creation_config_defaults
+    import creation_config_service
+    import image_workflow_service as image_workflow
+    import storyboard_planning
+
+    # 1. Creation config defaults & validation support layout.density (standard | dense)
+    payload = creation_config_defaults.default_creation_config_payload()
+    assert payload["layout"] == {"mode": "classic_ppt", "density": "standard"}
+    payload["layout"] = {"mode": "open_canvas", "density": "dense"}
+    validated = creation_config_service.validate_payload(payload)
+    assert validated["layout"] == {"mode": "open_canvas", "density": "dense"}
+
+    # 2. Step 2A script balance relaxes max_hard in dense mode while preserving standard cap
+    long_slide = {
+        "title": "高密度全景",
+        "slides": [{"slide_id": "slide_001", "slide_title": "十二步全景", "narration": "一" * 210}],
+    }
+    std_audit = storyboard_planning.audit_slide_script_balance(long_slide, layout_density="standard")
+    dense_audit = storyboard_planning.audit_slide_script_balance(long_slide, layout_density="dense")
+    assert std_audit["passed"] is False
+    assert dense_audit["passed"] is True
+
+    # 3. Step 2A/2B prompts inject <CanvasDensityMode>dense</CanvasDensityMode> only in dense mode
+    std_script_prompt = storyboard_planning.build_step2_script_user_prompt(
+        project_title="标题", article_content="正文", generation_requirement="", layout_density="standard"
+    )
+    dense_script_prompt = storyboard_planning.build_step2_script_user_prompt(
+        project_title="标题", article_content="正文", generation_requirement="", layout_density="dense"
+    )
+    assert "<CanvasDensityMode>dense</CanvasDensityMode>" not in std_script_prompt
+    assert "<CanvasDensityMode>dense</CanvasDensityMode>" in dense_script_prompt
+
+    dense_visual_prompt = storyboard_planning.build_step2_visual_user_prompt(
+        long_slide, canvas_profile="16:9", title_enabled=False, layout_mode="open_canvas", layout_density="dense"
+    )
+    assert "<CanvasDensityMode>dense</CanvasDensityMode>" in dense_visual_prompt
+    assert "高密度全景页规划纪律" in dense_visual_prompt
+
+    # 4. All 12 blueprints expand cleanly at high density (8 & 12 elements) with zero art-style bias words
+    for layout_id in storyboard_planning.VALID_DIAGRAM_LAYOUTS:
+        for dense_count in (8, 12):
+            bp_slide = {
+                "slide_id": "slide_dense",
+                "show_title": False,
+                "diagram_layout": layout_id,
+                "visual_groups": [
+                    {"role": "content_body", "visual_type": "picture", "visual_anchor": f"节点{i}"}
+                    for i in range(1, dense_count + 1)
+                ],
+            }
+            expanded = image_workflow.compose_step3_single_slide_prompt(
+                "现代扁平信息图", bp_slide, canvas_profile="16:9", layout_mode="open_canvas"
+            )
+            assert "手绘" not in expanded, f"dense {layout_id} leaked handdrawn wording"
+            assert "手写" not in expanded, f"dense {layout_id} leaked handwritten wording"
+            assert "高密度防粘连与纯净底色纪律" in expanded
+
+
+def test_ai_mask_high_density_arrows_rtl_radial_cycle_and_dense_summary() -> None:
+    from ai_mask_assignment import _rebind_intergroup_flow_connectors
+
+    # 1. Right-to-left S-curve horizontal arrow (prev on right -> next on left)
+    rtl_slide = {
+        "slide_id": "slide_rtl",
+        "diagram_layout": "linear_flow",
+        "visual_groups": [{"id": "g5", "role": "content_body"}, {"id": "g6", "role": "content_body"}],
+    }
+    by_id_rtl = {
+        "d5": {"element_id": "d5", "area": 42000, "raw_bbox": {"x": 1220, "y": 380, "w": 260, "h": 210}},
+        "d6": {"element_id": "d6", "area": 42000, "raw_bbox": {"x": 860, "y": 380, "w": 260, "h": 210}},
+        "arrow_left": {"element_id": "arrow_left", "area": 900, "raw_bbox": {"x": 1140, "y": 465, "w": 55, "h": 34}},
+    }
+    acc_rtl = [
+        {"group_id": "g5", "element_ids": ["d5", "arrow_left"], "element_origins": {"d5": "model", "arrow_left": "model"}},
+        {"group_id": "g6", "element_ids": ["d6"], "element_origins": {"d6": "model"}},
+    ]
+    rebinds_rtl = _rebind_intergroup_flow_connectors(acc_rtl, by_id_rtl, {"g5": "d5", "g6": "d6"}, {}, slide=rtl_slide)
+    assert [(r["element_id"], r["to_group_id"], r["axis"]) for r in rebinds_rtl] == [("arrow_left", "g6", "horizontal_rtl")]
+
+    # 2. radial_anatomy outer pointer arrow straying onto center hub moves to non-consecutive outer callout
+    rad_slide = {
+        "slide_id": "slide_rad",
+        "diagram_layout": "radial_anatomy",
+        "visual_groups": [
+            {"id": "hub", "role": "content_body"},
+            {"id": "east", "role": "content_body"},
+            {"id": "west", "role": "content_body"},
+        ],
+    }
+    by_id_rad = {
+        "d_hub": {"element_id": "d_hub", "area": 64000, "raw_bbox": {"x": 760, "y": 360, "w": 360, "h": 280}},
+        "d_east": {"element_id": "d_east", "area": 36000, "raw_bbox": {"x": 1340, "y": 390, "w": 220, "h": 200}},
+        "d_west": {"element_id": "d_west", "area": 36000, "raw_bbox": {"x": 300, "y": 390, "w": 220, "h": 200}},
+        "ptr_west": {"element_id": "ptr_west", "area": 550, "raw_bbox": {"x": 620, "y": 475, "w": 68, "h": 30}},
+    }
+    acc_rad = [
+        {"group_id": "hub", "element_ids": ["d_hub", "ptr_west"], "element_origins": {"d_hub": "model", "ptr_west": "model"}},
+        {"group_id": "east", "element_ids": ["d_east"], "element_origins": {"d_east": "model"}},
+        {"group_id": "west", "element_ids": ["d_west"], "element_origins": {"d_west": "model"}},
+    ]
+    rebinds_rad = _rebind_intergroup_flow_connectors(
+        acc_rad, by_id_rad, {"hub": "d_hub", "east": "d_east", "west": "d_west"}, {}, slide=rad_slide
+    )
+    assert [(r["element_id"], r["to_group_id"], r["axis"]) for r in rebinds_rad] == [("ptr_west", "west", "radial_pointer")]
+
+    # 3. cycle_loop clockwise diagonal arc arrow moves from prev orbital node to next orbital node
+    cyc_slide = {
+        "slide_id": "slide_cyc",
+        "diagram_layout": "cycle_loop",
+        "visual_groups": [{"id": f"c{i}", "role": "content_body"} for i in range(1, 5)],
+    }
+    by_id_cyc = {
+        "dc1": {"element_id": "dc1", "area": 32000, "raw_bbox": {"x": 860, "y": 80, "w": 200, "h": 160}},
+        "dc2": {"element_id": "dc2", "area": 32000, "raw_bbox": {"x": 1320, "y": 380, "w": 200, "h": 160}},
+        "dc3": {"element_id": "dc3", "area": 32000, "raw_bbox": {"x": 860, "y": 700, "w": 200, "h": 160}},
+        "dc4": {"element_id": "dc4", "area": 32000, "raw_bbox": {"x": 400, "y": 380, "w": 200, "h": 160}},
+        "arc_12": {"element_id": "arc_12", "area": 620, "raw_bbox": {"x": 1150, "y": 245, "w": 85, "h": 65}},
+    }
+    acc_cyc = [
+        {"group_id": "c1", "element_ids": ["dc1", "arc_12"], "element_origins": {"dc1": "model", "arc_12": "model"}},
+        {"group_id": "c2", "element_ids": ["dc2"], "element_origins": {"dc2": "model"}},
+        {"group_id": "c3", "element_ids": ["dc3"], "element_origins": {"dc3": "model"}},
+        {"group_id": "c4", "element_ids": ["dc4"], "element_origins": {"dc4": "model"}},
+    ]
+    rebinds_cyc = _rebind_intergroup_flow_connectors(
+        acc_cyc, by_id_cyc, {"c1": "dc1", "c2": "dc2", "c3": "dc3", "c4": "dc4"}, {}, slide=cyc_slide
+    )
+    assert [(r["element_id"], r["to_group_id"], r["axis"]) for r in rebinds_cyc] == [("arc_12", "c2", "cycle_arc")]
+
+    # 4. Dense top_flow_bottom_contrast (4+4): central summary ↓ arrow moves to FIRST bottom-row group (b1)
+    tf_slide = {
+        "slide_id": "slide_tf",
+        "diagram_layout": "top_flow_bottom_contrast",
+        "visual_groups": [{"id": gid, "role": "content_body"} for gid in ("t1", "t2", "b1", "b2")],
+    }
+    by_id_tf = {
+        "dt1": {"element_id": "dt1", "area": 36000, "raw_bbox": {"x": 400, "y": 100, "w": 240, "h": 200}},
+        "dt2": {"element_id": "dt2", "area": 36000, "raw_bbox": {"x": 1000, "y": 100, "w": 240, "h": 200}},
+        "db1": {"element_id": "db1", "area": 36000, "raw_bbox": {"x": 400, "y": 540, "w": 240, "h": 200}},
+        "db2": {"element_id": "db2", "area": 36000, "raw_bbox": {"x": 1000, "y": 540, "w": 240, "h": 200}},
+        "big_down": {"element_id": "big_down", "area": 4200, "raw_bbox": {"x": 790, "y": 360, "w": 80, "h": 110}},
+    }
+    acc_tf = [
+        {"group_id": "t1", "element_ids": ["dt1"], "element_origins": {"dt1": "model"}},
+        {"group_id": "t2", "element_ids": ["dt2"], "element_origins": {"dt2": "model"}},
+        {"group_id": "b1", "element_ids": ["db1"], "element_origins": {"db1": "model"}},
+        {"group_id": "b2", "element_ids": ["db2", "big_down"], "element_origins": {"db2": "model", "big_down": "model"}},
+    ]
+    rebinds_tf = _rebind_intergroup_flow_connectors(
+        acc_tf, by_id_tf, {"t1": "dt1", "t2": "dt2", "b1": "db1", "b2": "db2"}, {}, slide=tf_slide
+    )
+    assert [(r["element_id"], r["to_group_id"], r["axis"]) for r in rebinds_tf] == [("big_down", "b1", "vertical_summary")]
+
+
+
 

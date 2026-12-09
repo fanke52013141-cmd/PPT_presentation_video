@@ -1075,12 +1075,13 @@ def _rebind_intergroup_flow_connectors(
         nw, nh = max(1.0, nx2 - nx1), max(1.0, ny2 - ny1)
         min_dom_area = min(dominant_areas.get(prev_gid, 1), dominant_areas.get(next_gid, 1))
 
-        # Detect whether consecutive body groups form a clear horizontal or vertical flow corridor.
+        # Detect whether consecutive body groups form a clear horizontal (L->R or R->L) or vertical flow corridor.
         y_overlap = min(dy2, ny2) - max(dy1, ny1)
-        horiz_corridor = (nx1 >= dx2 - 36.0) and (y_overlap >= 0.30 * min(dh, nh))
+        horiz_corridor_lr = (nx1 >= dx2 - 36.0) and (y_overlap >= 0.30 * min(dh, nh))
+        horiz_corridor_rl = (dx1 >= nx2 - 36.0) and (y_overlap >= 0.30 * min(dh, nh))
         x_overlap = min(dx2, nx2) - max(dx1, nx1)
         vert_corridor = (ny1 >= dy2 - 50.0) and (x_overlap >= 0.30 * min(dw, nw))
-        if not (horiz_corridor or vert_corridor):
+        if not (horiz_corridor_lr or horiz_corridor_rl or vert_corridor):
             continue
 
         prev_item = by_group[prev_gid]
@@ -1107,7 +1108,7 @@ def _rebind_intergroup_flow_connectors(
             cx, cy = (ex1 + ex2) * 0.5, (ey1 + ey2) * 0.5
             fill_ratio = area / max(1.0, ew * eh)
 
-            if horiz_corridor:
+            if horiz_corridor_lr:
                 pb = _same_band_bounds(prev_gid, axis="horizontal", lo=ey1, hi=ey2) or prev_bounds
                 nb = _same_band_bounds(next_gid, axis="horizontal", lo=ey1, hi=ey2) or next_bounds
                 pdx2, nxx1 = pb[2], nb[0]
@@ -1119,13 +1120,33 @@ def _rebind_intergroup_flow_connectors(
                     and ew >= eh * 0.75
                     and ew <= max(180.0, corridor_w * 1.4 + 40.0)
                     and fill_ratio <= 0.65
-                    and ex1 >= pdx2 - 16.0
+                    and ex1 >= pdx2 - 24.0
                     and ex2 <= nxx1 + 24.0
-                    and (pdx2 - 4.0) <= cx <= (nxx1 + 4.0)
+                    and (pdx2 - 8.0) <= cx <= (nxx1 + 8.0)
                     and max(dy1, ny1) <= cy <= min(dy2, ny2)
                     and max(0.0, nxx1 - ex2) <= max(120.0, corridor_w * 0.75 + 24.0)
                 ):
                     to_move.append((eid, "horizontal"))
+                    continue
+            if horiz_corridor_rl:
+                pb = _same_band_bounds(prev_gid, axis="horizontal", lo=ey1, hi=ey2) or prev_bounds
+                nb = _same_band_bounds(next_gid, axis="horizontal", lo=ey1, hi=ey2) or next_bounds
+                pdx1, nxx2 = pb[0], nb[2]
+                corridor_w = max(1.0, pdx1 - nxx2)
+                if (
+                    pdx1 >= nxx2 - 12.0
+                    and ew >= 16.0
+                    and eh >= 10.0
+                    and ew >= eh * 0.75
+                    and ew <= max(180.0, corridor_w * 1.4 + 40.0)
+                    and fill_ratio <= 0.65
+                    and ex1 >= nxx2 - 24.0
+                    and ex2 <= pdx1 + 24.0
+                    and (nxx2 - 8.0) <= cx <= (pdx1 + 8.0)
+                    and max(dy1, ny1) <= cy <= min(dy2, ny2)
+                    and max(0.0, ex1 - nxx2) <= max(120.0, corridor_w * 0.75 + 24.0)
+                ):
+                    to_move.append((eid, "horizontal_rtl"))
                     continue
             if vert_corridor:
                 pb = _same_band_bounds(prev_gid, axis="vertical", lo=ex1, hi=ex2) or prev_bounds
@@ -1165,6 +1186,11 @@ def _rebind_intergroup_flow_connectors(
             })
 
     diagram_layout = str((slide or {}).get("diagram_layout") or "").strip().lower()
+
+    def _box_gap_xyxy(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+        gx = max(0.0, max(a[0] - b[2], b[0] - a[2]))
+        gy = max(0.0, max(a[1] - b[3], b[1] - a[3]))
+        return (gx * gx + gy * gy) ** 0.5
 
     def _move_component(from_gid: str, to_gid: str, eid: str, axis: str) -> None:
         src_item = by_group[from_gid]
@@ -1258,57 +1284,189 @@ def _rebind_intergroup_flow_connectors(
             for eid, target_gid in branch_moves:
                 _move_component(root_gid, target_gid, eid, "branch")
 
-    # Layout-aware pass B: centered vertical summary arrow from any upper-row group to
-    # the bottom solution group in top_flow_bottom_contrast.
+    # Layout-aware pass B: centered vertical summary arrow from upper row (or mis-bound
+    # sibling) to the first bottom-row solution group in top_flow_bottom_contrast.
     if diagram_layout == "top_flow_bottom_contrast" and len(ordered_body_ids) >= 3:
-        bottom_gid = ordered_body_ids[-1]
-        bottom_bounds = dominant_bounds.get(bottom_gid)
-        if bottom_bounds:
-            bx1, by1, bx2, by2 = bottom_bounds
-            bw = max(1.0, bx2 - bx1)
-            for upper_gid in ordered_body_ids[:-1]:
-                ub = dominant_bounds.get(upper_gid)
-                if not ub:
+        bounds_list = [
+            (gid, group_union_bounds.get(gid) or dominant_bounds.get(gid))
+            for gid in ordered_body_ids
+        ]
+        valid_bounds = [(gid, b) for gid, b in bounds_list if b is not None]
+        if len(valid_bounds) >= 3:
+            ys_mid = sorted(((b[1] + b[3]) * 0.5) for _, b in valid_bounds)
+            # Split into upper row vs bottom row at the largest vertical center gap.
+            split_y = (ys_mid[0] + ys_mid[-1]) * 0.5
+            best_gap = -1.0
+            for k in range(len(ys_mid) - 1):
+                gap_y = ys_mid[k + 1] - ys_mid[k]
+                if gap_y > best_gap:
+                    best_gap = gap_y
+                    split_y = (ys_mid[k] + ys_mid[k + 1]) * 0.5
+            upper_gids = [gid for gid, b in valid_bounds if (b[1] + b[3]) * 0.5 <= split_y]
+            bottom_gids = [gid for gid, b in valid_bounds if (b[1] + b[3]) * 0.5 > split_y]
+            if upper_gids and bottom_gids:
+                bottom_target_gid = bottom_gids[0]
+                upper_y2 = max(
+                    dominant_bounds[g][3]
+                    for g in upper_gids
+                    if g in dominant_bounds
+                )
+                bottom_y1 = min(
+                    dominant_bounds[g][1]
+                    for g in bottom_gids
+                    if g in dominant_bounds
+                )
+                all_x1 = min((group_union_bounds.get(g) or dominant_bounds[g])[0] for g, _ in valid_bounds)
+                all_x2 = max((group_union_bounds.get(g) or dominant_bounds[g])[2] for g, _ in valid_bounds)
+                if bottom_y1 >= upper_y2 - 20.0:
+                    corridor_h = max(1.0, bottom_y1 - upper_y2)
+                    candidate_sources = [g for g in ordered_body_ids if g != bottom_target_gid]
+                    for src_gid in candidate_sources:
+                        src_item = by_group[src_gid]
+                        min_dom_area = min(
+                            dominant_areas.get(src_gid, 1),
+                            dominant_areas.get(bottom_target_gid, 1),
+                        )
+                        summary_moves: list[str] = []
+                        for raw_eid in list(src_item.get("element_ids", []) or []):
+                            eid = str(raw_eid)
+                            if eid not in by_id or eid == dominant_ids.get(src_gid) or eid in forced_owners:
+                                continue
+                            elem = by_id[eid]
+                            area = int(elem.get("area", 0))
+                            if area <= 0 or area > min_dom_area * 0.25:
+                                continue
+                            box = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
+                            eb = _box_xyxy(box)
+                            if not eb:
+                                continue
+                            ex1, ey1, ex2, ey2 = eb
+                            ew, eh = max(1.0, ex2 - ex1), max(1.0, ey2 - ey1)
+                            cx, cy = (ex1 + ex2) * 0.5, (ey1 + ey2) * 0.5
+                            fill_ratio = area / max(1.0, ew * eh)
+                            # Must sit cleanly inside the inter-row corridor without overlapping src dominant box
+                            src_dom = dominant_bounds.get(src_gid)
+                            if src_dom and _box_gap_xyxy(eb, src_dom) < 6.0:
+                                continue
+                            if (
+                                eh >= 16.0
+                                and ew >= 10.0
+                                and eh >= ew * 0.70
+                                and eh <= max(180.0, corridor_h * 1.4 + 40.0)
+                                and fill_ratio <= 0.78
+                                and ey1 >= upper_y2 - 20.0
+                                and ey2 <= bottom_y1 + 24.0
+                                and (upper_y2 - 4.0) <= cy <= (bottom_y1 + 4.0)
+                                and all_x1 <= cx <= all_x2
+                            ):
+                                summary_moves.append(eid)
+                        for eid in summary_moves:
+                            _move_component(src_gid, bottom_target_gid, eid, "vertical_summary")
+
+    # Layout-aware pass C: radial_anatomy outer pointer arrows straying onto the center hub.
+    if diagram_layout == "radial_anatomy" and len(ordered_body_ids) >= 3:
+        hub_gid = ordered_body_ids[0]
+        hub_bounds = dominant_bounds.get(hub_gid)
+        if hub_bounds:
+            hx1, hy1, hx2, hy2 = hub_bounds
+            hcx, hcy = (hx1 + hx2) * 0.5, (hy1 + hy2) * 0.5
+            hub_item = by_group[hub_gid]
+            radial_moves: list[tuple[str, str]] = []
+            for raw_eid in list(hub_item.get("element_ids", []) or []):
+                eid = str(raw_eid)
+                if eid not in by_id or eid == dominant_ids.get(hub_gid) or eid in forced_owners:
                     continue
-                ux1, uy1, ux2, uy2 = ub
-                uw = max(1.0, ux2 - ux1)
-                x_overlap = min(ux2, bx2) - max(ux1, bx1)
-                if not (by1 >= uy2 - 16.0 and x_overlap >= 0.20 * min(uw, bw)):
+                elem = by_id[eid]
+                area = int(elem.get("area", 0))
+                box = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
+                eb = _box_xyxy(box)
+                if not eb or area <= 0:
                     continue
-                corridor_h = max(1.0, by1 - uy2)
-                min_dom_area = min(dominant_areas.get(upper_gid, 1), dominant_areas.get(bottom_gid, 1))
-                upper_item = by_group[upper_gid]
-                summary_moves: list[str] = []
-                for raw_eid in list(upper_item.get("element_ids", []) or []):
-                    eid = str(raw_eid)
-                    if eid not in by_id or eid == dominant_ids.get(upper_gid) or eid in forced_owners:
+                ex1, ey1, ex2, ey2 = eb
+                ew, eh = max(1.0, ex2 - ex1), max(1.0, ey2 - ey1)
+                cx, cy = (ex1 + ex2) * 0.5, (ey1 + ey2) * 0.5
+                fill_ratio = area / max(1.0, ew * eh)
+                # Must be a sparse pointer arrow completely outside the hub's dominant silhouette
+                if (
+                    max(ew, eh) < 20.0
+                    or max(ew, eh) > 180.0
+                    or fill_ratio > 0.45
+                    or _box_gap_xyxy(eb, hub_bounds) < 10.0
+                ):
+                    continue
+                best_outer: tuple[float, str] | None = None
+                for outer_gid in ordered_body_ids[1:]:
+                    ob = group_union_bounds.get(outer_gid) or dominant_bounds.get(outer_gid)
+                    if not ob:
                         continue
-                    elem = by_id[eid]
-                    area = int(elem.get("area", 0))
-                    if area <= 0 or area > min_dom_area * 0.12:
+                    min_dom_area = min(dominant_areas.get(hub_gid, 1), dominant_areas.get(outer_gid, 1))
+                    if area > min_dom_area * 0.12:
                         continue
-                    box = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
-                    eb = _box_xyxy(box)
-                    if not eb:
+                    ocx, ocy = (ob[0] + ob[2]) * 0.5, (ob[1] + ob[3]) * 0.5
+                    seg_dx, seg_dy = ocx - hcx, ocy - hcy
+                    seg_len_sq = max(1.0, seg_dx * seg_dx + seg_dy * seg_dy)
+                    raw_t = ((cx - hcx) * seg_dx + (cy - hcy) * seg_dy) / seg_len_sq
+                    if not (0.28 <= raw_t <= 0.85):
                         continue
-                    ex1, ey1, ex2, ey2 = eb
-                    ew, eh = max(1.0, ex2 - ex1), max(1.0, ey2 - ey1)
-                    cx, cy = (ex1 + ex2) * 0.5, (ey1 + ey2) * 0.5
-                    fill_ratio = area / max(1.0, ew * eh)
-                    if (
-                        eh >= 16.0
-                        and ew >= 10.0
-                        and eh >= ew * 0.75
-                        and eh <= max(180.0, corridor_h * 1.4 + 40.0)
-                        and fill_ratio <= 0.75
-                        and ey1 >= uy2 - 16.0
-                        and ey2 <= by1 + 24.0
-                        and (uy2 - 4.0) <= cy <= (by1 + 4.0)
-                        and max(ux1, bx1) <= cx <= min(ux2, bx2)
-                    ):
-                        summary_moves.append(eid)
-                for eid in summary_moves:
-                    _move_component(upper_gid, bottom_gid, eid, "vertical_summary")
+                    proj_x, proj_y = hcx + raw_t * seg_dx, hcy + raw_t * seg_dy
+                    perp_dist = ((cx - proj_x) ** 2 + (cy - proj_y) ** 2) ** 0.5
+                    if perp_dist <= 65.0:
+                        score = perp_dist + 0.25 * _box_gap_xyxy(eb, ob)
+                        if best_outer is None or score < best_outer[0]:
+                            best_outer = (score, outer_gid)
+                if best_outer is not None:
+                    radial_moves.append((eid, best_outer[1]))
+            for eid, target_gid in radial_moves:
+                _move_component(hub_gid, target_gid, eid, "radial_pointer")
+
+    # Layout-aware pass D: cycle_loop clockwise arc arrows between consecutive orbital nodes.
+    if diagram_layout == "cycle_loop" and len(ordered_body_ids) >= 4:
+        for idx in range(len(ordered_body_ids) - 1):
+            prev_gid = ordered_body_ids[idx]
+            next_gid = ordered_body_ids[idx + 1]
+            pb = dominant_bounds.get(prev_gid)
+            nb = dominant_bounds.get(next_gid)
+            if not pb or not nb:
+                continue
+            pcx, pcy = (pb[0] + pb[2]) * 0.5, (pb[1] + pb[3]) * 0.5
+            ncx, ncy = (nb[0] + nb[2]) * 0.5, (nb[1] + nb[3]) * 0.5
+            seg_dx, seg_dy = ncx - pcx, ncy - pcy
+            seg_len_sq = max(1.0, seg_dx * seg_dx + seg_dy * seg_dy)
+            min_dom_area = min(dominant_areas.get(prev_gid, 1), dominant_areas.get(next_gid, 1))
+            prev_item = by_group[prev_gid]
+            arc_moves: list[str] = []
+            for raw_eid in list(prev_item.get("element_ids", []) or []):
+                eid = str(raw_eid)
+                if eid not in by_id or eid == dominant_ids.get(prev_gid) or eid in forced_owners:
+                    continue
+                elem = by_id[eid]
+                area = int(elem.get("area", 0))
+                if area <= 0 or area > min_dom_area * 0.14:
+                    continue
+                box = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
+                eb = _box_xyxy(box)
+                if not eb:
+                    continue
+                ex1, ey1, ex2, ey2 = eb
+                ew, eh = max(1.0, ex2 - ex1), max(1.0, ey2 - ey1)
+                cx, cy = (ex1 + ex2) * 0.5, (ey1 + ey2) * 0.5
+                fill_ratio = area / max(1.0, ew * eh)
+                if (
+                    max(ew, eh) < 18.0
+                    or max(ew, eh) > 220.0
+                    or fill_ratio > 0.50
+                    or _box_gap_xyxy(eb, pb) < 8.0
+                ):
+                    continue
+                raw_t = ((cx - pcx) * seg_dx + (cy - pcy) * seg_dy) / seg_len_sq
+                if not (0.24 <= raw_t <= 0.88):
+                    continue
+                proj_x, proj_y = pcx + raw_t * seg_dx, pcy + raw_t * seg_dy
+                perp_dist = ((cx - proj_x) ** 2 + (cy - proj_y) ** 2) ** 0.5
+                if perp_dist <= 95.0:
+                    arc_moves.append(eid)
+            for eid in arc_moves:
+                _move_component(prev_gid, next_gid, eid, "cycle_arc")
 
     return rebinds
 

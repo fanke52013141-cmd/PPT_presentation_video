@@ -199,6 +199,9 @@ function initGlobalEvents() {
   document.getElementById('step2-layout-mode-select')?.addEventListener('change', event => {
     changeStep2LayoutMode(String(event.target?.value || 'classic_ppt'));
   });
+  document.getElementById('step2-layout-density-select')?.addEventListener('change', event => {
+    changeStep2LayoutDensity(String(event.target?.value || 'standard'));
+  });
   document.getElementById('step2-slide-diagram-layout')?.addEventListener('change', event => {
     handleStep2DiagramLayoutChange(String(event.target?.value || ''));
   });

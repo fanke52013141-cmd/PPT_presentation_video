@@ -206,6 +206,7 @@ def project_slide_title_enabled(project: Any, default: bool = True) -> bool:
 
 
 ALLOWED_LAYOUT_MODES = frozenset({"classic_ppt", "open_canvas"})
+ALLOWED_LAYOUT_DENSITIES = frozenset({"standard", "dense"})
 
 
 def normalize_layout_mode(value: Any, fallback: str = "classic_ppt") -> str:
@@ -213,6 +214,43 @@ def normalize_layout_mode(value: Any, fallback: str = "classic_ppt") -> str:
     if raw in ALLOWED_LAYOUT_MODES:
         return raw
     return fallback if fallback in ALLOWED_LAYOUT_MODES else "classic_ppt"
+
+
+def normalize_layout_density(value: Any, fallback: str = "standard") -> str:
+    raw = str(value or "").strip().lower()
+    if raw in ALLOWED_LAYOUT_DENSITIES:
+        return raw
+    return fallback if fallback in ALLOWED_LAYOUT_DENSITIES else "standard"
+
+
+def project_layout_density(project: Any, default: str = "standard") -> str:
+    """Return the effective visual-density mode for a project (standard | dense).
+
+    Precedence mirrors ``project_layout_mode``:
+    1. Explicit project override in ``visual_settings.json`` (``layout.density``).
+    2. Creation configuration package default (``layout.density``).
+    3. Safe default ``"standard"`` so existing 2-5 block projects stay unchanged.
+    """
+    run_dir = getattr(project, "run_dir", None)
+    if isinstance(run_dir, str) and run_dir.strip():
+        path = Path(run_dir) / PROJECT_VISUAL_SETTINGS_FILENAME
+        try:
+            if path.is_file() and path.stat().st_size <= MAX_PROJECT_CONFIG_BYTES:
+                payload = json.loads(path.read_text(encoding="utf-8-sig"))
+                if isinstance(payload, dict):
+                    layout = payload.get("layout")
+                    if isinstance(layout, dict) and layout.get("density"):
+                        raw_override = str(layout.get("density") or "").strip().lower()
+                        if raw_override in ALLOWED_LAYOUT_DENSITIES:
+                            return raw_override
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+
+    package_density = str(get_config_value(project, "layout.density", "") or "").strip().lower()
+    if package_density in ALLOWED_LAYOUT_DENSITIES:
+        return package_density
+
+    return normalize_layout_density(default, fallback="standard")
 
 
 def project_layout_mode(project: Any, default: str | None = None) -> str:

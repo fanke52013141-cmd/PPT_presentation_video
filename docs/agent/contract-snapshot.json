@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "3.6.0",
+  "agent_api_version": "3.7.0",
   "capabilities": [
     {
       "behavior_version": "3",
@@ -7915,7 +7915,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -7924,8 +7924,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "bffa4194e70a874b01de51e5",
-      "description": "Read project visual settings (video_background, slide_title, layout.mode classic_ppt|open_canvas, 12-blueprint diagram_layouts catalog) and manifest synchronization state.",
+      "contract_revision": "e8f3c5589b79f2d88d0354e0",
+      "description": "Read project visual settings (video_background, slide_title, layout.mode classic_ppt|open_canvas, layout.density standard|dense, 12-blueprint diagram_layouts catalog) and manifest synchronization state.",
       "destructive": false,
       "domain": "media",
       "id": "media.background.get",
@@ -7965,7 +7965,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -7975,8 +7975,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "fa3aa19a419aa83bc0b00185",
-      "description": "Update project visual settings (video_background, slide_title.enabled, layout.mode classic_ppt|open_canvas); downstream invalidation follows the registered impact rules.",
+      "contract_revision": "3241f65866e613383dda0c3a",
+      "description": "Update project visual settings (video_background, slide_title.enabled, layout.mode classic_ppt|open_canvas, layout.density standard|dense); downstream invalidation follows the registered impact rules.",
       "destructive": false,
       "domain": "media",
       "id": "media.background.update",
@@ -7989,7 +7989,7 @@
         "properties": {
           "payload": {
             "additionalProperties": true,
-            "description": "背景/字幕/主标题/版式模式(layout.mode: classic_ppt|open_canvas)设置载荷；由 visual_settings_service 校验",
+            "description": "背景/字幕/主标题/版式模式(layout.mode: classic_ppt|open_canvas)与画面密度(layout.density: standard|dense)设置载荷；由 visual_settings_service 校验",
             "type": "object"
           },
           "project_id": {
@@ -8082,7 +8082,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "5ee4c95f857b4badffab94a8",
+      "contract_revision": "1a8d73e142ea78bf3f182e4b",
       "description": "Update project subtitle settings; identical saves are no-ops.",
       "destructive": false,
       "domain": "media",
@@ -8096,7 +8096,7 @@
         "properties": {
           "payload": {
             "additionalProperties": true,
-            "description": "背景/字幕/主标题/版式模式(layout.mode: classic_ppt|open_canvas)设置载荷；由 visual_settings_service 校验",
+            "description": "背景/字幕/主标题/版式模式(layout.mode: classic_ppt|open_canvas)与画面密度(layout.density: standard|dense)设置载荷；由 visual_settings_service 校验",
             "type": "object"
           },
           "project_id": {
@@ -19039,5 +19039,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "9ee75bcd71c454a1"
+  "contract_hash": "21222785968d8f66"
 }

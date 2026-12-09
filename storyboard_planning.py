@@ -217,7 +217,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "横向递进流",
         "min_body": 2,
         "max_body": 4,
+        "dense_max_body": 12,
         "step2_hint": "2–4 个按顺序推进的步骤或因果链（A → B → C）",
+        "dense_step2_hint": "6–12 个按顺序推进的多步全景流程/S 形折返工作流（每节点 3–5 字短标）",
     },
     {
         "id": "cycle_loop",
@@ -226,7 +228,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "顺时针闭环循环",
         "min_body": 3,
         "max_body": 4,
+        "dense_max_body": 8,
         "step2_hint": "3–4 个首尾相连的循环机制、飞轮或反馈闭环",
+        "dense_step2_hint": "6–8 个首尾相连的多阶段大闭环飞轮或完整生命周期",
     },
     {
         "id": "timeline_milestones",
@@ -235,7 +239,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "时间轴演进",
         "min_body": 3,
         "max_body": 5,
+        "dense_max_body": 8,
         "step2_hint": "3–5 个历史阶段、发展时间线或成长里程碑（过去 → 现在 → 未来）",
+        "dense_step2_hint": "6–8 个年份/阶段的双排折返历史演进时间轴",
     },
     {
         "id": "funnel_filter",
@@ -244,7 +250,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "漏斗筛选转化",
         "min_body": 3,
         "max_body": 4,
+        "dense_max_body": 10,
         "step2_hint": "3–4 个逐级收窄的筛选、过滤、转化或提炼流程",
+        "dense_step2_hint": "6–10 个元素：左侧 3–5 层漏斗主体与右侧一一对应的策略/指标批注",
     },
     # 家族 B：对比与决策类
     {
@@ -254,7 +262,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "左右二元对比",
         "min_body": 2,
         "max_body": 4,
+        "dense_max_body": 10,
         "step2_hint": "2 个（或 2 组）直接对照：误区 vs 正解、传统 vs 新法、A vs B",
+        "dense_step2_hint": "6–10 个元素：左右双栏 3–5 维度逐行深度对照（或上下双轨对比）",
     },
     {
         "id": "top_flow_bottom_contrast",
@@ -263,7 +273,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "上因下果破局",
         "min_body": 3,
         "max_body": 4,
+        "dense_max_body": 10,
         "step2_hint": "上排 2–3 个痛点/前因横向递进，经居中向下总箭头引出底部 1 个破局正解",
+        "dense_step2_hint": "6–10 个元素：上排 3–5 步痛点链经居中向下总箭头对照下排 3–5 步破局链",
     },
     {
         "id": "fork_branching",
@@ -272,7 +284,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "起点双路径分叉",
         "min_body": 3,
         "max_body": 5,
+        "dense_max_body": 9,
         "step2_hint": "第 1 个为共同起点，分叉为上路径（旧法/误区）与下路径（新法/正解）两条对比流",
+        "dense_step2_hint": "7–9 个元素：第 1 个为共同起点，分叉为上路径 3–4 步旧法与下路径 3–4 步正解",
     },
     # 家族 C：拆解与层级类
     {
@@ -282,7 +296,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "中心放射解剖",
         "min_body": 3,
         "max_body": 5,
+        "dense_max_body": 9,
         "step2_hint": "第 1 个为居中核心主图，其余 2–4 个为四周外圈引线批注（严禁描述箭头穿过内部）",
+        "dense_step2_hint": "7–9 个元素：第 1 个为居中核心主图，其余 6–8 个沿外圈多方位环绕批注",
     },
     {
         "id": "pyramid_layers",
@@ -291,7 +307,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "层级架构/金字塔",
         "min_body": 3,
         "max_body": 4,
+        "dense_max_body": 10,
         "step2_hint": "3–4 层由底向上或由顶向下的层级结构、原理分层或架构层次",
+        "dense_step2_hint": "6–10 个元素：左侧 3–5 层金字塔配右侧对应批注，或 3 层系统多模块全景架构",
     },
     {
         "id": "tree_breakdown",
@@ -300,7 +318,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "总分树状拆解",
         "min_body": 3,
         "max_body": 5,
+        "dense_max_body": 13,
         "step2_hint": "第 1 个为总概念/根因，向右侧（或下方）发散拆解出 2–4 个并列子维度",
+        "dense_step2_hint": "7–13 个元素：左核心 → 中列 2–3 个主干 → 右列叶子节点的三级水平发散思维导图",
     },
     # 家族 D：矩阵、要点与聚焦类
     {
@@ -310,7 +330,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "2×2 四象限/矩阵",
         "min_body": 4,
         "max_body": 4,
+        "dense_max_body": 12,
         "step2_hint": "4 个按双维度划分的象限类别，或 4 个平级无流向箭头的并列要点",
+        "dense_step2_hint": "6–12 个平级独立卡片组成的 2×3 / 3×3 / 3×4 全景能力矩阵（无箭头）",
     },
     {
         "id": "hero_focus",
@@ -319,7 +341,9 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "label": "单核聚焦/左图右文",
         "min_body": 1,
         "max_body": 3,
+        "dense_max_body": 7,
         "step2_hint": "1 个核心大视觉（引入/隐喻/金句），或 1 个大主视觉配右侧 1–2 个精炼要点",
+        "dense_step2_hint": "5–7 个元素：左侧 1 个大核心主图配右侧 2 列多行独立要点卡片",
     },
 )
 
@@ -347,7 +371,12 @@ def normalize_diagram_layout(value: Any) -> str:
     return raw if raw in VALID_DIAGRAM_LAYOUTS else ""
 
 
-def build_step2_diagram_layout_guide(*, is_portrait: bool = False) -> str:
+def build_step2_diagram_layout_guide(
+    *,
+    is_portrait: bool = False,
+    layout_density: str = "standard",
+) -> str:
+    dense = str(layout_density or "standard").strip().lower() == "dense" and not is_portrait
     lines = [
         "请为每页按逻辑关系从以下 12 种信息图蓝图（`diagram_layout`）中选择最贴合的唯一枚举值（无合适结构时可省略）："
     ]
@@ -356,7 +385,13 @@ def build_step2_diagram_layout_guide(*, is_portrait: bool = False) -> str:
         if item["family_label"] != current_family:
             current_family = item["family_label"]
             lines.append(f"【{current_family}】")
-        lines.append(f"- `{item['id']}`（{item['label']}）：{item['step2_hint']}；")
+        hint = item["dense_step2_hint"] if dense else item["step2_hint"]
+        lines.append(f"- `{item['id']}`（{item['label']}）：{hint}；")
+    if dense:
+        lines.append(
+            "【高密度全景页规划纪律】当前启用高密度全景模式，单页可规划 6–13 个彼此独立的 body 元素（按逻辑骨架排布）；"
+            "为保证清晰度与精准拆分，每个高密度元素的画面短标签严格控制在 3–5 个核心汉字（如“1 找痛点”“意图识别”），避免塞入长句小字。"
+        )
     if is_portrait:
         preferred = " / ".join(_PORTRAIT_PREFERRED_LAYOUTS)
         lines.append(
@@ -643,6 +678,7 @@ def audit_slide_script_balance(
     *,
     canvas_profile: Any = None,
     target_duration_sec: Any = None,
+    layout_density: str = "standard",
 ) -> Dict[str, Any]:
     """Audit Step 2A per-slide narration length balance and optional duration target.
 
@@ -652,9 +688,15 @@ def audit_slide_script_balance(
     """
     slides = [s for s in (script_plan.get("slides") or []) if isinstance(s, dict)]
     portrait = _is_portrait_canvas(canvas_profile)
-    rec_min, rec_max = (35, 75) if portrait else (45, 95)
-    min_hard = 20
-    max_hard = 115 if portrait else 135
+    dense = str(layout_density or "standard").strip().lower() == "dense"
+    if dense:
+        rec_min, rec_max = (60, 140) if portrait else (90, 220)
+        min_hard = 25
+        max_hard = 200 if portrait else 320
+    else:
+        rec_min, rec_max = (35, 75) if portrait else (45, 95)
+        min_hard = 20
+        max_hard = 115 if portrait else 135
 
     slide_counts: List[Dict[str, Any]] = []
     counts: List[int] = []
@@ -779,6 +821,7 @@ def build_step2_script_user_prompt(
     generation_requirement: str,
     target_duration_sec: Any = None,
     canvas_profile: Any = None,
+    layout_density: str = "standard",
 ) -> str:
     user_input = {
         "project_title": project_title,
@@ -788,13 +831,23 @@ def build_step2_script_user_prompt(
         user_input["generation_requirement"] = str(generation_requirement).strip()
     prompt = json.dumps(user_input, ensure_ascii=False, indent=2)
     portrait = _is_portrait_canvas(canvas_profile)
-    rec_min, rec_max = (35, 75) if portrait else (45, 95)
-    max_hard = 115 if portrait else 135
+    dense = str(layout_density or "standard").strip().lower() == "dense"
+    if dense:
+        rec_min, rec_max = (60, 140) if portrait else (90, 220)
+        max_hard = 200 if portrait else 320
+    else:
+        rec_min, rec_max = (35, 75) if portrait else (45, 95)
+        max_hard = 115 if portrait else 135
     canvas_label = "9:16 竖屏" if portrait else "16:9 横屏"
     pacing_lines = [
         f"当前画布为 {canvas_label}，单页旁白推荐控制在 {rec_min}–{rec_max} 字（约 {round(rec_min / 4.6)}–{round(rec_max / 4.6)} 秒口播），",
         f"单页严禁超过 {max_hard} 字（避免画面塞满）、尽量不低于 25 字（避免一闪而过），整套各页长度保持相对均衡。",
     ]
+    if dense:
+        pacing_lines.append(
+            "【高密度全景页模式已开启】当文章包含完整的多步工作流、多级思维导图、多层系统架构、多维对比或九宫格能力体系时，"
+            "优先把同一完整知识全景收拢在同一页内用清晰分句讲透（便于后续 Step B 拆出 6–12 个独立视觉节点），不要强行拆碎成过多稀疏小页。"
+        )
     requirement = target_duration_requirement(target_duration_sec)
     if requirement is not None:
         mid_per_slide = (rec_min + rec_max) / 2.0
@@ -804,6 +857,8 @@ def build_step2_script_user_prompt(
             f"结合目标总时长 {requirement['target_duration_label']}（约 {requirement['recommended_narration_chars']} 字），"
             f"参考页数范围约 {est_slides_lo}–{est_slides_hi} 页（平均每页约 {int(round(mid_per_slide))} 字）。"
         )
+    if dense:
+        prompt += "\n\n<CanvasDensityMode>dense</CanvasDensityMode>"
     prompt += "\n\n<PacingConstraint>\n" + "\n".join(pacing_lines) + "\n</PacingConstraint>"
     if requirement is None:
         return prompt
@@ -828,6 +883,7 @@ def build_step2_script_repair_user_prompt(
     audit_result: Dict[str, Any],
     target_duration_sec: Any = None,
     canvas_profile: Any = None,
+    layout_density: str = "standard",
 ) -> str:
     """Build a bounded one-shot rebalancing prompt for Step 2A."""
     base = build_step2_script_user_prompt(
@@ -836,6 +892,7 @@ def build_step2_script_repair_user_prompt(
         generation_requirement=generation_requirement,
         target_duration_sec=target_duration_sec,
         canvas_profile=canvas_profile,
+        layout_density=layout_density,
     )
     issues_text = "\n".join(
         f"- {item.get('suggestion') or item.get('type')}"
@@ -861,6 +918,7 @@ def build_step2_visual_user_prompt(
     canvas_profile: Any = None,
     title_enabled: bool = True,
     layout_mode: Optional[str] = None,
+    layout_density: str = "standard",
 ) -> str:
     minimal_script_plan = {
         "title": str(script_plan.get("title") or "").strip(),
@@ -878,6 +936,7 @@ def build_step2_visual_user_prompt(
     resolved_layout_mode = str(layout_mode or "").strip().lower()
     if resolved_layout_mode not in {"classic_ppt", "open_canvas"}:
         resolved_layout_mode = "open_canvas" if not title_enabled else "classic_ppt"
+    resolved_density = "dense" if str(layout_density or "").strip().lower() == "dense" else "standard"
     if not title_enabled:
         base += (
             "\n\n<TitleDisplayMode>disabled</TitleDisplayMode>\n"
@@ -892,10 +951,15 @@ def build_step2_visual_user_prompt(
         lowered = canvas_profile.lower()
         orientation = "portrait" if ("portrait" in lowered or "9_16" in lowered or "9:16" in lowered) else ""
     if resolved_layout_mode == "open_canvas":
+        if resolved_density == "dense" and orientation != "portrait":
+            base += "\n\n<CanvasDensityMode>dense</CanvasDensityMode>"
         base += (
             "\n\n<LayoutMode>open_canvas</LayoutMode>\n"
             "当前项目启用开放画布信息图模式：\n"
-            + build_step2_diagram_layout_guide(is_portrait=(orientation == "portrait"))
+            + build_step2_diagram_layout_guide(
+                is_portrait=(orientation == "portrait"),
+                layout_density=resolved_density,
+            )
         )
     elif not title_enabled:
         base += (
@@ -921,6 +985,7 @@ def build_step2_visual_repair_user_prompt(
     canvas_profile: Any = None,
     title_enabled: bool = True,
     layout_mode: Optional[str] = None,
+    layout_density: str = "standard",
 ) -> str:
     """Ask the planner for one bounded, full-plan repair after an atomicity failure."""
     previous_mapping = {
@@ -948,6 +1013,7 @@ def build_step2_visual_repair_user_prompt(
             canvas_profile=canvas_profile,
             title_enabled=title_enabled,
             layout_mode=layout_mode,
+            layout_density=layout_density,
         )
         + "\n\n<PreviousVisualPlan>\n"
         + json.dumps(previous_mapping, ensure_ascii=False, indent=2)
@@ -977,6 +1043,7 @@ def compose_visual_contract_from_plans(
     *,
     title_enabled: bool = True,
     layout_mode: Optional[str] = None,
+    layout_density: str = "standard",
 ) -> Dict[str, Any]:
     script_slides = script_plan.get("slides") if isinstance(script_plan, dict) else []
     visual_slides = visual_plan.get("slides") if isinstance(visual_plan, dict) else []
@@ -1082,6 +1149,7 @@ def compose_visual_contract_from_plans(
     effective_policy_layout_mode = str(layout_mode or "").strip().lower()
     if effective_policy_layout_mode not in {"classic_ppt", "open_canvas"}:
         effective_policy_layout_mode = "open_canvas" if not title_enabled else "classic_ppt"
+    effective_policy_density = "dense" if str(layout_density or "").strip().lower() == "dense" else "standard"
     return {
         "version": "visual_contract_v1",
         "presentation_policy": {
@@ -1089,6 +1157,7 @@ def compose_visual_contract_from_plans(
             "subtitle_decided_by": "system_no_subtitle_contract",
             "title_policy": "required" if title_enabled else "disabled",
             "layout_mode": effective_policy_layout_mode,
+            "layout_density": effective_policy_density,
             "visual_narration_mapping": "one_visual_element_to_one_narration_beat_v1",
         },
         "topic": {

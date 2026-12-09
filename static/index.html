@@ -238,6 +238,12 @@
                     <option value="open_canvas">开放画布</option>
                   </select>
                 </label>
+                <label id="step2-layout-density-control" class="step2-layout-mode-control" title="标准密度：每页 2–5 个清爽模块；高密度全景：每页支持 6–13 个复杂信息图元素" hidden>
+                  <select id="step2-layout-density-select" class="step2-layout-mode-select" aria-label="画面密度">
+                    <option value="standard">标准密度</option>
+                    <option value="dense">高密度全景</option>
+                  </select>
+                </label>
                 <label class="step2-title-toggle" title="开启后每页生成顶部主标题并保留标题隔离带；关闭后释放顶部空间">
                   <input id="step2-slide-title-enabled" type="checkbox" checked>
                   <span>画面主标题</span>
@@ -1196,6 +1202,15 @@
                     </label>
                     <label class="creation-config-check" title="开放白纸画布 + 12 种信息图结构蓝图（可自由搭配手绘或扁平画风）">
                       <input name="creation-config-layout-mode" type="radio" value="open_canvas"> 开放画布信息图（12 种蓝图）
+                    </label>
+                  </div>
+                  <div class="creation-config-options-row creation-config-layout-density-row" role="radiogroup" aria-label="画面密度" style="margin-bottom:8px;gap:14px;align-items:center;flex-wrap:wrap;">
+                    <span class="config-editor-note" style="margin:0;font-weight:600;">画面密度：</span>
+                    <label class="creation-config-check" title="常规清爽节奏：单页 45–95 字、2–5 个独立模块">
+                      <input name="creation-config-layout-density" type="radio" value="standard" checked> 标准（2–5 块）
+                    </label>
+                    <label class="creation-config-check" title="高密度全景信息图：单页放宽至 90–220 字、支持 6–13 个独立节点与 12 套高密度骨架">
+                      <input name="creation-config-layout-density" type="radio" value="dense"> 高密度全景（6–13 块）
                     </label>
                   </div>
                   <div class="creation-config-options-row creation-config-output-options" aria-label="输出类型">

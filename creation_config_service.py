@@ -52,6 +52,7 @@ _ALLOWED_TOP_LEVEL_KEYS = frozenset(
     }
 )
 ALLOWED_LAYOUT_MODES = frozenset({"classic_ppt", "open_canvas"})
+ALLOWED_LAYOUT_DENSITIES = frozenset({"standard", "dense"})
 ALLOWED_DEFAULT_REVEAL_PRESETS = frozenset(
     {
         "crop_fade_up",
@@ -677,7 +678,7 @@ def validate_payload(payload: Any) -> dict[str, Any]:
     if layout is not None:
         if not isinstance(layout, dict):
             raise CreationConfigValidationError("layout 必须是对象")
-        unknown_layout_keys = sorted(set(layout) - {"mode"})
+        unknown_layout_keys = sorted(set(layout) - {"mode", "density"})
         if unknown_layout_keys:
             raise CreationConfigValidationError(
                 "layout 包含不支持的字段: " + ", ".join(unknown_layout_keys)
@@ -687,7 +688,12 @@ def validate_payload(payload: Any) -> dict[str, Any]:
             raise CreationConfigValidationError(
                 "layout.mode 必须是 classic_ppt 或 open_canvas"
             )
-        normalized["layout"] = {"mode": raw_mode.strip()}
+        raw_density = layout.get("density", "standard")
+        if not isinstance(raw_density, str) or raw_density.strip() not in ALLOWED_LAYOUT_DENSITIES:
+            raise CreationConfigValidationError(
+                "layout.density 必须是 standard 或 dense"
+            )
+        normalized["layout"] = {"mode": raw_mode.strip(), "density": raw_density.strip()}
 
     mask = normalized.get("mask")
     if mask is not None:

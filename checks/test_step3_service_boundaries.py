@@ -185,7 +185,7 @@ def test_visual_settings_layout_mode_override_and_catalog(
     service = _visual_service(tmp_path)
     project = SimpleNamespace(id="project-1", run_dir=str(tmp_path))
     initial = service.read_settings(project)
-    assert initial["layout"] == {"mode": "classic_ppt"}
+    assert initial["layout"] == {"mode": "classic_ppt", "density": "standard"}
     assert len(initial["diagram_layouts"]) == 12
 
     updated = service.update_background(
@@ -193,8 +193,16 @@ def test_visual_settings_layout_mode_override_and_catalog(
         {"layout": {"mode": "open_canvas"}},
         _Db(project),
     )
-    assert updated["layout"] == {"mode": "open_canvas"}
-    assert service.read_settings(project)["layout"] == {"mode": "open_canvas"}
+    assert updated["layout"] == {"mode": "open_canvas", "density": "standard"}
+    assert service.read_settings(project)["layout"] == {"mode": "open_canvas", "density": "standard"}
+
+    dense_updated = service.update_background(
+        "project-1",
+        {"layout": {"density": "dense"}},
+        _Db(project),
+    )
+    assert dense_updated["layout"] == {"mode": "open_canvas", "density": "dense"}
+    assert service.read_settings(project)["layout"] == {"mode": "open_canvas", "density": "dense"}
 
     with pytest.raises(HTTPException) as bad_exc:
         service.update_background(

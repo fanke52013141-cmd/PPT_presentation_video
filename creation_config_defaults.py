@@ -70,7 +70,7 @@ def default_creation_config_payload() -> dict[str, Any]:
         },
         "subtitle": {"enabled": True},
         "slide_title": {"enabled": True},
-        "layout": {"mode": "classic_ppt"},
+        "layout": {"mode": "classic_ppt", "density": "standard"},
         "mask": {"enabled": True, "default_reveal": "crop_fade_up"},
         "audio_mix": {
             "sfx_enabled": True,
@@ -111,7 +111,7 @@ def default_creation_config_payload() -> dict[str, Any]:
 def built_in_creation_presets() -> dict[str, dict[str, Any]]:
     """Return ready-to-use system creation package presets."""
     base_ppt = default_creation_config_payload()
-    base_ppt["layout"] = {"mode": "classic_ppt"}
+    base_ppt["layout"] = {"mode": "classic_ppt", "density": "standard"}
     base_ppt["slide_title"] = {"enabled": True}
     base_ppt["mask"] = {"enabled": True, "default_reveal": "crop_fade_up"}
     base_ppt["automation"]["ai_mask_annotation"] = True
@@ -123,7 +123,7 @@ def built_in_creation_presets() -> dict[str, dict[str, Any]]:
     }
 
     base_wb = default_creation_config_payload()
-    base_wb["layout"] = {"mode": "open_canvas"}
+    base_wb["layout"] = {"mode": "open_canvas", "density": "standard"}
     base_wb["slide_title"] = {"enabled": False}
     base_wb["image_style"]["template_id"] = "handdrawn"
     base_wb["image_style"]["auto_style_anchor"] = True
@@ -137,7 +137,7 @@ def built_in_creation_presets() -> dict[str, dict[str, Any]]:
     }
 
     base_hs = default_creation_config_payload()
-    base_hs["layout"] = {"mode": "open_canvas"}
+    base_hs["layout"] = {"mode": "open_canvas", "density": "standard"}
     base_hs["slide_title"] = {"enabled": False}
     base_hs["image_style"]["template_id"] = "handdrawn_science"
     base_hs["image_style"]["auto_style_anchor"] = True
@@ -151,7 +151,7 @@ def built_in_creation_presets() -> dict[str, dict[str, Any]]:
     }
 
     base_infographic = default_creation_config_payload()
-    base_infographic["layout"] = {"mode": "open_canvas"}
+    base_infographic["layout"] = {"mode": "open_canvas", "density": "standard"}
     base_infographic["slide_title"] = {"enabled": False}
     base_infographic["image_style"]["template_id"] = "science_fresh"
     base_infographic["image_style"]["auto_style_anchor"] = True

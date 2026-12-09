@@ -660,8 +660,11 @@ def execute_step2_script_plan(
                 "与 Step 2A 的精简输出合同不兼容。请载入最新内置模板或升级该自定义模板后再生成。"
             ),
         )
+    from project_config_runtime import project_layout_density
+
     trace_id = uuid.uuid4().hex[:8]
     canvas_ctx = canvas_prompt_context(project)
+    layout_density = project_layout_density(project)
     system_prompt = compose_step2_system_prompt(prompts["script_system"], prompts["script_output_example"])
     raw_plan = run_step2_json_llm(
         project=project,
@@ -672,6 +675,7 @@ def execute_step2_script_plan(
             generation_requirement=generation_requirement,
             target_duration_sec=getattr(project, "target_duration_sec", None),
             canvas_profile=canvas_ctx,
+            layout_density=layout_density,
         ),
         artifact_prefix="step2_script_plan",
         schema_hint=prompts["script_output_example"],
@@ -686,6 +690,7 @@ def execute_step2_script_plan(
         plan,
         canvas_profile=canvas_ctx,
         target_duration_sec=getattr(project, "target_duration_sec", None),
+        layout_density=layout_density,
     )
     if (
         not balance_audit["passed"]
@@ -704,6 +709,7 @@ def execute_step2_script_plan(
                     audit_result=balance_audit,
                     target_duration_sec=getattr(project, "target_duration_sec", None),
                     canvas_profile=canvas_ctx,
+                    layout_density=layout_density,
                 ),
                 artifact_prefix="step2_script_plan_rebalance",
                 schema_hint=prompts["script_output_example"],
@@ -714,6 +720,7 @@ def execute_step2_script_plan(
                 repaired_plan,
                 canvas_profile=canvas_ctx,
                 target_duration_sec=getattr(project, "target_duration_sec", None),
+                layout_density=layout_density,
             )
             if repaired_audit["penalty_score"] < balance_audit["penalty_score"]:
                 logger.info(
@@ -886,12 +893,13 @@ def _execute_step2_visual_plan(
         for s in all_script_slides
     ]
     from canvas_profile_service import get_project_canvas
-    from project_config_runtime import project_layout_mode, project_slide_title_enabled
+    from project_config_runtime import project_layout_density, project_layout_mode, project_slide_title_enabled
     from scripts.visual_group_semantics import independent_visual_island_signals
 
     project_canvas = get_project_canvas(project)
     title_enabled = project_slide_title_enabled(project)
     layout_mode = project_layout_mode(project)
+    layout_density = project_layout_density(project)
     max_retries = 0 if is_targeted_repair else 2
     last_error: Optional[str] = None
     for attempt in range(1, max_retries + 2):
@@ -908,6 +916,7 @@ def _execute_step2_visual_plan(
                 canvas_profile=project_canvas,
                 title_enabled=title_enabled,
                 layout_mode=layout_mode,
+                layout_density=layout_density,
             )
             if is_targeted_repair
             else build_step2_visual_user_prompt(
@@ -915,6 +924,7 @@ def _execute_step2_visual_plan(
                 canvas_profile=project_canvas,
                 title_enabled=title_enabled,
                 layout_mode=layout_mode,
+                layout_density=layout_density,
             )
         )
         if attempt > 1:
@@ -1087,11 +1097,12 @@ def update_step2_visual_plan(project_id: str, payload: Dict[str, Any], db: Sessi
 
 
 def compose_step2_visual_contract(project_id: str, db: Session):
-    from project_config_runtime import project_layout_mode, project_slide_title_enabled
+    from project_config_runtime import project_layout_density, project_layout_mode, project_slide_title_enabled
 
     project = project_or_404(db, project_id)
     title_enabled = project_slide_title_enabled(project)
     layout_mode = project_layout_mode(project)
+    layout_density = project_layout_density(project)
     article_source = read_project_article_source(project)
     project_title = article_source["title"]
     article_summary = article_source["summary"]
@@ -1117,6 +1128,7 @@ def compose_step2_visual_contract(project_id: str, db: Session):
             project_title,
             title_enabled=title_enabled,
             layout_mode=layout_mode,
+            layout_density=layout_density,
         )
     except PlanningError as exc:
         raise _planning_http_error(exc, 400)
@@ -1157,6 +1169,7 @@ def compose_step2_visual_contract(project_id: str, db: Session):
                 project_title,
                 title_enabled=title_enabled,
                 layout_mode=layout_mode,
+                layout_density=layout_density,
             )
         except PlanningError as exc:
             raise _planning_http_error(exc, 502)

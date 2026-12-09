@@ -600,18 +600,18 @@ def test_built_in_creation_presets_are_valid() -> None:
         "handdrawn_science",
         "modern_infographic",
     }.issubset(presets)
-    assert presets["standard_ppt"]["payload"]["layout"] == {"mode": "classic_ppt"}
+    assert presets["standard_ppt"]["payload"]["layout"] == {"mode": "classic_ppt", "density": "standard"}
     assert presets["standard_ppt"]["payload"]["slide_title"]["enabled"] is True
-    assert presets["whiteboard_handdrawn"]["payload"]["layout"] == {"mode": "open_canvas"}
+    assert presets["whiteboard_handdrawn"]["payload"]["layout"] == {"mode": "open_canvas", "density": "standard"}
     assert presets["whiteboard_handdrawn"]["payload"]["slide_title"]["enabled"] is False
     assert presets["whiteboard_handdrawn"]["payload"]["mask"]["default_reveal"] == "scratch_reveal"
     assert presets["whiteboard_handdrawn"]["payload"]["audio_mix"]["scratch_pen_enabled"] is True
-    assert presets["handdrawn_science"]["payload"]["layout"] == {"mode": "open_canvas"}
+    assert presets["handdrawn_science"]["payload"]["layout"] == {"mode": "open_canvas", "density": "standard"}
     assert presets["handdrawn_science"]["payload"]["slide_title"]["enabled"] is False
     assert presets["handdrawn_science"]["payload"]["image_style"]["template_id"] == "handdrawn_science"
     assert presets["handdrawn_science"]["payload"]["automation"]["ai_mask_annotation"] is True
     assert presets["handdrawn_science"]["payload"]["automation"]["annotation_annotation"] is True
-    assert presets["modern_infographic"]["payload"]["layout"] == {"mode": "open_canvas"}
+    assert presets["modern_infographic"]["payload"]["layout"] == {"mode": "open_canvas", "density": "standard"}
     assert presets["modern_infographic"]["payload"]["slide_title"]["enabled"] is False
     assert presets["modern_infographic"]["payload"]["image_style"]["template_id"] == "science_fresh"
     for entry in presets.values():
@@ -623,10 +623,13 @@ def test_layout_mode_validation_and_runtime_precedence(tmp_path: Path) -> None:
     from project_config_runtime import project_layout_mode
 
     default_payload = creation_config_defaults.default_creation_config_payload()
-    assert default_payload["layout"] == {"mode": "classic_ppt"}
+    assert default_payload["layout"] == {"mode": "classic_ppt", "density": "standard"}
     assert creation_config_service.validate_payload(
         {"schema_version": "creation_config_v1", "layout": {"mode": "open_canvas"}}
-    )["layout"] == {"mode": "open_canvas"}
+    )["layout"] == {"mode": "open_canvas", "density": "standard"}
+    assert creation_config_service.validate_payload(
+        {"schema_version": "creation_config_v1", "layout": {"mode": "open_canvas", "density": "dense"}}
+    )["layout"] == {"mode": "open_canvas", "density": "dense"}
 
     with pytest.raises(creation_config_service.CreationConfigValidationError):
         creation_config_service.validate_payload(

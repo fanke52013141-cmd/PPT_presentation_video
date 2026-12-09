@@ -17,8 +17,10 @@ from sqlalchemy.orm import Session
 from database import Project
 import invalidation_service
 from project_config_runtime import (
+    ALLOWED_LAYOUT_DENSITIES,
     ALLOWED_LAYOUT_MODES,
     get_config_value,
+    project_layout_density,
     project_layout_mode,
     project_slide_title_enabled,
     project_subtitles_enabled,
@@ -335,6 +337,7 @@ class VisualSettingsService:
             },
             "layout": {
                 "mode": project_layout_mode(project),
+                "density": project_layout_density(project),
             },
             "diagram_layouts": diagram_layout_catalog_summary(),
         }
@@ -388,13 +391,42 @@ class VisualSettingsService:
             if "slide_title_source" in previous_raw:
                 settings["slide_title_source"] = previous_raw["slide_title_source"]
         if layout is not None:
-            raw_mode = layout.get("mode") if isinstance(layout, dict) else None
-            if not isinstance(raw_mode, str) or raw_mode.strip().lower() not in ALLOWED_LAYOUT_MODES:
+            if not isinstance(layout, dict):
                 raise HTTPException(
                     status_code=400,
-                    detail="layout.mode 必须是 classic_ppt 或 open_canvas",
+                    detail="layout 必须是对象",
                 )
-            settings["layout"] = {"mode": raw_mode.strip().lower()}
+            has_mode = "mode" in layout and layout.get("mode") is not None
+            has_density = "density" in layout and layout.get("density") is not None
+            if not has_mode and not has_density:
+                raise HTTPException(
+                    status_code=400,
+                    detail="layout.mode 必须是 classic_ppt 或 open_canvas，或提供合法的 layout.density",
+                )
+            existing_layout = (
+                dict(previous_raw.get("layout"))
+                if isinstance(previous_raw.get("layout"), dict)
+                else {}
+            )
+            resolved_mode = str(existing_layout.get("mode") or current["layout"]["mode"]).strip().lower()
+            resolved_density = str(existing_layout.get("density") or current["layout"]["density"]).strip().lower()
+            if has_mode:
+                raw_mode = layout.get("mode")
+                if not isinstance(raw_mode, str) or raw_mode.strip().lower() not in ALLOWED_LAYOUT_MODES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="layout.mode 必须是 classic_ppt 或 open_canvas",
+                    )
+                resolved_mode = raw_mode.strip().lower()
+            if has_density:
+                raw_density = layout.get("density")
+                if not isinstance(raw_density, str) or raw_density.strip().lower() not in ALLOWED_LAYOUT_DENSITIES:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="layout.density 必须是 standard 或 dense",
+                    )
+                resolved_density = raw_density.strip().lower()
+            settings["layout"] = {"mode": resolved_mode, "density": resolved_density}
             settings["layout_source"] = "project"
         else:
             if isinstance(previous_raw.get("layout"), dict):

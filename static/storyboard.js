@@ -76,27 +76,35 @@ const STEP2_DEFAULT_DIAGRAM_LAYOUTS = [
   { id: 'hero_focus', family_label: '矩阵与聚焦', label: '单核聚焦/左图右文' },
 ];
 
-function populateStep2DiagramLayoutSelect(catalog) {
-  const select = document.getElementById('step2-slide-diagram-layout');
-  if (!select) return;
-  const items = Array.isArray(catalog) && catalog.length ? catalog : STEP2_DEFAULT_DIAGRAM_LAYOUTS;
-  state.step2DiagramLayoutCatalog = items;
-  const currentValue = select.value || '';
+function buildStep2DiagramLayoutOptionsHtml(selectedValue = '') {
+  const items = Array.isArray(state.step2DiagramLayoutCatalog) && state.step2DiagramLayoutCatalog.length
+    ? state.step2DiagramLayoutCatalog
+    : STEP2_DEFAULT_DIAGRAM_LAYOUTS;
+  const current = String(selectedValue || '').trim();
   const groups = new Map();
   items.forEach(item => {
     const family = String(item?.family_label || '信息图蓝图');
     if (!groups.has(family)) groups.set(family, []);
     groups.get(family).push(item);
   });
-  const optionsHtml = ['<option value="">自动匹配（不指定）</option>'];
+  const optionsHtml = [`<option value=""${current ? '' : ' selected'}>自动匹配（不指定）</option>`];
   groups.forEach((entries, family) => {
     optionsHtml.push(
       `<optgroup label="${escHtml(family)}">${entries.map(
-        entry => `<option value="${escHtml(entry.id)}">${escHtml(entry.label)}（${escHtml(entry.id)}）</option>`,
+        entry => `<option value="${escHtml(entry.id)}"${current === entry.id ? ' selected' : ''}>${escHtml(entry.label)}（${escHtml(entry.id)}）</option>`,
       ).join('')}</optgroup>`,
     );
   });
-  select.innerHTML = optionsHtml.join('');
+  return optionsHtml.join('');
+}
+
+function populateStep2DiagramLayoutSelect(catalog) {
+  const select = document.getElementById('step2-slide-diagram-layout');
+  const items = Array.isArray(catalog) && catalog.length ? catalog : STEP2_DEFAULT_DIAGRAM_LAYOUTS;
+  state.step2DiagramLayoutCatalog = items;
+  if (!select) return;
+  const currentValue = select.value || '';
+  select.innerHTML = buildStep2DiagramLayoutOptionsHtml(currentValue);
   select.value = currentValue;
 }
 
@@ -129,6 +137,9 @@ async function changeStep2LayoutMode(mode) {
     const blueprintSelect = document.getElementById('step2-slide-diagram-layout');
     if (blueprintSelect && activeSlide) {
       blueprintSelect.value = nextMode === 'open_canvas' ? String(activeSlide.diagram_layout || '') : '';
+    }
+    if (!isManualMode() && state.step2ScriptPlan?.slides?.length) {
+      renderStep2ScriptVisualStage(step2ActivePlanSlide());
     }
     showToast(
       nextMode === 'open_canvas'
@@ -171,7 +182,7 @@ async function toggleStep2SlideTitleSetting(enabled) {
     showToast(
       nextValue
         ? '已开启页面主标题（重新生成内容可视化与图片后生效）'
-        : '已关闭页面主标题（将释放顶部空间为无标题开放画布，重新生成内容可视化与图片后生效）',
+        : '已关闭页面主标题（将释放顶部空间，重新生成内容可视化与图片后生效）',
       'success',
     );
   } catch (err) {
@@ -381,6 +392,28 @@ function renderStep2ScriptVisualStage(planSlide) {
   const visual = visualById.get(String(planSlide?.slide_id || ''));
   if (visual && !state.step2VisualStale && !state.step2WorkflowPending) {
     renderStep2VisualNarrationMap(visual, container);
+    if (state.step2LayoutMode === 'open_canvas') {
+      const bar = document.createElement('label');
+      bar.className = 'step2-diagram-layout-field step2-diagram-layout-field--inline';
+      bar.innerHTML = `
+        <span>本页信息图蓝图（开放画布模式）</span>
+        <select class="step2-soft-input" data-step2-inline-diagram-layout aria-label="本页信息图蓝图">
+          ${buildStep2DiagramLayoutOptionsHtml(visual.diagram_layout || '')}
+        </select>
+      `;
+      const sel = bar.querySelector('select');
+      if (sel) {
+        sel.addEventListener('change', event => {
+          const val = String(event.target.value || '').trim();
+          if (val) visual.diagram_layout = val;
+          else delete visual.diagram_layout;
+          const legacySel = document.getElementById('step2-slide-diagram-layout');
+          if (legacySel) legacySel.value = val;
+          scheduleStep2AutoSave();
+        });
+      }
+      container.prepend(bar);
+    }
   } else if (state.step2VisualStale && state.step2VisualExists) {
     container.innerHTML = '<p class="step2-visual-pending">演讲稿已修改，请点击工具栏“重新生成可视化”更新本页画面与演讲片段。</p>';
   } else {

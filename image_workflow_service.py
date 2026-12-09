@@ -1044,7 +1044,7 @@ def _expand_open_canvas_blueprint(
             )
         return (
             f"版式骨架（{canvas_tag} · 左图右要点聚焦）：第 1 个模块位于左侧作为大主视觉（占宽约 45%~50%），"
-            f"其余 {count - 1} 个精炼要点模块在右侧纵向均匀独立排布，左右之间保留宽阔纯白垂直走廊，模块间不强加杂乱引线。"
+            f"其余 {count - 1} 个精炼要点模块在右侧纵向均匀独立排布（各要点块之间留 ≥70px 纯白水平缝隙，每条要点内主标题与副标注紧贴成组不跨行粘近下一条），左右之间保留宽阔纯白垂直走廊，模块间不强加杂乱引线。"
         )
     return ""
 
@@ -2135,6 +2135,7 @@ def _generate_slide_image_impl(
                         subtitles_enabled=qa_subs,
                         title_enabled=qa_title,
                         expected_body_count=qa_expected_body_count,
+                        diagram_layout=qa_diagram_layout,
                     )
                     qa_raw_path = mask_source_raw_path(Path(save_path))
                     if qa_raw_path.exists():

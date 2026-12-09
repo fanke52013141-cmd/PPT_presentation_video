@@ -20,6 +20,7 @@ def audit_step3_component_separation(
     c_bot: int,
     is_portrait: bool = False,
     expected_body_count: int = 0,
+    diagram_layout: str = "",
 ) -> Dict[str, Any]:
     """Fast (~30ms) pure-NumPy connected-component anti-merge check for Step 3 QA.
 
@@ -142,8 +143,15 @@ def audit_step3_component_separation(
     )
     area_share = tarea / max(1, total_fg)
     severe_collapse = span_ratio >= 0.72 and area_share >= 0.65
+    # `hero_focus` intentionally devotes 45%–50% width to one large hero illustration
+    # alongside compact text bullets, so only apply the tighter radial-overshoot rule
+    # outside `hero_focus`.
+    layout_key = str(diagram_layout or "").strip().lower()
     radial_overshoot_merge = (
-        expected_body_count >= 3 and area_share >= 0.68 and span_ratio >= 0.46
+        layout_key != "hero_focus"
+        and expected_body_count >= 3
+        and area_share >= 0.68
+        and span_ratio >= 0.46
     )
     is_merged = bool(severe_collapse or radial_overshoot_merge)
     defect = (
@@ -168,6 +176,7 @@ def audit_generated_slide_image(
     subtitles_enabled: bool = True,
     title_enabled: bool = True,
     expected_body_count: int = 0,
+    diagram_layout: str = "",
 ) -> Dict[str, Any]:
     """Fast pure-NumPy quality audit for a generated Step 3 slide bitmap (~15ms).
 
@@ -249,6 +258,7 @@ def audit_generated_slide_image(
         c_bot=c_bot,
         is_portrait=portrait,
         expected_body_count=expected_body_count,
+        diagram_layout=diagram_layout,
     )
 
     return {

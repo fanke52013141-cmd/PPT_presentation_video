@@ -1000,6 +1000,8 @@ def _rebind_intergroup_flow_connectors(
 
     dominant_bounds: dict[str, tuple[float, float, float, float]] = {}
     dominant_areas: dict[str, int] = {}
+    major_boxes_by_group: dict[str, list[tuple[float, float, float, float]]] = {}
+    group_union_bounds: dict[str, tuple[float, float, float, float]] = {}
     for gid in ordered_body_ids:
         dom_id = dominant_ids.get(gid)
         dom_elem = by_id.get(dom_id) if dom_id else None
@@ -1009,14 +1011,62 @@ def _rebind_intergroup_flow_connectors(
         bounds = _box_xyxy(box)
         if bounds:
             dominant_bounds[gid] = bounds
-            dominant_areas[gid] = max(1, int(dom_elem.get("area", 0)))
+            dom_area = max(1, int(dom_elem.get("area", 0)))
+            dominant_areas[gid] = dom_area
+            major_thresh = max(4000, int(dom_area * 0.05))
+            majors: list[tuple[float, float, float, float]] = [bounds]
+            for raw_eid in by_group[gid].get("element_ids", []) or []:
+                eid = str(raw_eid)
+                if eid == dom_id or eid not in by_id:
+                    continue
+                elem = by_id[eid]
+                if int(elem.get("area", 0)) < major_thresh:
+                    continue
+                ebox = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
+                eb = _box_xyxy(ebox)
+                if eb:
+                    majors.append(eb)
+            major_boxes_by_group[gid] = majors
+            group_union_bounds[gid] = (
+                min(b[0] for b in majors),
+                min(b[1] for b in majors),
+                max(b[2] for b in majors),
+                max(b[3] for b in majors),
+            )
+
+    def _same_band_bounds(
+        gid: str,
+        *,
+        axis: str,
+        lo: float,
+        hi: float,
+    ) -> tuple[float, float, float, float] | None:
+        """Return union of major components in `gid` overlapping the candidate's band."""
+        majors = major_boxes_by_group.get(gid) or []
+        if not majors:
+            return dominant_bounds.get(gid)
+        matched = [
+            b for b in majors
+            if (b[3] >= lo - 24.0 and b[1] <= hi + 24.0)
+            if axis == "horizontal"
+        ] if axis == "horizontal" else [
+            b for b in majors
+            if (b[2] >= lo - 24.0 and b[0] <= hi + 24.0)
+        ]
+        target = matched or majors
+        return (
+            min(b[0] for b in target),
+            min(b[1] for b in target),
+            max(b[2] for b in target),
+            max(b[3] for b in target),
+        )
 
     rebinds: list[dict[str, Any]] = []
     for idx in range(len(ordered_body_ids) - 1):
         prev_gid = ordered_body_ids[idx]
         next_gid = ordered_body_ids[idx + 1]
-        prev_bounds = dominant_bounds.get(prev_gid)
-        next_bounds = dominant_bounds.get(next_gid)
+        prev_bounds = group_union_bounds.get(prev_gid) or dominant_bounds.get(prev_gid)
+        next_bounds = group_union_bounds.get(next_gid) or dominant_bounds.get(next_gid)
         if not prev_bounds or not next_bounds:
             continue
         dx1, dy1, dx2, dy2 = prev_bounds
@@ -1027,9 +1077,9 @@ def _rebind_intergroup_flow_connectors(
 
         # Detect whether consecutive body groups form a clear horizontal or vertical flow corridor.
         y_overlap = min(dy2, ny2) - max(dy1, ny1)
-        horiz_corridor = (nx1 >= dx2 - 12.0) and (y_overlap >= 0.30 * min(dh, nh))
+        horiz_corridor = (nx1 >= dx2 - 36.0) and (y_overlap >= 0.30 * min(dh, nh))
         x_overlap = min(dx2, nx2) - max(dx1, nx1)
-        vert_corridor = (ny1 >= dy2 - 16.0) and (x_overlap >= 0.30 * min(dw, nw))
+        vert_corridor = (ny1 >= dy2 - 50.0) and (x_overlap >= 0.30 * min(dw, nw))
         if not (horiz_corridor or vert_corridor):
             continue
 
@@ -1058,34 +1108,43 @@ def _rebind_intergroup_flow_connectors(
             fill_ratio = area / max(1.0, ew * eh)
 
             if horiz_corridor:
-                corridor_w = max(1.0, nx1 - dx2)
+                pb = _same_band_bounds(prev_gid, axis="horizontal", lo=ey1, hi=ey2) or prev_bounds
+                nb = _same_band_bounds(next_gid, axis="horizontal", lo=ey1, hi=ey2) or next_bounds
+                pdx2, nxx1 = pb[2], nb[0]
+                corridor_w = max(1.0, nxx1 - pdx2)
                 if (
-                    ew >= 16.0
+                    nxx1 >= pdx2 - 12.0
+                    and ew >= 16.0
                     and eh >= 10.0
                     and ew >= eh * 0.75
                     and ew <= max(180.0, corridor_w * 1.4 + 40.0)
                     and fill_ratio <= 0.65
-                    and ex1 >= dx2 - 16.0
-                    and ex2 <= nx1 + 24.0
-                    and (dx2 - 4.0) <= cx <= (nx1 + 4.0)
+                    and ex1 >= pdx2 - 16.0
+                    and ex2 <= nxx1 + 24.0
+                    and (pdx2 - 4.0) <= cx <= (nxx1 + 4.0)
                     and max(dy1, ny1) <= cy <= min(dy2, ny2)
-                    and max(0.0, nx1 - ex2) <= max(120.0, corridor_w * 0.75 + 24.0)
+                    and max(0.0, nxx1 - ex2) <= max(120.0, corridor_w * 0.75 + 24.0)
                 ):
                     to_move.append((eid, "horizontal"))
                     continue
             if vert_corridor:
-                corridor_h = max(1.0, ny1 - dy2)
+                pb = _same_band_bounds(prev_gid, axis="vertical", lo=ex1, hi=ex2) or prev_bounds
+                nb = _same_band_bounds(next_gid, axis="vertical", lo=ex1, hi=ex2) or next_bounds
+                pdy2, nyy1 = pb[3], nb[1]
+                corridor_h = max(1.0, nyy1 - pdy2)
+                mid_y = (pdy2 + nyy1) * 0.5
                 if (
-                    eh >= 16.0
+                    nyy1 >= pdy2 - 48.0
+                    and eh >= 16.0
                     and ew >= 10.0
                     and eh >= ew * 0.75
-                    and eh <= max(180.0, corridor_h * 1.4 + 40.0)
+                    and eh <= max(180.0, corridor_h * 1.4 + 60.0)
                     and fill_ratio <= 0.75
-                    and ey1 >= dy2 - 16.0
-                    and ey2 <= ny1 + 24.0
-                    and (dy2 - 4.0) <= cy <= (ny1 + 4.0)
+                    and ey1 >= pdy2 - 40.0
+                    and ey2 <= nyy1 + 64.0
+                    and abs(cy - mid_y) <= max(48.0, corridor_h * 0.55)
                     and max(dx1, nx1) <= cx <= min(dx2, nx2)
-                    and max(0.0, ny1 - ey2) <= max(120.0, corridor_h * 0.75 + 24.0)
+                    and max(0.0, nyy1 - ey2) <= max(120.0, corridor_h * 0.75 + 24.0)
                 ):
                     to_move.append((eid, "vertical"))
 
@@ -1181,7 +1240,12 @@ def _rebind_intergroup_flow_connectors(
                         continue
                     seg_dx, seg_dy = dx - sx, dy - sy
                     seg_len_sq = max(1.0, seg_dx * seg_dx + seg_dy * seg_dy)
-                    t = max(0.0, min(1.0, ((cx - sx) * seg_dx + (cy - sy) * seg_dy) / seg_len_sq))
+                    raw_t = ((cx - sx) * seg_dx + (cy - sy) * seg_dy) / seg_len_sq
+                    # Must sit in the middle corridor between root and target (not hugging
+                    # root's silhouette like a cheek steam puff or sparkle at t < 0.20).
+                    if not (0.20 <= raw_t <= 0.88):
+                        continue
+                    t = max(0.0, min(1.0, raw_t))
                     proj_x, proj_y = sx + t * seg_dx, sy + t * seg_dy
                     perp_dist = ((cx - proj_x) ** 2 + (cy - proj_y) ** 2) ** 0.5
                     max_perp = max(65.0, 0.45 * min(max(1.0, ty2 - ty1), max(1.0, tx2 - tx1)))
@@ -1247,6 +1311,159 @@ def _rebind_intergroup_flow_connectors(
                     _move_component(upper_gid, bottom_gid, eid, "vertical_summary")
 
     return rebinds
+
+
+def _unify_split_horizontal_text_lines(
+    accepted: list[dict[str, Any]],
+    by_id: dict[str, dict[str, Any]],
+    dominant_ids: dict[str, str],
+    forced_owners: dict[str, str],
+    group_roles: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Keep characters of the same horizontal text line owned by a single body group.
+
+    When adjacent rows (e.g. stacked right-side bullet items in `hero_focus`) sit
+    close together, a VLM grounding box can cut horizontally through a subtitle line,
+    splitting glyphs of one Chinese phrase across two consecutive groups. Clustering
+    tightly aligned glyph-sized components into horizontal lines and assigning any
+    split line to the competing group with the nearest major anchor component fixes
+    split words cleanly across all styles.
+    """
+    body_items = [
+        item for item in accepted
+        if str(item.get("group_id") or "")
+        and group_roles.get(str(item.get("group_id") or "")) not in {"title", "subtitle"}
+    ]
+    if len(body_items) < 2:
+        return []
+    by_group = {str(item.get("group_id") or ""): item for item in body_items}
+    dominant_set = {str(v) for v in dominant_ids.values() if v}
+
+    # Precompute major non-glyph anchor boxes per body group.
+    major_anchors: dict[str, list[tuple[float, float, float, float]]] = {}
+    glyphs: list[tuple[str, str, tuple[float, float, float, float], int]] = []
+    for item in body_items:
+        gid = str(item.get("group_id") or "")
+        dom_id = dominant_ids.get(gid)
+        dom_area = max(1, int((by_id.get(dom_id) or {}).get("area", 1))) if dom_id else 1
+        anchors_g: list[tuple[float, float, float, float]] = []
+        for raw_eid in item.get("element_ids", []) or []:
+            eid = str(raw_eid)
+            elem = by_id.get(eid)
+            if not elem:
+                continue
+            box = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
+            eb = _box_xyxy(box)
+            if not eb:
+                continue
+            area = int(elem.get("area", 0))
+            ew, eh = max(1.0, eb[2] - eb[0]), max(1.0, eb[3] - eb[1])
+            if eid == dom_id or area >= max(4500, int(dom_area * 0.08)) or max(ew, eh) >= 130.0:
+                anchors_g.append(eb)
+            elif (
+                eid not in dominant_set
+                and eid not in forced_owners
+                and 6.0 <= eh <= 92.0
+                and 4.0 <= ew <= 115.0
+                and ew <= eh * 3.0
+                and area <= 5000
+            ):
+                glyphs.append((eid, gid, eb, area))
+        major_anchors[gid] = anchors_g
+
+    if len(glyphs) < 2:
+        return []
+
+    parent = list(range(len(glyphs)))
+
+    def _find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def _union(i: int, j: int) -> None:
+        ri, rj = _find(i), _find(j)
+        if ri != rj:
+            parent[rj] = ri
+
+    for i in range(len(glyphs)):
+        _, _, (ax1, ay1, ax2, ay2), _ = glyphs[i]
+        ah = max(1.0, ay2 - ay1)
+        acy = (ay1 + ay2) * 0.5
+        for j in range(i + 1, len(glyphs)):
+            _, _, (bx1, by1, bx2, by2), _ = glyphs[j]
+            bh = max(1.0, by2 - by1)
+            bcy = (by1 + by2) * 0.5
+            max_h = max(ah, bh)
+            min_h = min(ah, bh)
+            y_ov = min(ay2, by2) - max(ay1, by1)
+            if y_ov < 0.40 * min_h or abs(acy - bcy) > 0.42 * max_h:
+                continue
+            x_gap = max(ax1 - bx2, bx1 - ax2, 0.0)
+            if x_gap <= max(18.0, 0.90 * max_h):
+                _union(i, j)
+
+    clusters: dict[int, list[int]] = {}
+    for idx in range(len(glyphs)):
+        clusters.setdefault(_find(idx), []).append(idx)
+
+    def _rect_gap(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+        dx = max(a[0] - b[2], 0.0, b[0] - a[2])
+        dy = max(a[1] - b[3], 0.0, b[1] - a[3])
+        return float(np.hypot(dx, dy))
+
+    unified: list[dict[str, Any]] = []
+    for members in clusters.values():
+        if len(members) < 2:
+            continue
+        owners = {glyphs[idx][1] for idx in members}
+        if len(owners) < 2:
+            continue
+        lx1 = min(glyphs[idx][2][0] for idx in members)
+        ly1 = min(glyphs[idx][2][1] for idx in members)
+        lx2 = max(glyphs[idx][2][2] for idx in members)
+        ly2 = max(glyphs[idx][2][3] for idx in members)
+        lw, lh = lx2 - lx1, ly2 - ly1
+        if lw < 55.0 or lw < lh * 1.1:
+            continue
+        line_box = (lx1, ly1, lx2, ly2)
+
+        scored: list[tuple[float, int, str]] = []
+        for gid in sorted(owners):
+            anchors_g = major_anchors.get(gid) or []
+            if not anchors_g:
+                continue
+            dist = min(_rect_gap(line_box, ab) for ab in anchors_g)
+            area_vote = -sum(glyphs[idx][3] for idx in members if glyphs[idx][1] == gid)
+            scored.append((dist, area_vote, gid))
+        if not scored:
+            continue
+        scored.sort()
+        winner_gid = scored[0][2]
+        moved_ids: list[str] = []
+        for idx in members:
+            eid, cur_gid, _, _ = glyphs[idx]
+            if cur_gid == winner_gid:
+                continue
+            src_item = by_group[cur_gid]
+            dst_item = by_group[winner_gid]
+            src_item["element_ids"] = [v for v in (src_item.get("element_ids") or []) if str(v) != eid]
+            src_item["residual_element_ids"] = [v for v in (src_item.get("residual_element_ids") or []) if str(v) != eid]
+            if isinstance(src_item.get("element_origins"), dict):
+                src_item["element_origins"].pop(eid, None)
+            dst_item["element_ids"] = list(dict.fromkeys([*(dst_item.get("element_ids") or []), eid]))
+            dst_origins = dst_item.setdefault("element_origins", {})
+            if isinstance(dst_origins, dict):
+                dst_origins[eid] = ASSIGNMENT_SOURCE_RULE
+            moved_ids.append(eid)
+        if moved_ids:
+            unified.append({
+                "winner_group_id": winner_gid,
+                "moved_element_ids": moved_ids,
+                "line_bbox": [round(lx1, 1), round(ly1, 1), round(lx2, 1), round(ly2, 1)],
+            })
+    return unified
 
 
 def _complete_component_coverage(
@@ -1704,6 +1921,16 @@ def _complete_component_coverage(
     )
     if connector_rebinds:
         match_payload["intergroup_connector_rebinds"] = connector_rebinds
+
+    text_line_unifications = _unify_split_horizontal_text_lines(
+        accepted,
+        by_id,
+        dominant_ids,
+        forced_owners,
+        group_roles,
+    )
+    if text_line_unifications:
+        match_payload["text_line_unifications"] = text_line_unifications
 
     provenance = _finalize_ownership_provenance(
         accepted,

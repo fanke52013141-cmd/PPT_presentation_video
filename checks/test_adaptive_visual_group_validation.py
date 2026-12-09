@@ -591,3 +591,230 @@ def test_ai_mask_rebinds_branch_and_vertical_summary_arrows() -> None:
     assert "arrow_down_center" in accepted2[3]["element_ids"]
 
 
+def test_ai_mask_unifies_split_horizontal_text_line_by_major_anchor() -> None:
+    from ai_mask_assignment import _unify_split_horizontal_text_lines
+
+    # Mirrors Slide 6 hero_focus: subtitle phrase "只干二五分钟" sits right under g2's title pill
+    # (y=120..240), while g3 starts far below (y=400..560). Even if 4 of 6 glyphs were wrongly
+    # placed in g3 by a loose VLM box, the entire horizontal line must unify into g2 because g2's
+    # major anchor component is right next to the text line.
+    by_id = {
+        "g2_pill": {"element_id": "g2_pill", "area": 42000, "raw_bbox": {"x": 1180, "y": 120, "w": 440, "h": 110}},
+        "g3_pill": {"element_id": "g3_pill", "area": 42000, "raw_bbox": {"x": 1180, "y": 400, "w": 440, "h": 110}},
+    }
+    glyph_ids: list[str] = []
+    for idx in range(6):
+        gid = f"char_{idx}"
+        glyph_ids.append(gid)
+        by_id[gid] = {
+            "element_id": gid,
+            "area": 1400,
+            "raw_bbox": {"x": 1220 + idx * 54, "y": 250, "w": 44, "h": 54},
+        }
+    accepted = [
+        {
+            "group_id": "g2",
+            "element_ids": ["g2_pill", "char_0", "char_1"],
+            "element_origins": {"g2_pill": "model", "char_0": "model", "char_1": "model"},
+        },
+        {
+            "group_id": "g3",
+            "element_ids": ["g3_pill", "char_2", "char_3", "char_4", "char_5"],
+            "element_origins": {
+                "g3_pill": "model",
+                "char_2": "model",
+                "char_3": "model",
+                "char_4": "model",
+                "char_5": "model",
+            },
+        },
+    ]
+    rebinds = _unify_split_horizontal_text_lines(
+        accepted,
+        by_id,
+        {"g2": "g2_pill", "g3": "g3_pill"},
+        {},
+        {"g2": "content_body", "g3": "content_body"},
+    )
+    assert len(rebinds) == 1
+    assert rebinds[0]["winner_group_id"] == "g2"
+    assert sorted(rebinds[0]["moved_element_ids"]) == ["char_2", "char_3", "char_4", "char_5"]
+    assert set(glyph_ids).issubset(set(accepted[0]["element_ids"]))
+    assert set(glyph_ids).isdisjoint(set(accepted[1]["element_ids"]))
+
+
+def test_ai_mask_rebinds_same_band_arrows_and_guards_root_decor() -> None:
+    from ai_mask_assignment import _rebind_intergroup_flow_connectors
+
+    # 1. Stacked funnel/pyramid rows with multi-block group and side protrusion + vertical ↓ arrow
+    stacked_slide = {
+        "slide_id": "slide_stack",
+        "diagram_layout": "funnel_filter",
+        "visual_groups": [
+            {"id": "g1", "role": "content_body"},
+            {"id": "g2", "role": "content_body"},
+        ],
+    }
+    by_id_stack = {
+        "row1_main": {"element_id": "row1_main", "area": 68000, "raw_bbox": {"x": 750, "y": 110, "w": 650, "h": 175}},
+        "row2_left_icon": {"element_id": "row2_left_icon", "area": 24000, "raw_bbox": {"x": 540, "y": 330, "w": 200, "h": 240}},
+        "row2_mid_card": {"element_id": "row2_mid_card", "area": 18000, "raw_bbox": {"x": 830, "y": 420, "w": 190, "h": 145}},
+        "row2_right_pill": {"element_id": "row2_right_pill", "area": 22000, "raw_bbox": {"x": 1070, "y": 410, "w": 320, "h": 140}},
+        "arrow_down": {"element_id": "arrow_down", "area": 2400, "raw_bbox": {"x": 885, "y": 300, "w": 72, "h": 85}},
+    }
+    accepted_stack = [
+        {
+            "group_id": "g1",
+            "element_ids": ["row1_main", "arrow_down"],
+            "element_origins": {"row1_main": "model", "arrow_down": "model"},
+        },
+        {
+            "group_id": "g2",
+            "element_ids": ["row2_left_icon", "row2_mid_card", "row2_right_pill"],
+            "element_origins": {"row2_left_icon": "model", "row2_mid_card": "model", "row2_right_pill": "model"},
+        },
+    ]
+    rebinds_stack = _rebind_intergroup_flow_connectors(
+        accepted_stack,
+        by_id_stack,
+        {"g1": "row1_main", "g2": "row2_left_icon"},
+        {},
+        slide=stacked_slide,
+    )
+    assert [(r["element_id"], r["to_group_id"]) for r in rebinds_stack] == [("arrow_down", "g2")]
+
+    # 2. Horizontal timeline where upper illustrations dominate, and → sits in the lower text-pill band
+    timeline_slide = {
+        "slide_id": "slide_tl",
+        "diagram_layout": "timeline_milestones",
+        "visual_groups": [
+            {"id": "g3", "role": "content_body"},
+            {"id": "g4", "role": "content_body"},
+        ],
+    }
+    by_id_tl = {
+        "g3_illus": {"element_id": "g3_illus", "area": 48000, "raw_bbox": {"x": 960, "y": 310, "w": 290, "h": 270}},
+        "g3_pill": {"element_id": "g3_pill", "area": 28000, "raw_bbox": {"x": 985, "y": 635, "w": 285, "h": 160}},
+        "g4_illus": {"element_id": "g4_illus", "area": 52000, "raw_bbox": {"x": 1340, "y": 310, "w": 320, "h": 270}},
+        "g4_pill": {"element_id": "g4_pill", "area": 29000, "raw_bbox": {"x": 1345, "y": 635, "w": 310, "h": 165}},
+        "arrow_34": {"element_id": "arrow_34", "area": 1560, "raw_bbox": {"x": 1270, "y": 678, "w": 80, "h": 45}},
+    }
+    accepted_tl = [
+        {
+            "group_id": "g3",
+            "element_ids": ["g3_illus", "g3_pill", "arrow_34"],
+            "element_origins": {"g3_illus": "model", "g3_pill": "model", "arrow_34": "model"},
+        },
+        {
+            "group_id": "g4",
+            "element_ids": ["g4_illus", "g4_pill"],
+            "element_origins": {"g4_illus": "model", "g4_pill": "model"},
+        },
+    ]
+    rebinds_tl = _rebind_intergroup_flow_connectors(
+        accepted_tl,
+        by_id_tl,
+        {"g3": "g3_illus", "g4": "g4_illus"},
+        {},
+        slide=timeline_slide,
+    )
+    assert [(r["element_id"], r["to_group_id"]) for r in rebinds_tl] == [("arrow_34", "g4")]
+
+    # 3. fork_branching Pass A must NOT steal a tiny decoration right beside the root (raw_t < 0.20)
+    fork_slide = {
+        "slide_id": "slide_fork",
+        "diagram_layout": "fork_branching",
+        "visual_groups": [
+            {"id": "g1", "role": "content_body"},
+            {"id": "g2", "role": "content_body"},
+        ],
+    }
+    by_id_fork = {
+        "root": {"element_id": "root", "area": 70000, "raw_bbox": {"x": 200, "y": 300, "w": 260, "h": 320}},
+        "branch": {"element_id": "branch", "area": 55000, "raw_bbox": {"x": 760, "y": 140, "w": 300, "h": 240}},
+        "steam_puff": {"element_id": "steam_puff", "area": 1200, "raw_bbox": {"x": 468, "y": 370, "w": 48, "h": 42}},
+    }
+    accepted_fork = [
+        {
+            "group_id": "g1",
+            "element_ids": ["root", "steam_puff"],
+            "element_origins": {"root": "model", "steam_puff": "model"},
+        },
+        {"group_id": "g2", "element_ids": ["branch"], "element_origins": {"branch": "model"}},
+    ]
+    rebinds_fork = _rebind_intergroup_flow_connectors(
+        accepted_fork,
+        by_id_fork,
+        {"g1": "root", "g2": "branch"},
+        {},
+        slide=fork_slide,
+    )
+    assert rebinds_fork == []
+    assert "steam_puff" in accepted_fork[0]["element_ids"]
+
+
+def test_hero_focus_exempt_from_radial_overshoot_merge_qa(tmp_path: Path) -> None:
+    from PIL import Image, ImageDraw
+    from canvas_profile_service import get_canvas_profile
+    from image_layout_service import audit_generated_slide_image
+
+    canvas = get_canvas_profile("16:9")
+    img = Image.new("RGB", (1920, 1080), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    # Left hero spans ~52% width and >70% of foreground area (typical hero_focus composition)
+    draw.rectangle((140, 100, 1140, 860), fill=(210, 110, 60))
+    # Three separated right-side bullet cards
+    draw.rectangle((1240, 120, 1740, 290), fill=(70, 130, 180))
+    draw.rectangle((1240, 390, 1740, 560), fill=(60, 150, 100))
+    draw.rectangle((1240, 660, 1740, 830), fill=(130, 90, 160))
+    p = tmp_path / "hero_focus.png"
+    img.save(p)
+
+    hero_report = audit_generated_slide_image(
+        p, canvas, subtitles_enabled=True, title_enabled=False, expected_body_count=4, diagram_layout="hero_focus"
+    )
+    assert hero_report["elements_merged"] is False
+
+    radial_report = audit_generated_slide_image(
+        p, canvas, subtitles_enabled=True, title_enabled=False, expected_body_count=4, diagram_layout="radial_anatomy"
+    )
+    assert radial_report["elements_merged"] is True
+
+
+def test_image_url_download_uses_connection_close_and_retries_once(monkeypatch) -> None:
+    import ai_provider_service as aps
+
+    calls: list[dict] = []
+
+    class FakeResp:
+        status_code = 200
+        content = b"\x89PNG\r\n\x1a\nFAKE"
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def get(self, url: str):
+            calls.append({"url": url, "kwargs": self.kwargs})
+            if len(calls) == 1:
+                raise RuntimeError("SSL UNEXPECTED_EOF_WHILE_READING")
+            return FakeResp()
+
+    monkeypatch.setattr(aps.httpx, "Client", FakeClient)
+    out = aps.extract_image_bytes_from_response({"data": [{"url": "https://img.example.test/a.png"}]})
+    assert out == b"\x89PNG\r\n\x1a\nFAKE"
+    assert len(calls) == 2
+    assert calls[0]["kwargs"].get("trust_env") is False
+    assert (calls[0]["kwargs"].get("headers") or {}).get("Connection") == "close"
+
+
+

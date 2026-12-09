@@ -790,17 +790,30 @@ def extract_image_bytes_from_response(response: Any) -> bytes:
         logger.info(
             "Image URL received, downloading generated asset."
         )
-        try:
-            with httpx.Client(
-                timeout=60,
-                trust_env=False,
-            ) as http_client:
-                image_response = http_client.get(str(image_url))
-        except Exception as download_error:
+        last_download_error: Exception | None = None
+        image_response = None
+        for attempt in range(2):
+            try:
+                with httpx.Client(
+                    timeout=60,
+                    trust_env=False,
+                    headers={"Connection": "close"},
+                ) as http_client:
+                    image_response = http_client.get(str(image_url))
+                last_download_error = None
+                break
+            except Exception as download_error:
+                last_download_error = download_error
+                if attempt == 0:
+                    logger.warning(
+                        "Image URL download hit transient error (%s); retrying with fresh direct connection.",
+                        type(download_error).__name__,
+                    )
+        if last_download_error is not None or image_response is None:
             raise _structured_image_error(
-                download_error,
+                last_download_error or RuntimeError("下载生成图片失败"),
                 PHASE_DOWNLOAD,
-            ) from download_error
+            ) from last_download_error
         if image_response.status_code != 200:
             error = RuntimeError(
                 "下载生成图片失败: "

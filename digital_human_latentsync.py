@@ -1,6 +1,7 @@
 """Normalize reusable live footage and run the isolated LatentSync 1.6 CLI."""
 
 from pathlib import Path
+import os
 from tempfile import TemporaryDirectory
 
 from repository_paths import latentsync_runtime_paths
@@ -12,7 +13,16 @@ def missing_runtime_files() -> list[str]:
     repository, python, config, checkpoint = latentsync_runtime_paths()
     files = (repository / "scripts/inference.py", python, config, checkpoint,
              repository / "checkpoints/whisper/tiny.pt")
-    return [str(path) for path in files if not path.is_file() or not path.stat().st_size]
+    missing = [str(path) for path in files if not path.is_file() or not path.stat().st_size]
+    expected = {repository / "checkpoints/whisper/tiny.pt": 75_572_083}
+    if not os.environ.get("PPT_DIGITAL_HUMAN_LATENTSYNC_CKPT"):
+        expected[checkpoint] = 5_072_222_488
+    for path, size in expected.items():
+        if str(path) not in missing and (
+            path.stat().st_size != size or path.with_name(path.name + ".aria2").exists()
+        ):
+            missing.append(str(path))
+    return missing
 
 
 def _run(command: list[str], label: str, *, cwd: str | None = None, timeout: int = 300) -> None:

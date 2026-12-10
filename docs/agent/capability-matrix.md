@@ -1,6 +1,6 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 4.0.0
+- **Agent API Version**: 4.1.0
 - **Contract Hash**: `89e7220309fefdcc`
 - **Total Capabilities**: 276
 

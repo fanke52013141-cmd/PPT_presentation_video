@@ -280,8 +280,6 @@ def test_digital_human_surface(api, seeded_project):
     config = invoke(api, "digital_human.config.get", {"project_id": seeded_project})
     assert config.status_code == 200
 
-    workflow = invoke(api, "digital_human.workflow.get", {"project_id": seeded_project})
-    assert workflow.status_code == 200, workflow.text
 
 
 

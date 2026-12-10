@@ -1,8 +1,8 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 3.8.0
-- **Contract Hash**: `5032cb84b2ea53db`
-- **Total Capabilities**: 279
+- **Agent API Version**: 4.0.0
+- **Contract Hash**: `6b6fad38bb86e28f`
+- **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
 Do not edit manually — run `python scripts/generate_agent_contracts.py`.
@@ -199,7 +199,6 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `annotation.editor_ink.get` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/editor-inks/{annotation_id}/{stroke_index}` | `ppt_annotation_editor_ink_get` | No | `annotation editor-ink` | `annotation_service.AnnotationService.annotation_editor_ink` | No | No |
 | `annotation.ink.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/inks/{build_id}/{annotation_id}/{stroke_index}/{frame_index}` | `ppt_annotation_ink_get` | No | `annotation ink` | `annotation_service.AnnotationService.annotation_asset` | No | No |
 | `annotation.preview.download` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/export-previews/{token}` | `ppt_annotation_preview_download` | No | `annotation preview` | `annotation_service preview_exports` | No | No |
-| `digital_human.motion.upload` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/motion` | `ppt_digital_human_motion_upload` | No | `digital-human upload-motion` | `digital_human_routes.upload_dh_motion` | No | No |
 | `digital_human.slide.generate` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/generate` | `ppt_digital_human_slide_generate` | Yes | `digital-human generate-slide` | `digital_human_routes.generate_dh` | Yes | No |
 | `digital_human.jobs.get` | 1.3 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/jobs/{job_id}` | `ppt_digital_human_jobs_get` | Yes | `digital-human job` | `digital_human_routes.get_dh_job` | No | No |
 | `digital_human.slide_video.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/video` | `ppt_digital_human_slide_video_get` | No | `digital-human slide-video` | `digital_human_routes.get_dh_slide_video` | No | No |
@@ -211,8 +210,6 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `digital_human.video.uploaded.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/upload/content` | `ppt_digital_human_video_uploaded_get` | No | `digital-human uploaded-video` | `digital_human_routes.get_dh_upload_video` | No | No |
 | `digital_human.avatars.upload` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/avatars/upload` | `ppt_digital_human_avatars_upload` | No | `digital-human upload-avatar` | `digital_human_routes.upload_dh_avatar` | No | No |
 | `digital_human.avatars.list` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/avatars` | `ppt_digital_human_avatars_list` | Yes | `digital-human avatars` | `digital_human_routes.list_dh_avatars` | No | No |
-| `digital_human.workflow.upload` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/workflow/upload` | `ppt_digital_human_workflow_upload` | No | `digital-human upload-workflow` | `digital_human_routes.upload_comfyui_workflow` | No | No |
-| `digital_human.workflow.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/workflow` | `ppt_digital_human_workflow_get` | Yes | `digital-human workflow` | `digital_human_routes.get_comfyui_workflow` | No | No |
 | `course.tree.get` | 1.0 | stable | GET | `/api/agent/v1/courses/tree` | `ppt_course_tree_get` | Yes | `course tree` | `course_routes.get_tree` | No | No |
 | `course.reorder` | 1.0 | stable | PATCH | `/api/agent/v1/courses/reorder` | `ppt_course_reorder` | Yes | `course reorder` | `course_routes.reorder_courses` | No | No |
 | `chapter.reorder` | 1.0 | stable | PATCH | `/api/agent/v1/chapters/reorder` | `ppt_chapter_reorder` | Yes | `chapter reorder` | `course_routes.reorder_chapters` | No | No |
@@ -304,7 +301,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 
 ## MCP Tool Summary
 
-The registry contributes **234** stable capability tools, plus the fixed search/describe/invoke discovery tools:
+The registry contributes **233** stable capability tools, plus the fixed search/describe/invoke discovery tools:
 
 - `ppt_project_state` — Observe eight visible steps, saved internal statuses, source-owned artifact checks, resource hashes, annotation decision, optional presenter readiness (motion/presenter/audio issues), render blocking reasons, pending impacts and authorized candidate actions. Read-only; not a render-success guarantee or a global concurrency lock. Actions marked requires_input need additional schema-valid input.
 - `ppt_operation_get` — Read an exact durable job or pipeline run by operation_id; never substitute latest.
@@ -330,10 +327,10 @@ The registry contributes **234** stable capability tools, plus the fixed search/
 - `ppt_artifacts_list` — List registered project artifacts with exact per-artifact resource URIs, never substituting the latest output. Hashes are computed by artifact.get.
 - `ppt_artifact_get` — Get exact artifact metadata, controlled download path and current SHA-256. Hash is null when its file is unavailable; no arbitrary file paths are accepted.
 - `ppt_diagnostics` — Get system diagnostics including API version, capabilities, and health checks.
-- `ppt_digital_human_config_get` — Get the normalized digital-human configuration (enabled, mode, motion_source, upload_start_sec, upload_short_video_policy, window layout), per-slide presenter state, audio readiness and current driving-motion summary.
-- `ppt_digital_human_config_update` — Update the digital-human configuration patch (only supplied fields change): enabled, mode (portrait/upload/comfyui/generate), motion_source (default/custom), upload_start_sec, upload_short_video_policy (reject/loop), avatar_id, sync_mode and window layout. Business validation errors are returned as typed Agent errors.
-- `ppt_digital_human_health` — Check digital-human service availability and model readiness, including portrait (LivePortrait + MuseTalk) readiness and default motion template availability.
-- `ppt_digital_human_generate` — Submit one full-course presenter job using the selected avatar, the current exported full audio and the configured mode (portrait uses the driving motion source; upload mode rejects generation). Returns job_id/status and propagates actual failures.
+- `ppt_digital_human_config_get` — Read presenter settings, per-slide outputs, and narration readiness.
+- `ppt_digital_human_config_update` — Configure live footage with LatentSync 1.6 or direct presenter-video upload. Only supplied fields change.
+- `ppt_digital_human_health` — Check presenter worker availability and the LatentSync 1.6 runtime files.
+- `ppt_digital_human_generate` — Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.
 - `ppt_project_delete` — Delete a project and its derived artifacts with optional revision checking and account-scoped idempotent replay. Stale records can be removed when both recorded and current run directories are absent. Destructive and irreversible.
 - `ppt_checkpoint_list` — List the pipeline checkpoints available for a project.
 - `ppt_article_settings_get` — Read the global article-generation System Content prompt.
@@ -465,12 +462,11 @@ The registry contributes **234** stable capability tools, plus the fixed search/
 - `ppt_annotation_jobs_get` — Read one annotation job by id; ownership is validated against the account.
 - `ppt_annotation_jobs_cancel` — Request cancellation of one annotation job at a safe boundary.
 - `ppt_annotation_preview_export` — Export an annotation preview video for one slide; returns a token addressable by the download transport.
-- `ppt_digital_human_slide_generate` — Generate the digital-human presenter video for one slide. portrait mode requires the selected photo, an available driving motion source and confirmed course audio; upload mode rejects generation (use digital_human.video.upload); legacy comfyui/generate follow the configured backend. Long-running.
-- `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing and submission_unknown are non-terminal; stale marks a result built from changed photo, motion or audio sources.
+- `ppt_digital_human_slide_generate` — Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.
+- `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing and submission_unknown are non-terminal; stale marks a result built from changed footage, quality or audio inputs.
 - `ppt_digital_human_slide_compose` — Compose the slide video with the digital-human presenter overlay.
 - `ppt_digital_human_audio_export` — Export the full digital-human narration audio for the project.
 - `ppt_digital_human_avatars_list` — List uploaded digital-human avatars.
-- `ppt_digital_human_workflow_get` — Read the project ComfyUI workflow template state.
 - `ppt_course_tree_get` — Read the full course/chapter/project tree.
 - `ppt_course_reorder` — Reorder courses with an ordered id list.
 - `ppt_chapter_reorder` — Reorder chapters within one course.

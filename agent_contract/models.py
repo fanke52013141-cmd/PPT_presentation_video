@@ -39,7 +39,6 @@ from agent_contract.domains.digital_human import (  # noqa: F401
     DigitalHumanConfigUpdateRequest,
     DigitalHumanConfigView,
     DigitalHumanHealthResult,
-    DigitalHumanMotionSummary,
     DigitalHumanVideoLayout,
 )
 from agent_contract.domains.images import (  # noqa: F401

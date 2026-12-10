@@ -1,18 +1,10 @@
-"""Agent HTTP acceptance for the portrait presenter sources and config patch.
-
-Covers the real multipart motion upload, the declared non-invocable transport,
-the typed configuration schema/discovery, source precondition errors and the
-readiness checks surfaced through project.state.  Uses the same real business
-storage as the Web UI; no model runtime is contacted.
-"""
-
+"""Agent acceptance for live footage, typed config, and presenter readiness."""
 from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
-from checks.agent.test_full_workflow_mocked import api, invoke  # noqa: F401
+from checks.agent.test_full_workflow_mocked import api as api, invoke
 
 
 def _project(api, name: str) -> str:
@@ -28,13 +20,6 @@ def _run_dir(project_id: str) -> Path:
         return Path(db.get(Project, project_id).run_dir)
 
 
-def _motion_template() -> tuple[Path, bytes]:
-    from repository_paths import DEFAULT_PORTRAIT_MOTION_VIDEO
-
-    path = Path(DEFAULT_PORTRAIT_MOTION_VIDEO)
-    if not path.is_file():
-        pytest.skip("bundled portrait motion template is unavailable")
-    return path, path.read_bytes()
 
 
 def _write_config(project_id: str, **overrides) -> dict:
@@ -49,34 +34,27 @@ def _write_config(project_id: str, **overrides) -> dict:
     return config
 
 
-def test_motion_upload_roundtrip_is_real_and_noop(api):
-    project_id = _project(api, "Agent motion upload")
-    _, content = _motion_template()
-    base = f"/api/agent/v1/projects/{project_id}/digital-human/motion"
+def test_footage_upload_roundtrip_reuses_same_source(api, monkeypatch):
+    import digital_human_routes
+    from types import SimpleNamespace
+    from unittest.mock import Mock
 
-    first = api.post(base, files={"file": ("driving.mp4", content, "video/mp4")})
-    assert first.status_code == 200, first.text
-    body = first.json()
-    assert body["success"] is True and body["changed"] is True
-    motion = body["motion"]
-    assert motion["source"] == "custom" and motion["exists"] is True
-    assert motion["metadata"]["width"] > 0 and motion["metadata"]["duration_sec"] > 0
-
-    repeated = api.post(base, files={"file": ("driving.mp4", content, "video/mp4")})
-    assert repeated.status_code == 200, repeated.text
-    assert repeated.json()["changed"] is False
-
-    config = invoke(api, "digital_human.config.get", {"project_id": project_id})
-    assert config.status_code == 200, config.text
-    payload = config.json()
-    assert payload["config"]["motion_source"] == "custom"
-    assert payload["motion"]["exists"] is True
-    assert payload["motion"]["metadata"]["duration_sec"] == motion["metadata"]["duration_sec"]
+    upload = Mock(return_value={"success": True, "avatar_id": "av_test", "duration": 120.0})
+    monkeypatch.setattr(digital_human_routes, "get_digital_human_client",
+                        lambda: SimpleNamespace(upload_avatar=upload))
+    project_id = _project(api, "Agent footage upload")
+    base = f"/api/agent/v1/projects/{project_id}/digital-human/avatars/upload"
+    for _ in range(2):
+        response = api.post(base, files={"file": ("footage.mp4", b"example", "video/mp4")})
+        assert response.status_code == 200, response.text
+        assert response.json()["avatar_id"] == "av_test"
+    upload.assert_called_once()
+    assert response.json()["reused"] is True
 
 
-def test_motion_upload_transport_is_declared_non_invocable(api):
-    project_id = _project(api, "Agent motion transport")
-    detail = api.get("/api/agent/v1/capabilities/digital_human.motion.upload")
+def test_footage_upload_transport_is_declared_non_invocable(api):
+    project_id = _project(api, "Agent footage transport")
+    detail = api.get("/api/agent/v1/capabilities/digital_human.avatars.upload")
     assert detail.status_code == 200, detail.text
     described = detail.json()
     assert described["response_kind"] == "file_upload"
@@ -84,7 +62,7 @@ def test_motion_upload_transport_is_declared_non_invocable(api):
     assert described["mcp_enabled"] is False
     assert described["required_scopes"] == ["project:write"]
 
-    invoked = invoke(api, "digital_human.motion.upload", {"project_id": project_id})
+    invoked = invoke(api, "digital_human.avatars.upload", {"project_id": project_id})
     assert invoked.status_code == 422, invoked.text
     assert invoked.json()["error"]["code"] == "UNSUPPORTED_TRANSPORT"
 
@@ -104,22 +82,20 @@ def test_config_patch_schema_is_discoverable(api):
     patch = schema["$defs"]["DigitalHumanConfigPatch"]
     properties = patch["properties"]
     expected = {
-        "enabled", "mode", "motion_source", "upload_start_sec",
+        "enabled", "mode", "upload_start_sec",
         "upload_short_video_policy", "shape", "avatar_id", "sync_mode",
         "position", "border", "circle", "video",
     }
     assert expected <= set(properties)
     assert schema["$defs"][_def_name(properties["mode"])]["enum"] == [
-        "portrait", "comfyui", "upload", "generate",
+        "latentsync", "upload",
     ]
-    assert schema["$defs"][_def_name(properties["motion_source"])]["enum"] == ["default", "custom"]
     assert schema["$defs"][_def_name(properties["upload_short_video_policy"])]["enum"] == ["reject", "loop"]
     assert properties["enabled"]["description"]
     assert properties["upload_start_sec"]["anyOf"][0]["minimum"] == 0
 
     config_get = api.get("/api/agent/v1/capabilities/digital_human.config.get").json()
     view = config_get["output_schema"]["$defs"]["DigitalHumanConfigView"]
-    assert "motion_source" in view["properties"]
     assert "upload_short_video_policy" in view["properties"]
 
 
@@ -129,19 +105,17 @@ def test_config_patch_roundtrip_and_typed_validation(api):
         "project_id": project_id,
         "config": {
             "enabled": True,
-            "mode": "portrait",
-            "motion_source": "custom",
+            "mode": "latentsync",
             "upload_start_sec": 1.5,
             "upload_short_video_policy": "loop",
         },
     })
     assert updated.status_code == 200, updated.text
-    assert updated.json()["config"]["mode"] == "portrait"
+    assert updated.json()["config"]["mode"] == "latentsync"
 
     fetched = invoke(api, "digital_human.config.get", {"project_id": project_id}).json()["config"]
     assert fetched["enabled"] is True
-    assert fetched["mode"] == "portrait"
-    assert fetched["motion_source"] == "custom"
+    assert fetched["mode"] == "latentsync"
     assert fetched["upload_start_sec"] == 1.5
     assert fetched["upload_short_video_policy"] == "loop"
 
@@ -158,7 +132,7 @@ def test_presenter_source_preconditions_use_typed_errors(api):
     project_id = _project(api, "Agent presenter preconditions")
     assert invoke(api, "digital_human.config.update", {
         "project_id": project_id,
-        "config": {"enabled": True, "mode": "portrait"},
+        "config": {"enabled": True, "mode": "latentsync"},
     }).status_code == 200
 
     missing_avatar = invoke(api, "digital_human.slide.generate", {
@@ -183,7 +157,7 @@ def test_project_state_exposes_presenter_readiness(api):
     _write_config(
         project_id,
         enabled=True,
-        mode="portrait",
+        mode="latentsync",
         slides={"full": {
             "job_id": "old-job",
             "status": "done",

@@ -1,18 +1,4 @@
 {
-  "digital_human_routes.upload_dh_motion": {
-    "source": "digital_human_routes.py",
-    "routes": [
-      {
-        "method": "POST",
-        "declaration": "router.post('/api/projects/{project_id}/digital-human/motion')",
-        "router": "APIRouter()"
-      }
-    ],
-    "owner": "digital_human_source_service.py",
-    "capabilities": ["digital_human.motion.upload"],
-    "coverage": "complete",
-    "reason": "Agent HTTP multipart acceptance: real upload of the bundled driving video, decoded metadata, byte-identical no-op and config motion summary in checks/agent/test_digital_human_motion_acceptance.py; the binary transport is correctly non-invocable through MCP."
-  },
   "account_routes.accounts": {
     "source": "account_routes.py",
     "routes": [
@@ -1192,8 +1178,8 @@
     "capabilities": [
       "digital_human.health"
     ],
-    "coverage": "complete",
-    "reason": "Local ComfyUI real non-mock acceptance 2026-10-30: avatar, single/full jobs, source-checked audio, exact-engine-ID recovery, verified downloads and audio-preserving composition; isolated scenarios cover failed media and stale inputs."
+    "coverage": "partial",
+    "reason": "LatentSync 1.6 live-footage contract and isolated scenarios are implemented. Real target-GPU acceptance remains pending."
   },
   "digital_human_routes.upload_dh_avatar": {
     "source": "digital_human_routes.py",
@@ -1208,8 +1194,8 @@
     "capabilities": [
       "digital_human.avatars.upload"
     ],
-    "coverage": "complete",
-    "reason": "Local ComfyUI real non-mock acceptance 2026-10-30: avatar, single/full jobs, source-checked audio, exact-engine-ID recovery, verified downloads and audio-preserving composition; isolated scenarios cover failed media and stale inputs."
+    "coverage": "partial",
+    "reason": "LatentSync 1.6 live-footage contract and isolated scenarios are implemented. Real target-GPU acceptance remains pending."
   },
   "digital_human_routes.list_dh_avatars": {
     "source": "digital_human_routes.py",
@@ -1224,40 +1210,8 @@
     "capabilities": [
       "digital_human.avatars.list"
     ],
-    "coverage": "complete",
-    "reason": "Local ComfyUI real non-mock acceptance 2026-10-30: avatar, single/full jobs, source-checked audio, exact-engine-ID recovery, verified downloads and audio-preserving composition; isolated scenarios cover failed media and stale inputs."
-  },
-  "digital_human_routes.upload_comfyui_workflow": {
-    "source": "digital_human_routes.py",
-    "routes": [
-      {
-        "method": "POST",
-        "declaration": "router.post('/api/projects/{project_id}/digital-human/comfyui/workflow')",
-        "router": "APIRouter()"
-      }
-    ],
-    "owner": "digital_human_routes.py",
-    "capabilities": [
-      "digital_human.workflow.upload"
-    ],
-    "coverage": "complete",
-    "reason": "Domain adapter shares the business service entry; isolated scenario acceptance passed (mocked-provider full workflow / live transfer client)."
-  },
-  "digital_human_routes.get_comfyui_workflow": {
-    "source": "digital_human_routes.py",
-    "routes": [
-      {
-        "method": "GET",
-        "declaration": "router.get('/api/projects/{project_id}/digital-human/comfyui/workflow')",
-        "router": "APIRouter()"
-      }
-    ],
-    "owner": "digital_human_routes.py",
-    "capabilities": [
-      "digital_human.workflow.get"
-    ],
-    "coverage": "complete",
-    "reason": "Domain adapter shares the business service entry; isolated scenario acceptance passed."
+    "coverage": "partial",
+    "reason": "LatentSync 1.6 live-footage contract and isolated scenarios are implemented. Real target-GPU acceptance remains pending."
   },
   "digital_human_routes.generate_dh": {
     "source": "digital_human_routes.py",
@@ -1272,8 +1226,8 @@
     "capabilities": [
       "digital_human.slide.generate"
     ],
-    "coverage": "complete",
-    "reason": "Local ComfyUI real non-mock acceptance 2026-10-30: avatar, single/full jobs, source-checked audio, exact-engine-ID recovery, verified downloads and audio-preserving composition; isolated scenarios cover failed media and stale inputs."
+    "coverage": "partial",
+    "reason": "LatentSync 1.6 live-footage contract and isolated scenarios are implemented. Real target-GPU acceptance remains pending."
   },
   "digital_human_routes.generate_dh_full": {
     "source": "digital_human_routes.py",
@@ -1288,8 +1242,8 @@
     "capabilities": [
       "digital_human.generate"
     ],
-    "coverage": "complete",
-    "reason": "Local ComfyUI real non-mock acceptance 2026-10-30: avatar, single/full jobs, source-checked audio, exact-engine-ID recovery, verified downloads and audio-preserving composition; isolated scenarios cover failed media and stale inputs."
+    "coverage": "partial",
+    "reason": "LatentSync 1.6 live-footage contract and isolated scenarios are implemented. Real target-GPU acceptance remains pending."
   },
   "digital_human_routes.get_dh_job": {
     "source": "digital_human_routes.py",
@@ -1304,8 +1258,8 @@
     "capabilities": [
       "digital_human.jobs.get"
     ],
-    "coverage": "complete",
-    "reason": "Local ComfyUI real non-mock acceptance 2026-10-30: avatar, single/full jobs, source-checked audio, exact-engine-ID recovery, verified downloads and audio-preserving composition; isolated scenarios cover failed media and stale inputs."
+    "coverage": "partial",
+    "reason": "LatentSync 1.6 live-footage contract and isolated scenarios are implemented. Real target-GPU acceptance remains pending."
   },
   "digital_human_routes.get_dh_slide_video": {
     "source": "digital_human_routes.py",

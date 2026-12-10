@@ -183,7 +183,6 @@ HANDLERS = {
     "digital_human.slide.compose": "agent_api.domain_routes.digital_human_ext:agent_dh_compose_slide",
     "digital_human.audio.export": "agent_api.domain_routes.digital_human_ext:agent_dh_export_audio",
     "digital_human.avatars.list": "agent_api.domain_routes.digital_human_ext:agent_dh_list_avatars",
-    "digital_human.workflow.get": "agent_api.domain_routes.digital_human_ext:agent_dh_get_workflow",
     "course.tree.get": "agent_api.domain_routes.workspace:agent_get_course_tree",
     "course.reorder": "agent_api.domain_routes.workspace:agent_reorder_courses",
     "chapter.reorder": "agent_api.domain_routes.workspace:agent_reorder_chapters",

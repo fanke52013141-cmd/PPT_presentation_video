@@ -136,3 +136,11 @@
 ### Step 3：自动化测试与端到端真机验收（0.5 天）
 - [ ] 重写/跑通 `checks/test_digital_human_*.py` 与 `node checks/test_frontend_quality.js`
 - [ ] 真机 5080 全流程验收：上传 1 条 3 分钟实拍底片 → 4 页 PPT（共 ~1 分钟字节 TTS 旁白）→ 按页顺序裁切时间窗跑 LatentSync 1.6 → Remotion 合成成片；确认耗时 **1–2 分钟**、口型精准、牙齿清晰、全程动作无重复且关机重启后底片缓存依旧可用
+
+## 当前实现与验收状态
+
+第 7 步默认使用实拍底片与 LatentSync 1.6，支持 MP4/MOV 底片入库、25 fps 静音规范化、已确认旁白、12/20 步质量档位和直接上传成品。底片和相同内容的上传去重按项目授权。整课任务按页顺序裁切，在底片尾部循环，拼接后回填原旁白并校验时长。合成仍使用现有讲师小窗。旧模式需要重新上传实拍底片，现有成品直传模式继续可用。
+
+Windows 部署配置由 `PPT_DIGITAL_HUMAN_LATENTSYNC_REPO`、`PPT_DIGITAL_HUMAN_LATENTSYNC_PYTHON`、`PPT_DIGITAL_HUMAN_LATENTSYNC_CONFIG`、`PPT_DIGITAL_HUMAN_LATENTSYNC_CKPT` 提供。安装好外部环境后运行 `scripts/start_digital_human_stack.ps1`。健康检查验证推理脚本、解释器、配置和模型文件是否存在。官方标注 1.6 推理显存最低 18 GB，RTX 5080 16 GB 的实际显存峰值、口型质量与吞吐仍待真机验收。见 [LatentSync 官方说明](https://github.com/bytedance/LatentSync#-inference)。
+
+Agent API 4.0.0 使用 `latentsync` 和 `upload` 两个模式。实拍底片仍经 avatars 上传，动作模板和数字人 ComfyUI 工作流入口已移除。FFmpeg 媒体链路可在模型替身下验证，真实模型场景在能力覆盖表标记为 partial。

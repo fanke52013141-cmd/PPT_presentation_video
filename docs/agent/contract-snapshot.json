@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "3.8.0",
+  "agent_api_version": "4.0.0",
   "capabilities": [
     {
       "behavior_version": "3",
@@ -3640,7 +3640,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "project_id": "path"
       },
@@ -3649,8 +3649,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b96bb35e9f52936c5fcff50a",
-      "description": "Get the normalized digital-human configuration (enabled, mode, motion_source, upload_start_sec, upload_short_video_policy, window layout), per-slide presenter state, audio readiness and current driving-motion summary.",
+      "contract_revision": "a181b96570e17b6a8f0fe307",
+      "description": "Read presenter settings, per-slide outputs, and narration readiness.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.config.get",
@@ -3735,14 +3735,8 @@
                 "type": "boolean"
               },
               "mode": {
-                "default": "portrait",
-                "title": "Mode",
-                "type": "string"
-              },
-              "motion_source": {
-                "default": "default",
-                "title": "Motion Source",
-                "type": "string"
+                "$ref": "#/$defs/DigitalHumanMode",
+                "default": "latentsync"
               },
               "position": {
                 "anyOf": [
@@ -3763,7 +3757,7 @@
                 "type": "string"
               },
               "sync_mode": {
-                "default": "accurate",
+                "default": "fast",
                 "title": "Sync Mode",
                 "type": "string"
               },
@@ -3784,38 +3778,14 @@
             "title": "DigitalHumanConfigView",
             "type": "object"
           },
-          "DigitalHumanMotionSummary": {
-            "description": "Current driving-motion source state.",
-            "properties": {
-              "exists": {
-                "default": false,
-                "description": "动作视频是否存在且可解码",
-                "title": "Exists",
-                "type": "boolean"
-              },
-              "metadata": {
-                "anyOf": [
-                  {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null,
-                "description": "解码后的视频元数据（宽/高/时长），不存在时为 null",
-                "title": "Metadata"
-              },
-              "source": {
-                "default": "default",
-                "description": "default | custom",
-                "title": "Source",
-                "type": "string"
-              }
-            },
-            "title": "DigitalHumanMotionSummary",
-            "type": "object"
+          "DigitalHumanMode": {
+            "description": "Supported presenter modes (single source for Web and Agent schema).",
+            "enum": [
+              "latentsync",
+              "upload"
+            ],
+            "title": "DigitalHumanMode",
+            "type": "string"
           },
           "DigitalHumanVideoLayout": {
             "description": "Presenter video placement inside the window.",
@@ -3859,9 +3829,6 @@
           "config": {
             "$ref": "#/$defs/DigitalHumanConfigView"
           },
-          "motion": {
-            "$ref": "#/$defs/DigitalHumanMotionSummary"
-          },
           "slides": {
             "additionalProperties": {
               "additionalProperties": true,
@@ -3892,7 +3859,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "config": "body",
         "project_id": "path"
@@ -3902,8 +3869,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "4adfd54e08010616061f2444",
-      "description": "Update the digital-human configuration patch (only supplied fields change): enabled, mode (portrait/upload/comfyui/generate), motion_source (default/custom), upload_start_sec, upload_short_video_policy (reject/loop), avatar_id, sync_mode and window layout. Business validation errors are returned as typed Agent errors.",
+      "contract_revision": "220e25d1c930f11745e9706e",
+      "description": "Configure live footage with LatentSync 1.6 or direct presenter-video upload. Only supplied fields change.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.config.update",
@@ -4004,19 +3971,7 @@
                   }
                 ],
                 "default": null,
-                "description": "portrait=照片+动作视频（默认）；upload=直传成品视频；comfyui/generate 为旧模式兼容"
-              },
-              "motion_source": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/DigitalHumanMotionSource"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null,
-                "description": "动作来源：default=平台内置模板，custom=项目上传的动作视频"
+                "description": "latentsync=实拍底片对口型；upload=直传成品视频"
               },
               "position": {
                 "anyOf": [
@@ -4103,20 +4058,10 @@
           "DigitalHumanMode": {
             "description": "Supported presenter modes (single source for Web and Agent schema).",
             "enum": [
-              "portrait",
-              "comfyui",
-              "upload",
-              "generate"
+              "latentsync",
+              "upload"
             ],
             "title": "DigitalHumanMode",
-            "type": "string"
-          },
-          "DigitalHumanMotionSource": {
-            "enum": [
-              "default",
-              "custom"
-            ],
-            "title": "DigitalHumanMotionSource",
             "type": "string"
           },
           "DigitalHumanShortVideoPolicy": {
@@ -4235,14 +4180,8 @@
                 "type": "boolean"
               },
               "mode": {
-                "default": "portrait",
-                "title": "Mode",
-                "type": "string"
-              },
-              "motion_source": {
-                "default": "default",
-                "title": "Motion Source",
-                "type": "string"
+                "$ref": "#/$defs/DigitalHumanMode",
+                "default": "latentsync"
               },
               "position": {
                 "anyOf": [
@@ -4263,7 +4202,7 @@
                 "type": "string"
               },
               "sync_mode": {
-                "default": "accurate",
+                "default": "fast",
                 "title": "Sync Mode",
                 "type": "string"
               },
@@ -4284,38 +4223,14 @@
             "title": "DigitalHumanConfigView",
             "type": "object"
           },
-          "DigitalHumanMotionSummary": {
-            "description": "Current driving-motion source state.",
-            "properties": {
-              "exists": {
-                "default": false,
-                "description": "动作视频是否存在且可解码",
-                "title": "Exists",
-                "type": "boolean"
-              },
-              "metadata": {
-                "anyOf": [
-                  {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null,
-                "description": "解码后的视频元数据（宽/高/时长），不存在时为 null",
-                "title": "Metadata"
-              },
-              "source": {
-                "default": "default",
-                "description": "default | custom",
-                "title": "Source",
-                "type": "string"
-              }
-            },
-            "title": "DigitalHumanMotionSummary",
-            "type": "object"
+          "DigitalHumanMode": {
+            "description": "Supported presenter modes (single source for Web and Agent schema).",
+            "enum": [
+              "latentsync",
+              "upload"
+            ],
+            "title": "DigitalHumanMode",
+            "type": "string"
           },
           "DigitalHumanVideoLayout": {
             "description": "Presenter video placement inside the window.",
@@ -4359,9 +4274,6 @@
           "config": {
             "$ref": "#/$defs/DigitalHumanConfigView"
           },
-          "motion": {
-            "$ref": "#/$defs/DigitalHumanMotionSummary"
-          },
           "slides": {
             "additionalProperties": {
               "additionalProperties": true,
@@ -4392,7 +4304,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "project_id": "path"
       },
@@ -4401,8 +4313,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "006a1c3ec75d2808abece4f2",
-      "description": "Check digital-human service availability and model readiness, including portrait (LivePortrait + MuseTalk) readiness and default motion template availability.",
+      "contract_revision": "eb0a2649973d230bc9dfa9c9",
+      "description": "Check presenter worker availability and the LatentSync 1.6 runtime files.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.health",
@@ -4437,17 +4349,6 @@
             "title": "Available",
             "type": "boolean"
           },
-          "comfyui_online": {
-            "default": false,
-            "title": "Comfyui Online",
-            "type": "boolean"
-          },
-          "default_motion_available": {
-            "default": false,
-            "description": "平台默认动作模板是否存在",
-            "title": "Default Motion Available",
-            "type": "boolean"
-          },
           "error": {
             "default": "",
             "description": "服务不可用时的错误文本",
@@ -4467,14 +4368,8 @@
           },
           "model_ready": {
             "default": false,
-            "description": "任一已配置生成后端是否就绪",
+            "description": "LatentSync 1.6 运行文件是否齐备",
             "title": "Model Ready",
-            "type": "boolean"
-          },
-          "portrait_model_ready": {
-            "default": false,
-            "description": "LivePortrait + MuseTalk 照片动作迁移环境是否就绪",
-            "title": "Portrait Model Ready",
             "type": "boolean"
           }
         },
@@ -4489,7 +4384,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "project_id": "path"
       },
@@ -4498,8 +4393,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "79e53ea5db363fe3f81e6486",
-      "description": "Submit one full-course presenter job using the selected avatar, the current exported full audio and the configured mode (portrait uses the driving motion source; upload mode rejects generation). Returns job_id/status and propagates actual failures.",
+      "contract_revision": "dcc0f6d7da1d016c5e16fc08",
+      "description": "Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.generate",
@@ -14760,57 +14655,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
-      "bindings": {
-        "project_id": "path"
-      },
-      "cli_command": "digital-human upload-motion",
-      "concurrency": {
-        "expected_revision_supported": false,
-        "resource_scope": null
-      },
-      "contract_revision": "9a575bc9bc10af4c4a6e19f1",
-      "description": "Upload the project's custom driving video for portrait motion transfer (multipart/form-data; identical bytes are a no-op). HTTP/SDK file transport only: not invocable through MCP.",
-      "destructive": false,
-      "domain": "digital_human",
-      "id": "digital_human.motion.upload",
-      "idempotency": {
-        "key_required": false,
-        "supported": false
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "project_id": {
-            "description": "The project ID.",
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "project_id"
-        ],
-        "type": "object"
-      },
-      "invocable": false,
-      "long_running": false,
-      "mcp_enabled": false,
-      "mcp_tool": "ppt_digital_human_motion_upload",
-      "method": "POST",
-      "output_schema": {
-        "additionalProperties": true,
-        "type": "object"
-      },
-      "path": "/api/agent/v1/projects/{project_id}/digital-human/motion",
-      "required_scopes": [
-        "project:write"
-      ],
-      "response_kind": "file_upload",
-      "status": "stable",
-      "version": "1.1"
-    },
-    {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14821,8 +14666,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9605aaac5501e578f783bdfd",
-      "description": "Generate the digital-human presenter video for one slide. portrait mode requires the selected photo, an available driving motion source and confirmed course audio; upload mode rejects generation (use digital_human.video.upload); legacy comfyui/generate follow the configured backend. Long-running.",
+      "contract_revision": "e49d998f64d3344cd75dec13",
+      "description": "Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.slide.generate",
@@ -14882,7 +14727,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -14892,8 +14737,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9bdc9b6b3ce3b3142436a971",
-      "description": "Read one digital-human generation job by id. waiting_external, publishing and submission_unknown are non-terminal; stale marks a result built from changed photo, motion or audio sources.",
+      "contract_revision": "b33b3fe541fa085a60ac1410",
+      "description": "Read one digital-human generation job by id. waiting_external, publishing and submission_unknown are non-terminal; stale marks a result built from changed footage, quality or audio inputs.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.jobs.get",
@@ -15332,7 +15177,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -15341,8 +15186,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2eb65331b85b4159f4d55698",
-      "description": "Upload one digital-human avatar image (multipart/form-data).",
+      "contract_revision": "b5f41c712067c5af3cdfc0c5",
+      "description": "Upload one digital-human live-action MP4/MOV footage (multipart/form-data).",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.avatars.upload",
@@ -15382,7 +15227,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -15391,7 +15236,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e840ff45efcd8e3619a35f51",
+      "contract_revision": "6cc64a485b0353c6d0df8ae9",
       "description": "List uploaded digital-human avatars.",
       "destructive": false,
       "domain": "digital_human",
@@ -15424,106 +15269,6 @@
         "type": "object"
       },
       "path": "/api/agent/v1/projects/{project_id}/digital-human/avatars",
-      "required_scopes": [
-        "project:read"
-      ],
-      "response_kind": "json",
-      "status": "stable",
-      "version": "1.0"
-    },
-    {
-      "behavior_version": "1",
-      "bindings": {
-        "project_id": "path"
-      },
-      "cli_command": "digital-human upload-workflow",
-      "concurrency": {
-        "expected_revision_supported": false,
-        "resource_scope": null
-      },
-      "contract_revision": "b14a5fc3665060835a882650",
-      "description": "Upload a ComfyUI workflow template for digital-human generation (multipart/form-data).",
-      "destructive": false,
-      "domain": "digital_human",
-      "id": "digital_human.workflow.upload",
-      "idempotency": {
-        "key_required": false,
-        "supported": false
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "project_id": {
-            "description": "The project ID.",
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "project_id"
-        ],
-        "type": "object"
-      },
-      "invocable": false,
-      "long_running": false,
-      "mcp_enabled": false,
-      "mcp_tool": "ppt_digital_human_workflow_upload",
-      "method": "POST",
-      "output_schema": {
-        "additionalProperties": true,
-        "type": "object"
-      },
-      "path": "/api/agent/v1/projects/{project_id}/digital-human/workflow/upload",
-      "required_scopes": [
-        "project:write"
-      ],
-      "response_kind": "file_upload",
-      "status": "stable",
-      "version": "1.0"
-    },
-    {
-      "behavior_version": "1",
-      "bindings": {
-        "project_id": "path"
-      },
-      "cli_command": "digital-human workflow",
-      "concurrency": {
-        "expected_revision_supported": false,
-        "resource_scope": null
-      },
-      "contract_revision": "8bbbea0219e2f8368774928c",
-      "description": "Read the project ComfyUI workflow template state.",
-      "destructive": false,
-      "domain": "digital_human",
-      "id": "digital_human.workflow.get",
-      "idempotency": {
-        "key_required": false,
-        "supported": false
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "project_id": {
-            "description": "The project ID.",
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "project_id"
-        ],
-        "type": "object"
-      },
-      "invocable": true,
-      "long_running": false,
-      "mcp_enabled": true,
-      "mcp_tool": "ppt_digital_human_workflow_get",
-      "method": "GET",
-      "output_schema": {
-        "additionalProperties": true,
-        "type": "object"
-      },
-      "path": "/api/agent/v1/projects/{project_id}/digital-human/workflow",
       "required_scopes": [
         "project:read"
       ],
@@ -19477,5 +19222,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "5032cb84b2ea53db"
+  "contract_hash": "6b6fad38bb86e28f"
 }

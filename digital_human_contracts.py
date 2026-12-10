@@ -19,10 +19,8 @@ DEFAULT_CIRCLE = {"cx": 0.85, "cy": 0.76, "r": 0.12}
 class DigitalHumanMode(str, Enum):
     """Supported presenter modes (single source for Web and Agent schema)."""
 
-    portrait = "portrait"
-    comfyui = "comfyui"
+    latentsync = "latentsync"
     upload = "upload"
-    generate = "generate"
 
 
 class DigitalHumanMotionSource(str, Enum):
@@ -35,12 +33,9 @@ class DigitalHumanShortVideoPolicy(str, Enum):
     loop = "loop"
 
 
-#: Supported presenter modes. ``portrait`` is the default: a still photo plus a
-#: driving motion video is transferred, then lip-synced with the course audio.
-#: ``upload`` skips model generation and uses an uploaded finished presenter
-#: video.  ``comfyui`` / ``generate`` remain accepted for older projects.
+#: Live footage lip-sync or direct finished-video upload.
 DIGITAL_HUMAN_MODES = tuple(mode.value for mode in DigitalHumanMode)
-DIGITAL_HUMAN_DEFAULT_MODE = DigitalHumanMode.portrait.value
+DIGITAL_HUMAN_DEFAULT_MODE = DigitalHumanMode.latentsync.value
 
 #: Driving motion source for portrait mode: the bundled platform template or a
 #: project-owned custom upload.
@@ -63,13 +58,13 @@ def default_config() -> dict[str, Any]:
     """Return a fresh project digital-human configuration with all defaults."""
     return {
         "enabled": False,
-        "mode": DIGITAL_HUMAN_DEFAULT_MODE,  # 照片 + 动作视频 | upload 成品视频
+        "mode": DIGITAL_HUMAN_DEFAULT_MODE,
         "motion_source": DEFAULT_MOTION_SOURCE,
         "upload_start_sec": 0.0,
         "upload_short_video_policy": DEFAULT_SHORT_VIDEO_POLICY,
         "shape": DEFAULT_WINDOW_SHAPE,  # 窗口形状 'circle' | 'rect'
         "avatar_id": "",
-        "sync_mode": "accurate",
+        "sync_mode": "fast",
         "circle": dict(DEFAULT_CIRCLE),  # 框在页面位置(cx,cy) + 大小(r)
         "video": {"ox": 0.5, "oy": 0.5, "zoom": 1.0},  # 视频与框相对位置
         "position": None,
@@ -103,7 +98,7 @@ def load_config(run_dir: str | Path) -> dict[str, Any]:
     if cfg.get("shape") not in WINDOW_SHAPES:
         cfg["shape"] = DEFAULT_WINDOW_SHAPE
     if cfg.get("mode") not in DIGITAL_HUMAN_MODES:
-        cfg["mode"] = DIGITAL_HUMAN_DEFAULT_MODE
+        cfg.update(mode=DIGITAL_HUMAN_DEFAULT_MODE, avatar_id="")
     return cfg
 
 

@@ -74,10 +74,7 @@ def agent_digital_human_health(
         return DigitalHumanHealthResult(available=False, error=str(exc))
     return DigitalHumanHealthResult(
         available=True,
-        model_ready=bool(health.get("model_ready")),
-        portrait_model_ready=bool(health.get("portrait_model_ready")),
-        comfyui_online=bool(health.get("comfyui_online")),
-        default_motion_available=bool(health.get("default_motion_available")),
+        model_ready=bool(health.get("latentsync_ready")),
         inference_backend=str(health.get("inference_backend") or ""),
         health=health,
     )

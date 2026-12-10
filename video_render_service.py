@@ -217,7 +217,8 @@ class VideoRenderService:
             "motion_missing": "照片动作迁移缺少动作视频：请在第 7 步上传自定义动作视频，或安装平台默认动作模板。",
             "upload_video_missing": "已启用数字人讲解，但未找到上传的成品视频；请返回第 7 步重新上传后再生成。",
             "presenter_video_missing": "已启用数字人讲解，但讲师视频尚未生成；请先在第 7 步生成讲师视频后再渲染。",
-            "presenter_source_stale": "讲师照片或动作视频已变化，请返回第 7 步重新生成讲师视频后再渲染。",
+            "footage_missing": "请返回第 7 步上传并选择真人实拍底片。",
+            "presenter_source_stale": "实拍底片或口型档位已变化，请返回第 7 步重新生成讲师视频后再渲染。",
             "presenter_audio_stale": "课程旁白音频已变化，请返回第 7 步重新生成讲师视频后再渲染。",
         }
         issues = list(readiness.get("issues") or [])
@@ -964,7 +965,7 @@ class VideoRenderService:
         upload_video = digi_dir / "digi_upload.mp4"
         full_video = digi_dir / "digi_full.mp4"
         digi = upload_video if mode == "upload" else full_video
-        if mode == "portrait":
+        if mode in {"portrait", "latentsync"}:
             from digital_human_source_service import presenter_source_stale, presenter_audio_stale
             entry = (cfg.get("slides") or {}).get("full") or {}
             if (presenter_source_stale(project.run_dir, cfg, entry)

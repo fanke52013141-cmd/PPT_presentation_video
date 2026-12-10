@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from digital_human_contracts import (
     DigitalHumanMode,
-    DigitalHumanMotionSource,
     DigitalHumanShortVideoPolicy,
 )
 from agent_contract.registry import AgentCapability, CapabilityStatus
@@ -46,13 +45,7 @@ class DigitalHumanConfigPatch(BaseModel):
     )
     mode: Optional[DigitalHumanMode] = Field(
         None,
-        description=(
-            "portrait=照片+动作视频（默认）；upload=直传成品视频；"
-            "comfyui/generate 为旧模式兼容"
-        ),
-    )
-    motion_source: Optional[DigitalHumanMotionSource] = Field(
-        None, description="动作来源：default=平台内置模板，custom=项目上传的动作视频",
+        description="latentsync=实拍底片对口型；upload=直传成品视频",
     )
     upload_start_sec: Optional[float] = Field(
         None, ge=0, description="upload 模式从成品视频的第几秒开始取画面（默认 0）",
@@ -91,27 +84,18 @@ class DigitalHumanConfigView(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     enabled: bool = False
-    mode: str = "portrait"
-    motion_source: str = "default"
+    mode: DigitalHumanMode = DigitalHumanMode.latentsync
     upload_start_sec: float = 0.0
     upload_short_video_policy: str = "reject"
     shape: str = "circle"
     avatar_id: str = ""
-    sync_mode: str = "accurate"
+    sync_mode: str = "fast"
     circle: DigitalHumanCircle = Field(default_factory=DigitalHumanCircle)
     video: DigitalHumanVideoLayout = Field(default_factory=DigitalHumanVideoLayout)
     position: Optional[dict[str, Any]] = None
     border: Optional[dict[str, Any]] = None
 
 
-class DigitalHumanMotionSummary(BaseModel):
-    """Current driving-motion source state."""
-
-    source: str = Field("default", description="default | custom")
-    exists: bool = Field(False, description="动作视频是否存在且可解码")
-    metadata: Optional[dict[str, Any]] = Field(
-        None, description="解码后的视频元数据（宽/高/时长），不存在时为 null",
-    )
 
 
 class DigitalHumanConfigUpdateRequest(BaseModel):
@@ -130,21 +114,13 @@ class DigitalHumanConfigResult(BaseModel):
     audio_ready_count: int = 0
     total_slides: int = 0
     upload_video_exists: bool = False
-    motion: DigitalHumanMotionSummary = Field(default_factory=DigitalHumanMotionSummary)
 
 
 class DigitalHumanHealthResult(BaseModel):
     """Digital-human service health, including the portrait pipeline readiness."""
 
     available: bool = True
-    model_ready: bool = Field(False, description="任一已配置生成后端是否就绪")
-    portrait_model_ready: bool = Field(
-        False, description="LivePortrait + MuseTalk 照片动作迁移环境是否就绪",
-    )
-    comfyui_online: bool = False
-    default_motion_available: bool = Field(
-        False, description="平台默认动作模板是否存在",
-    )
+    model_ready: bool = Field(False, description="LatentSync 1.6 运行文件是否齐备")
     inference_backend: str = ""
     health: dict[str, Any] = Field(
         default_factory=dict, description="数字人服务返回的原始健康载荷",
@@ -166,30 +142,10 @@ def _cap(**kwargs) -> AgentCapability:
 
 CAPABILITIES = [
     _cap(
-        id="digital_human.motion.upload",
-        version="1.1",
-        behavior_version="2",
-        description=(
-            "Upload the project's custom driving video for portrait motion "
-            "transfer (multipart/form-data; identical bytes are a no-op). "
-            "HTTP/SDK file transport only: not invocable through MCP."
-        ),
-        agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/motion",
-        cli_command="digital-human upload-motion",
-        service_ref="digital_human_routes.upload_dh_motion",
-        transport="file_upload", mcp_enabled=False,
-    ),
-    _cap(
         id="digital_human.slide.generate",
         version="1.1",
-        behavior_version="3",
-        description=(
-            "Generate the digital-human presenter video for one slide. portrait mode "
-            "requires the selected photo, an available driving motion source and "
-            "confirmed course audio; upload mode rejects generation (use "
-            "digital_human.video.upload); legacy comfyui/generate follow the "
-            "configured backend. Long-running."
-        ),
+        behavior_version="4",
+        description="Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.",
         request_model=OptionalFreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/generate",
         cli_command="digital-human generate-slide",
@@ -199,11 +155,11 @@ CAPABILITIES = [
     _cap(
         id="digital_human.jobs.get",
         version="1.3",
-        behavior_version="5",
+        behavior_version="6",
         description=(
             "Read one digital-human generation job by id. waiting_external, "
             "publishing and submission_unknown are non-terminal; stale marks a "
-            "result built from changed photo, motion or audio sources."
+            "result built from changed footage, quality or audio inputs."
         ),
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/jobs/{job_id}",
         cli_command="digital-human job",
@@ -273,8 +229,8 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="digital_human.avatars.upload", behavior_version="2",
-        description="Upload one digital-human avatar image (multipart/form-data).",
+        id="digital_human.avatars.upload", behavior_version="3",
+        description="Upload one digital-human live-action MP4/MOV footage (multipart/form-data).",
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/avatars/upload",
         cli_command="digital-human upload-avatar",
         service_ref="digital_human_routes.upload_dh_avatar",
@@ -282,26 +238,10 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="digital_human.avatars.list", behavior_version="2",
+        id="digital_human.avatars.list", behavior_version="3",
         description="List uploaded digital-human avatars.",
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/avatars",
         cli_command="digital-human avatars",
         service_ref="digital_human_routes.list_dh_avatars",
-    ),
-    _cap(
-        id="digital_human.workflow.upload",
-        description="Upload a ComfyUI workflow template for digital-human generation (multipart/form-data).",
-        agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/workflow/upload",
-        cli_command="digital-human upload-workflow",
-        service_ref="digital_human_routes.upload_comfyui_workflow",
-        transport="file_upload",
-        mcp_enabled=False,
-    ),
-    _cap(
-        id="digital_human.workflow.get",
-        description="Read the project ComfyUI workflow template state.",
-        agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/workflow",
-        cli_command="digital-human workflow",
-        service_ref="digital_human_routes.get_comfyui_workflow",
     ),
 ]

@@ -614,34 +614,22 @@
                 <div class="dh-field">
                   <div class="dh-field-label">① 数字人生成方式</div>
                   <div class="dh-mode-toggle">
-                    <button type="button" id="dh-tab-comfyui" class="dh-tab-btn dh-tab-active" style="flex:1;">照片 + 动作视频</button>
+                    <button type="button" id="dh-tab-comfyui" class="dh-tab-btn dh-tab-active" style="flex:1;">实拍底片对口型</button>
                     <button type="button" id="dh-tab-upload" class="dh-tab-btn" style="flex:1;">直接上传视频</button>
                   </div>
                   <!-- ComfyUI 模式面板 -->
                   <div id="dh-mode-panel-comfyui">
-                    <div hidden style="margin-bottom:0.6rem;">
-                      <label class="btn secondary dh-upload-btn" style="width:100%;">
-                        上传工作流 JSON
-                        <input type="file" id="dh-comfyui-workflow-file" accept=".json" style="display:none;">
-                      </label>
-                      <span id="dh-comfyui-workflow-status" class="dh-drag-hint" style="display:block; margin-top:0.3rem;">未上传工作流</span>
-                    </div>
-                    <label class="btn secondary dh-upload-btn" style="width:100%;">
-                      上传数字人形象图片
-                      <input type="file" id="dh-comfyui-avatar-file" accept="image/*" style="display:none;">
+                    <label class="secondary dh-file-button">
+                      上传真人实拍底片
+                      <input type="file" id="dh-comfyui-avatar-file" accept=".mp4,.mov,video/mp4,video/quicktime" hidden>
                     </label>
-                    <span id="dh-comfyui-avatar-status" class="dh-drag-hint" style="display:block; margin-top:0.3rem;">未上传形象图片</span>
-                    <label for="dh-motion-source" class="dh-field-label" style="margin-top:0.8rem;">动作视频</label>
-                    <select id="dh-motion-source" style="width:100%;">
-                      <option value="default">平台默认讲课动作</option>
-                      <option value="custom">我上传的动作视频</option>
+                    <span id="dh-comfyui-avatar-status" class="dh-drag-hint" role="status">未上传底片</span>
+                    <label for="dh-sync-mode" class="dh-field-label">口型质量</label>
+                    <select id="dh-sync-mode">
+                      <option value="fast">极速（12 步）</option>
+                      <option value="accurate">高清（20 步）</option>
                     </select>
-                    <label class="btn secondary dh-upload-btn" style="width:100%; margin-top:0.5rem;">
-                      上传自定义动作视频
-                      <input type="file" id="dh-motion-file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska" style="display:none;">
-                    </label>
-                    <span id="dh-motion-status" class="dh-drag-hint" role="status" style="display:block; margin-top:0.3rem;">正在检查动作模板</span>
-                    <p class="dh-drag-hint">照片决定讲师形象，视频提供眨眼、点头和表情；使用第 5 步确认的旁白生成口型。首次制作后可复用讲师底片。</p>
+                    <p class="dh-drag-hint">建议拍摄 2–3 分钟正面固定机位视频。使用第 5 步确认的旁白对口型。</p>
                     <button id="dh-btn-generate-all" class="success" style="width:100%; margin-top:0.8rem;">生成整段讲师视频</button>
                   </div>
                   <!-- 导入视频模式面板 -->

@@ -8,8 +8,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
+import httpx
 import os
 import re
 import subprocess
@@ -43,15 +43,13 @@ CONFIG_FILENAME = "digital_human.json"
 from digital_human_contracts import (
     DEFAULT_CIRCLE,
     DIGITAL_HUMAN_MODES,
-    MOTION_SOURCES,
     SHORT_VIDEO_POLICIES,
     default_config,
     digital_human_render_config,
     load_config,
 )
 from digital_human_source_service import (
-    generation_source_fingerprint, motion_path, motion_summary,
-    presenter_source_stale, presenter_audio_stale, published_audio_hash, save_motion_video,
+    generation_source_fingerprint, presenter_source_stale, presenter_audio_stale, published_audio_hash,
     project_avatars, register_project_avatar,
 )
 
@@ -122,23 +120,6 @@ def _validate_video_extension(filename: str | None) -> None:
         )
 
 
-def _validate_avatar_extension(filename: str | None) -> None:
-    """Validate an avatar accepted by the selected backend.
-
-    InfiniteTalk is image-to-video, so a still PNG/JPG is a first-class avatar
-    input.  Keep the legacy video avatar path available for older workflows.
-    """
-    ext = Path(str(filename or "")).suffix.lower()
-    if ext and ext not in AVATAR_EXTENSIONS:
-        raise HTTPException(
-            status_code=415,
-            detail=(
-                f"不支持的数字人形象格式：{ext}，"
-                f"允许：{', '.join(sorted(AVATAR_EXTENSIONS))}"
-            ),
-        )
-
-
 from project_path_service import project_or_404 as _project_or_404
 
 
@@ -190,10 +171,10 @@ def update_digital_human_config(project: Project, payload: Dict[str, Any]) -> Di
     """
     previous = _load_config(project)
     cfg = _load_config(project)
+    if "sync_mode" in payload and payload["sync_mode"] not in {"fast", "accurate"}:
+        raise HTTPException(status_code=422, detail="请选择有效的口型质量档位")
     if "mode" in payload and payload["mode"] not in DIGITAL_HUMAN_MODES:
         raise HTTPException(status_code=400, detail="不支持的数字人模式")
-    if "motion_source" in payload and payload["motion_source"] not in MOTION_SOURCES:
-        raise HTTPException(status_code=400, detail="动作来源必须为 default 或 custom")
     if "upload_short_video_policy" in payload and payload["upload_short_video_policy"] not in SHORT_VIDEO_POLICIES:
         raise HTTPException(status_code=400, detail="短视频处理必须为 reject 或 loop")
     if "upload_start_sec" in payload:
@@ -205,7 +186,7 @@ def update_digital_human_config(project: Project, payload: Dict[str, Any]) -> Di
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="视频起点必须为非负秒数") from exc
         payload = {**payload, "upload_start_sec": start}
-    for key in ("enabled", "mode", "motion_source", "upload_start_sec", "upload_short_video_policy", "shape", "avatar_id", "sync_mode", "position", "border"):
+    for key in ("enabled", "mode", "upload_start_sec", "upload_short_video_policy", "shape", "avatar_id", "sync_mode", "position", "border"):
         if key in payload:
             cfg[key] = payload[key]
     if cfg.get("shape") not in ("circle", "rect"):
@@ -232,7 +213,7 @@ def update_digital_human_config_with_impact(
     with project_artifact_lock(project.run_dir):
         previous = _load_config(project)
         cfg = update_digital_human_config(project, payload)
-        if (cfg.get("enabled") and cfg.get("mode") == "portrait" and
+        if (cfg.get("enabled") and cfg.get("mode") == "latentsync" and
                 generation_source_fingerprint(project.run_dir, previous) != generation_source_fingerprint(project.run_dir, cfg)):
             from invalidation_service import digital_human_source_changed
             digital_human_source_changed(project)
@@ -272,46 +253,6 @@ def _digi_audio_hash(project: Project, slide_id: str) -> str:
     return sha256_file(audio_path) or ""
 
 
-def _read_comfyui_workflow_template(project: Project) -> Dict[str, Any] | None:
-    """Read the project workflow or the configured external default.
-
-    The project must not contain the ComfyUI runtime or model files.  A project
-    may still override the workflow by uploading one into its own run folder;
-    otherwise the shared external InfiniteTalk workflow is used.
-    """
-    wf_path = _digi_dir(project) / "comfyui_workflow.json"
-    if not wf_path.exists():
-        configured = os.environ.get("PPT_DIGITAL_HUMAN_COMFYUI_WORKFLOW", "").strip()
-        if configured:
-            candidate = Path(configured).expanduser().resolve()
-            if candidate.exists():
-                wf_path = candidate
-    if not wf_path.exists():
-        return None
-    try:
-        workflow = json.loads(wf_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.warning(
-            "Saved ComfyUI workflow is unreadable for project %s",
-            getattr(project, "id", "unknown"),
-            exc_info=True,
-        )
-        raise HTTPException(
-            status_code=409,
-            detail="已保存的 ComfyUI 工作流无法读取，请重新上传有效的 API 工作流 JSON。",
-        ) from exc
-    if not isinstance(workflow, dict):
-        logger.warning(
-            "Saved ComfyUI workflow has invalid root type for project %s",
-            getattr(project, "id", "unknown"),
-        )
-        raise HTTPException(
-            status_code=409,
-            detail="已保存的 ComfyUI 工作流格式无效，请重新上传有效的 API 工作流 JSON。",
-        )
-    return workflow
-
-
 # ---------------- 配置 ----------------
 
 
@@ -339,7 +280,7 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
             "video_exists": video_exists,
             "audio_ready": audio_ok,
             "video_stale": bool(
-                (video_exists and presenter_source_stale(project.run_dir, cfg, item))
+                (video_exists and presenter_source_stale(project.run_dir, cfg, item, slide_id=slide_id))
                 or item.get("status") == "stale_audio"
                 or (video_exists and stored_hash
                     and stored_hash != _digi_audio_hash(project, slide_id))
@@ -368,7 +309,6 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
         "config": {
             "enabled": cfg.get("enabled"),
             "mode": cfg.get("mode"),
-            "motion_source": cfg.get("motion_source"),
             "upload_start_sec": cfg.get("upload_start_sec"),
             "upload_short_video_policy": cfg.get("upload_short_video_policy"),
             "shape": cfg.get("shape"),
@@ -387,35 +327,7 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
         "audio_ready_count": audio_ready_count,
         "total_slides": len(contract_ids),
         "upload_video_exists": _upload_digi_path(project).exists(),
-        "motion": motion_summary(project.run_dir, str(cfg.get("motion_source") or "default")),
     }
-
-
-@router.post("/api/projects/{project_id}/digital-human/motion")
-async def upload_dh_motion(
-    project_id: str, file: UploadFile = File(...), db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    project = _project_or_404(db, project_id)
-    content = await file.read(MAX_AVATAR_UPLOAD_BYTES + 1)
-    _validate_upload(content, file, MAX_AVATAR_UPLOAD_BYTES, ALLOWED_VIDEO_MIMES)
-    _validate_video_extension(file.filename)
-    with project_artifact_lock(project.run_dir):
-        previous = _load_config(project)
-        previous_source = generation_source_fingerprint(project.run_dir, previous)
-        try:
-            changed = save_motion_video(project.run_dir, content)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        cfg = dict(previous)
-        cfg["motion_source"] = "custom"
-        if cfg != previous:
-            _save_config(project, cfg)
-        if (cfg.get("enabled") and cfg.get("mode") == "portrait" and
-                previous_source != generation_source_fingerprint(project.run_dir, cfg)):
-            from invalidation_service import digital_human_source_changed
-            digital_human_source_changed(project)
-            db.commit()
-    return {"success": True, "changed": changed, "motion": motion_summary(project.run_dir, "custom")}
 
 
 @router.put("/api/projects/{project_id}/digital-human/config")
@@ -519,14 +431,13 @@ async def upload_dh_avatar(
     project = _project_or_404(db, project_id)
     client = get_digital_human_client()
     content = await file.read(MAX_AVATAR_UPLOAD_BYTES + 1)
-    # ComfyUI/InfiniteTalk 使用单张人物图；旧的 Wan/LatentSync 工作流
-    # 仍可上传视频，因此这里使用头像专用的“图片 + 视频”白名单。
-    _validate_upload(content, file, MAX_AVATAR_UPLOAD_BYTES, ALLOWED_AVATAR_MIMES)
-    _validate_avatar_extension(file.filename)
+    _validate_upload(content, file, MAX_AVATAR_UPLOAD_BYTES, ALLOWED_VIDEO_MIMES)
+    if Path(file.filename or "").suffix.lower() not in {".mp4", ".mov"}:
+        raise HTTPException(status_code=422, detail="请上传 MP4 或 MOV 实拍底片")
     digest = sha256_bytes(content)
     with project_artifact_lock(project.run_dir):
         reusable = next((avatar for avatar, saved_hash in project_avatars(project.run_dir).items()
-                         if saved_hash == digest), None)
+                         if saved_hash == "footage-v1:" + digest), None)
     if reusable:
         return {"success": True, "avatar_id": reusable, "name": name, "reused": True}
     import tempfile
@@ -541,10 +452,14 @@ async def upload_dh_avatar(
         result = client.upload_avatar(name, tmp_path)
         if result.get("avatar_id"):
             with project_artifact_lock(project.run_dir):
-                register_project_avatar(project.run_dir, result["avatar_id"], digest)
+                register_project_avatar(project.run_dir, result["avatar_id"], "footage-v1:" + digest)
         return result
     except DigitalHumanUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        detail = exc.response.json().get("detail", "实拍底片上传失败")
+        raise HTTPException(status_code=status, detail=detail) from exc
     except Exception as exc:
         logger.exception("upload_avatar 内部错误")
         raise HTTPException(status_code=500, detail=f"内部错误: {exc}")
@@ -562,7 +477,7 @@ def list_dh_avatars(project_id: str, db: Session = Depends(get_db)) -> Dict[str,
     try:
         owned = project_avatars(project.run_dir)
         return {"success": True, "avatars": [avatar for avatar in client.list_avatars()
-                                             if avatar.get("avatar_id") in owned]}
+                                             if str(owned.get(avatar.get("avatar_id"), "")).startswith("footage-v1:")]}
     except DigitalHumanUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
@@ -570,90 +485,7 @@ def list_dh_avatars(project_id: str, db: Session = Depends(get_db)) -> Dict[str,
 # ---------------- ComfyUI 工作流模板上传 ----------------
 
 
-@router.post("/api/projects/{project_id}/digital-human/comfyui/workflow")
-async def upload_comfyui_workflow(
-    project_id: str,
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    """上传 ComfyUI API 格式工作流 JSON 模板。"""
-    project = _project_or_404(db, project_id)
-    content = await file.read(MAX_WORKFLOW_BYTES + 1)
-    _validate_upload(content, file, MAX_WORKFLOW_BYTES, ALLOWED_WORKFLOW_MIMES)
-    try:
-        wf = json.loads(content)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=400, detail=f"JSON 解析失败: {exc}")
-    if not isinstance(wf, dict):
-        raise HTTPException(status_code=400, detail="工作流 JSON 格式不正确")
-    if len(wf) > MAX_WORKFLOW_NODES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"工作流节点数过多：{len(wf)}（上限 {MAX_WORKFLOW_NODES}）",
-        )
-    wf_path = _digi_dir(project) / "comfyui_workflow.json"
-    workflow_changed = sha256_file(wf_path) != sha256_bytes(content)
-    previous = _load_config(project)
-    cfg = _load_config(project)
-    cfg["mode"] = "comfyui"
-    config_changed = cfg != previous
-    if workflow_changed:
-        _digi_dir(project).mkdir(parents=True, exist_ok=True)
-        wf_path.write_bytes(content)
-    if config_changed:
-        _save_config(project, cfg)
-    # A workflow controls future presenter generation.  Only switching the
-    # active source mode changes an MP4 that is ready to compose today.
-    if digital_human_render_config_changed(previous, cfg):
-        _mark_digital_human_output_changed(project, db)
-    node_count = len(wf)
-    return {"success": True, "nodes": node_count, "saved": str(wf_path)}
-
-
-@router.get("/api/projects/{project_id}/digital-human/comfyui/workflow")
-def get_comfyui_workflow(
-    project_id: str,
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    """返回已保存的工作流模板是否存在及节点数。"""
-    project = _project_or_404(db, project_id)
-    wf_path = _digi_dir(project) / "comfyui_workflow.json"
-    # 项目内已保存的模板是默认来源；仅当项目没有时才回落到外部配置。
-    source = "project"
-    if not wf_path.exists():
-        configured = os.environ.get("PPT_DIGITAL_HUMAN_COMFYUI_WORKFLOW", "").strip()
-        if configured and Path(configured).expanduser().exists():
-            wf_path = Path(configured).expanduser()
-            source = "external"
-    if not wf_path.exists():
-        return {"success": True, "exists": False}
-    try:
-        wf = _read_comfyui_workflow_template(project)
-        return {
-            "success": True,
-            "exists": True,
-            "valid": True,
-            "nodes": len(wf or {}),
-            "source": source,
-            "path": str(wf_path),
-        }
-    except HTTPException:
-        return {"success": True, "exists": True, "valid": False, "nodes": 0}
-
-
 # ---------------- 生成任务（手动触发） ----------------
-
-
-def _add_portrait_source(project: Project, cfg: Dict[str, Any], job_payload: Dict[str, Any]) -> None:
-    if cfg.get("mode") != "portrait":
-        return
-    from tts_artifacts import is_audio_confirmed
-    if not is_audio_confirmed(project.run_dir, read_contract_slide_ids(project.run_dir)):
-        raise HTTPException(status_code=409, detail="请先在第 5 步确认课程旁白音频")
-    driving = motion_path(project.run_dir, str(cfg.get("motion_source") or "default"))
-    if not driving.is_file():
-        raise HTTPException(status_code=409, detail="请上传动作视频或安装默认动作模板")
-    job_payload.update(backend="portrait", driving_path=str(driving.resolve()))
 
 
 def _submit_dh(project: Project, slide_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -664,11 +496,11 @@ def _submit_dh(project: Project, slide_id: str, payload: Dict[str, Any]) -> Dict
             raise HTTPException(status_code=409, detail="成品视频模式无需模型生成，请直接上传视频")
         avatar = str(payload.get("avatar_id") or cfg.get("avatar_id") or "").strip()
         if not avatar:
-            raise HTTPException(status_code=400, detail="请先上传并选择讲师照片")
-        if avatar not in project_avatars(project.run_dir):
-            raise HTTPException(status_code=403, detail="讲师形象不属于当前项目，请在本项目上传照片")
-        if cfg.get("mode") == "portrait" and avatar != cfg.get("avatar_id"):
-            raise HTTPException(status_code=409, detail="请先保存讲师照片选择，再生成视频")
+            raise HTTPException(status_code=400, detail="请先上传并选择真人实拍底片")
+        if not str(project_avatars(project.run_dir).get(avatar, "")).startswith("footage-v1:"):
+            raise HTTPException(status_code=403, detail="实拍底片不属于当前项目")
+        if avatar != cfg.get("avatar_id"):
+            raise HTTPException(status_code=409, detail="请先保存实拍底片选择，再生成视频")
         audio = _full_audio_path(project) if slide_id == "full" else _slide_audio_path(project, slide_id)
         if slide_id == "full":
             from digital_human_audio_service import full_audio_current
@@ -676,15 +508,30 @@ def _submit_dh(project: Project, slide_id: str, payload: Dict[str, Any]) -> Dict
                 raise HTTPException(status_code=409, detail="整段语音缺失或已过期，请重新导出整段语音")
         if not audio.is_file():
             raise HTTPException(status_code=400, detail="旁白音频未生成")
-        body = {"avatar_id": avatar, "audio_path": str(audio), "slide_id": slide_id,
-                "sync_mode": str(payload.get("sync_mode") or cfg.get("sync_mode") or "accurate")}
-        if cfg.get("mode") == "comfyui":
-            body["backend"] = "comfyui"
-            template = _read_comfyui_workflow_template(project)
-            if template is not None:
-                body["workflow_template"] = template
-        _add_portrait_source(project, cfg, body)
-        return body
+        from tts_artifacts import is_audio_confirmed
+        from digital_human_source_service import footage_offset
+
+        if not is_audio_confirmed(project.run_dir, read_contract_slide_ids(project.run_dir)):
+            raise HTTPException(status_code=409, detail="请先在第 5 步确认课程旁白音频")
+        profile = str(payload.get("sync_mode") or cfg["sync_mode"])
+        if profile != cfg["sync_mode"]:
+            raise HTTPException(status_code=409, detail="请先保存口型质量档位")
+        windows = []
+        if slide_id == "full":
+            from pipeline_lifecycle import read_json_file
+            from scripts.media_tools import probe_media_duration_sec
+
+            record = read_json_file(audio.with_suffix(".source.json")) or {}
+            gap = float(record.get("gap_sec", 0))
+            for sid in read_contract_slide_ids(project.run_dir):
+                seconds = probe_media_duration_sec(_slide_audio_path(project, sid))
+                if seconds is None:
+                    raise ValueError("页面旁白时长无法读取")
+                windows.append(seconds + gap)
+        return {"avatar_id": avatar, "audio_path": str(audio), "slide_id": slide_id,
+                "page_windows": windows,
+                "backend": "latentsync", "offset_sec": footage_offset(project.run_dir, slide_id),
+                "sync_mode": profile}
     try:
         result = submit_presenter_job(project.run_dir, slide_id, PresenterSubmissionDependencies(
             read_config=lambda: _load_config(project), write_config=lambda cfg: _save_config(project, cfg),
@@ -746,7 +593,7 @@ def get_dh_job(
                 item = cfg.setdefault("slides", {}).setdefault(slide_id, {})
                 if str(item.get("job_id") or "") != job_id:
                     return {"success": True, "job": {**job, "stale": True}}
-                if presenter_source_stale(project.run_dir, cfg, item, pending=True):
+                if presenter_source_stale(project.run_dir, cfg, item, pending=True, slide_id=slide_id):
                     return {"success": True, "job": {**job, "stale": True, "video_exists": False}}
                 if str(item.get("audio_sha256") or "") != _digi_audio_hash(project, slide_id):
                     return {"success": True, "job": {**job, "stale": True, "video_exists": False}}
@@ -768,7 +615,7 @@ def get_dh_job(
                         latest = _load_config(project)
                         latest_item = (latest.get("slides") or {}).get(slide_id) or {}
                         if (str(latest_item.get("job_id") or "") != job_id
-                                or presenter_source_stale(project.run_dir, latest, latest_item, pending=True)
+                                or presenter_source_stale(project.run_dir, latest, latest_item, pending=True, slide_id=slide_id)
                                 or str(latest_item.get("audio_sha256") or "") != _digi_audio_hash(project, slide_id)):
                             job = {**job, "stale": True}
                         else:
@@ -835,7 +682,7 @@ def compose_dh_slide(
     if not digi.exists():
         raise HTTPException(status_code=400, detail="数字人视频未就绪：请先上传已生成的讲解视频")
     if not use_upload:
-        if presenter_source_stale(project.run_dir, cfg, cfg.get("slides", {}).get(slide_id) or {}):
+        if presenter_source_stale(project.run_dir, cfg, cfg.get("slides", {}).get(slide_id) or {}, slide_id=slide_id):
             raise HTTPException(status_code=409, detail="讲师照片或动作视频已变化，请重新生成讲师视频")
         entry = cfg.get("slides", {}).get(slide_id) or {}
         if presenter_audio_stale(project.run_dir, entry, slide_id):
@@ -965,7 +812,6 @@ def export_full_audio(
             db.commit()
     result["url"] = f"/api/projects/{project_id}/digital-human/export-audio/file"
     return result
-
 
 
 @router.get("/api/projects/{project_id}/digital-human/export-audio/file")

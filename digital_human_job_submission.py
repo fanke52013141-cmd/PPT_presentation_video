@@ -30,7 +30,7 @@ def submit_presenter_job(run_dir: str | Path, slide_id: str,
         payload = dependencies.build_payload(config)
         audio_hash = sha256_file(payload["audio_path"])
         driving_hash = sha256_file(payload["driving_path"]) if payload.get("backend") == "portrait" else None
-        source_hash = generation_source_fingerprint(root, config, motion_sha256=driving_hash)
+        source_hash = generation_source_fingerprint(root, config, motion_sha256=driving_hash, slide_id=slide_id)
         if not audio_hash:
             raise ValueError("旁白音频不存在")
         entry = config.setdefault("slides", {}).setdefault(slide_id, {})
@@ -38,7 +38,7 @@ def submit_presenter_job(run_dir: str | Path, slide_id: str,
         # A timed-out submission is retried with the same exact request and
         # immutable snapshots. It must never allocate a fresh generation key.
         same_options = all(payload.get(key) == pending.get(key) for key in (
-            "avatar_id", "backend", "sync_mode", "workflow_template",
+            "avatar_id", "backend", "sync_mode", "workflow_template", "offset_sec", "page_windows",
         ))
         retry = (entry.get("status") in {"submitting", "submission_unknown", "queued", "processing", "publishing", "waiting_external"}
                  and entry.get("audio_sha256") == audio_hash

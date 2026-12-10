@@ -87,7 +87,7 @@ def test_engine_exact_request_replay_does_not_launch_second_worker(tmp_path, mon
     import digital_human_service as service
     avatar = tmp_path / "avatars"
     avatar.mkdir()
-    (avatar / "av_test.png").write_bytes(b"portrait")
+    (avatar / "av_test.mp4").write_bytes(b"footage")
     audio = tmp_path / "voice.mp3"
     audio.write_bytes(b"narration")
     starts = []
@@ -100,7 +100,8 @@ def test_engine_exact_request_replay_does_not_launch_second_worker(tmp_path, mon
     monkeypatch.setattr(service, "JOB_DIR", tmp_path / "jobs")
     monkeypatch.setattr(service, "_jobs", {})
     monkeypatch.setattr(service.threading, "Thread", Worker)
-    payload = {"avatar_id": "av_test", "audio_path": str(audio), "backend": "comfyui",
+    monkeypatch.setattr(service, "latentsync_ready", lambda: True)
+    payload = {"avatar_id": "av_test", "audio_path": str(audio), "backend": "latentsync",
                "request_id": "a" * 32}
     first = service.create_job(payload)
     assert service.create_job(dict(payload)) == first

@@ -54,20 +54,3 @@ def test_engine_error_is_not_misclassified_as_success_when_completed_flag_is_set
     client = SimpleNamespace(get=lambda _: response)
     with pytest.raises(backend.ComfyUIExecutionError):
         backend._poll_history(client, "exact", timeout=1)
-
-
-def test_engine_acknowledgement_is_persisted_before_polling(isolated_jobs, monkeypatch):
-    job = {"job_id": "job_ack", "status": "processing"}
-    service._jobs["job_ack"] = job
-    workflow = {"1": {"class_type": "VHS_VideoCombine", "inputs": {}}}
-    job["workflow_template"] = workflow
-    monkeypatch.setattr(backend, "check_health", lambda: True)
-    monkeypatch.setattr(backend, "inspect_video_preflight", lambda _: {"success": True})
-    def inference(**kwargs):
-        kwargs["on_submitted"]("acknowledged-prompt")
-        persisted = json.loads((isolated_jobs / "job_ack.json").read_text())
-        assert persisted["engine_prompt_id"] == "acknowledged-prompt"
-        raise backend.ComfyUIWaitTimeout("still waiting")
-    monkeypatch.setattr(backend, "run_comfyui_inference", inference)
-    with pytest.raises(backend.ComfyUIWaitTimeout):
-        service._run_comfyui_inference(job, Path("avatar.png"), Path("audio.mp3"), isolated_jobs / "output.mp4")

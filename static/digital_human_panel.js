@@ -13,8 +13,7 @@
   var dhState = {
     config: {
       enabled: false,
-      mode: "portrait",          // 'portrait' | 'upload'
-      motion_source: "default",
+      mode: "latentsync",          // 'portrait' | 'upload'
       shape: "circle",
       avatar_id: "",
       circle: { cx: 0.85, cy: 0.76, r: 0.12 },
@@ -25,9 +24,7 @@
     polling: {},
     uploadVideoExists: false,
     videoSize: null, // {w,h} 预览视频原始尺寸
-    comfyuiWorkflowExists: false,
     avatarUploaded: false,
-    motion: { exists: false },
   };
   // 所有配置写入串行执行。切换到作品输出或提交渲染前可等待这条队列，
   // 防止刚上传的视频还未把 enabled/mode 持久化就开始渲染。
@@ -65,11 +62,9 @@
         dhState.config.slides = res.slides;
       }
       dhState.uploadVideoExists = !!(res && res.upload_video_exists);
-      dhState.motion = (res && res.motion) || { exists: false };
       dhState.avatarUploaded = !!dhState.config.avatar_id;
       updateAudioStatus();
       applyConfigToUI();
-      checkComfyuiWorkflow();
       loadHealth();
       loadPreview();
       // 恢复未完成 job 的轮询（页面刷新后），静默处理已结束的旧任务
@@ -102,16 +97,12 @@
     });
     // 模式选项卡
     updateModeTabs();
-    var motionSource = document.getElementById("dh-motion-source");
-    if (motionSource) motionSource.value = dhState.config.motion_source || "default";
+    var quality = document.getElementById("dh-sync-mode");
+    if (quality) quality.value = dhState.config.sync_mode || "fast";
     var uploadStart = document.getElementById("dh-upload-start");
     if (uploadStart) uploadStart.value = dhState.config.upload_start_sec || 0;
     var uploadPolicy = document.getElementById("dh-upload-short-policy");
     if (uploadPolicy) uploadPolicy.value = dhState.config.upload_short_video_policy || "reject";
-    var motionStatus = document.getElementById("dh-motion-status");
-    if (motionStatus) motionStatus.textContent = dhState.motion.exists
-      ? "动作视频就绪" + (dhState.motion.metadata ? "（" + Number(dhState.motion.metadata.duration_sec).toFixed(1) + " 秒）" : "")
-      : "动作视频未就绪，请上传视频或安装平台默认模板";
     // 上传视频状态
     var uploadStatus = document.getElementById("dh-upload-video-status");
     if (uploadStatus) {
@@ -123,14 +114,14 @@
     if (uploadVideoBtn && uploadVideoBtn.parentElement) {
       uploadVideoBtn.parentElement.classList.toggle("dh-uploaded", !!dhState.uploadVideoExists);
     }
-    // 形象图片状态
+    // 实拍底片状态
     var avatarStatus = document.getElementById("dh-comfyui-avatar-status");
     if (avatarStatus) {
       if (dhState.avatarUploaded) {
         avatarStatus.textContent = "已上传";
         avatarStatus.style.color = "#4CAF50";
       } else {
-        avatarStatus.textContent = "未上传形象图片";
+        avatarStatus.textContent = "未上传实拍底片";
         avatarStatus.style.color = "";
       }
     }
@@ -139,15 +130,11 @@
       avatarBtn.parentElement.classList.toggle("dh-uploaded", !!dhState.avatarUploaded);
     }
     // ComfyUI 工作流按钮选中态
-    var workflowBtn = document.querySelector("#dh-comfyui-workflow-file");
-    if (workflowBtn && workflowBtn.parentElement) {
-      workflowBtn.parentElement.classList.toggle("dh-uploaded", !!dhState.comfyuiWorkflowExists);
-    }
-    applyCircleToPreview();
+
   }
 
   function updateModeTabs() {
-    var mode = dhState.config.mode || "portrait";
+    var mode = dhState.config.mode || "latentsync";
     var tabComfyui = document.getElementById("dh-tab-comfyui");
     var tabUpload = document.getElementById("dh-tab-upload");
     var panelComfyui = document.getElementById("dh-mode-panel-comfyui");
@@ -170,7 +157,7 @@
     if (!pid) return Promise.resolve();
     var enabledEl = document.getElementById("dh-enabled");
     dhState.config.enabled = enabledEl ? enabledEl.checked : false;
-    dhState.config.mode = dhState.config.mode || "portrait";
+    dhState.config.mode = dhState.config.mode || "latentsync";
     // 保存调用可能来自滑块、开关和上传完成回调。复制当前值后再排队，
     // 避免较早的请求在网络较慢时覆盖后一次用户修改。
     var payload = {
@@ -178,7 +165,7 @@
         mode: dhState.config.mode,
         shape: dhState.config.shape || "circle",
         avatar_id: dhState.config.avatar_id,
-        motion_source: dhState.config.motion_source || "default",
+        sync_mode: dhState.config.sync_mode || "fast",
         upload_start_sec: dhState.config.upload_start_sec || 0,
         upload_short_video_policy: dhState.config.upload_short_video_policy || "reject",
         circle: Object.assign({}, dhState.config.circle),
@@ -222,16 +209,8 @@
       // blocking error toast every time the optional step is opened/refreshed.
       var res = await API.get(base() + "/health", { silent: true });
       if (res) {
-        if (dhState.config.mode === "portrait") {
-          el.textContent = res.portrait_model_ready ? "照片动作迁移模型就绪" : "照片动作迁移模型未就绪";
-          el.className = "dh-service-status " + (res.portrait_model_ready ? "dh-ok" : "dh-warn");
-        } else if (res.model_ready) {
-          el.textContent = res.comfyui_online ? "模型就绪（ComfyUI）" : "模型就绪";
-          el.className = "dh-service-status dh-ok";
-        } else {
-          el.textContent = res.comfyui_online ? "ComfyUI 在线" : "模型未就绪";
-          el.className = "dh-service-status dh-warn";
-        }
+        el.textContent = res.latentsync_ready ? "LatentSync 1.6 已就绪" : "LatentSync 1.6 运行文件未就绪";
+        el.className = "dh-service-status " + (res.latentsync_ready ? "dh-ok" : "dh-warn");
       } else {
         el.textContent = "模型状态未知";
         el.className = "dh-service-status dh-warn";
@@ -384,7 +363,7 @@
     var video = document.getElementById("dh-preview-video");
     if (!video) return;
     var src = null;
-    var mode = dhState.config.mode || "comfyui";
+    var mode = dhState.config.mode || "latentsync";
     if (mode === "upload" && dhState.uploadVideoExists) {
       src = base() + "/upload/video?t=" + Date.now();
     } else {
@@ -756,15 +735,7 @@
     var pid = projectId();
     if (!pid) return;
     if (!dhState.config.avatar_id) {
-      showToast("请先上传数字人形象图片");
-      return;
-    }
-    if (dhState.config.mode === "portrait" && !dhState.motion.exists) {
-      showToast("请先准备动作视频");
-      return;
-    }
-    if (dhState.config.mode === "comfyui" && !dhState.comfyuiWorkflowExists) {
-      showToast("请先上传 ComfyUI 工作流 JSON");
+      showToast("请先上传真人实拍底片");
       return;
     }
     var ready = dhState.audioReadyCount || 0;
@@ -787,7 +758,7 @@
       if (statusEl) statusEl.hidden = false;
       setUiTaskState(statusEl, 'running', '正在合并 ' + ready + ' 页音频');
       renderPageTaskState(statusEl.parentElement, 'digital-human-submit', 'running', '正在准备数字人视频与旁白音频', 'video');
-      var gapSec = dhState.config.mode === "portrait" ? 0.4 : 0.6;
+      var gapSec = dhState.config.mode === "latentsync" ? 0.4 : 0.6;
       var exportRes = await API.post(base() + "/export-audio", { gap_sec: gapSec }, { timeoutMs: 900000 });
       if (projectId() !== pid) return;
       if (!exportRes || !exportRes.success) {
@@ -832,46 +803,6 @@
   }
 
   // ---------------- ComfyUI 模式 ----------------
-
-  async function uploadComfyuiWorkflow(file) {
-    if (!file) return;
-    var fd = new FormData();
-    fd.append("file", file);
-    try {
-      var res = await API.post(base() + "/comfyui/workflow", fd);
-      if (res && res.success) {
-        dhState.comfyuiWorkflowExists = true;
-        dhState.config.mode = "comfyui";
-        var statusEl = document.getElementById("dh-comfyui-workflow-status");
-        if (statusEl) {
-          statusEl.textContent = "已上传（" + res.nodes + " 节点）";
-          statusEl.style.color = "#4CAF50";
-        }
-        showToast("ComfyUI 工作流已上传（" + res.nodes + " 节点）");
-      }
-    } catch (e) {
-      console.error("[DH] uploadComfyuiWorkflow failed:", e);
-      showToast("工作流上传失败：" + ((e && (e.detail || e.message)) || "未知错误"));
-    }
-  }
-
-  async function checkComfyuiWorkflow() {
-    try {
-      var res = await API.get(base() + "/comfyui/workflow", { silent: true });
-      if (res && res.exists) {
-        dhState.comfyuiWorkflowExists = true;
-        var statusEl = document.getElementById("dh-comfyui-workflow-status");
-        if (statusEl) {
-          statusEl.textContent = res.source === "external"
-            ? "已连接外部 InfiniteTalk（" + (res.nodes || 0) + " 节点）"
-            : "已上传（" + (res.nodes || 0) + " 节点）";
-          statusEl.style.color = "#4CAF50";
-        }
-      }
-    } catch (e) {
-      // 静默
-    }
-  }
 
   // ---------------- 初始化 ----------------
 
@@ -919,18 +850,12 @@
     // 模式选项卡切换
     var tabComfyui = document.getElementById("dh-tab-comfyui");
     var tabUpload = document.getElementById("dh-tab-upload");
-    if (tabComfyui) tabComfyui.addEventListener("click", function () { switchMode("portrait"); });
+    if (tabComfyui) tabComfyui.addEventListener("click", function () { switchMode("latentsync"); });
     if (tabUpload) tabUpload.addEventListener("click", function () { switchMode("upload"); });
-    var motionSource = document.getElementById("dh-motion-source");
-    if (motionSource) motionSource.addEventListener("change", function () {
-      dhState.config.motion_source = motionSource.value;
-      saveConfig().then(loadConfig).catch(function () {});
-    });
-    var motionFile = document.getElementById("dh-motion-file");
-    if (motionFile) motionFile.addEventListener("change", function () {
-      dhUploadInFlight = uploadMotion(motionFile.files && motionFile.files[0]);
-      dhUploadInFlight.catch(function () {});
-      motionFile.value = "";
+    var quality = document.getElementById("dh-sync-mode");
+    if (quality) quality.addEventListener("change", function () {
+      dhState.config.sync_mode = quality.value;
+      saveConfig();
     });
     var uploadStart = document.getElementById("dh-upload-start");
     if (uploadStart) uploadStart.addEventListener("change", function () {
@@ -972,16 +897,6 @@
       }, true);
     }
 
-    // ComfyUI 工作流上传
-    var wfFile = document.getElementById("dh-comfyui-workflow-file");
-    if (wfFile) {
-      wfFile.addEventListener("change", function () {
-        uploadComfyuiWorkflow(wfFile.files && wfFile.files[0]);
-        wfFile.value = "";
-      });
-    }
-
-    // ComfyUI 形象图片上传（复用 avatar 上传接口，支持图片）
     var cfAvatarFile = document.getElementById("dh-comfyui-avatar-file");
     if (cfAvatarFile) {
       cfAvatarFile.addEventListener("change", function () {
@@ -1021,25 +936,6 @@
     loadConfig();
   }
 
-  async function uploadMotion(file) {
-    var pid = projectId();
-    if (!file || !pid) return;
-    var fd = new FormData();
-    fd.append("file", file);
-    var status = document.getElementById("dh-motion-status");
-    if (status) status.textContent = "正在上传并检查动作视频…";
-    try {
-      var result = await API.post(PROJECT_PREFIX + "/" + encodeURIComponent(pid) + "/digital-human/motion", fd);
-      if (!result || !result.success) throw new Error("动作视频未保存");
-      if (projectId() !== pid) return;
-      await loadConfig();
-      showToast("动作视频已保存，可与讲师照片一起生成");
-    } catch (error) {
-      if (projectId() === pid && status) status.textContent = "动作视频上传失败：" + error.message;
-      throw error;
-    }
-  }
-
   async function uploadAvatar(file) {
     if (!file) return;
     var pid = projectId();
@@ -1053,13 +949,13 @@
       if (res && res.avatar_id) {
         dhState.config.avatar_id = res.avatar_id;
         dhState.avatarUploaded = true;
-        showToast("数字人形象图片已上传");
+        showToast("真人实拍底片已上传");
         applyConfigToUI();
         await saveConfig();
       }
     } catch (e) {
       console.error("[DH] uploadAvatar failed:", e);
-      showToast("形象图片上传失败：" + ((e && (e.detail || e.message)) || "未知错误"));
+      showToast("实拍底片上传失败：" + ((e && (e.detail || e.message)) || "未知错误"));
       throw e;
     }
   }
@@ -1108,7 +1004,7 @@
       );
       var config = (res && res.config) || {};
       var enabled = config.enabled === true;
-      var mode = config.mode || "comfyui";
+      var mode = config.mode || "latentsync";
       var full = res && res.slides && res.slides.full;
       var sourceReady = mode === "upload"
         ? !!(res && res.upload_video_exists)

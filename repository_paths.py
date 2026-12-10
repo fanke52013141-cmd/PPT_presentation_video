@@ -149,3 +149,15 @@ def resolve_comfyui_tts_workflow_path(endpoint: str = "", repo_root=None):
         root / "config" / "indextts2_5_comfyui_workflow.json",
     )
     return next((path for path in candidates if path.is_file()), candidates[-1])
+
+# LatentSync runs in a separate environment from PPT Studio.
+def latentsync_runtime_paths():
+    from pathlib import Path
+
+    repository = Path(os.environ.get("PPT_DIGITAL_HUMAN_LATENTSYNC_REPO")
+                      or "D:/PPT_Studio_Assets/LatentSync").resolve()
+    python = Path(os.environ.get("PPT_DIGITAL_HUMAN_LATENTSYNC_PYTHON")
+                  or repository / ".venv/Scripts/python.exe").resolve()
+    config = repository / os.environ.get("PPT_DIGITAL_HUMAN_LATENTSYNC_CONFIG", "configs/unet/stage2_512.yaml")
+    checkpoint = repository / os.environ.get("PPT_DIGITAL_HUMAN_LATENTSYNC_CKPT", "checkpoints/latentsync_unet.pt")
+    return repository, python, config, checkpoint

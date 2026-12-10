@@ -23,16 +23,6 @@ import digital_human_routes as dh
 router = APIRouter()
 
 
-@router.post("/projects/{project_id}/digital-human/motion")
-async def agent_dh_upload_motion(
-    project_id: str, file: UploadFile = File(...), db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    try:
-        return await dh.upload_dh_motion(project_id, file=file, db=db)
-    except HTTPException as exc:
-        raise_typed_http_error(exc)
-
-
 @router.post("/projects/{project_id}/digital-human/slides/{slide_id}/generate")
 def agent_dh_generate_slide(
     project_id: str,
@@ -144,25 +134,5 @@ async def agent_dh_upload_avatar(
 def agent_dh_list_avatars(project_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         return dh.list_dh_avatars(project_id, db)
-    except HTTPException as exc:
-        raise_typed_http_error(exc)
-
-
-@router.post("/projects/{project_id}/digital-human/workflow/upload")
-async def agent_dh_upload_workflow(
-    project_id: str,
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    try:
-        return await dh.upload_comfyui_workflow(project_id, file=file, db=db)
-    except HTTPException as exc:
-        raise_typed_http_error(exc)
-
-
-@router.get("/projects/{project_id}/digital-human/workflow")
-def agent_dh_get_workflow(project_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
-    try:
-        return dh.get_comfyui_workflow(project_id, db)
     except HTTPException as exc:
         raise_typed_http_error(exc)

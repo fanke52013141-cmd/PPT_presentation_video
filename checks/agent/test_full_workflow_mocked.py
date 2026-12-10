@@ -217,7 +217,7 @@ def test_presenter_readiness_gates_render_submission(workflow, api):
         root = Path(db.get(Project, pid).run_dir)
 
     enabled = invoke(api, "digital_human.config.update", {
-        "project_id": pid, "config": {"enabled": True, "mode": "portrait"},
+        "project_id": pid, "config": {"enabled": True, "mode": "latentsync"},
     })
     assert enabled.status_code == 200, enabled.text
 
@@ -225,7 +225,7 @@ def test_presenter_readiness_gates_render_submission(workflow, api):
     assert state.status_code == 200, state.text
     submission = state.json()["render_submission"]
     assert submission["can_submit"] is False
-    assert any("讲师视频" in (item.get("message") or "") for item in submission["blocking"]), submission
+    assert any("实拍底片" in (item.get("message") or "") for item in submission["blocking"]), submission
     assert submission["presenter_readiness"]["ready"] is False
     assert "presenter_video_missing" in submission["presenter_readiness"]["issues"]
 
@@ -541,17 +541,6 @@ def test_misc_remaining_acceptances(workflow, api):
     assert imported_zip.status_code == 200, imported_zip.text
 
     # ComfyUI 工作流上传/读取（数字人文件面，无外部调用）
-    workflow_file = {
-        "nodes": [{"id": 1, "type": "MockNode"}],
-    }
-    uploaded = api.post(
-        f"/api/agent/v1/projects/{project_id}/digital-human/workflow/upload",
-        files={"file": ("workflow.json", json.dumps(workflow_file).encode("utf-8"), "application/json")},
-    )
-    assert uploaded.status_code == 200, uploaded.text
-    fetched = invoke(api, "digital_human.workflow.get", {"project_id": project_id})
-    assert fetched.status_code == 200, fetched.text
-
 
 def test_image_generate_idempotent_replay(workflow, api):
     """同一幂等键重放原结果，不重复调用生图。"""

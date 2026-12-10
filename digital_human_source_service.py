@@ -57,7 +57,12 @@ def save_motion_video(run_dir: str | Path, content: bytes) -> bool:
     return True
 
 
-def generation_source_fingerprint(run_dir: str | Path, config: dict, *, motion_sha256: str | None = None) -> str:
+def generation_source_fingerprint(run_dir: str | Path, config: dict, *, motion_sha256: str | None = None, slide_id: str = "full") -> str:
+    if config.get("mode") == "latentsync":
+        avatar = config.get("avatar_id")
+        digest = project_avatars(run_dir).get(avatar)
+        payload = ["latentsync-1.6", avatar, digest, config.get("sync_mode"), footage_offset(run_dir, slide_id)]
+        return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
     if config.get("mode") != "portrait":
         return ""
     path = motion_path(run_dir, str(config.get("motion_source") or "default"))
@@ -66,10 +71,14 @@ def generation_source_fingerprint(run_dir: str | Path, config: dict, *, motion_s
     return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
 
-def presenter_source_stale(run_dir: str | Path, config: dict, entry: dict, *, pending: bool = False) -> bool:
+def presenter_source_stale(run_dir: str | Path, config: dict, entry: dict, *, pending: bool = False, slide_id: str = "full") -> bool:
     binding = entry if pending else (entry.get("published") or {})
-    return bool(config.get("mode") == "portrait" and
-                binding.get("source_sha256") != generation_source_fingerprint(run_dir, config))
+    if config.get("mode") not in {"portrait", "latentsync"}:
+        return False
+    try:
+        return binding.get("source_sha256") != generation_source_fingerprint(run_dir, config, slide_id=slide_id)
+    except ValueError:
+        return True
 
 
 def published_audio_hash(entry: dict) -> str:
@@ -129,6 +138,13 @@ def presenter_readiness(run_dir: str | Path, config: dict | None = None) -> dict
         entry = (cfg.get("slides") or {}).get("full") or {}
         source_stale = bool(video.is_file() and presenter_source_stale(root, cfg, entry))
         audio_stale = bool(video.is_file() and presenter_audio_stale(root, entry, "full"))
+    elif mode == "latentsync":
+        if not str(project_avatars(root).get(cfg.get("avatar_id"), "")).startswith("footage-v1:"):
+            checks["presenter"].append("footage_missing")
+        video = digi_dir / "digi_full.mp4"
+        entry = (cfg.get("slides") or {}).get("full") or {}
+        source_stale = video.is_file() and presenter_source_stale(root, cfg, entry)
+        audio_stale = video.is_file() and presenter_audio_stale(root, entry, "full")
     elif mode == "upload":
         video = digi_dir / "digi_upload.mp4"
         source_stale = False
@@ -158,3 +174,21 @@ def presenter_readiness(run_dir: str | Path, config: dict | None = None) -> dict
         },
         "checks": checks, "issues": issues,
     }
+
+
+def footage_offset(run_dir: str | Path, slide_id: str) -> float:
+    from visual_contract_service import read_contract_slide_ids
+    from scripts.media_tools import probe_media_duration_sec
+
+    if slide_id == "full":
+        return 0.0
+    root = Path(run_dir)
+    offset = 0.0
+    for candidate in read_contract_slide_ids(root):
+        if candidate == slide_id:
+            return offset
+        duration = probe_media_duration_sec(root / "slides" / candidate / "voice.mp3")
+        if duration is None:
+            raise ValueError("前序页面缺少已确认音频")
+        offset += duration
+    raise ValueError("当前页不在分镜中")

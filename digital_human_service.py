@@ -56,15 +56,9 @@ MAX_AVATAR_BYTES = int(
     os.environ.get("PPT_DIGITAL_HUMAN_MAX_AVATAR_BYTES", str(200 * 1024 * 1024))  # 200MB
 )
 MAX_JOBS = 32
+_latentsync_gpu_lock = threading.Lock()
 
 MOCK_MODE = os.environ.get("PPT_DIGITAL_HUMAN_MOCK", "") == "1"
-LATENTSYNC_REPO = Path(
-    os.environ.get("PPT_DIGITAL_HUMAN_LATENTSYNC_REPO") or ""
-)
-# 推理后端：latentsync（默认）| comfyui（Wan2.2 S2V）| mock
-INFERENCE_BACKEND = os.environ.get("PPT_DIGITAL_HUMAN_BACKEND", "").strip().lower()
-_wf_env = os.environ.get("PPT_DIGITAL_HUMAN_COMFYUI_WORKFLOW", "").strip()
-COMFYUI_WORKFLOW_PATH = Path(_wf_env) if _wf_env else None
 
 
 def _log(*parts: Any, level: str = "info") -> None:
@@ -241,62 +235,25 @@ def _load_persisted_jobs() -> None:
 # ============================================================
 
 
-def _latentsync_runner_script() -> Optional[Path]:
-    if not LATENTSYNC_REPO or not LATENTSYNC_REPO.exists():
-        return None
-    for rel in ("scripts/inference.py", "scripts/run_inference.py"):
-        candidate = LATENTSYNC_REPO / rel
-        if candidate.exists():
-            return candidate
-    return None
-
-
 def latentsync_ready() -> bool:
-    """模型是否就绪：已配置 LatentSync 仓库且推理脚本存在。"""
-    if MOCK_MODE:
-        return True
-    return _latentsync_runner_script() is not None
+    from digital_human_latentsync import missing_runtime_files
+
+    return MOCK_MODE or not missing_runtime_files()
 
 
-def _run_real_inference(
-    job: Dict[str, Any],
-    avatar_path: Path,
-    audio_path: Path,
-    output_path: Path,
-) -> None:
-    script = _latentsync_runner_script()
-    if script is None:
-        raise RuntimeError("LatentSync 推理脚本不存在（PPT_DIGITAL_HUMAN_LATENTSYNC_REPO）")
-    # 推理命令必须在 LatentSync 仓库根目录运行（configs/checkpoints 均为相对路径）
-    repo = str(LATENTSYNC_REPO)
-    ckpt = os.environ.get(
-        "PPT_DIGITAL_HUMAN_LATENTSYNC_CKPT", "checkpoints/latentsync_unet.pt"
-    )
-    unet_cfg = os.environ.get(
-        "PPT_DIGITAL_HUMAN_LATENTSYNC_CONFIG",
-        "configs/unet/stage2_efficient.yaml",
-    )
-    steps = int(job.get("inference_steps", 20))
-    if job.get("sync_mode") == "fast":
-        steps = min(steps, 12)
-    cmd = [
-        sys_executable(),
-        *(["-m", "scripts.inference"] if script.name == "inference.py" else [str(script)]),
-        "--unet_config_path", unet_cfg,
-        "--inference_ckpt_path", ckpt,
-        "--inference_steps", str(steps),
-        "--guidance_scale", "1.5",
-        "--enable_deepcache",
-        "--video_path", str(avatar_path),
-        "--audio_path", str(audio_path),
-        "--video_out_path", str(output_path),
-    ]
-    _log("[latentsync] run (cwd=%s):", repo, " ".join(cmd), level="debug")
-    proc = _run_subprocess_safe(cmd, cwd=repo, timeout=3600)
-    if proc.returncode != 0:
-        raise RuntimeError(
-            "LatentSync 推理失败:\n" + (proc.stderr or proc.stdout or "")[-2000:]
-        )
+def _run_real_inference(job, avatar_path, audio_path, output_path) -> None:
+    from digital_human_latentsync import synthesize
+
+    from scripts.media_tools import resolve_media_tool
+
+    _ensure_ffmpeg_in_path()
+    ffmpeg = resolve_media_tool("ffmpeg", repo_root=REPO_ROOT)
+    if not ffmpeg:
+        raise ValueError("FFmpeg 不可用")
+    with _latentsync_gpu_lock:
+        synthesize(avatar_path, audio_path, output_path, ffmpeg,
+                   offset_sec=job.get("offset_sec", 0.0), sync_mode=job["sync_mode"],
+                   page_windows=job.get("page_windows", ()))
 
 
 def _run_mock_inference(
@@ -343,80 +300,6 @@ def _run_mock_inference(
         )
 
 
-def _run_comfyui_inference(
-    job: Dict[str, Any],
-    avatar_path: Path,
-    audio_path: Path,
-    output_path: Path,
-) -> None:
-    """通过 ComfyUI HTTP API 驱动 Wan2.2 S2V 工作流生成数字人视频。"""
-    from comfyui_backend import (
-        run_comfyui_inference,
-        ComfyUIError,
-        check_health,
-        inspect_video_preflight,
-    )
-
-    if not check_health():
-        raise ComfyUIError("ComfyUI 服务不可达，请确认已启动且监听 http://127.0.0.1:8188")
-
-    # 工作流模板优先取 job 内嵌，其次取环境变量路径，最后尝试默认文件
-    workflow_template = job.get("workflow_template")
-    # 检测是否为 API 格式（每个 value 都是 dict 且含 class_type）
-    def _is_api_format(wf):
-        if not isinstance(wf, dict) or not wf:
-            return False
-        return all(isinstance(v, dict) and "class_type" in v for v in wf.values())
-
-    if not _is_api_format(workflow_template):
-        if workflow_template is not None:
-            _log("[comfyui] 工作流不是 API 格式（可能是 UI 编辑器格式），回退到默认模板", level="debug")
-        workflow_template = None
-
-    if not workflow_template:
-        wf_path = COMFYUI_WORKFLOW_PATH or (DATA_DIR / "comfyui_workflow.json")
-        if not wf_path.exists():
-            raise ComfyUIError(f"ComfyUI 工作流模板不存在: {wf_path}")
-        with open(wf_path, "r", encoding="utf-8") as f:
-            workflow_template = json.load(f)
-        if not _is_api_format(workflow_template):
-            raise ComfyUIError(
-                "ComfyUI 工作流模板格式错误：需要 API 格式（在 ComfyUI 中使用 'Save (API Format)' 导出）"
-            )
-
-    preflight = inspect_video_preflight(workflow_template)
-    if not preflight.get("success"):
-        details = "；".join(str(item) for item in preflight.get("errors", []) if item)
-        raise ComfyUIError("数字人预检未通过：" + (details or "未知错误"))
-
-    def submitted(prompt_id):
-        with _jobs_lock:
-            job["engine_prompt_id"] = prompt_id
-            job["workflow_template"] = workflow_template
-            _persist_job(job)
-
-    result = run_comfyui_inference(
-        image_path=avatar_path,
-        audio_path=audio_path,
-        output_path=output_path,
-        workflow_template=workflow_template,
-        timeout=float(job.get("timeout", 7200)),
-        cancel_event=_cancel_event,
-        on_submitted=submitted,
-    )
-    _log("[comfyui] done: prompt_id=%s output=%s", result.get("prompt_id"), result.get("output"), level="debug")
-
-
-def sys_executable() -> str:
-    return os.environ.get("PPT_DIGITAL_HUMAN_PYTHON") or sys_executable_default()
-
-
-def sys_executable_default() -> str:
-    import sys
-
-    return sys.executable
-
-
 def _execute_job(job_id: str) -> None:
     with _jobs_lock:
         job = _jobs.get(job_id)
@@ -431,19 +314,10 @@ def _execute_job(job_id: str) -> None:
         _persist_job(job)
 
     try:
-        # 优先使用任务自带的 backend（允许前端逐任务指定），其次全局环境变量
-        job_backend = (job.get("backend") or "").strip().lower()
-        backend = job_backend or INFERENCE_BACKEND or ("mock" if MOCK_MODE else "latentsync")
-        if not latentsync_ready() and backend not in ("comfyui", "portrait"):
-            raise RuntimeError("数字人模型未部署（LatentSync 未就绪，或未启用 MOCK）")
+        if not latentsync_ready():
+            raise RuntimeError("LatentSync 1.6 运行文件未齐备")
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        if backend == "portrait":
-            from digital_human_portrait_service import configured_dependencies, run_portrait_pipeline
-            run_portrait_pipeline(avatar_path, Path(job["driving_path"]), audio_path,
-                                  output_path, configured_dependencies())
-        elif backend == "comfyui":
-            _run_comfyui_inference(job, avatar_path, audio_path, output_path)
-        elif MOCK_MODE or backend == "mock":
+        if MOCK_MODE:
             _run_mock_inference(job, avatar_path, audio_path, output_path)
         else:
             _run_real_inference(job, avatar_path, audio_path, output_path)
@@ -463,14 +337,7 @@ def _execute_job(job_id: str) -> None:
         with _jobs_lock:
             job = _jobs.get(job_id)
             if job:
-                from comfyui_backend import ComfyUIExecutionError
-                recoverable = bool(job.get("engine_prompt_id")) and not isinstance(exc, ComfyUIExecutionError)
-                job["status"] = JOB_STATUS_WAITING_EXTERNAL if recoverable else JOB_STATUS_FAILED
-                job["error"] = "正在等待原引擎任务结果" if recoverable else str(exc)
-                if not recoverable:
-                    job["finished_at"] = _now()
-                else:
-                    job.pop("finished_at", None)
+                job.update(status=JOB_STATUS_FAILED, error=str(exc), finished_at=_now())
                 _persist_job(job)
 
 
@@ -789,7 +656,6 @@ async def localhost_origin_guard(request, call_next):
 
 @app.get("/api/digital-human/health")
 def health() -> Dict[str, Any]:
-    import importlib
     active_statuses = {JOB_STATUS_QUEUED, JOB_STATUS_PROCESSING, JOB_STATUS_WAITING_EXTERNAL}
     with _jobs_lock:
         active_job_count = sum(
@@ -798,38 +664,17 @@ def health() -> Dict[str, Any]:
             if str(job.get("status") or "") in active_statuses
         )
         total_job_count = len(_jobs)
-    # ComfyUI 在线检测（无论当前后端名为何，供 UI 显示与判断）
-    comfyui_online = False
-    try:
-        comfyui_mod = importlib.import_module("comfyui_backend")
-        comfyui_online = bool(comfyui_mod.check_health())
-    except Exception:
-        comfyui_online = False
-    # 后端类型：ComfyUI 在线时优先显示 comfyui，其次 mock / 显式配置 / latentsync
-    if comfyui_online:
-        backend_used = "comfyui"
-    else:
-        backend_used = INFERENCE_BACKEND or ("mock" if MOCK_MODE else "latentsync")
-    # model_ready：优先认 ComfyUI（用户当前主走 ComfyUI），其次 LatentSync
-    model_ready = MOCK_MODE or comfyui_online or latentsync_ready()
-    from repository_paths import LIVEPORTRAIT_REPO, MUSETALK_REPO, DEFAULT_PORTRAIT_MOTION_VIDEO
-    portrait_model_ready = all(path.is_file() for path in (
-        Path(LIVEPORTRAIT_REPO) / ".venv/Scripts/python.exe",
-        Path(LIVEPORTRAIT_REPO) / "pretrained_weights/liveportrait/base_models/motion_extractor.pth",
-        Path(MUSETALK_REPO) / ".venv/Scripts/python.exe",
-        Path(MUSETALK_REPO) / "models/musetalkV15/unet.pth",
-        Path(MUSETALK_REPO) / "ppt_windows_configuration.json",
-    ))
+    from digital_human_latentsync import missing_runtime_files
+
+    ready = latentsync_ready()
     return {
         "success": True,
         "service": "digital_human",
-        "model_ready": model_ready,
-        "portrait_model_ready": portrait_model_ready,
-        "default_motion_available": Path(DEFAULT_PORTRAIT_MOTION_VIDEO).is_file(),
+        "model_ready": ready,
+        "latentsync_ready": ready and not MOCK_MODE,
+        "missing_runtime_files": missing_runtime_files(),
         "mock_mode": MOCK_MODE,
-        "comfyui_online": comfyui_online,
-        "inference_backend": backend_used,
-        "latentsync_repo": str(LATENTSYNC_REPO) if LATENTSYNC_REPO else "",
+        "inference_backend": "mock" if MOCK_MODE else "latentsync",
         "data_dir": str(DATA_DIR),
         # 只统计队列中仍在运行的任务；历史完成/失败任务单独暴露总数。
         "active_jobs": active_job_count,
@@ -866,33 +711,32 @@ def upload_avatar(
         raise HTTPException(status_code=413, detail="文件超过大小限制")
     AVATAR_DIR.mkdir(parents=True, exist_ok=True)
     avatar_id = f"av_{uuid.uuid4().hex[:10]}"
-    raw_ext = Path(file.filename or "file").suffix.lower()
-    video_exts = (".mp4", ".mov", ".mkv", ".webm", ".avi")
-    image_exts = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
-    if raw_ext in video_exts:
-        ext = raw_ext
-    elif raw_ext in image_exts:
-        ext = raw_ext
-    elif file.content_type and "image" in file.content_type:
-        ext = ".png"
-    else:
-        ext = ".mp4"
-    filename = f"{avatar_id}{ext}"
+    from tempfile import TemporaryDirectory
+    from digital_human_latentsync import normalize_footage
+
+    raw_ext = Path(file.filename or "").suffix.lower()
+    if raw_ext not in {".mp4", ".mov"} or not content:
+        raise HTTPException(status_code=422, detail="请上传 MP4 或 MOV 实拍底片")
+    from scripts.media_tools import resolve_media_tool
+
+    _ensure_ffmpeg_in_path()
+    ffmpeg = resolve_media_tool("ffmpeg", repo_root=REPO_ROOT)
+    if not ffmpeg:
+        raise HTTPException(status_code=503, detail="FFmpeg 不可用")
+    filename = f"{avatar_id}.mp4"
     target = AVATAR_DIR / filename
-    target.write_bytes(content)
-    result = {
-        "success": True,
-        "avatar_id": avatar_id,
-        "name": name,
-        "filename": filename,
-    }
-    if ext in video_exts:
-        result["url"] = f"/api/digital-human/avatars/{avatar_id}/video"
-        result["duration"] = _probe_duration_sec(target)
-    else:
-        result["url"] = f"/api/digital-human/avatars/{avatar_id}/image"
-        result["duration"] = 0
-    return result
+    try:
+        with TemporaryDirectory(dir=AVATAR_DIR) as directory:
+            source = Path(directory) / ("source" + raw_ext)
+            normalized = Path(directory) / filename
+            source.write_bytes(content)
+            duration = normalize_footage(source, normalized, ffmpeg)
+            normalized.replace(target)
+    except (ValueError, TimeoutError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"success": True, "avatar_id": avatar_id, "name": name,
+            "filename": filename, "duration": duration,
+            "url": f"/api/digital-human/avatars/{avatar_id}/video"}
 
 
 @app.get("/api/digital-human/avatars")
@@ -973,50 +817,36 @@ def create_job(payload: Dict[str, Any]) -> Dict[str, Any]:
     if sync_mode not in ("accurate", "fast"):
         sync_mode = "accurate"
 
-    if not avatar_id or not audio_path_raw:
+    if not re.fullmatch(r"av_[a-zA-Z0-9_-]+", avatar_id) or not audio_path_raw:
         raise HTTPException(status_code=400, detail="avatar_id 与 audio_path 必填")
 
-    avatar_path = next(
-        (p for p in AVATAR_DIR.glob(f"{avatar_id}.*") if p.is_file()),
-        None,
-    )
-    if avatar_path is None:
+    avatar_path = AVATAR_DIR / f"{avatar_id}.mp4"
+    if not avatar_path.is_file():
         raise HTTPException(status_code=404, detail="形象不存在")
 
     audio_path = Path(audio_path_raw)
     if not audio_path.exists():
         raise HTTPException(status_code=400, detail=f"音频不存在: {audio_path}")
 
-    requested_backend = str(payload.get("backend") or INFERENCE_BACKEND or "latentsync").lower()
-    is_comfyui = requested_backend == "comfyui"
-    is_portrait = requested_backend == "portrait"
-    driving_path = None
-    if is_portrait:
-        from digital_human_portrait_service import configured_dependencies
-        from repository_paths import DEFAULT_PORTRAIT_MOTION_VIDEO
-        raw_driving = str(payload.get("driving_path") or DEFAULT_PORTRAIT_MOTION_VIDEO)
-        driving_path = Path(raw_driving).resolve()
-        if driving_path != Path(DEFAULT_PORTRAIT_MOTION_VIDEO).resolve():
-            driving_path = _assert_path_safe(raw_driving, "动作视频")
-        if not driving_path.is_file():
-            raise HTTPException(status_code=400, detail="请上传动作视频或安装默认动作模板")
-        if avatar_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
-            raise HTTPException(status_code=400, detail="照片动作迁移模式需要讲师照片")
-        try:
-            dependencies = configured_dependencies()
-            dependencies.motion.validate()
-            dependencies.lipsync.validate()
-        except ValueError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if not is_comfyui and not is_portrait and not latentsync_ready():
-        return JSONResponse(
-            status_code=503,
-            content={
-                "success": False,
-                "detail": "数字人模型未部署：请设置 PPT_DIGITAL_HUMAN_LATENTSYNC_REPO，或启用 PPT_DIGITAL_HUMAN_MOCK=1 以联调",
-                "model_ready": False,
-            },
-        )
+    import math
+    if payload.get("backend", "latentsync") != "latentsync":
+        raise HTTPException(status_code=422, detail="数字人生成只支持 LatentSync 1.6")
+    try:
+        offset_sec = float(payload.get("offset_sec", 0))
+        if not math.isfinite(offset_sec) or offset_sec < 0:
+            raise ValueError()
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="底片偏移必须是有限的非负秒数") from exc
+    raw_windows = payload.get("page_windows", [])
+    if not isinstance(raw_windows, list) or len(raw_windows) > 500 or any(
+        isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0
+        for value in raw_windows
+    ):
+        raise HTTPException(status_code=422, detail="无效的逐页音频时长")
+    if avatar_path.suffix.lower() != ".mp4":
+        raise HTTPException(status_code=422, detail="请重新上传 MP4 或 MOV 实拍底片")
+    if not latentsync_ready():
+        raise HTTPException(status_code=503, detail="LatentSync 1.6 运行文件未齐备，请检查健康状态")
 
     with _jobs_lock:
         existing_result = replay()
@@ -1045,21 +875,13 @@ def create_job(payload: Dict[str, Any]) -> Dict[str, Any]:
             "audio_path": str(audio_path),
             "slide_id": slide_id,
             "sync_mode": sync_mode,
-            "inference_steps": int(payload.get("inference_steps") or 20),
+            "offset_sec": offset_sec,
+            "page_windows": raw_windows,
             "status": JOB_STATUS_QUEUED,
             "progress": 0,
             "output_path": str(output_path),
             "created_at": _now(),
         }
-        # ComfyUI 专用字段
-        if is_portrait:
-            job["backend"] = "portrait"
-            job["driving_path"] = str(driving_path)
-        elif is_comfyui:
-            job["backend"] = "comfyui"
-            wf_template = payload.get("workflow_template")
-            if isinstance(wf_template, dict):
-                job["workflow_template"] = wf_template
         _jobs[job_id] = job
         _persist_job(job)
 

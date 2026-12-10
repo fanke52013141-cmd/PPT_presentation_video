@@ -251,8 +251,8 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "min_body": 3,
         "max_body": 4,
         "dense_max_body": 10,
-        "step2_hint": "3–4 个逐级收窄的筛选、过滤、转化或提炼流程",
-        "dense_step2_hint": "6–10 个元素：左侧 3–5 层漏斗主体与右侧一一对应的策略/指标批注",
+        "step2_hint": "3–4 个逐级收窄的独立漏斗层级（严禁额外生成包含全部子层的“漏斗总览”元素，开场引出句直接并入第 1 层旁白）",
+        "dense_step2_hint": "6/8/10 个偶数元素（严禁额外生成“漏斗总览”容器组）：按“第 1 层 → 对应批注 → 第 2 层 → 对应批注…”成对交替，开场引出句直接并入第 1 层旁白",
     },
     # 家族 B：对比与决策类
     {
@@ -308,8 +308,8 @@ DIAGRAM_LAYOUT_CATALOG: tuple[Dict[str, Any], ...] = (
         "min_body": 3,
         "max_body": 4,
         "dense_max_body": 10,
-        "step2_hint": "3–4 层由底向上或由顶向下的层级结构、原理分层或架构层次",
-        "dense_step2_hint": "6–10 个元素：左侧 3–5 层金字塔配右侧对应批注，或 3 层系统多模块全景架构",
+        "step2_hint": "3–4 个独立层级（严禁额外生成包含全部子层的“金字塔/架构总览”元素，开场引出句直接并入第 1 层旁白）",
+        "dense_step2_hint": "6–10 个独立模块（严禁额外生成“总览容器”组）：左侧 3–5 层金字塔配右侧成对批注（偶数），或 3 层系统多模块架构；开场引出句直接并入第 1 个实体模块旁白",
     },
     {
         "id": "tree_breakdown",
@@ -387,6 +387,12 @@ def build_step2_diagram_layout_guide(
             lines.append(f"【{current_family}】")
         hint = item["dense_step2_hint"] if dense else item["step2_hint"]
         lines.append(f"- `{item['id']}`（{item['label']}）：{hint}；")
+    lines.append(
+        "【防嵌套总览组铁律】画面每个 body 元素必须对应一块互不重叠的独立图形区域（供后续 AI Mask 像素互斥拆分）。"
+        "对于 `funnel_filter`、`pyramid_layers`、`linear_flow`、`timeline_milestones`、`versus_split`、`top_flow_bottom_contrast`、`quadrant_matrix`，"
+        "严禁为承接开场总领句而额外新建“四层漏斗主体/整体金字塔/整套流程图/整体对比总览”这类包含后续子元素的容器组——"
+        "请直接把开场总领句无缝并入第 1 个实体子元素（`el_001`）的 `narration` 开头，确保各元素严格互斥、不吞并子层。"
+    )
     if dense:
         lines.append(
             "【高密度全景页规划纪律】当前启用高密度全景模式，单页可规划 6–13 个彼此独立的 body 元素（按逻辑骨架排布）；"

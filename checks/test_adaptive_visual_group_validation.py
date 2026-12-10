@@ -855,6 +855,20 @@ def test_layout_density_mode_step2_step3_and_dense_blueprints() -> None:
     )
     assert "<CanvasDensityMode>dense</CanvasDensityMode>" in dense_visual_prompt
     assert "高密度全景页规划纪律" in dense_visual_prompt
+    assert "防嵌套总览组铁律" in dense_visual_prompt
+    assert "严禁额外生成“漏斗总览”容器组" in dense_visual_prompt
+    assert "严禁额外生成“总览容器”组" in dense_visual_prompt
+
+    std_open_prompt = storyboard_planning.build_step2_visual_user_prompt(
+        long_slide, canvas_profile="16:9", title_enabled=False, layout_mode="open_canvas", layout_density="standard"
+    )
+    assert "防嵌套总览组铁律" in std_open_prompt
+    assert "严禁额外生成包含全部子层的“漏斗总览”元素" in std_open_prompt
+
+    classic_visual_prompt = storyboard_planning.build_step2_visual_user_prompt(
+        long_slide, canvas_profile="16:9", title_enabled=True, layout_mode="classic_ppt", layout_density="standard"
+    )
+    assert "防嵌套总览组铁律" not in classic_visual_prompt
 
     # 4. All 12 blueprints expand cleanly at high density (8 & 12 elements) with zero art-style bias words
     for layout_id in storyboard_planning.VALID_DIAGRAM_LAYOUTS:

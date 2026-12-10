@@ -1,7 +1,7 @@
 # 数字人极简终极方案交接文档：真人实拍底片 + LatentSync 1.6（RTX 5080 16G 待真机验收）
 
 > **日期**：2026-12-09  
-> **待验收硬件**：单机同机部署（PPT Studio + LatentSync 1.6 运行在同一台 **RTX 5080 16GB** Windows 主机）  
+> **待验收硬件**：单机同机部署（PPT Studio + LatentSync 1.6 运行在同一台 **RTX 5080 16GB** Windows 主机）
 > **最终架构决策**：**彻底移除所有动作迁移与旧引擎**（LivePortrait、MuseTalk 1.5、ComfyUI / Wan-Animate-2 / Wan2.2 S2V / InfiniteTalk），全系统收敛为唯一最快、最清、最稳的生产主线：
 >
 > **`2–3 分钟真人实拍底片（25fps，硬盘永久复用）` + `字节 TTS 干净音频（44.1k/16bit WAV）` → `LatentSync 1.6（512 高清对口型）` → `Remotion 合成`**

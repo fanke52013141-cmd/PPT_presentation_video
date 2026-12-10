@@ -10,7 +10,7 @@ import logging
 import os
 import random
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 import uuid
 import warnings
 
@@ -221,6 +221,16 @@ def _governed_image_request(
             rate_limit_error,
         )
         time.sleep(delay)
+
+
+def resolve_vision_model(get_setting: Callable[..., Any]) -> tuple[str, str]:
+    """Resolve the vision model for the active endpoint, retaining its configured name."""
+    provider = str(get_setting("llm_provider") or "").strip().lower()
+    configured = str(get_setting("vision_model") or "").strip()
+    llm_model = str(get_setting("llm_model") or "").strip()
+    if provider not in {"", "openai", "newapi", "openrouter", "litellm", "custom"} and configured.startswith("gpt-"):
+        return llm_model, configured
+    return configured or llm_model, configured
 
 
 def get_openai_client(
@@ -457,8 +467,7 @@ def is_toapis_image_provider(provider: Optional[str], base_url: Optional[str] = 
 
 def is_minimal_generations_image_provider(base_url: Optional[str], model: Optional[str] = None) -> bool:
     """Identify text-to-image relays that only accept POST /v1/images/generations {model,prompt,n,size}."""
-    url_l = str(base_url or "").strip().lower()
-    if "api.999555999.com" in url_l:
+    if generation_governor.is_capped_image_relay(base_url):
         return True
     model_l = str(model or "").strip().lower()
     return model_l in {"gpt-image-2.5", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6"}

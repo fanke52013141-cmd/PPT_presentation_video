@@ -47,6 +47,8 @@ from typing import Any, Callable, Iterator, Optional
 RESOURCE_IMAGE = "image"
 RESOURCE_TTS = "tts"
 RESOURCE_LLM = "llm"
+MINIMAL_IMAGE_RELAY_HOST = "api.999555999.com"
+MINIMAL_IMAGE_RELAY_CONCURRENCY = 2
 
 # 资源 -> (RPM 设置键, RPM 默认, RPM 下限, RPM 上限,
 #         并发设置键, 并发默认, 并发下限, 并发上限)
@@ -116,6 +118,10 @@ def gateway_scope(base_url: Any) -> str:
     if not parsed.scheme or not parsed.netloc:
         return text.lower()
     return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+
+def is_capped_image_relay(base_url: Any) -> bool:
+    return urllib.parse.urlsplit(gateway_scope(base_url)).hostname == MINIMAL_IMAGE_RELAY_HOST
 
 
 def is_rate_limit_error(error: Any) -> bool:
@@ -286,14 +292,18 @@ class GenerationGovernor:
             rpm_key, rpm_default, rpm_min, rpm_max,
             concurrency_key, concurrency_default, concurrency_min, concurrency_max,
         ) = spec
+        scope = gateway_scope(base_url)
+        concurrency = self.dependencies.bounded(
+            concurrency_key, concurrency_default, concurrency_min, concurrency_max,
+        )
+        if resource == RESOURCE_IMAGE and is_capped_image_relay(base_url):
+            concurrency = min(concurrency, MINIMAL_IMAGE_RELAY_CONCURRENCY)
         return ResourceBudget(
-            key=(str(resource), gateway_scope(base_url)),
+            key=(str(resource), scope),
             requests_per_minute=self.dependencies.bounded(
                 rpm_key, rpm_default, rpm_min, rpm_max
             ),
-            max_concurrency=self.dependencies.bounded(
-                concurrency_key, concurrency_default, concurrency_min, concurrency_max
-            ),
+            max_concurrency=concurrency,
             max_wait_sec=self.max_wait_sec,
         )
 

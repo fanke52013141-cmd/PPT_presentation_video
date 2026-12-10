@@ -28,8 +28,8 @@ def test_manual_pause_mapping_covers_configurable_modules() -> None:
     }
     for module in ("storyboard", "images", "ai_mask", "narration", "tts"):
         assert _MANUAL_PAUSE_BEFORE_STAGE[module] == module
-    # 勾画标注与数字人是渲染前的手动模块，与「作品输出」共用渲染前暂停点。
-    assert _MANUAL_PAUSE_BEFORE_STAGE["annotation"] == "render"
+    # 勾画标注在自己的阶段暂停，数字人与作品输出共享渲染前暂停点。
+    assert _MANUAL_PAUSE_BEFORE_STAGE["annotation"] == "annotation"
     assert _MANUAL_PAUSE_BEFORE_STAGE["digital_human"] == "render"
     assert _MANUAL_PAUSE_BEFORE_STAGE["render"] == "render"
 
@@ -94,7 +94,8 @@ def test_pause_sets_waiting_for_user_on_digital_human(mock_save: MagicMock) -> N
 def test_pause_sets_waiting_for_user_on_annotation(mock_save: MagicMock) -> None:
     project = _make_project(["annotation"])
     status: dict = {"stages": []}
-    result = _pause_for_manual_step(project, status, "render")
+    assert not _pause_for_manual_step(project, status, "render")
+    result = _pause_for_manual_step(project, status, "annotation")
     assert result is True
     assert status["manual_pause_module"] == "annotation"
     mock_save.assert_called_once()

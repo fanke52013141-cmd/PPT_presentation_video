@@ -293,6 +293,9 @@ def mark_slide_image_changed(
     slide_id: str,
     db: Any,
 ) -> None:
+    # Generation may have been in flight while another worker committed a
+    # different slide. Invalidate against the latest workflow state.
+    db.refresh(project, attribute_names=["step_status"])
     invalidation_service.slide_images_changed(
         project,
         [slide_id],

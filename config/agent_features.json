@@ -1660,6 +1660,54 @@
     "coverage": "complete",
     "reason": "Domain adapter shares the business service entry; isolated scenario acceptance passed (mocked-provider full workflow / live transfer client)."
   },
+  "image_workflow_routes.submit_image_batch": {
+    "source": "image_workflow_routes.py",
+    "routes": [
+      {
+        "method": "POST",
+        "declaration": "router.post('/api/projects/{project_id}/steps/3/image-batch')",
+        "router": "APIRouter()"
+      }
+    ],
+    "owner": "image_workflow_routes.py",
+    "capabilities": [
+      "image.batch.submit"
+    ],
+    "coverage": "complete",
+    "reason": "Shared image batch service; durable lifecycle and ownership are exercised with an isolated provider in checks/test_image_batch_service.py."
+  },
+  "image_workflow_routes.get_image_batch": {
+    "source": "image_workflow_routes.py",
+    "routes": [
+      {
+        "method": "GET",
+        "declaration": "router.get('/api/projects/{project_id}/steps/3/image-batch')",
+        "router": "APIRouter()"
+      }
+    ],
+    "owner": "image_workflow_routes.py",
+    "capabilities": [
+      "image.batch.get"
+    ],
+    "coverage": "complete",
+    "reason": "Shared image batch service; durable lifecycle and ownership are exercised with an isolated provider in checks/test_image_batch_service.py."
+  },
+  "image_workflow_routes.stop_image_batch": {
+    "source": "image_workflow_routes.py",
+    "routes": [
+      {
+        "method": "POST",
+        "declaration": "router.post('/api/projects/{project_id}/steps/3/image-batch/{job_id}/stop')",
+        "router": "APIRouter()"
+      }
+    ],
+    "owner": "image_workflow_routes.py",
+    "capabilities": [
+      "image.batch.stop"
+    ],
+    "coverage": "complete",
+    "reason": "Shared image batch service; durable lifecycle and ownership are exercised with an isolated provider in checks/test_image_batch_service.py."
+  },
   "image_workflow_routes.upload_slide_image": {
     "source": "image_workflow_routes.py",
     "routes": [

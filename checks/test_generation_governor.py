@@ -76,6 +76,16 @@ def test_gateway_key_never_contains_credentials():
     assert len(governor.snapshot()) == 1
 
 
+def test_minimal_image_relay_cap_applies_across_paths_and_never_raises_user_limit():
+    governor = _image_governor(concurrency=12)
+    endpoint = "https://api.999555999.com"
+    budget = governor.budget(RESOURCE_IMAGE, endpoint)
+    assert budget.max_concurrency == 2
+    assert governor.budget(RESOURCE_IMAGE, endpoint + "/v1/images") == budget
+    assert governor.budget(RESOURCE_IMAGE, IMAGE_URL).max_concurrency == 12
+    assert _image_governor(concurrency=1).budget(RESOURCE_IMAGE, endpoint).max_concurrency == 1
+
+
 # ---------------------------------------------------------------------------
 # 令牌桶：额度真的被强制执行
 # ---------------------------------------------------------------------------

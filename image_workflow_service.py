@@ -57,6 +57,11 @@ from image_generation_retry import (
 from canvas_profile_service import get_canvas_profile, get_project_canvas
 from artifact_fingerprint import sha256_file, sha256_json
 from image_change_preview import preview_image_change
+from image_style_anchor import (
+    auto_slide1_style_anchor_path as _auto_slide1_style_anchor_path,
+    auto_style_anchor_enabled as _auto_style_anchor_enabled,
+    read_or_extract_style_fingerprint,
+)
 from config_store import get_setting
 from database import ArtifactRecord, Project
 from project_path_service import project_or_404
@@ -577,37 +582,51 @@ def _project_requires_subtitle_safe_zone(project: Any) -> bool:
     )
 
 
+def _slide_qa_contract_context(project: Any, slide_id: str) -> tuple[int, str]:
+    """Return the slide's expected body element count and layout for QA."""
+    slide = _find_contract_slide_for_qa(project, slide_id)
+    if slide is None:
+        return 0, ""
+    count = sum(
+        1
+        for group in slide.get("visual_groups") or []
+        if isinstance(group, dict) and str(group.get("role") or "").strip().lower() != "title"
+    )
+    return count, str(slide.get("diagram_layout") or "").strip().lower()
+
+
 def _enforce_project_subtitle_safe_zone(
     project: Project,
     slide_id: str,
     image_path: str,
     *,
     source: str,
+    audit_report: dict[str, Any] | None = None,
 ) -> None:
     """Fit generated body content before enforcing the required caption band."""
     canvas = get_project_canvas(project)
     requires_safe_zone = _project_requires_subtitle_safe_zone(project)
     title_enabled = project_slide_title_enabled(project)
+    needs_fit = audit_report is None
     if source == "generated":
         try:
-            from image_layout_service import audit_generated_slide_image
+            if audit_report is None:
+                from image_layout_service import audit_generated_slide_image, audit_image_border
 
-            audit_report = audit_generated_slide_image(
-                image_path,
-                canvas,
-                subtitles_enabled=requires_safe_zone,
-                title_enabled=title_enabled,
-            )
-            raw_candidate = mask_source_raw_path(Path(image_path))
-            if raw_candidate.exists():
-                raw_audit = audit_generated_slide_image(
-                    raw_candidate,
+                expected_count, layout_key = _slide_qa_contract_context(project, slide_id)
+                audit_report = audit_generated_slide_image(
+                    image_path,
                     canvas,
                     subtitles_enabled=requires_safe_zone,
                     title_enabled=title_enabled,
+                    expected_body_count=expected_count,
+                    diagram_layout=layout_key,
                 )
-                audit_report["raw_border_min_p10"] = raw_audit["border_min_p10"]
-                audit_report["raw_border_pure_white_ratio"] = raw_audit["border_pure_white_ratio"]
+                raw_candidate = mask_source_raw_path(Path(image_path))
+                if raw_candidate.exists():
+                    audit_report["raw_border_min_p10"], audit_report["raw_border_pure_white_ratio"] = (
+                        audit_image_border(raw_candidate)
+                    )
             logger.info(
                 "Step 3 image QA audit: slide=%s title=%s border_p10=%s raw_border_p10=%s "
                 "title_gap=%s v_fill=%.4f sub_overflow=%.5f",
@@ -635,7 +654,7 @@ def _enforce_project_subtitle_safe_zone(
             slide_id,
         )
         return
-    if source == "generated":
+    if source == "generated" and needs_fit:
         from image_layout_service import fit_generated_body_to_safe_area
 
         fit_area = dict(canvas["content_safe_area"])
@@ -681,11 +700,15 @@ def _image_reference_capability(
     base_url: str,
     public_config: dict[str, Any],
     reference_paths: List[str],
+    *,
+    provider: str | None = None,
 ) -> tuple[bool, int]:
     explicit = public_config.get("supports_reference_images")
-    if isinstance(explicit, bool):
+    if generation_governor.is_capped_image_relay(base_url):
+        supported = False
+    elif isinstance(explicit, bool):
         supported = explicit
-    elif is_minimal_generations_image_provider(base_url, model):
+    elif not is_toapis_image_provider(provider, base_url) and is_minimal_generations_image_provider(base_url, model):
         supported = False
     else:
         supported = can_send_project_references(model, base_url, reference_paths)
@@ -694,6 +717,42 @@ def _image_reference_capability(
     except (TypeError, ValueError):
         maximum = 3
     return supported, max(1, min(6, maximum))
+
+
+def step3_image_batch_plan(
+    project: Project, slide_ids: list[str], *, workers: int,
+) -> tuple[int, str | None]:
+    """Return the provider-aware worker limit and a first-slide prerequisite."""
+    if not slide_ids:
+        return workers, None
+    runtime = _project_image_runtime(project)
+    base_url = runtime["base_url"] if runtime else get_setting("image_base_url")
+    model = runtime["model"] if runtime else get_setting("image_model", "gpt-image-1")
+    public_config = runtime["public_config"] if runtime else {}
+    provider = runtime.get("provider") if runtime else None
+    if not is_toapis_image_provider(provider, base_url) and is_minimal_generations_image_provider(base_url, model):
+        workers = min(workers, generation_governor.MINIMAL_IMAGE_RELAY_CONCURRENCY)
+    if (
+        len(slide_ids) < 2
+        or not _auto_style_anchor_enabled(project)
+        or _image_reference_policy(project)["policy"] == "text_only"
+    ):
+        return workers, None
+
+    first_id = next(iter(read_current_slide_ids_or_404(project)), None)
+    if first_id not in slide_ids:
+        return workers, None
+    references = list(project_reference_paths(project))
+    if not references:
+        legacy_refs = active_style_reference_paths()
+        if should_send_style_reference_images(
+            model=model, base_url=base_url, reference_paths=legacy_refs,
+            style_tokens=read_style_tokens_data(),
+        ):
+            references = legacy_refs
+    if references and _image_reference_capability(model, base_url, public_config, references, provider=provider)[0]:
+        return workers, None
+    return workers, first_id
 
 
 def step3_image_prompts_path(project: Project) -> str:
@@ -1722,6 +1781,8 @@ def generate_slide_image(
         project = project_or_404(db, project_id)
         image_name = "visual_candidate.png" if preview else "visual_draft.png"
         live_path = Path(current_slide_file_or_404(project, slide_id, image_name))
+        if not preview:
+            _check_image_change_choice(project, slide_id, disposition, expected_version)
         live_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="step3-generation-", dir=live_path.parent) as staging_dir:
             return _generate_slide_image_impl(
@@ -1819,178 +1880,10 @@ def _seed_step6_text_layout_cache(
         return False
 
 
-_STYLE_FINGERPRINT_LOCK = threading.Lock()
-SLIDE1_STYLE_FINGERPRINT_FILE = "slide1_style_fingerprint.json"
-
-
-def _extract_dominant_accent_hexes(image_path: str, max_colors: int = 4) -> List[str]:
-    """Fast (~25ms) pure-NumPy dominant non-white/non-black accent palette extraction."""
-    import numpy as np
-    from PIL import Image
-
-    with Image.open(image_path) as handle:
-        rgb = np.asarray(handle.convert("RGB").resize((240, 135), Image.Resampling.BILINEAR), dtype=np.uint8)
-    flat = rgb.reshape(-1, 3)
-    cmax = flat.max(axis=1)
-    cmin = flat.min(axis=1)
-    sat = cmax - cmin
-    # Keep vivid/pastel chromatic pixels; drop pure white background and charcoal ink outlines.
-    keep = (cmin < 242) & (cmax > 55) & (sat >= 22)
-    vivid = flat[keep]
-    if vivid.shape[0] < 30:
-        return []
-    # Quantize to 24-step buckets so subtle paper/crayon noise clusters cleanly.
-    q = (vivid // 24) * 24 + 12
-    q = np.clip(q, 0, 255)
-    packed = (q[:, 0].astype(np.int32) << 16) | (q[:, 1].astype(np.int32) << 8) | q[:, 2].astype(np.int32)
-    uniq, counts = np.unique(packed, return_counts=True)
-    order = np.argsort(-counts)
-    selected: List[tuple[int, int, int]] = []
-    for idx in order:
-        val = int(uniq[idx])
-        r, g, b = (val >> 16) & 255, (val >> 8) & 255, val & 255
-        if all(((r - sr) ** 2 + (g - sg) ** 2 + (b - sb) ** 2) ** 0.5 >= 58.0 for sr, sg, sb in selected):
-            selected.append((r, g, b))
-            if len(selected) >= max_colors:
-                break
-    return [f"#{r:02X}{g:02X}{b:02X}" for r, g, b in selected]
-
-
-def _get_or_extract_text_style_fingerprint(
-    project: Project,
-    anchor_path: str,
-) -> Optional[Dict[str, Any]]:
-    """Return a cached pure-style text anchor extracted from Slide 1 for text-only image models.
-
-    Runs when ``auto_style_anchor`` is enabled on providers like ``gpt-image-2.6``
-    that do not accept binary reference images. Combines a deterministic accent
-    palette with an optional single cached VLM style-only summary.
-    """
-    if os.environ.get("PPT_STUDIO_STEP3_TEXT_STYLE_FINGERPRINT", "1").strip() == "0":
-        return None
-    anchor_sha = sha256_file(anchor_path)
-    if not anchor_sha:
-        return None
-    cache_path = Path(project.run_dir) / "planning" / SLIDE1_STYLE_FINGERPRINT_FILE
-    with _STYLE_FINGERPRINT_LOCK:
-        cached = read_json_file(str(cache_path), {})
-        if (
-            isinstance(cached, dict)
-            and cached.get("anchor_sha256") == anchor_sha
-            and str(cached.get("fingerprint_text") or "").strip()
-        ):
-            return {**cached, "cache_hit": True}
-
-        palette = _extract_dominant_accent_hexes(anchor_path, max_colors=4)
-        palette_clause = (
-            f"核心主题色板保持一致（参考主辅色：{', '.join(palette)}）"
-            if palette
-            else "保持与首页一致的柔和配色体系"
-        )
-        fingerprint_text = f"{palette_clause}；线条粗细、描边质感、留白比例与标签色带样式与首页严格统一。"
-        source = "palette_only"
-
-        llm_api_key = str(get_setting("llm_api_key") or "").strip()
-        llm_base_url = str(get_setting("llm_base_url") or "").strip()
-        llm_model = str(get_setting("llm_model") or "").strip()
-        if llm_api_key and llm_model:
-            client = None
-            try:
-                import base64
-                from io import BytesIO
-                from PIL import Image
-                from llm_concurrency import governed_llm_request
-
-                with Image.open(anchor_path) as handle:
-                    im = handle.convert("RGB")
-                    if im.width > 640:
-                        im = im.resize((640, max(1, round(im.height * 640 / im.width))), Image.Resampling.LANCZOS)
-                    buf = BytesIO()
-                    im.save(buf, format="JPEG", quality=84, optimize=True)
-                    b64_img = base64.b64encode(buf.getvalue()).decode("ascii")
-
-                client = get_openai_client(
-                    api_key=llm_api_key,
-                    base_url=llm_base_url,
-                    timeout=15.0,
-                    max_retries=0,
-                )
-                sys_msg = (
-                    "你是视觉美术总监。请用不超过 120 个汉字，仅总结这张信息图的【纯视觉风格指纹】"
-                    "（描边材质与粗细、上色质感、主辅配色、标签色带样式、若有固定人物则简述其发型与服装色调）。"
-                    "严禁提及图中的任何文字、主题内容、数字或版式结构，只输出一段可直接用于后续生图保持画风统一的纯中文描述。"
-                )
-                user_msg = [
-                    {"type": "text", "text": f"已测主辅色板：{', '.join(palette) or '自动识别'}。请输出简洁视觉风格指纹。"},
-                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
-                ]
-                with governed_llm_request(llm_base_url):
-                    resp = client.chat.completions.create(
-                        model=llm_model,
-                        temperature=0.1,
-                        max_tokens=220,
-                        timeout=15.0,
-                        messages=[
-                            {"role": "system", "content": sys_msg},
-                            {"role": "user", "content": user_msg},
-                        ],
-                    )
-                text = str(resp.choices[0].message.content or "").strip()
-                text = re.sub(r"\s+", " ", text)[:220]
-                if len(text) >= 18:
-                    fingerprint_text = f"{palette_clause}。{text}" if palette and palette[0] not in text else text
-                    source = "vlm_and_palette"
-            except Exception as exc:
-                logger.debug("Text style fingerprint VLM extraction fell back to palette: %s", exc)
-            finally:
-                if client is not None:
-                    try:
-                        client.close()
-                    except Exception:
-                        pass
-
-        record = {
-            "version": "slide1_style_fingerprint_v1",
-            "anchor_sha256": anchor_sha,
-            "palette_hexes": palette,
-            "fingerprint_text": fingerprint_text,
-            "source": source,
-        }
-        try:
-            write_json_atomic(str(cache_path), record)
-        except Exception:
-            pass
-        return {**record, "cache_hit": False}
-
-
-def _auto_slide1_style_anchor_path(project: Project, slide_id: str) -> Optional[str]:
-    """Return slide_001's visual_draft.png as an automatic style anchor for slides 2..N."""
-    if os.environ.get("PPT_STUDIO_STEP3_AUTO_STYLE_ANCHOR", "1").strip() == "0":
-        return None
-    try:
-        from project_config_runtime import get_config_value
-
-        if get_config_value(project, "image_style.auto_style_anchor", True) is False:
-            return None
-    except Exception:
-        pass
-    contract_path = Path(project.run_dir) / "planning" / "visual_contract.json"
-    if not contract_path.is_file():
-        return None
-    try:
-        data = json.loads(contract_path.read_text(encoding="utf-8-sig"))
-        slides = data.get("slides") if isinstance(data, dict) else None
-        if not isinstance(slides, list) or len(slides) < 2:
-            return None
-        first_sid = str(slides[0].get("slide_id") or "").strip() if isinstance(slides[0], dict) else ""
-        if not first_sid or first_sid == str(slide_id):
-            return None
-        anchor = Path(project.run_dir) / "slides" / first_sid / "visual_draft.png"
-        if anchor.is_file() and anchor.stat().st_size > 1024:
-            return str(anchor)
-    except Exception:
-        return None
-    return None
+def _get_or_extract_text_style_fingerprint(project: Project, anchor_path: str) -> dict[str, Any] | None:
+    return read_or_extract_style_fingerprint(
+        project, anchor_path, get_setting=get_setting, get_openai_client=get_openai_client,
+    )
 
 
 def _find_contract_slide_for_qa(project: Project, slide_id: str) -> Optional[Dict[str, Any]]:
@@ -2074,7 +1967,7 @@ def _generate_slide_image_impl(
         )
 
     is_toapis = is_toapis_image_provider(image_provider, base_url)
-    is_minimal_relay = is_minimal_generations_image_provider(base_url, model)
+    is_minimal_relay = not is_toapis and is_minimal_generations_image_provider(base_url, model)
     client_timeout = 360.0 if is_minimal_relay else 180.0
     client = None if is_toapis else get_openai_client(api_key=api_key, base_url=base_url, timeout=client_timeout)
     canvas = get_project_canvas(project)
@@ -2140,7 +2033,7 @@ def _generate_slide_image_impl(
     max_reference_images = 3
     if reference_paths:
         use_reference_images, max_reference_images = _image_reference_capability(
-            model, base_url, image_public_config, reference_paths
+            model, base_url, image_public_config, reference_paths, provider=image_provider,
         )
         if auto_anchor_used and use_reference_images:
             effective_prompt += (
@@ -2236,6 +2129,15 @@ def _generate_slide_image_impl(
     best_qa_candidate: Optional[Dict[str, Any]] = None
     best_qa_path = Path(staging_dir) / "qa_best.png"
     best_qa_raw_path = Path(staging_dir) / "qa_best.raw.png"
+    qa_raw_path = mask_source_raw_path(Path(save_path))
+
+    def restore_best_qa_bitmap() -> None:
+        shutil.copy2(best_qa_path, save_path)
+        if best_qa_raw_path.exists():
+            shutil.copy2(best_qa_raw_path, qa_raw_path)
+        else:
+            qa_raw_path.unlink(missing_ok=True)
+
     while True:
         attempts += 1
         info: Optional[image_generation_errors.ImageGenerationErrorInfo] = None
@@ -2340,6 +2242,7 @@ def _generate_slide_image_impl(
         except Exception as exc:
             info = classify_image_error(exc)
 
+        selected_audit = None
         if info is not None and best_qa_candidate is not None:
             # A QA redraw failed upstream; restore the already-captured best candidate
             # instead of turning a usable slide image into a failed generation.
@@ -2349,19 +2252,19 @@ def _generate_slide_image_impl(
                 info.code,
                 best_qa_candidate["score"],
             )
-            shutil.copy2(best_qa_path, save_path)
-            if best_qa_raw_path.exists():
-                shutil.copy2(best_qa_raw_path, mask_source_raw_path(Path(save_path)))
+            restore_best_qa_bitmap()
             img_bytes = best_qa_candidate["img_bytes"]
+            selected_audit = best_qa_candidate["audit"]
             info = None
 
         if info is None:
             # ── 轻量纯 NumPy QA 闸门：先采样原始边白度并执行无损字幕安全区缩图，再判定是否确需重绘 ──
             # 避免原本 0.25s 无损缩放即可清零字幕溢出的好图误触发 60-120s 付费重绘。
-            if max_qa_retries > 0:
+            if max_qa_retries > 0 and selected_audit is None:
                 try:
                     from image_layout_service import (
                         audit_generated_slide_image,
+                        audit_image_border,
                         detect_severe_step3_image_defects,
                         fit_generated_body_to_safe_area,
                         step3_image_qa_score,
@@ -2371,18 +2274,10 @@ def _generate_slide_image_impl(
                     qa_subs = _project_requires_subtitle_safe_zone(project)
                     qa_title = project_slide_title_enabled(project)
                     qa_is_portrait = qa_canvas.get("orientation") == "portrait"
-                    qa_raw_path = mask_source_raw_path(Path(save_path))
                     pre_fit_raw_border_min_p10 = None
                     pre_fit_raw_border_white = None
                     if qa_raw_path.exists():
-                        qa_raw_audit = audit_generated_slide_image(
-                            qa_raw_path,
-                            qa_canvas,
-                            subtitles_enabled=qa_subs,
-                            title_enabled=qa_title,
-                        )
-                        pre_fit_raw_border_min_p10 = qa_raw_audit["border_min_p10"]
-                        pre_fit_raw_border_white = qa_raw_audit["border_pure_white_ratio"]
+                        pre_fit_raw_border_min_p10, pre_fit_raw_border_white = audit_image_border(qa_raw_path)
                     if qa_subs:
                         fit_area = dict(qa_canvas["content_safe_area"])
                         if not qa_title:
@@ -2392,31 +2287,7 @@ def _generate_slide_image_impl(
                                 "Pre-QA lossless safe-area fit applied for %s (avoiding false subtitle-overflow redraw)",
                                 slide_id,
                             )
-                    qa_expected_body_count = 0
-                    qa_diagram_layout = ""
-                    try:
-                        qa_contract = read_json_file(
-                            os.path.join(project.run_dir, "planning", "visual_contract.json"),
-                            {},
-                        )
-                        qa_slide = next(
-                            (
-                                item
-                                for item in (qa_contract.get("slides") or [])
-                                if isinstance(item, dict) and str(item.get("slide_id") or "") == str(slide_id)
-                            ),
-                            None,
-                        )
-                        if isinstance(qa_slide, dict):
-                            qa_diagram_layout = str(qa_slide.get("diagram_layout") or "").strip().lower()
-                            qa_expected_body_count = sum(
-                                1
-                                for g in (qa_slide.get("visual_groups") or [])
-                                if isinstance(g, dict) and str(g.get("role") or "").strip().lower() != "title"
-                            )
-                    except Exception:
-                        qa_expected_body_count = 0
-                        qa_diagram_layout = ""
+                    qa_expected_body_count, qa_diagram_layout = _slide_qa_contract_context(project, slide_id)
                     qa_audit = audit_generated_slide_image(
                         save_path,
                         qa_canvas,
@@ -2461,16 +2332,17 @@ def _generate_slide_image_impl(
                         shutil.copy2(save_path, best_qa_path)
                         if qa_raw_path.exists():
                             shutil.copy2(qa_raw_path, best_qa_raw_path)
+                        else:
+                            best_qa_raw_path.unlink(missing_ok=True)
                         best_qa_candidate = {
                             "score": qa_score,
                             "img_bytes": img_bytes,
                             "defects": qa_defects,
                             "ocr_capture": ocr_qa_capture,
+                            "audit": qa_audit,
                         }
                     else:
-                        shutil.copy2(best_qa_path, save_path)
-                        if best_qa_raw_path.exists():
-                            shutil.copy2(best_qa_raw_path, qa_raw_path)
+                        restore_best_qa_bitmap()
                         img_bytes = best_qa_candidate["img_bytes"]
                         logger.info(
                             "Step 3 QA redraw did not beat previous candidate for %s (%.4f <= %.4f); kept best.",
@@ -2478,6 +2350,7 @@ def _generate_slide_image_impl(
                             qa_score,
                             best_qa_candidate["score"],
                         )
+                    selected_audit = best_qa_candidate["audit"]
                     if (
                         qa_defects
                         and qa_retries_used < max_qa_retries
@@ -2517,6 +2390,7 @@ def _generate_slide_image_impl(
                     slide_id,
                     save_path,
                     source="generated",
+                    audit_report=selected_audit,
                 )
                 seal_mask_source_pair(Path(save_path))
                 with reveal_lock_for(project):

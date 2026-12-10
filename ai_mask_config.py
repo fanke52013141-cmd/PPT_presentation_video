@@ -6,12 +6,13 @@ import logging
 from typing import Any
 
 from config_store import get_setting, update_settings
-from ai_mask_engine import (
+from ai_mask_contracts import SETTING_PREFIX
+from ai_mask_engine import DEFAULT_SETTINGS, normalize_settings
+from ai_mask_prompt_templates import (
     CURRENT_OBJECT_FIELD_RULE,
     CURRENT_TITLE_AND_ISLAND_RULES,
     DEFAULT_METHODOLOGY,
     DEFAULT_OUTPUT_STRUCTURE,
-    DEFAULT_SETTINGS,
     LEGACY_DEFAULT_METHODOLOGY_V2,
     LEGACY_DEFAULT_OUTPUT_STRUCTURE_V2,
     LEGACY_METHODOLOGY_V3,
@@ -24,9 +25,7 @@ from ai_mask_engine import (
     PREVIOUS_TITLE_AND_ISLAND_RULES,
     PROMPT_METHOD_KEY,
     PROMPT_OUTPUT_KEY,
-    SETTING_PREFIX,
     STATIC_TITLE_RULE,
-    normalize_settings,
 )
 
 

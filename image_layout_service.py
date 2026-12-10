@@ -169,6 +169,28 @@ def audit_step3_component_separation(
     }
 
 
+def _border_audit(rgb: np.ndarray) -> tuple[int, float]:
+    height, width = rgb.shape[:2]
+    band = min(4, height // 4, width // 4)
+    if not band:
+        return 255, 1.0
+    edges = np.concatenate([
+        rgb[:band].reshape(-1, 3),
+        rgb[-band:].reshape(-1, 3),
+        rgb[band:-band, :band].reshape(-1, 3),
+        rgb[band:-band, -band:].reshape(-1, 3),
+    ])
+    channel_min = edges.min(axis=1)
+    chroma = edges.max(axis=1) - channel_min
+    return int(np.percentile(channel_min, 10)), round(float(np.mean((channel_min >= 252) & (chroma <= 6))), 4)
+
+
+def audit_image_border(image_path: str | Path) -> tuple[int, float]:
+    """Measure raw outer-edge purity without running the full layout audit."""
+    with Image.open(image_path) as image:
+        return _border_audit(np.asarray(image.convert("RGB"), dtype=np.uint8))
+
+
 def audit_generated_slide_image(
     image_path: str | Path,
     canvas: Dict[str, Any],
@@ -193,24 +215,7 @@ def audit_generated_slide_image(
         rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
     h, w, _ = rgb.shape
     min_ch = rgb.min(axis=2)
-    chroma = rgb.max(axis=2) - min_ch
-
-    # 1. Outer 4px border white purity
-    bw = min(4, h // 4, w // 4)
-    border_min = np.concatenate([
-        min_ch[:bw, :].ravel(),
-        min_ch[-bw:, :].ravel(),
-        min_ch[bw:-bw, :bw].ravel(),
-        min_ch[bw:-bw, -bw:].ravel(),
-    ])
-    border_chroma = np.concatenate([
-        chroma[:bw, :].ravel(),
-        chroma[-bw:, :].ravel(),
-        chroma[bw:-bw, :bw].ravel(),
-        chroma[bw:-bw, -bw:].ravel(),
-    ])
-    border_min_p10 = int(np.percentile(border_min, 10)) if border_min.size else 255
-    border_pure_white = float(np.mean((border_min >= 252) & (border_chroma <= 6))) if border_min.size else 1.0
+    border_min_p10, border_pure_white = _border_audit(rgb)
 
     # 2. Title isolation band white cleanliness (skipped on titleless open-canvas slides)
     portrait = h > w

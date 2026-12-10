@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -205,8 +207,6 @@ def test_slide_clip_cache_hits_on_edit_and_reorder(monkeypatch, tmp_path: Path) 
 
 
 def test_slide_clip_cache_parallel_cold_render_overlaps_and_splits_concurrency(monkeypatch, tmp_path: Path) -> None:
-    import time as _time
-
     public_dir = tmp_path / "public"
     run_dir = tmp_path / "run_par"
     output_dir = run_dir / "output"
@@ -217,22 +217,29 @@ def test_slide_clip_cache_parallel_cold_render_overlaps_and_splits_concurrency(m
     props = _sample_props(public_dir, subtitles_enabled=True)
     enc = VideoEncoderSelection(mode="cpu", encoder="libx264", hardware=False, fallback_reason=None)
     seen_concurrencies: list[str] = []
+    first_two_workers = threading.Barrier(2)
+    starts_lock = threading.Lock()
+    starts = 0
 
     def fake_run_killable(args, **_kwargs):
+        nonlocal starts
         if args[0] == "ffmpeg":
             Path(args[-1]).write_bytes(b"concat-mp4")
             return subprocess.CompletedProcess(args, 0, "", "")
         for a in args:
             if a.startswith("--concurrency="):
                 seen_concurrencies.append(a)
-        _time.sleep(0.25)
+        with starts_lock:
+            starts += 1
+            wait_for_peer = starts <= 2
+        if wait_for_peer:
+            first_two_workers.wait(timeout=8)
         Path(args[5]).write_bytes(b"clip-mp4")
         return subprocess.CompletedProcess(args, 0, "ok", "")
 
     monkeypatch.setattr(rr, "run_subprocess_killable", fake_run_killable)
     monkeypatch.setenv("PPT_STUDIO_REMOTION_SLIDE_WORKERS", "2")
 
-    t0 = _time.monotonic()
     out = runner._render_video_with_slide_cache(
         project=project, props=props, public_dir=public_dir,
         output_path=output_dir / "par.mp4", remotion_dir=tmp_path, npx_cmd="npx",
@@ -240,11 +247,43 @@ def test_slide_clip_cache_parallel_cold_render_overlaps_and_splits_concurrency(m
         concurrency=6, remotion_hardware_acceleration="disable", encoder_selection=enc,
         ffmpeg="ffmpeg", set_stage=lambda _s: None,
     )
-    elapsed = _time.monotonic() - t0
     assert out == output_dir / "par.mp4"
-    # 3 slides * 0.25s = 0.75s serial; with 2 workers -> ~0.50s
-    assert elapsed < 0.70, f"Expected 2-way parallel cold render (<0.70s), got {elapsed:.3f}s"
+    assert starts == 3
     assert seen_concurrencies == ["--concurrency=3", "--concurrency=3", "--concurrency=3"]
     summary = next(kw for ev, kw in reversed(events) if ev == "step8_slide_clip_cache_summary")
     assert summary["slide_workers"] == 2 and summary["per_worker_concurrency"] == 3
 
+
+def test_ffmpeg_crossfade_mixes_pixels_and_preserves_frame_count(tmp_path: Path) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg unavailable")
+    runner = _make_runner(tmp_path, [], ffmpeg)
+    clips = []
+    for i, color in enumerate(("red", "blue", "green")):
+        clip = tmp_path / f"slide{i}.mp4"
+        subprocess.run([
+            ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=64x64:r=30:d=1",
+            "-f", "lavfi", "-i", f"sine=frequency={440 + i * 220}:sample_rate=48000:duration=1",
+            "-c:v", "libx264", "-c:a", "aac", "-shortest", str(clip),
+        ], check=True)
+        clips.append(clip)
+
+    output = tmp_path / "output.mp4"
+    assert runner._concat_slide_clips_crossfade(
+        ffmpeg, clips, [{"start_sec": i, "duration_sec": 1} for i in range(3)],
+        {"fps": 30, "audio_mix": {"transition_type": "crossfade", "transition_sec": 0.35}},
+        output, VideoEncoderSelection("libx264", "cpu", False),
+    )
+    frames = subprocess.check_output([
+        ffmpeg, "-v", "error", "-i", str(output), "-vf", "scale=1:1",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+    ])
+    assert len(frames) == 90 * 3
+    mid_fade_red, _, mid_fade_blue = frames[35 * 3:36 * 3]
+    assert mid_fade_red > 60 and mid_fade_blue > 60
+    end_samples = subprocess.check_output([
+        ffmpeg, "-v", "error", "-i", str(output), "-map", "0:a:0",
+        "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+    ])
+    assert abs(len(end_samples) // 2 - 3 * 48000) <= 1024

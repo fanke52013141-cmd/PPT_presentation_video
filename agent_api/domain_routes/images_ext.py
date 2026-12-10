@@ -12,6 +12,8 @@ from agent_contract.domains.images import ImageGenerateRequest, ImageCandidateAp
 from agent_contract.domains.freeform import FreeFormRequest, OptionalFreeFormRequest
 from database import get_db
 
+import image_batch_service as batch
+from image_batch_contracts import ImageBatchLatest, ImageBatchRequest, ImageBatchStatus
 import image_workflow_service as service
 
 router = APIRouter()
@@ -206,3 +208,21 @@ def agent_confirm_images(project_id: str, db: Session = Depends(get_db)) -> dict
         # Web 层 HTTPException（如"以下页面还没有图片: ..."）转为类型化
         # Agent 错误码，保留缺失页清单语义。
         raise_typed_http_error(exc)
+
+@router.post("/projects/{project_id}/images/batch")
+def agent_submit_image_batch(
+    project_id: str, payload: ImageBatchRequest, db: Session = Depends(get_db),
+) -> ImageBatchStatus:
+    return batch.submit(project_id, payload, db)
+
+
+@router.get("/projects/{project_id}/images/batch")
+def agent_get_image_batch(project_id: str, db: Session = Depends(get_db)) -> ImageBatchLatest:
+    return batch.get_latest(project_id, db)
+
+
+@router.post("/projects/{project_id}/images/batch/{job_id}/stop")
+def agent_stop_image_batch(
+    project_id: str, job_id: str, db: Session = Depends(get_db),
+) -> ImageBatchStatus:
+    return batch.stop(project_id, job_id, db)

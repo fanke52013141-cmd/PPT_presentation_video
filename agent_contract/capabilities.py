@@ -222,7 +222,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.run",
         version="1.1",
-        behavior_version="5",
+        behavior_version="6",
         status=CapabilityStatus.stable,
         description="Start or resume the automated pipeline. Supports stop_at checkpoints.",
         request_model=PipelineRunRequest,
@@ -251,7 +251,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.resume",
         version="1.1",
-        behavior_version="5",
+        behavior_version="6",
         status=CapabilityStatus.stable,
         description="Resume a paused or failed pipeline from the last checkpoint.",
         request_model=PipelineResumeRequest,
@@ -349,7 +349,7 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="video.render",
-        version="2.2", behavior_version="5",
+        version="2.2", behavior_version="6",
         status=CapabilityStatus.stable,
         description="Start video rendering for the project. Submission is rejected when image provenance, audio confirmation or an enabled digital-human presenter (motion/presenter/audio freshness) is not ready.",
         request_model=VideoRenderRequest,

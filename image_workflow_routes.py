@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from database import get_db
+import image_batch_service as batch
 import image_workflow_service as service
 from image_region_repair import ImageCandidateApplyPayload
 
@@ -198,3 +199,19 @@ def confirm_images(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     return service.confirm_images(project_id, db)
+
+@router.post("/api/projects/{project_id}/steps/3/image-batch")
+def submit_image_batch(
+    project_id: str, payload: batch.ImageBatchRequest, db: Session = Depends(get_db),
+) -> batch.ImageBatchStatus:
+    return batch.submit(project_id, payload, db)
+
+
+@router.get("/api/projects/{project_id}/steps/3/image-batch")
+def get_image_batch(project_id: str, db: Session = Depends(get_db)) -> batch.ImageBatchLatest:
+    return batch.get_latest(project_id, db)
+
+
+@router.post("/api/projects/{project_id}/steps/3/image-batch/{job_id}/stop")
+def stop_image_batch(project_id: str, job_id: str, db: Session = Depends(get_db)) -> batch.ImageBatchStatus:
+    return batch.stop(project_id, job_id, db)

@@ -1077,7 +1077,7 @@ class AnnotationService:
         if self._job_manager is None or self._layout_builder is None:
             raise HTTPException(status_code=503, detail="勾画任务引擎尚未配置")
         if operation == "detect_text" and not self._ocr_ready():
-            raise HTTPException(status_code=503, detail="OCR 引擎未配置 API Key,请在设置中填写后重试")
+            raise HTTPException(status_code=503, detail="请在设置中配置百度 OCR 或支持读图的视觉模型")
         if operation == "plan" and getattr(self._job_manager, "_deps", None) is not None and self._job_manager._deps.planner is None:
             raise HTTPException(status_code=503, detail="AI 规划依赖未配置")
         slide_ids = self._slide_ids_or_404(project)

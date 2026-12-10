@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "3.7.0",
+  "agent_api_version": "3.8.0",
   "capabilities": [
     {
       "behavior_version": "3",
@@ -2279,7 +2279,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "idempotency_key": "body",
         "mode": "body",
@@ -2292,7 +2292,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a36c2080b76ba04dc8dd41ed",
+      "contract_revision": "32851bed1827d2fd1f986e73",
       "description": "Start or resume the automated pipeline. Supports stop_at checkpoints.",
       "destructive": false,
       "domain": "pipeline",
@@ -2510,7 +2510,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path",
@@ -2521,7 +2521,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "bd9d55663db24d69d673c494",
+      "contract_revision": "f65aaeb274ba7a91badd0841",
       "description": "Resume a paused or failed pipeline from the last checkpoint.",
       "destructive": false,
       "domain": "pipeline",
@@ -3151,7 +3151,7 @@
       "version": "2.0"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path"
@@ -3161,7 +3161,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "3ef9d07ac1724e473ee5cd06",
+      "contract_revision": "1aa83bfae330931a7975f5a9",
       "description": "Start video rendering for the project. Submission is rejected when image provenance, audio confirmation or an enabled digital-human presenter (motion/presenter/audio freshness) is not ready.",
       "destructive": false,
       "domain": "video",
@@ -9078,6 +9078,444 @@
     {
       "behavior_version": "1",
       "bindings": {
+        "job_id": "path",
+        "project_id": "path"
+      },
+      "cli_command": "image batch-stop",
+      "concurrency": {
+        "expected_revision_supported": false,
+        "resource_scope": null
+      },
+      "contract_revision": "fdf9b23ff5eecd48ea1db676",
+      "description": "Stop dispatching pages for the specified batch while allowing in-flight pages to complete.",
+      "destructive": false,
+      "domain": "image",
+      "id": "image.batch.stop",
+      "idempotency": {
+        "key_required": false,
+        "supported": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "description": "job_id",
+            "minLength": 1,
+            "type": "string"
+          },
+          "project_id": {
+            "description": "The project ID.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "invocable": true,
+      "long_running": false,
+      "mcp_enabled": true,
+      "mcp_tool": "ppt_image_batch_stop",
+      "method": "POST",
+      "output_schema": {
+        "$defs": {
+          "ImageBatchOutcome": {
+            "properties": {
+              "error": {
+                "default": "",
+                "title": "Error",
+                "type": "string"
+              },
+              "slide_id": {
+                "title": "Slide Id",
+                "type": "string"
+              },
+              "success": {
+                "title": "Success",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "slide_id",
+              "success"
+            ],
+            "title": "ImageBatchOutcome",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/$defs/ImageBatchOutcome"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "running_slide_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Running Slide Ids",
+            "type": "array"
+          },
+          "slide_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Slide Ids",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_requested": {
+            "title": "Stop Requested",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "slide_ids",
+          "running_slide_ids",
+          "outcomes",
+          "stop_requested"
+        ],
+        "type": "object"
+      },
+      "path": "/api/agent/v1/projects/{project_id}/images/batch/{job_id}/stop",
+      "required_scopes": [
+        "project:write"
+      ],
+      "response_kind": "json",
+      "status": "stable",
+      "version": "1.0"
+    },
+    {
+      "behavior_version": "1",
+      "bindings": {
+        "project_id": "path"
+      },
+      "cli_command": "image batch-get",
+      "concurrency": {
+        "expected_revision_supported": false,
+        "resource_scope": null
+      },
+      "contract_revision": "55cd269a26165edb1cc2e121",
+      "description": "Observe the latest image batch and its per-slide results after reconnecting.",
+      "destructive": false,
+      "domain": "image",
+      "id": "image.batch.get",
+      "idempotency": {
+        "key_required": false,
+        "supported": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "description": "The project ID.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "type": "object"
+      },
+      "invocable": true,
+      "long_running": false,
+      "mcp_enabled": true,
+      "mcp_tool": "ppt_image_batch_get",
+      "method": "GET",
+      "output_schema": {
+        "$defs": {
+          "ImageBatchOutcome": {
+            "properties": {
+              "error": {
+                "default": "",
+                "title": "Error",
+                "type": "string"
+              },
+              "slide_id": {
+                "title": "Slide Id",
+                "type": "string"
+              },
+              "success": {
+                "title": "Success",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "slide_id",
+              "success"
+            ],
+            "title": "ImageBatchOutcome",
+            "type": "object"
+          },
+          "ImageBatchStatus": {
+            "properties": {
+              "error": {
+                "default": "",
+                "title": "Error",
+                "type": "string"
+              },
+              "job_id": {
+                "title": "Job Id",
+                "type": "string"
+              },
+              "outcomes": {
+                "items": {
+                  "$ref": "#/$defs/ImageBatchOutcome"
+                },
+                "title": "Outcomes",
+                "type": "array"
+              },
+              "running_slide_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Running Slide Ids",
+                "type": "array"
+              },
+              "slide_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Slide Ids",
+                "type": "array"
+              },
+              "status": {
+                "enum": [
+                  "queued",
+                  "running",
+                  "succeeded",
+                  "failed",
+                  "cancelled",
+                  "interrupted"
+                ],
+                "title": "Status",
+                "type": "string"
+              },
+              "stop_requested": {
+                "title": "Stop Requested",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "job_id",
+              "status",
+              "slide_ids",
+              "running_slide_ids",
+              "outcomes",
+              "stop_requested"
+            ],
+            "title": "ImageBatchStatus",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ImageBatchStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "path": "/api/agent/v1/projects/{project_id}/images/batch",
+      "required_scopes": [
+        "project:read"
+      ],
+      "response_kind": "json",
+      "status": "stable",
+      "version": "1.0"
+    },
+    {
+      "behavior_version": "1",
+      "bindings": {
+        "project_id": "path",
+        "request_id": "body",
+        "slide_ids": "body"
+      },
+      "cli_command": "image batch-submit",
+      "concurrency": {
+        "expected_revision_supported": false,
+        "resource_scope": null
+      },
+      "contract_revision": "41c58ab09f8916ab8f02e73c",
+      "description": "Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result.",
+      "destructive": false,
+      "domain": "image",
+      "id": "image.batch.submit",
+      "idempotency": {
+        "key_required": false,
+        "supported": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "description": "The project ID.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "slide_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "project_id",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "invocable": true,
+      "long_running": false,
+      "mcp_enabled": true,
+      "mcp_tool": "ppt_image_batch_submit",
+      "method": "POST",
+      "output_schema": {
+        "$defs": {
+          "ImageBatchOutcome": {
+            "properties": {
+              "error": {
+                "default": "",
+                "title": "Error",
+                "type": "string"
+              },
+              "slide_id": {
+                "title": "Slide Id",
+                "type": "string"
+              },
+              "success": {
+                "title": "Success",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "slide_id",
+              "success"
+            ],
+            "title": "ImageBatchOutcome",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/$defs/ImageBatchOutcome"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "running_slide_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Running Slide Ids",
+            "type": "array"
+          },
+          "slide_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Slide Ids",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "interrupted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_requested": {
+            "title": "Stop Requested",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "slide_ids",
+          "running_slide_ids",
+          "outcomes",
+          "stop_requested"
+        ],
+        "type": "object"
+      },
+      "path": "/api/agent/v1/projects/{project_id}/images/batch",
+      "required_scopes": [
+        "project:write"
+      ],
+      "response_kind": "json",
+      "status": "stable",
+      "version": "1.0"
+    },
+    {
+      "behavior_version": "1",
+      "bindings": {
         "project_id": "path"
       },
       "cli_command": "image prompt-settings",
@@ -9233,7 +9671,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "disposition": "body",
         "expected_version": "body",
@@ -9248,7 +9686,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e63c80893dd9d5fef31c0ace",
+      "contract_revision": "676803128d49e8e189667a80",
       "description": "Generate one slide image synchronously through the generation governor; keeps the raw source pair and registers downstream invalidation.",
       "destructive": false,
       "domain": "image",
@@ -12606,7 +13044,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "project_id": "path",
         "settings": "body",
@@ -12617,7 +13055,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "7210bcce0b532e6f6c474667",
+      "contract_revision": "626393c77bc6328a818951f4",
       "description": "Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks); honors the generation governor and cooperative stop signals.",
       "destructive": false,
       "domain": "mask",
@@ -12751,7 +13189,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path"
       },
@@ -12760,7 +13198,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "f7eebb3c70c8641e312d298d",
+      "contract_revision": "af711f51e412f3ba5eaa405d",
       "description": "Read the stored Step 5 reveal manifest workspace result.",
       "destructive": false,
       "domain": "mask",
@@ -13799,7 +14237,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -13809,8 +14247,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a64a7148c58b8cb9f5d561a0",
-      "description": "Submit an OCR/annotation planning job; poll via annotation.jobs.get or operation.get when durable.",
+      "contract_revision": "a44b565ddf94d13af0340163",
+      "description": "Submit an OCR/annotation planning job. OCR may fall back to line-level localization using the configured vision model.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.jobs.submit",
@@ -19039,5 +19477,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "21222785968d8f66"
+  "contract_hash": "5032cb84b2ea53db"
 }

@@ -27,6 +27,7 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
     from annotation_text_layout import TextLayoutBuilder, TextLayoutDependencies
 
     import annotation_ocr_baidu as _annotation_ocr
+    import annotation_ocr_vision as vision_ocr
 
     def _annotation_ocr_api_key() -> str:
         # 设置页密钥优先;未配置时回退环境变量(旧部署兼容)。
@@ -55,6 +56,7 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
             # 布局层约定缺文件返回 None。
             read_json_file=lambda path: read_json_file(path, None),
             ocr_config_provider=_annotation_ocr_config,
+            fallback_cache_identity=vision_ocr.cache_identity,
         )
     )
     _annotation_prompt_store = AnnotationPromptStore(
@@ -104,6 +106,8 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
             session_factory=DatabaseSessionLocal,
             text_layout_builder=_annotation_layout_builder,
             recognize=_annotation_ocr.recognize_text_lines,
+            recognize_fallback=vision_ocr.recognize_text_lines,
+            ocr_fallback_ready=vision_ocr.ready,
             annotation_store=get_annotation_store(),
             planner=_annotation_planner,
             align_audio=run_alignment,
@@ -116,7 +120,7 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
             lock_for=reveal_lock_for,
             text_layout_builder=_annotation_layout_builder,
             job_manager=_annotation_job_manager,
-            ocr_ready=lambda: bool(_annotation_ocr_api_key()),
+            ocr_ready=lambda: bool(_annotation_ocr_api_key()) or vision_ocr.ready(),
             prompt_store=_annotation_prompt_store,
             prepare_playback=_annotation_prepare_playback,
         )

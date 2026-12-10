@@ -215,6 +215,7 @@ def test_workflow_adapters_commit_once(
     runtime.handle_step_navigation(project, 3, db)
     runtime.begin_storyboard_after_article_import(project, db)
     runtime.invalidate_after_upstream_edit(project, 2, db)
+    db.refresh = lambda _project, *, attribute_names: calls.append(("refresh", tuple(attribute_names)))
     runtime.mark_slide_image_changed(project, "slide_001", db)
 
     assert db.commits == 5
@@ -224,6 +225,7 @@ def test_workflow_adapters_commit_once(
         ("upstream", 1),
         ("begin", 2),
         ("upstream", 2),
+        ("refresh", ("step_status",)),
         ("image", "slide_001"),
         ("all_images", 1),
     ]

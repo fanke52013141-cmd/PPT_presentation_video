@@ -1,8 +1,8 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 3.7.0
-- **Contract Hash**: `21222785968d8f66`
-- **Total Capabilities**: 276
+- **Agent API Version**: 3.8.0
+- **Contract Hash**: `5032cb84b2ea53db`
+- **Total Capabilities**: 279
 
 This document is auto-generated from `agent_contract/capabilities.py`.
 Do not edit manually — run `python scripts/generate_agent_contracts.py`.
@@ -103,6 +103,9 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `pptx.jobs.retry` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/pptx/jobs/{job_id}/retry` | `ppt_pptx_jobs_retry` | Yes | `pptx retry` | `pptx_service.PptxExportService.retry_job` | Yes | No |
 | `subtitles.readiness` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/subtitles/readiness` | `ppt_subtitles_readiness` | Yes | `subtitles readiness` | `subtitle_export_service.subtitle_export_readiness` | No | No |
 | `subtitles.download` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/subtitles/content` | `ppt_subtitles_download` | No | `subtitles download` | `subtitle_export_service.build_subtitle_export` | No | No |
+| `image.batch.stop` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/images/batch/{job_id}/stop` | `ppt_image_batch_stop` | Yes | `image batch-stop` | `image_batch_service.stop` | No | No |
+| `image.batch.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/images/batch` | `ppt_image_batch_get` | Yes | `image batch-get` | `image_batch_service.get_latest` | No | No |
+| `image.batch.submit` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/images/batch` | `ppt_image_batch_submit` | Yes | `image batch-submit` | `image_batch_service.submit` | No | No |
 | `image.prompt_settings.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/image-prompt-settings` | `ppt_image_prompt_settings_get` | Yes | `image prompt-settings` | `image_workflow_service.get_step3_prompt_settings` | No | No |
 | `image.prompt_settings.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/image-prompt-settings` | `ppt_image_prompt_settings_update` | Yes | `image prompt-settings --set` | `image_workflow_service.update_step3_prompt_settings` | No | No |
 | `image.prompts.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/image-prompts` | `ppt_image_prompts_get` | Yes | `image prompts` | `image_workflow_service.get_slide_prompts` | No | No |
@@ -301,7 +304,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 
 ## MCP Tool Summary
 
-The registry contributes **231** stable capability tools, plus the fixed search/describe/invoke discovery tools:
+The registry contributes **234** stable capability tools, plus the fixed search/describe/invoke discovery tools:
 
 - `ppt_project_state` — Observe eight visible steps, saved internal statuses, source-owned artifact checks, resource hashes, annotation decision, optional presenter readiness (motion/presenter/audio issues), render blocking reasons, pending impacts and authorized candidate actions. Read-only; not a render-success guarantee or a global concurrency lock. Actions marked requires_input need additional schema-valid input.
 - `ppt_operation_get` — Read an exact durable job or pipeline run by operation_id; never substitute latest.
@@ -387,6 +390,9 @@ The registry contributes **231** stable capability tools, plus the fixed search/
 - `ppt_pptx_jobs_get` — Read one persistent export job by id; never substitutes the latest job.
 - `ppt_pptx_jobs_retry` — Retry one failed export job as a new persistent job.
 - `ppt_subtitles_readiness` — Read merged SRT subtitle export readiness for the current slides.
+- `ppt_image_batch_stop` — Stop dispatching pages for the specified batch while allowing in-flight pages to complete.
+- `ppt_image_batch_get` — Observe the latest image batch and its per-slide results after reconnecting.
+- `ppt_image_batch_submit` — Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result.
 - `ppt_image_prompt_settings_get` — Read project Step 3 image-generation prompt settings.
 - `ppt_image_prompt_settings_update` — Update project Step 3 image-generation prompt settings.
 - `ppt_image_prompts_get` — Read the composed per-slide image-generation prompts.
@@ -455,7 +461,7 @@ The registry contributes **231** stable capability tools, plus the fixed search/
 - `ppt_annotation_prompts_update` — Update annotation prompts.
 - `ppt_annotation_slide_prepare` — Prepare one slide for annotation review (scene context binding).
 - `ppt_annotation_slide_confirm` — Confirm one slide's annotations; the confirmation binds the reviewed revision and commits once.
-- `ppt_annotation_jobs_submit` — Submit an OCR/annotation planning job; poll via annotation.jobs.get or operation.get when durable.
+- `ppt_annotation_jobs_submit` — Submit an OCR/annotation planning job. OCR may fall back to line-level localization using the configured vision model.
 - `ppt_annotation_jobs_get` — Read one annotation job by id; ownership is validated against the account.
 - `ppt_annotation_jobs_cancel` — Request cancellation of one annotation job at a safe boundary.
 - `ppt_annotation_preview_export` — Export an annotation preview video for one slide; returns a token addressable by the download transport.

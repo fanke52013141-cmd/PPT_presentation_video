@@ -239,7 +239,7 @@ def test_render_does_not_publish_when_source_changes_during_job(tmp_path: Path) 
         "status": "rendering", "stage": "validating", "started_at": 0.0,
     }
     keys = iter(("before", "after"))
-    service._submission_key = lambda _project: next(keys)
+    service._submission_key = lambda _project, *, slide_id=None: next(keys)
     service._apply_digital_human_composite = lambda _project, result, _task_id: (result, False)
 
     service.run_render_job(project.id, "task-test")

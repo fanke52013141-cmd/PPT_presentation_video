@@ -60,6 +60,8 @@ class AnnotationJobDependencies:
     align_audio: Any = None
     lock_for: Callable[[Any], Any] = lambda project: _null_lock()
     canvas: Tuple[int, int] = (1920, 1080)
+    recognize_fallback: Callable[[bytes], Any] | None = None
+    ocr_fallback_ready: Callable[[], bool] = lambda: False
 
 
 class _null_lock:
@@ -213,6 +215,16 @@ class AnnotationJobManager:
     def _recognize_with_retry(self, job_id, cancel_event, image_bytes, config):
         from annotation_ocr_baidu import BaiduOcrError
 
+        fallback = self._deps.recognize_fallback
+
+        def recognize_fallback():
+            if cancel_event.is_set():
+                raise ValueError("cancelled")
+            self._deps.job_store.update_progress(job_id, 5, stage="ocr_fallback")
+            return fallback(image_bytes)
+
+        if fallback is not None and getattr(config, "api_key", None) == "" and self._deps.ocr_fallback_ready():
+            return recognize_fallback()
         for attempt in range(len(_OCR_RETRY_DELAYS) + 1):
             if cancel_event.is_set():
                 raise ValueError("cancelled")
@@ -220,6 +232,12 @@ class AnnotationJobManager:
                 return self._deps.recognize(image_bytes, config)
             except BaiduOcrError as exc:
                 if not exc.retryable or attempt == len(_OCR_RETRY_DELAYS):
+                    if (
+                        exc.category in {"auth", "quota", "rate_limit", "network", "engine"}
+                        and fallback is not None
+                        and self._deps.ocr_fallback_ready()
+                    ):
+                        return recognize_fallback()
                     raise
                 self._deps.job_store.update_progress(job_id, 5, stage="ocr_retry")
                 if cancel_event.wait(_OCR_RETRY_DELAYS[attempt]):

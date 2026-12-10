@@ -548,6 +548,7 @@ except Exception as exc:
 
 # Narration and TTS routes are source-owned by dedicated services.
 try:
+    from image_batch_service import recover_interrupted as recover_image_batch_jobs
     from image_workflow_routes import router as image_workflow_router
     from image_workflow_service import (
         ImageWorkflowDependencies,
@@ -556,34 +557,25 @@ try:
 
     configure_image_workflow_dependencies(
         ImageWorkflowDependencies(
-            all_current_slide_images_exist=(
-                all_current_slide_images_exist
-            ),
+            all_current_slide_images_exist=all_current_slide_images_exist,
             current_slide_file_or_404=current_slide_file_or_404,
-            extract_image_bytes_from_response=(
-                extract_image_bytes_from_response
-            ),
+            extract_image_bytes_from_response=extract_image_bytes_from_response,
             generate_image_response=generate_image_response,
             get_openai_client=get_openai_client,
             handle_step_navigation=handle_step_navigation,
             mark_slide_image_changed=mark_slide_image_changed,
             process_and_save_image=process_and_save_image,
-            read_current_slide_ids_or_404=(
-                read_current_slide_ids_or_404
-            ),
+            read_current_slide_ids_or_404=read_current_slide_ids_or_404,
             read_json_file=read_json_file,
-            refresh_reveal_semantic_blocks=(
-                refresh_reveal_semantic_blocks
-            ),
+            refresh_reveal_semantic_blocks=refresh_reveal_semantic_blocks,
             reveal_lock_for=reveal_lock_for,
-            sync_reveal_manifest_to_contract=(
-                sync_reveal_manifest_to_contract
-            ),
+            sync_reveal_manifest_to_contract=sync_reveal_manifest_to_contract,
             write_project_log=write_project_log,
             resolve_model_connection=resolve_model_connection,
             get_credential=get_credential,
         )
     )
+    recover_image_batch_jobs()
     app.include_router(image_workflow_router)
 except Exception as exc:
     logger.exception(

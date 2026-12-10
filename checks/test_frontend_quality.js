@@ -808,7 +808,7 @@ if (!maskEditor.includes('hexToRgba(color, isSelected ? 0.68 : 0.55)')) {
 }
 if (!images.includes('generateAllStep3Images')) throw new Error('step 3 batch generation handler missing');
 if (!images.includes('step3GeneratingSlides')) throw new Error('step 3 per-slide generation state missing');
-if (!images.includes('tasks.forEach(task => step3GeneratingSlides.add(task.slideId))')) {
+if (!images.includes('step3ImageOrder.forEach(item => step3QueuedBatchSlides.add(item.slide_id))')) {
   throw new Error('batch generation does not switch all cards to loading immediately');
 }
 if (!images.includes("document.getElementById('step3-preview-box').innerHTML = step3GeneratingPreviewHtml()")) {

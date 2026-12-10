@@ -644,3 +644,25 @@ def test_semantic_risk_is_its_own_log_event():
         "vision_status": "ok",
         "layout_detection": {"status": "ok"},
     }) == []
+
+def test_tiny_near_anchor_fragment_is_informational_but_detached_content_still_warns():
+    def complete(fragment):
+        return assignment._complete_component_coverage({
+            "matching_method": "multimodal",
+            "matches": [{
+                "group_id": "group_a",
+                "narration_beat_id": "beat_group_a",
+                "element_ids": ["anchor"],
+                "confidence": 0.95,
+            }],
+        }, _canvas(_element("anchor", 30, 50, 120, 70), fragment), _slide("group_a"))
+
+    close_fragment = complete(_element("punctuation", 152, 80, 3, 3))
+    assert close_fragment["quality"]["foreground_coverage_ratio"] == 1.0
+    assert close_fragment["quality"]["unassigned_component_count"] == 0
+    assert close_fragment["quality"]["overlap_pixel_count"] == 0
+    assert close_fragment["semantic_quality"]["info"][0]["type"] == "tiny_anchor_fragments_completed"
+    assert "forced_low_confidence_components" not in _issues(close_fragment)
+
+    detached = complete(_element("detached", 235, 75, 20, 20))
+    assert "forced_low_confidence_components" in _issues(detached)

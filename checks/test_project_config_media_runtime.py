@@ -118,6 +118,7 @@ def test_image_generation_uses_project_connection_and_redacts_credential_errors(
     assert captured["client"] == {
         "api_key": "image-secret",
         "base_url": "https://image.snapshot.test/v1",
+        "timeout": 180.0,
     }
     assert captured["provenance"]["model"] == "snapshot-image-model"
     assert captured["request"]["size"] == f"{canvas_size[0]}x{canvas_size[1]}"

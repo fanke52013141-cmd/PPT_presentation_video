@@ -18,12 +18,16 @@ const step3UploadingSlides = new Set();
 let step3BatchGenerating = false;
 let step3BatchCompleted = 0;
 let step3BatchTotal = 0;
-let step3CurrentGenerating = null;  // 当前正在生成的 slideId（区别于排队中）
+const step3RunningBatchSlides = new Set();
 let step3CurrentUploading = null;
 let step3VideoBackground = '#FEFDF9';
 let step3LoadState = 'idle';
 let step3LoadError = '';
 let step3BatchStopRequested = false;
+let step3BatchJobId = null;
+const step3QueuedBatchSlides = new Set();
+let step3BatchPollTimer = null;
+let step3PendingBatchRequest = null;
 
 function resetStep3ProjectState() {
   resetStep3CandidateRepair();
@@ -32,7 +36,11 @@ function resetStep3ProjectState() {
   step3BatchGenerating = false;
   step3BatchCompleted = 0;
   step3BatchTotal = 0;
-  step3CurrentGenerating = null;
+  step3RunningBatchSlides.clear();
+  step3QueuedBatchSlides.clear();
+  step3BatchJobId = null;
+  step3PendingBatchRequest = null;
+  clearTimeout(step3BatchPollTimer);
   step3CurrentUploading = null;
   step3ImageOrder = [];
   slidePrompts = [];
@@ -85,11 +93,11 @@ function updateStep3BatchButton() {
   const stop = document.getElementById('step3-btn-stop-queue');
   if (stop) {
     stop.hidden = !step3BatchGenerating;
-    stop.disabled = step3BatchStopRequested;
+    stop.disabled = step3BatchStopRequested || !step3BatchJobId;
     stop.textContent = step3BatchStopRequested ? '正在停止…' : '停止后续排队';
   }
   const hasSlides = step3ImageOrder.length > 0;
-  const generationInProgress = step3GeneratingSlides.size > 0;
+  const generationInProgress = step3BatchGenerating || step3GeneratingSlides.size > 0;
   const uploadInProgress = step3UploadingSlides.size > 0;
   setDisabledReason(button, !hasSlides || step3BatchGenerating || generationInProgress || uploadInProgress);
   button.classList.toggle('is-loading', step3BatchGenerating);
@@ -157,6 +165,9 @@ async function loadStep3Data() {
   
   // 获取生成的图片文件状态
   await refreshStep3Images(projectId, sessionVersion);
+  if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
+    await pollStep3Batch(projectId, sessionVersion);
+  }
   } catch (error) {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     step3LoadState = 'error';
@@ -297,14 +308,14 @@ function renderStep3Grid() {
     const promptInfo = slidePrompts.find(item => item.slide_id === img.slide_id);
     const slideInfo = state.slides.find(item => item.slide_id === img.slide_id);
     const slideTitle = promptInfo?.title || slideInfo?.main_title || '未命名 Slide';
-    const isGenerating = img.generating || step3GeneratingSlides.has(img.slide_id);
+    const isGenerating = img.generating || step3GeneratingSlides.has(img.slide_id) || step3QueuedBatchSlides.has(img.slide_id);
     const isUploading = step3UploadingSlides.has(img.slide_id);
     const isBusy = isGenerating || isUploading;
     const canMoveImage = img.exists
       && !isBusy
       && !step3ImageReassigning
       && step3GeneratingSlides.size === 0;
-    const isCurrentGenerating = img.generating || step3CurrentGenerating === img.slide_id;  // 当前正在生成的卡片
+    const isCurrentGenerating = img.generating || step3RunningBatchSlides.has(img.slide_id);  // 当前正在生成的卡片
     const isQueued = isGenerating && !isCurrentGenerating;  // 排队等待中的卡片
     const isCurrentUploading = step3CurrentUploading === img.slide_id;
     const isUploadQueued = isUploading && !isCurrentUploading;
@@ -570,9 +581,21 @@ function step3SlideLabel(slideId) {
   return index >= 0 ? `第 ${index + 1} 页《${slide.main_title || slide.slide_title || '未命名'}》` : '当前页';
 }
 
-function stopStep3GenerationQueue() {
+async function stopStep3GenerationQueue() {
+  const projectId = state.currentProject?.id;
+  const sessionVersion = workspaceNavigationVersion;
+  const jobId = step3BatchJobId;
+  if (!projectId || !jobId || step3BatchStopRequested) return;
   step3BatchStopRequested = true;
   updateStep3BatchButton();
+  try {
+    await API.post(`/api/projects/${projectId}/steps/3/image-batch/${jobId}/stop`, {});
+  } catch (_) {
+    if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
+      step3BatchStopRequested = false;
+      updateStep3BatchButton();
+    }
+  }
 }
 
 async function deleteStep3Image(slideId) {
@@ -750,97 +773,101 @@ async function handleStep3BatchUpload(e) {
   e.target.value = '';
 }
 
-async function generateAllStep3Images() {
-  const projectId = state.currentProject?.id;
-  const sessionVersion = workspaceNavigationVersion;
-  if (!projectId) return;
-  if (step3BatchGenerating || step3ImageOrder.length === 0) return;
-
-  const tasks = step3ImageOrder.map(image => {
-    const promptInfo = slidePrompts.find(item => item.slide_id === image.slide_id);
-    return {
-      slideId: image.slide_id,
-      prompt: String(promptInfo?.prompt || '').trim()
-    };
-  });
-  const missingPrompt = tasks.find(task => !task.prompt);
-  if (missingPrompt) {
-    showInlineNotice(`${step3SlideLabel(missingPrompt.slideId)}缺少生图提示词，请重新加载本步骤。`);
-    return;
+function applyStep3BatchStatus(job) {
+  step3BatchJobId = job?.job_id || null;
+  step3BatchGenerating = ['queued', 'running'].includes(job?.status);
+  step3BatchStopRequested = Boolean(job?.stop_requested);
+  step3BatchTotal = job?.slide_ids.length || 0;
+  step3BatchCompleted = job?.outcomes.length || 0;
+  step3RunningBatchSlides.clear();
+  step3QueuedBatchSlides.clear();
+  if (step3BatchGenerating) {
+    job.slide_ids.forEach(slideId => step3QueuedBatchSlides.add(slideId));
+    job.outcomes.forEach(item => step3QueuedBatchSlides.delete(item.slide_id));
   }
-
-  step3BatchGenerating = true;
-  step3BatchStopRequested = false;
-  step3BatchCompleted = 0;
-  step3BatchTotal = tasks.length;
-  tasks.forEach(task => step3GeneratingSlides.add(task.slideId));
+  job?.running_slide_ids.forEach(slideId => step3RunningBatchSlides.add(slideId));
   renderStep3Grid();
+}
 
-  const failedSlides = [];
-  const busySlides = [];
-  const skippedSlides = [];
+async function pollStep3Batch(projectId, sessionVersion) {
+  clearTimeout(step3BatchPollTimer);
+  if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  const wasActive = step3BatchGenerating;
+  const previousCompleted = step3BatchCompleted;
   try {
-    for (const task of tasks) {
-      if (!isCurrentWorkspaceProject(projectId, sessionVersion) || step3BatchStopRequested) break;
-      step3CurrentGenerating = task.slideId;  // 标记当前正在生成的卡片
-      renderStep3Grid();
-      try {
-        const impactChoice = await getStep3ReplacementVersion(task.slideId);
-        if (!impactChoice) {
-          skippedSlides.push(task.slideId);
-          continue;
-        }
-        const formData = new FormData();
-        formData.append('slide_id', task.slideId);
-        formData.append('prompt', task.prompt);
-        formData.append('preview', 'false');
-        formData.append('disposition', impactChoice.disposition);
-        formData.append('expected_version', impactChoice.expected_version);
-        const res = await API.post(
-          `/api/projects/${projectId}/steps/3/generate`,
-          formData
-        );
-        if (!isCurrentWorkspaceProject(projectId, sessionVersion)) break;
-        if (res.success) {
-          const image = step3ImageOrder.find(item => item.slide_id === task.slideId);
-          if (image) {
-            image.exists = true;
-            image.url = res.image_url;
-          }
-        }
-      } catch (error) {
-        // 后端 409：该页已有生成任务在跑（如单张候选图窗口），跳过而不是算失败。
-        if (String(error?.message || '').includes('正在生成图片')) {
-          busySlides.push(task.slideId);
-        } else {
-          failedSlides.push(task.slideId);
-        }
-      } finally {
-        step3GeneratingSlides.delete(task.slideId);
-        step3CurrentGenerating = null;  // 清除当前生成标记
-        step3BatchCompleted += 1;
-        renderStep3Grid();
+    const { job } = await API.get(`/api/projects/${projectId}/steps/3/image-batch`, {
+      silent: true, timeoutMs: 8000,
+    });
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+    const pendingJobId = step3PendingBatchRequest
+      ? `imgbatch_${step3PendingBatchRequest.request_id.replaceAll('-', '')}`
+      : null;
+    if (job && job.job_id === pendingJobId) step3PendingBatchRequest = null;
+    applyStep3BatchStatus(job);
+    if (step3BatchCompleted > previousCompleted || (wasActive && !step3BatchGenerating)) {
+      await refreshStep3Images(projectId, sessionVersion);
+    }
+    if (wasActive && !step3BatchGenerating) {
+      if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+      await refreshCurrentProjectStatus(3);
+      const failed = job?.outcomes.filter(item => !item.success) || [];
+      if (isCurrentWorkspaceProject(projectId, sessionVersion) && job?.error) {
+        const pages = failed.map(item => step3SlideLabel(item.slide_id)).join('、');
+        showToast(pages ? `${job.error}：${pages}` : job.error, 6000);
       }
     }
-  } finally {
-    if (state.currentProject?.id !== projectId) return;
-    step3BatchGenerating = false;
-    step3BatchCompleted = 0;
-    step3BatchTotal = 0;
-    step3GeneratingSlides.clear();
-    step3CurrentGenerating = null;
-    await refreshStep3Images(projectId, workspaceNavigationVersion);
-    await refreshCurrentProjectStatus(3);
+  } catch (_) {
+    // Retry observing active jobs when the browser reconnects.
   }
-
-  // 批量结果只通过卡片状态呈现；失败属于真实错误，走 Toast（error-only 策略）。
-  if (failedSlides.length > 0) {
-    showToast(`图片生成失败：${failedSlides.map(slideId => step3SlideLabel(slideId)).join('、')}`, 6000);
-  } else if (busySlides.length > 0 || skippedSlides.length > 0) {
-    showToast(`已跳过正在生成的页面：${[...busySlides, ...skippedSlides].map(slideId => step3SlideLabel(slideId)).join('、')}`, 5000);
+  if (isCurrentWorkspaceProject(projectId, sessionVersion) && step3BatchGenerating) {
+    step3BatchPollTimer = setTimeout(() => pollStep3Batch(projectId, sessionVersion), 1500);
   }
 }
 
+async function generateAllStep3Images() {
+  const projectId = state.currentProject?.id;
+  const sessionVersion = workspaceNavigationVersion;
+  if (!projectId || step3BatchGenerating || !step3ImageOrder.length) return;
+  step3BatchJobId = null;
+  // getRandomValues also works when a local-network deployment serves over HTTP.
+  if (!step3PendingBatchRequest) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const requestId = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+    step3PendingBatchRequest = { request_id: requestId };
+  }
+  step3BatchGenerating = true;
+  step3BatchStopRequested = false;
+  step3BatchCompleted = 0;
+  step3BatchTotal = step3ImageOrder.length;
+  step3ImageOrder.forEach(item => step3QueuedBatchSlides.add(item.slide_id));
+  renderStep3Grid();
+  try {
+    const job = await API.post(
+      `/api/projects/${projectId}/steps/3/image-batch`, step3PendingBatchRequest,
+      { silent: true, timeoutMs: 10000 }
+    );
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+    step3PendingBatchRequest = null;
+    applyStep3BatchStatus(job);
+    if (!step3BatchGenerating) {
+      await refreshStep3Images(projectId, sessionVersion);
+      if (job.error && isCurrentWorkspaceProject(projectId, sessionVersion)) showToast(job.error, 6000);
+    }
+  } catch (error) {
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+    if (error.status >= 400 && error.status < 500) step3PendingBatchRequest = null;
+    showToast(error.message, 6000);
+  }
+  if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  if (!step3BatchJobId) {
+    step3BatchGenerating = false;
+    step3QueuedBatchSlides.clear();
+  }
+  renderStep3Grid();
+  await pollStep3Batch(projectId, sessionVersion);
+}
 
 // AI 生成单张候选图片，确认后才替换当前图片。
 async function generateStep3Image() {

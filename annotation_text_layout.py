@@ -15,12 +15,13 @@
 """
 from __future__ import annotations
 
+import hashlib
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from annotation_contracts import ANNOTATION_SCHEMA_VERSION
-from annotation_ocr_baidu import BaiduOcrEngineConfig, BaiduOcrResult, build_ocr_cache_key
+from annotation_ocr_baidu import BAIDU_OCR_ENGINE_VERSION, BaiduOcrEngineConfig, BaiduOcrResult, build_ocr_cache_key
 
 __all__ = [
     "TEXT_LAYOUT_SCHEMA_VERSION",
@@ -44,6 +45,7 @@ class TextLayoutDependencies:
     read_json_file: Callable[[Any], Any]
     ocr_config_provider: Callable[[], BaiduOcrEngineConfig]
     now_iso: Callable[[], str] = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    fallback_cache_identity: Callable[[], str] = lambda: ""
 
 
 def build_layout_payload_from_ocr(
@@ -198,10 +200,16 @@ class TextLayoutBuilder:
             existing = None
         config = self._deps.ocr_config_provider()
         cache_key = build_ocr_cache_key(image_bytes, config, roi=roi)
+        fallback_identity = self._deps.fallback_cache_identity()
+        fallback_key = (
+            hashlib.sha256(f"{cache_key}:{fallback_identity}:{bool(config.api_key)}".encode()).hexdigest()
+            if fallback_identity else ""
+        )
+        cache_keys = {cache_key, fallback_key} if fallback_key else {cache_key}
         if (
             not force
             and existing is not None
-            and existing.get("cache_key") == cache_key
+            and existing.get("cache_key") in cache_keys
             and existing.get("image_hash") == image_hash
         ):
             return existing, False
@@ -214,7 +222,7 @@ class TextLayoutBuilder:
             image_size,
             result,
             layout_revision=previous_revision + 1,
-            cache_key=cache_key,
+            cache_key=cache_key if result.engine_version == BAIDU_OCR_ENGINE_VERSION else fallback_key,
             roi=roi,
             created_at=self._deps.now_iso(),
         )

@@ -114,9 +114,9 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.3", behavior_version="6",
+        id="annotation.jobs.submit", version="1.3", behavior_version="7",
         status=CapabilityStatus.stable,
-        description="Submit an OCR/annotation planning job; poll via annotation.jobs.get or operation.get when durable.",
+        description="Submit an OCR/annotation planning job. OCR may fall back to line-level localization using the configured vision model.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/jobs",
         mcp_tool_name="ppt_annotation_jobs_submit", cli_command="annotation submit",

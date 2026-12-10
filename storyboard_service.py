@@ -12,8 +12,6 @@ import logging
 import os
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 from typing import Any, Callable, Dict, List, Optional
 import uuid
 
@@ -53,6 +51,11 @@ from scripts.pipeline_profiles import (
     storyboard_profile_prompt,
     storyboard_requirements,
 )
+from storyboard_contract_validation import (
+    validate_visual_contract_file as run_visual_contract_validation,
+    visual_contract_validation_path,
+)
+from storyboard_visual_execution import VisualPlanningRuntime, execute_visual_plan
 from storyboard_llm import StoryboardLlmCapabilities, execute_step2_json_llm
 logger = logging.getLogger("PPTStudio.Storyboard")
 
@@ -255,8 +258,8 @@ from storyboard_planning import (
     audit_slide_script_balance,
     build_step2_script_repair_user_prompt,
     build_step2_script_user_prompt,
-    build_step2_visual_repair_user_prompt,
-    build_step2_visual_user_prompt,
+    build_step2_visual_repair_user_prompt as build_step2_visual_repair_user_prompt,
+    build_step2_visual_user_prompt as build_step2_visual_user_prompt,
     clean_planning_block,
     clean_planning_text,
     target_duration_requirement,
@@ -810,247 +813,21 @@ def update_step2_script_plan(project_id: str, payload: Dict[str, Any], db: Sessi
     }
 
 
-def _execute_step2_visual_plan(
-    project: Project,
-    script_plan: Dict[str, Any],
-    *,
-    repair_validation_error: str = "",
-    previous_visual_plan: Optional[Dict[str, Any]] = None,
-    _persist: bool = True,
-    _allow_chunking: bool = True,
-) -> Dict[str, Any]:
-    """Generate a visual plan, with chunked parallelism for long articles and
-    targeted failing-slides-only atomicity repair."""
-    prompts = read_step2_prompts_for_project(project, read_prompts=read_step2_prompts)
-    if step2_visual_prompt_uses_legacy_contract(prompts["visual_system"]):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "当前 Slides→可视化 Prompt 仍依赖旧字段 body_points/narration_segments，"
-                "但 Step 2B 现在只接收 slide_id、slide_title 和完整 narration，不接收页面副标题。"
-                "请载入最新内置模板或升级该自定义模板后再生成。"
-            ),
-        )
-    all_script_slides = [
-        s for s in (script_plan.get("slides") or []) if isinstance(s, dict)
-    ]
-    is_targeted_repair = bool(str(repair_validation_error or "").strip())
-    chunk_size = max(4, int(os.environ.get("PPT_STUDIO_STEP2B_CHUNK_SIZE", "8") or "8"))
-    if _allow_chunking and not is_targeted_repair and len(all_script_slides) > chunk_size:
-        from concurrent.futures import ThreadPoolExecutor, as_completed
-        from account_context import get_current_account_id, reset_current_account_id, set_current_account_id
-
-        account_id = get_current_account_id()
-        chunks = [
-            {"title": script_plan.get("title", ""), "slides": all_script_slides[i : i + chunk_size]}
-            for i in range(0, len(all_script_slides), chunk_size)
-        ]
-
-        def _run_chunk(sub_plan: Dict[str, Any]) -> List[Dict[str, Any]]:
-            tok = set_current_account_id(account_id)
-            try:
-                res = _execute_step2_visual_plan(
-                    project,
-                    sub_plan,
-                    _persist=False,
-                    _allow_chunking=False,
-                )
-                return list((res.get("visual_plan") or {}).get("slides") or [])
-            finally:
-                reset_current_account_id(tok)
-
-        merged_by_id: Dict[str, Dict[str, Any]] = {}
-        with ThreadPoolExecutor(max_workers=min(3, len(chunks)), thread_name_prefix="step2b-chunk") as pool:
-            futs = [pool.submit(_run_chunk, chunk) for chunk in chunks]
-            for fut in as_completed(futs):
-                for s in fut.result():
-                    sid = str(s.get("slide_id") or "")
-                    if sid:
-                        merged_by_id[sid] = s
-        ordered_slides = [
-            merged_by_id[str(s.get("slide_id") or "")]
-            for s in all_script_slides
-            if str(s.get("slide_id") or "") in merged_by_id
-        ]
-        merged_plan: Dict[str, Any] = {
-            "slides": ordered_slides,
-            "source_script_hash": _step2_script_plan_fingerprint(script_plan),
-        }
-        if _persist:
-            write_json_atomic(step2_visual_plan_path(project), merged_plan)
-            write_project_log(
-                project,
-                "step2_visual_plan_written",
-                trace_id=uuid.uuid4().hex[:8],
-                slide_count=len(ordered_slides),
-                source="chunked_parallel_generation",
-                chunk_count=len(chunks),
-            )
-        return {"success": True, "visual_plan": merged_plan}
-
-    script_slide_ids = [
-        str(s.get("slide_id") or "").strip()
-        for s in all_script_slides
-    ]
-    from canvas_profile_service import get_project_canvas
-    from project_config_runtime import project_layout_density, project_layout_mode, project_slide_title_enabled
-    from scripts.visual_group_semantics import independent_visual_island_signals
-
-    project_canvas = get_project_canvas(project)
-    title_enabled = project_slide_title_enabled(project)
-    layout_mode = project_layout_mode(project)
-    layout_density = project_layout_density(project)
-    max_retries = 0 if is_targeted_repair else 2
-    last_error: Optional[str] = None
-    for attempt in range(1, max_retries + 2):
-        generation_control.checkpoint(str(getattr(project, 'id', '')), 'storyboard_visual')
-        trace_id = uuid.uuid4().hex[:8]
-        system_prompt = compose_step2_system_prompt(
-            prompts["visual_system"], prompts["visual_output_example"]
-        )
-        user_prompt = (
-            build_step2_visual_repair_user_prompt(
-                script_plan,
-                previous_visual_plan or {},
-                repair_validation_error,
-                canvas_profile=project_canvas,
-                title_enabled=title_enabled,
-                layout_mode=layout_mode,
-                layout_density=layout_density,
-            )
-            if is_targeted_repair
-            else build_step2_visual_user_prompt(
-                script_plan,
-                canvas_profile=project_canvas,
-                title_enabled=title_enabled,
-                layout_mode=layout_mode,
-                layout_density=layout_density,
-            )
-        )
-        if attempt > 1:
-            retry_issue = str(last_error or "")
-            title_retry_clause = (
-                "每页都要有且仅有一个开头的 title 元素，并至少有一个 role 为 body、visual_description 非空的正文视觉元素。"
-                if title_enabled
-                else "当前项目已关闭页面主标题，每页不得输出 role 为 title 的元素，须直接以一个或多个 role 为 body、visual_description 非空的正文视觉元素开头。"
-            )
-            user_prompt += (
-                "\n\n上一次可视化规划未通过校验："
-                f"{retry_issue}。请重新输出全部页面，{title_retry_clause}"
-                "每个元素都要对应非空演讲片段，所有片段按顺序拼接须覆盖该页原演讲稿。"
-                f"必须包含这些 slide_id：{', '.join(script_slide_ids)}。"
-            )
-            write_project_log(
-                project,
-                "step2_visual_plan_retry",
-                trace_id=trace_id,
-                attempt=attempt,
-                reason=last_error or "incomplete",
-            )
-        raw_plan = run_step2_json_llm(
-            project=project,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            artifact_prefix="step2_visual_plan",
-            schema_hint=prompts["visual_output_example"],
-            trace_id=trace_id,
-        )
-        try:
-            plan = _apply_project_reveal_mode(
-                normalize_slide_visual_plan(
-                    raw_plan,
-                    script_plan,
-                    require_title=title_enabled,
-                    layout_mode=layout_mode,
-                ),
-                project,
-            )
-        except PlanningError as exc:
-            last_error = str(exc)
-            if attempt <= max_retries:
-                logger.warning(
-                    "Step 2B visual plan attempt %d/%d failed: %s",
-                    attempt, max_retries + 1, last_error,
-                )
-                continue
-            raise _planning_http_error(exc, 502)
-        generation_control.checkpoint(str(getattr(project, 'id', '')), 'storyboard_visual')
-        # Catch multi-island violations directly in Step 2B (when Mask is enabled)
-        # with at most 1 bounded targeted repair instead of letting them fail at Step 4.
-        if not is_targeted_repair and bool(getattr(project, "mask_enabled", True)):
-            atomicity_errs: List[str] = []
-            failing_slide_ids: set[str] = set()
-            for s in plan.get("slides", []) or []:
-                if not isinstance(s, dict):
-                    continue
-                sid = str(s.get("slide_id") or "")
-                for el in s.get("visual_elements", []) or []:
-                    if not isinstance(el, dict) or str(el.get("role") or "").lower() == "title":
-                        continue
-                    if str(el.get("reveal_mode") or "").lower() == "together":
-                        continue
-                    sigs = independent_visual_island_signals(el.get("visual_description"))
-                    if sigs:
-                        failing_slide_ids.add(sid)
-                        atomicity_errs.append(
-                            f"{sid}/{el.get('element_id')} 含多个独立视觉岛({','.join(sigs)})，"
-                            "请按原文边界拆分为多个独立 body 元素"
-                        )
-            if atomicity_errs:
-                write_project_log(
-                    project,
-                    "step2_visual_plan_atomicity_repair_triggered",
-                    trace_id=trace_id,
-                    issue_count=len(atomicity_errs),
-                    failing_slides=sorted(failing_slide_ids),
-                    issues=atomicity_errs[:6],
-                )
-                try:
-                    # Only repair the failing slides instead of re-generating every passing slide
-                    sub_script = {
-                        "title": script_plan.get("title", ""),
-                        "slides": [
-                            s for s in all_script_slides
-                            if str(s.get("slide_id") or "") in failing_slide_ids
-                        ],
-                    }
-                    sub_prev = {
-                        "slides": [
-                            s for s in (plan.get("slides") or [])
-                            if isinstance(s, dict) and str(s.get("slide_id") or "") in failing_slide_ids
-                        ]
-                    }
-                    repaired_res = _execute_step2_visual_plan(
-                        project,
-                        sub_script,
-                        repair_validation_error="；".join(atomicity_errs),
-                        previous_visual_plan=sub_prev,
-                        _persist=False,
-                        _allow_chunking=False,
-                    )
-                    repaired_by_id = {
-                        str(s.get("slide_id") or ""): s
-                        for s in ((repaired_res.get("visual_plan") or {}).get("slides") or [])
-                        if isinstance(s, dict) and s.get("slide_id")
-                    }
-                    plan["slides"] = [
-                        repaired_by_id.get(str(s.get("slide_id") or ""), s)
-                        for s in (plan.get("slides") or [])
-                        if isinstance(s, dict)
-                    ]
-                except Exception as repair_exc:
-                    logger.warning("Step 2B targeted atomicity repair fell back to initial plan: %s", repair_exc)
-        plan["source_script_hash"] = _step2_script_plan_fingerprint(script_plan)
-        if _persist:
-            write_json_atomic(step2_visual_plan_path(project), plan)
-            write_project_log(
-                project,
-                "step2_visual_plan_written",
-                trace_id=trace_id,
-                slide_count=len(plan.get("slides", [])),
-                source="atomicity_targeted_repair" if is_targeted_repair else "initial_generation",
-            )
-        return {"success": True, "visual_plan": plan}
+def _execute_step2_visual_plan(project, script_plan, **options):
+    return execute_visual_plan(
+        project, script_plan,
+        runtime=VisualPlanningRuntime(
+            read_prompts=read_project_step2_prompts,
+            uses_legacy_prompt=step2_visual_prompt_uses_legacy_contract,
+            write_json=write_json_atomic,
+            log_project=write_project_log,
+            run_llm=run_step2_json_llm,
+            apply_reveal_mode=_apply_project_reveal_mode,
+            planning_error=_planning_http_error,
+            visual_plan_path=step2_visual_plan_path,
+        ),
+        **options,
+    )
 
 
 @generation_control.controlled('storyboard_visual')
@@ -1251,52 +1028,10 @@ def get_step2_prompt_preview(
     }
 
 
-def visual_contract_validation_path(project: Project) -> str:
-    return os.path.join(project.run_dir, "planning", "visual_contract.validation.json")
-
-
-def validate_visual_contract_file(
-    project: Project,
-    contract_path: str,
-    *,
-    source: str,
-    trace_id: str = "",
-) -> Dict[str, Any]:
-    validate_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "scripts", "validate_visual_contract.py"))
-    validation_args = [sys.executable, validate_script, "--contract", contract_path]
-    if not bool(getattr(project, "mask_enabled", 1) or 0):
-        # Without the Mask stage, connectedness/atomic reveal boundaries are
-        # not a production invariant.  Keep every other contract check active.
-        validation_args.append("--allow-combined-visual-groups")
-    project_profile_path = storyboard_profile_path(project)
-    if os.path.exists(project_profile_path):
-        validation_args.extend(["--profile", project_profile_path])
-    try:
-        result = subprocess.run(
-            validation_args,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=90,
-        )
-    except subprocess.TimeoutExpired:
-        result = subprocess.CompletedProcess(
-            validation_args, 124, "", "visual contract validation timed out"
-        )
-    contract_bytes = Path(contract_path).read_bytes()
-    validation = {
-        "valid": result.returncode == 0,
-        "contract_sha256": hashlib.sha256(contract_bytes).hexdigest(),
-        "validated_at": datetime.now().isoformat(timespec="seconds"),
-        "returncode": result.returncode,
-        "stdout": result.stdout.strip(),
-        "stderr": result.stderr.strip(),
-        "source": source,
-        "trace_id": trace_id,
-    }
-    write_json_atomic(visual_contract_validation_path(project), validation)
-    return validation
+def validate_visual_contract_file(project, contract_path, *, source, trace_id=""):
+    return run_visual_contract_validation(
+        project, contract_path, source=source, trace_id=trace_id, write_json=write_json_atomic,
+    )
 
 
 def storyboard_validation_gate_enabled(project: Project) -> bool:

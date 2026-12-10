@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -619,6 +620,105 @@ class RemotionRunner:
         )
         return res.returncode == 0 and tmp_output.is_file() and tmp_output.stat().st_size > 0
 
+    def _concat_slide_clips_crossfade(
+        self,
+        ffmpeg: str,
+        clip_paths: list[Path],
+        slides: list[dict[str, Any]],
+        props: dict[str, Any],
+        output_path: Path,
+        encoder_selection: VideoEncoderSelection,
+    ) -> bool | None:
+        """Dissolve at the original page boundaries while keeping narration in place.
+
+        Hold the outgoing clip's last frame over the incoming clip. Trim video and
+        audio to frame-aligned page lengths so the dissolve never shortens the run.
+        Return None when every configured overlap rounds to a hard cut.
+        """
+        audio_mix = props.get("audio_mix") if isinstance(props.get("audio_mix"), dict) else {}
+        if len(clip_paths) < 2 or str(audio_mix.get("transition_type") or "crossfade").lower() == "none":
+            return False
+        fps = int(props.get("fps", 30) or 30)
+        raw_frames = max(0, math.floor(float(audio_mix.get("transition_sec", 0.35) or 0.0) * fps + 0.5))
+        if raw_frames <= 0:
+            return False
+        starts = [math.floor(float(slide.get("start_sec") or 0) * fps + 0.5) for slide in slides]
+        frames = [max(1, end - start) for start, end in zip(starts, starts[1:])]
+        frames.append(max(1, math.floor(float(slides[-1].get("duration_sec") or 1.0) * fps + 0.5)))
+        if len(frames) != len(clip_paths):
+            return False
+        boundary_frames: list[int] = []
+        for i in range(len(frames) - 1):
+            overlap = min(raw_frames, frames[i] // 3, frames[i + 1] // 3)
+            boundary_frames.append(overlap if overlap > 1 else 0)
+        if not any(boundary_frames):
+            return None
+
+        inputs: list[str] = []
+        for p in clip_paths:
+            inputs.extend(["-threads", "1", "-i", str(p)])
+        parts: list[str] = []
+        for i in range(len(clip_paths)):
+            tail = boundary_frames[i] if i < len(boundary_frames) else 0
+            parts.append(
+                f"[{i}:v]format=yuv444p,"
+                f"tpad=stop_mode=clone:stop={frames[i] + tail},"
+                f"trim=end_frame={frames[i] + tail},setpts=PTS-STARTPTS,fps={fps},settb=1/{fps}[v{i}]"
+            )
+        last = "v0"
+        cumulative = 0
+        for i in range(len(clip_paths) - 1):
+            cumulative += frames[i]
+            t = boundary_frames[i]
+            out = f"x{i + 1}"
+            if t > 0:
+                parts.append(
+                    f"[{last}][v{i + 1}]xfade=transition=fade:duration={t / fps:.5f}:"
+                    f"offset={cumulative / fps:.6f},fps={fps},settb=1/{fps}[{out}]"
+                )
+            else:
+                parts.append(f"[{last}][v{i + 1}]concat=n=2:v=1:a=0,fps={fps},settb=1/{fps}[{out}]")
+            last = out
+        audio_inputs = "".join(
+            f"[{i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"apad,atrim=end_sample={round(frames[i] * 48000 / fps)},asetpts=PTS-STARTPTS[a{i}];"
+            for i in range(len(clip_paths))
+        )
+        audio_join = "".join(f"[a{i}]" for i in range(len(clip_paths))) + f"concat=n={len(clip_paths)}:v=0:a=1[aout]"
+        filter_complex = ";".join(parts) + ";" + audio_inputs + audio_join
+        total_sec = sum(frames) / fps
+        tmp_output = output_path.with_name(output_path.stem + ".xfade.tmp.mp4")
+        cmd = [
+            ffmpeg, "-y", "-filter_complex_threads", "1", *inputs,
+            "-filter_complex", filter_complex,
+            "-map", f"[{last}]", "-map", "[aout]",
+            "-c:v", encoder_selection.encoder,
+            *encoder_reencode_arguments(encoder_selection.encoder),
+            "-r", str(fps),
+            "-pix_fmt", "yuv420p",
+            "-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709",
+            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
+            "-t", f"{total_sec:.3f}",
+            "-movflags", "+faststart",
+            str(tmp_output),
+        ]
+        try:
+            res = run_subprocess_killable(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout_sec=max(300, int(total_sec * 3) + 60),
+            )
+            ok = res.returncode == 0 and tmp_output.is_file() and tmp_output.stat().st_size > 0
+            if not ok:
+                raise RuntimeError(f"FFmpeg crossfade failed: {(res.stderr or '')[-1200:]}")
+            os.replace(tmp_output, output_path)
+            return True
+        finally:
+            tmp_output.unlink(missing_ok=True)
+
     def _concat_slide_clips(
         self,
         ffmpeg: str,
@@ -693,6 +793,11 @@ class RemotionRunner:
         cache_hits = 0
         static_fastpath_count = 0
         audio_mix = dict(props.get("audio_mix") or {})
+        crossfade_requested = (
+            len(slides) > 1
+            and str(audio_mix.get("transition_type") or "crossfade").lower() != "none"
+            and float(audio_mix.get("transition_sec", 0.35) or 0.0) > 0.0
+        )
         audio_mix["transition_type"] = "none"
         audio_mix["transition_sec"] = 0.0
 
@@ -835,15 +940,33 @@ class RemotionRunner:
                     raise
 
         concat_started = time.time()
+        crossfade_used = False
         if len(clip_paths) == 1:
             shutil.copy2(clip_paths[0], output_path)
             concat_ok = True
         else:
-            concat_list = cache_dir / f"concat_{uuid.uuid4().hex[:8]}.txt"
-            try:
-                concat_ok = self._concat_slide_clips(ffmpeg, clip_paths, output_path, concat_list)
-            finally:
-                concat_list.unlink(missing_ok=True)
+            concat_ok = False
+            if crossfade_requested:
+                try:
+                    concat_ok = self._concat_slide_clips_crossfade(
+                        ffmpeg, clip_paths, slides, props, output_path, encoder_selection,
+                    )
+                    crossfade_used = concat_ok is True
+                except Exception as exc:  # Let the full Remotion render preserve the transition.
+                    self.dependencies.write_project_log(
+                        project, "step8_crossfade_concat_error", error=str(exc)[:500],
+                    )
+                if concat_ok is False:
+                    self.dependencies.write_project_log(
+                        project, "step8_crossfade_concat_fallback", total_slides=len(slides),
+                    )
+                    return None
+            if not concat_ok:
+                concat_list = cache_dir / f"concat_{uuid.uuid4().hex[:8]}.txt"
+                try:
+                    concat_ok = self._concat_slide_clips(ffmpeg, clip_paths, output_path, concat_list)
+                finally:
+                    concat_list.unlink(missing_ok=True)
         concat_elapsed = round(time.time() - concat_started, 3)
 
         if not concat_ok:
@@ -867,6 +990,7 @@ class RemotionRunner:
             slide_workers=slide_workers,
             per_worker_concurrency=per_worker_concurrency,
             static_fastpath_count=static_fastpath_count,
+            crossfade_used=crossfade_used,
             concat_elapsed_sec=concat_elapsed,
             total_elapsed_sec=total_elapsed,
         )

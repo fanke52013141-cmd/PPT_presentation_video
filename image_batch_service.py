@@ -1,0 +1,221 @@
+"""Persistent Step 3 batch jobs, shared by the workspace and Agent adapters."""
+
+from __future__ import annotations
+
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import datetime
+import json
+import logging
+from pathlib import Path
+from threading import Lock, Thread
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from account_context import account_scope
+from artifact_fingerprint import sha256_file
+from database import LocalJob, SessionLocal
+from image_batch_contracts import ImageBatchLatest, ImageBatchOutcome, ImageBatchRequest, ImageBatchStatus
+from image_change_preview import preview_image_change
+import image_workflow_service as images
+from project_path_service import project_or_404, read_current_slide_ids_or_404
+
+
+JOB_TYPE = "image_batch"
+ACTIVE = ("queued", "running")
+_lock = Lock()
+logger = logging.getLogger(__name__)
+
+
+def _status(row: LocalJob) -> ImageBatchStatus:
+    payload = row.get_payload()
+    return ImageBatchStatus(
+        job_id=row.id, status=row.status,
+        slide_ids=payload["slide_ids"], running_slide_ids=payload["running"] if row.status in ACTIVE else [],
+        outcomes=payload["outcomes"], stop_requested=payload["stop_requested"], error=row.error or "",
+    )
+
+
+def _latest(db: Session, project_id: str):
+    return db.query(LocalJob).filter_by(project_id=project_id, job_type=JOB_TYPE).order_by(
+        LocalJob.created_at.desc(), LocalJob.id.desc(),
+    )
+
+
+def submit(project_id: str, payload: ImageBatchRequest, db: Session) -> ImageBatchStatus:
+    project = project_or_404(db, project_id)
+    job_id = f"imgbatch_{payload.request_id.hex}"
+    with _lock:
+        existing = db.get(LocalJob, job_id)
+        if existing:
+            if (
+                existing.project_id != project_id or existing.job_type != JOB_TYPE
+                or existing.get_payload().get("requested_slide_ids") != payload.slide_ids
+            ):
+                raise HTTPException(409, "批量任务请求编号已被使用")
+            return _status(existing)
+        if _latest(db, project_id).filter(LocalJob.status.in_(ACTIVE)).first():
+            raise HTTPException(409, "此项目已有批量生图任务")
+        contract_path = Path(project.run_dir) / "planning" / "visual_contract.json"
+        contract_hash = sha256_file(contract_path)
+        current_ids = read_current_slide_ids_or_404(project)
+        requested = payload.slide_ids if payload.slide_ids is not None else current_ids
+        if len(set(requested)) != len(requested) or any(sid not in current_ids for sid in requested):
+            raise HTTPException(422, "批量任务包含重复或不存在的页面")
+        prompts = {item["slide_id"]: item["prompt"] for item in images.get_slide_prompts(project_id, db)["prompts"]}
+        if any(not prompts.get(slide_id) for slide_id in requested):
+            raise HTTPException(422, "部分页面缺少生图提示词")
+
+        workers, anchor = images.step3_image_batch_plan(project, requested, workers=2)
+        tasks = [
+            (sid, prompts[sid], preview_image_change(project.run_dir, sid)["version"])
+            for sid in requested
+        ]
+        if not contract_hash or sha256_file(contract_path) != contract_hash:
+            raise HTTPException(409, "分镜已变化，请重新提交")
+        account_id = project.account_id
+        row = LocalJob(
+            id=job_id, project_id=project_id, job_type=JOB_TYPE,
+            payload_json=json.dumps({
+                "requested_slide_ids": payload.slide_ids, "slide_ids": requested,
+                "outcomes": [], "running": [], "stop_requested": False,
+            }),
+        )
+        db.add(row)
+        db.commit()
+        status = _status(row)
+        worker = Thread(
+            target=_run, name=job_id, daemon=True,
+            args=(job_id, project_id, account_id, tasks, workers, anchor, contract_path, contract_hash),
+        )
+        try:
+            worker.start()
+        except RuntimeError:
+            _finish(row, "failed", "无法启动批量生图任务")
+            db.commit()
+            raise HTTPException(503, row.error) from None
+        return status
+
+
+def get_latest(project_id: str, db: Session) -> ImageBatchLatest:
+    project_or_404(db, project_id)
+    row = _latest(db, project_id).first()
+    return ImageBatchLatest(job=_status(row) if row else None)
+
+
+def stop(project_id: str, job_id: str, db: Session) -> ImageBatchStatus:
+    project_or_404(db, project_id)
+    with _lock:
+        row = db.query(LocalJob).filter_by(project_id=project_id, id=job_id, job_type=JOB_TYPE).first()
+        if row is None:
+            raise HTTPException(404, "批量生图任务不存在")
+        if row.status in ACTIVE:
+            payload = row.get_payload()
+            payload["stop_requested"] = True
+            row.payload_json = json.dumps(payload)
+            db.commit()
+        return _status(row)
+
+
+def _finish(row: LocalJob, status: str, error: str | None = None) -> None:
+    row.status = row.stage = status
+    row.finished_at = datetime.now()
+    row.error = error
+    if status == "succeeded":
+        row.progress = 100
+
+
+def recover_interrupted() -> None:
+    """Mark requests interrupted on restart without replaying paid writes of unknown result."""
+    with SessionLocal() as db:
+        for row in db.query(LocalJob).filter(LocalJob.job_type == JOB_TYPE, LocalJob.status.in_(ACTIVE)):
+            _finish(row, "interrupted", "服务已重启，请检查已保存的页面后重新提交")
+        db.commit()
+
+
+def _generate(project_id, account_id, task, contract_path, contract_hash):
+    slide_id, prompt, expected_version = task
+    with account_scope(account_id), SessionLocal() as db:
+        if not contract_hash or sha256_file(contract_path) != contract_hash:
+            return ImageBatchOutcome(slide_id=slide_id, success=False, error="分镜已变化")
+        try:
+            result = images.generate_slide_image(
+                project_id, slide_id, prompt, False, db, expected_version=expected_version,
+            )
+            if result.get("success"):
+                return ImageBatchOutcome(slide_id=slide_id, success=True)
+        except HTTPException as exc:
+            detail = exc.detail
+            if isinstance(detail, dict):
+                detail = detail.get("message")
+            error = detail if isinstance(detail, str) else "图片生成失败"
+            return ImageBatchOutcome(slide_id=slide_id, success=False, error=error[:300])
+        except Exception:
+            logger.exception("Image batch page failed: %s", slide_id)
+        return ImageBatchOutcome(slide_id=slide_id, success=False, error="图片生成失败")
+
+
+def _record(job_id, *, started=(), completed=()):
+    with _lock, SessionLocal() as db:
+        row = db.get(LocalJob, job_id)
+        payload = row.get_payload()
+        if not payload["stop_requested"]:
+            payload["running"].extend(started)
+        for result in completed:
+            payload["running"].remove(result.slide_id)
+            payload["outcomes"].append(result.model_dump())
+        row.payload_json = json.dumps(payload, ensure_ascii=False)
+        row.progress = round(100 * len(payload["outcomes"]) / len(payload["slide_ids"]))
+        db.commit()
+        return payload["stop_requested"]
+
+
+def _run(job_id, project_id, account_id, tasks, workers, anchor, contract_path, contract_hash):
+    def generate(task):
+        return _generate(project_id, account_id, task, contract_path, contract_hash)
+
+    try:
+        with _lock, SessionLocal() as db:
+            row = db.get(LocalJob, job_id)
+            row.status = row.stage = "running"
+            row.started_at = datetime.now()
+            db.commit()
+
+        if anchor:
+            anchor_task = next(task for task in tasks if task[0] == anchor)
+            tasks = [task for task in tasks if task[0] != anchor]
+            if not _record(job_id, started=[anchor]):
+                _record(job_id, completed=[generate(anchor_task)])
+
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=job_id) as executor:
+            remaining = iter(tasks)
+            running = set()
+            exhausted = False
+            while running or not exhausted:
+                while not exhausted and len(running) < workers:
+                    task = next(remaining, None)
+                    if task is None or _record(job_id, started=[task[0]]):
+                        exhausted = True
+                    else:
+                        running.add(executor.submit(generate, task))
+                if running:
+                    done, running = wait(running, return_when=FIRST_COMPLETED)
+                    _record(job_id, completed=[future.result() for future in done])
+
+        with _lock, SessionLocal() as db:
+            row = db.get(LocalJob, job_id)
+            payload = row.get_payload()
+            if len(payload["outcomes"]) < len(payload["slide_ids"]):
+                _finish(row, "cancelled")
+            elif any(not item["success"] for item in payload["outcomes"]):
+                _finish(row, "failed", "部分页面生成失败")
+            else:
+                _finish(row, "succeeded")
+            db.commit()
+    except Exception:
+        logger.exception("Batch image job failed: %s", job_id)
+        with _lock, SessionLocal() as db:
+            row = db.get(LocalJob, job_id)
+            if row is not None:
+                _finish(row, "failed", "批量任务异常退出，请检查已保存的图片")
+                db.commit()

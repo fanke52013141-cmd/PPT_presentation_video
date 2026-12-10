@@ -18,6 +18,9 @@ def test_legacy_checks():
         def __init__(self):
             self.commits = 0
 
+        def refresh(self, _project, *, attribute_names):
+            assert attribute_names == ["step_status"]
+
         def commit(self):
             self.commits += 1
 

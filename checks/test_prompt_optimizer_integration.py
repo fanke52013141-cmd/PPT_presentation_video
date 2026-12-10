@@ -88,11 +88,13 @@ def test_narration_annotation_payload_is_minimal() -> None:
 
 
 def test_step2_request_omits_stable_output_goal_and_empty_requirement() -> None:
-    script_input = json.loads(server.build_step2_script_user_prompt(
+    script_prompt = server.build_step2_script_user_prompt(
         project_title="测试项目",
         article_content="# 文章\n正文",
         generation_requirement="",
-    ))
+    )
+    script_input, pacing_start = json.JSONDecoder().raw_decode(script_prompt)
+    assert script_prompt[pacing_start:].strip().startswith("<PacingConstraint>")
     assert script_input == {"project_title": "测试项目", "article_content": "# 文章\n正文"}
     visual_input = json.loads(server.build_step2_visual_user_prompt({
         "title": "测试项目",

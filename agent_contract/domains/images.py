@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from pydantic import BaseModel, Field
+from image_batch_contracts import ImageBatchLatest, ImageBatchRequest, ImageBatchStatus
 from image_region_repair import ImageCandidateApplyPayload
 
 from agent_contract.registry import AgentCapability, CapabilityStatus
@@ -47,6 +48,33 @@ class ImageCandidateApplyRequest(BaseModel):
 
 CAPABILITIES = [
     AgentCapability(
+        id="image.batch.stop", version="1.0", behavior_version="1",
+        status=CapabilityStatus.stable,
+        description="Stop dispatching pages for the specified batch while allowing in-flight pages to complete.",
+        request_model=BaseModel, response_model=ImageBatchStatus,
+        agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/images/batch/{job_id}/stop",
+        mcp_tool_name="ppt_image_batch_stop", cli_command="image batch-stop",
+        service_ref="image_batch_service.stop",
+    ),
+    AgentCapability(
+        id="image.batch.get", version="1.0", behavior_version="1",
+        status=CapabilityStatus.stable,
+        description="Observe the latest image batch and its per-slide results after reconnecting.",
+        request_model=BaseModel, response_model=ImageBatchLatest,
+        agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/images/batch",
+        mcp_tool_name="ppt_image_batch_get", cli_command="image batch-get",
+        service_ref="image_batch_service.get_latest",
+    ),
+    AgentCapability(
+        id="image.batch.submit", version="1.0", behavior_version="1",
+        status=CapabilityStatus.stable,
+        description="Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result.",
+        request_model=ImageBatchRequest, response_model=ImageBatchStatus,
+        agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/images/batch",
+        mcp_tool_name="ppt_image_batch_submit", cli_command="image batch-submit",
+        service_ref="image_batch_service.submit",
+    ),
+    AgentCapability(
         id="image.prompt_settings.get", version="1.0", behavior_version="1",
         status=CapabilityStatus.stable,
         description="Read project Step 3 image-generation prompt settings.",
@@ -74,7 +102,7 @@ CAPABILITIES = [
         service_ref="image_workflow_service.get_slide_prompts",
     ),
     AgentCapability(
-        id="image.generate", version="1.3", behavior_version="4",
+        id="image.generate", version="1.3", behavior_version="5",
         status=CapabilityStatus.stable,
         description="Generate one slide image synchronously through the generation governor; keeps the raw source pair and registers downstream invalidation.",
         request_model=ImageGenerateRequest, response_model=BaseModel,

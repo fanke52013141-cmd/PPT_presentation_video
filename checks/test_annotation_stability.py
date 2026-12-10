@@ -123,3 +123,21 @@ def test_production_text_strokes_limit_expansion_toward_neighbors():
     layout["lines"][0]["tokens"] = [middle]
     unconstrained = item_strokes(item, layout)[0]["points"]
     assert max(point[0] for point in unconstrained) > 214
+
+@pytest.mark.parametrize("category", ["auth", "rate_limit", "quota"])
+def test_ocr_uses_vision_fallback_for_provider_unavailability(monkeypatch, category):
+    from annotation_ocr_vision import parse_lines
+
+    def recognize(*_args):
+        raise BaiduOcrError("test", "unavailable", category, category == "rate_limit")
+
+    fallback = parse_lines({"lines": [{"text": "举例", "bbox": [100, 200, 500, 250]}]}, 200, 100)
+    manager, events = _manager(recognize)
+    manager._deps = replace(manager._deps,
+        recognize_fallback=lambda _: fallback,
+        ocr_fallback_ready=lambda: True)
+    monkeypatch.setattr(jobs, "_OCR_RETRY_DELAYS", (0, 0))
+    assert manager._recognize_with_retry("j", threading.Event(), b"image", None) == fallback
+    assert fallback[0].polygon == [[20, 20], [100, 20], [100, 25], [20, 25]]
+    assert not fallback[0].chars
+    assert events[-1][0] == "update_progress"

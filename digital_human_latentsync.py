@@ -1,10 +1,11 @@
 """Normalize reusable live footage and run the isolated LatentSync 1.6 CLI."""
 
-from pathlib import Path
 import os
-from tempfile import TemporaryDirectory
+from pathlib import Path
+import shutil
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from repository_paths import latentsync_runtime_paths
+from repository_paths import REPO_ROOT, latentsync_runtime_paths
 from runtime_support import run_subprocess_killable
 from scripts.media_tools import probe_media_duration_sec
 
@@ -48,7 +49,13 @@ def synthesize(footage: Path, audio: Path, output: Path, ffmpeg: str, *,
     if missing:
         raise ValueError("LatentSync 1.6 缺少运行文件：" + ", ".join(missing))
     repository, python, config, checkpoint = latentsync_runtime_paths()
-    with TemporaryDirectory(prefix="latentsync-", dir=output.parent) as directory:
+    # Upstream also invokes FFmpeg internally and expects shell-safe paths.
+    if any(char.isspace() or char in '&|<>^()%!"' for char in str(repository)):
+        raise ValueError("LatentSync 仓库路径不能包含空格或命令行特殊字符")
+    scratch = repository / ".pptstudio-work"
+    scratch.mkdir(exist_ok=True)
+    launcher = Path(REPO_ROOT) / "scripts/run_latentsync_inference.py"
+    with TemporaryDirectory(prefix="latentsync-", dir=scratch) as directory:
         work = Path(directory).resolve()
         wav, segment, inferred, muxed = (work / filename for filename in
                                         ("voice.wav", "segment.mp4", "inferred.mp4", "result.mp4"))
@@ -79,7 +86,7 @@ def synthesize(footage: Path, audio: Path, output: Path, ffmpeg: str, *,
             _run([ffmpeg, "-nostdin", "-y", "-ss", str(start / 25), "-i", str(wav),
                   "-t", str(length), str(window_audio)], "裁切页面旁白")
             clip = work / f"clip_{index}.mp4"
-            _run([str(python), "-m", "scripts.inference", "--unet_config_path", str(config),
+            _run([str(python), str(launcher), "--unet_config_path", str(config),
                   "--inference_ckpt_path", str(checkpoint), "--inference_steps", "12" if sync_mode == "fast" else "20",
                   "--guidance_scale", "1.5", "--enable_deepcache", "--video_path", str(segment),
                   "--audio_path", str(window_audio), "--video_out_path", str(clip),
@@ -106,4 +113,11 @@ def synthesize(footage: Path, audio: Path, output: Path, ffmpeg: str, *,
         result_duration = probe_media_duration_sec(muxed)
         if not result_duration or abs(result_duration - duration) > 0.25:
             raise ValueError("回填后的成品与原旁白的时长差超过 0.25 秒")
-        muxed.replace(output)
+        # The model checkout and application data may reside on different drives.
+        with NamedTemporaryFile(prefix=".presenter-", suffix=".mp4", dir=output.parent, delete=False) as stream:
+            staged = Path(stream.name)
+        try:
+            shutil.copyfile(muxed, staged)
+            staged.replace(output)
+        finally:
+            staged.unlink(missing_ok=True)

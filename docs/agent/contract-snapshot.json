@@ -4384,7 +4384,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "project_id": "path"
       },
@@ -4393,7 +4393,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "dcc0f6d7da1d016c5e16fc08",
+      "contract_revision": "9e90a1e964e8340d5385b202",
       "description": "Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.",
       "destructive": false,
       "domain": "digital_human",
@@ -14655,7 +14655,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14666,7 +14666,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e49d998f64d3344cd75dec13",
+      "contract_revision": "c902c9b396efa88c6f0cfc86",
       "description": "Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.",
       "destructive": false,
       "domain": "digital_human",
@@ -19222,5 +19222,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "6b6fad38bb86e28f"
+  "contract_hash": "89e7220309fefdcc"
 }

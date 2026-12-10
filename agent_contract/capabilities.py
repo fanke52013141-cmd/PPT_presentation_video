@@ -447,7 +447,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="digital_human.generate",
         version="2.1",
-        behavior_version="7",
+        behavior_version="8",
         status=CapabilityStatus.stable,
         description="Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.",
         request_model=BaseModel,

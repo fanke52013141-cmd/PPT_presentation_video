@@ -144,7 +144,7 @@ CAPABILITIES = [
     _cap(
         id="digital_human.slide.generate",
         version="1.1",
-        behavior_version="4",
+        behavior_version="5",
         description="Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.",
         request_model=OptionalFreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/generate",

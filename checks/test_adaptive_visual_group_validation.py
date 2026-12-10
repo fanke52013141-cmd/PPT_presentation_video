@@ -947,18 +947,18 @@ def test_ai_mask_high_density_arrows_rtl_radial_cycle_and_dense_summary() -> Non
     )
     assert [(r["element_id"], r["to_group_id"], r["axis"]) for r in rebinds_cyc] == [("arc_12", "c2", "cycle_arc")]
 
-    # 4. Dense top_flow_bottom_contrast (4+4): central summary ↓ arrow moves to FIRST bottom-row group (b1)
+    # 4. Dense top_flow_bottom_contrast (4+4): central summary ↓ arrow (even large filled arrow up to 0.48x dom) moves to FIRST bottom-row group (b1)
     tf_slide = {
         "slide_id": "slide_tf",
         "diagram_layout": "top_flow_bottom_contrast",
         "visual_groups": [{"id": gid, "role": "content_body"} for gid in ("t1", "t2", "b1", "b2")],
     }
     by_id_tf = {
-        "dt1": {"element_id": "dt1", "area": 36000, "raw_bbox": {"x": 400, "y": 100, "w": 240, "h": 200}},
-        "dt2": {"element_id": "dt2", "area": 36000, "raw_bbox": {"x": 1000, "y": 100, "w": 240, "h": 200}},
-        "db1": {"element_id": "db1", "area": 36000, "raw_bbox": {"x": 400, "y": 540, "w": 240, "h": 200}},
-        "db2": {"element_id": "db2", "area": 36000, "raw_bbox": {"x": 1000, "y": 540, "w": 240, "h": 200}},
-        "big_down": {"element_id": "big_down", "area": 4200, "raw_bbox": {"x": 790, "y": 360, "w": 80, "h": 110}},
+        "dt1": {"element_id": "dt1", "area": 33000, "raw_bbox": {"x": 400, "y": 100, "w": 240, "h": 200}},
+        "dt2": {"element_id": "dt2", "area": 33000, "raw_bbox": {"x": 1000, "y": 100, "w": 240, "h": 200}},
+        "db1": {"element_id": "db1", "area": 33000, "raw_bbox": {"x": 400, "y": 540, "w": 240, "h": 200}},
+        "db2": {"element_id": "db2", "area": 48000, "raw_bbox": {"x": 1000, "y": 540, "w": 240, "h": 200}},
+        "big_down": {"element_id": "big_down", "area": 13360, "raw_bbox": {"x": 790, "y": 350, "w": 180, "h": 155}},
     }
     acc_tf = [
         {"group_id": "t1", "element_ids": ["dt1"], "element_origins": {"dt1": "model"}},
@@ -970,6 +970,86 @@ def test_ai_mask_high_density_arrows_rtl_radial_cycle_and_dense_summary() -> Non
         acc_tf, by_id_tf, {"t1": "dt1", "t2": "dt2", "b1": "db1", "b2": "db2"}, {}, slide=tf_slide
     )
     assert [(r["element_id"], r["to_group_id"], r["axis"]) for r in rebinds_tf] == [("big_down", "b1", "vertical_summary")]
+
+
+def test_ai_mask_pass_e_rebinds_cross_order_and_layered_vertical_arrows() -> None:
+    from ai_mask_assignment import _rebind_intergroup_flow_connectors
+
+    # Alternating left-funnel / right-callout order: #1(L1) -> #2(R1) -> #3(L2) -> #4(R2) -> #5(L3) -> #6(R3)
+    # 1. The vertical ↓ arrow below #3(L2) (with a nested pencil speck inside its bbox) moves to #5(L3) directly underneath it.
+    # 2. A pair of real horizontal caption glyphs below #1(L1) stay on #1(L1) (rejected by same-row sibling guard).
+    funnel_slide = {
+        "slide_id": "slide_funnel_alt",
+        "diagram_layout": "funnel_filter",
+        "visual_groups": [{"id": f"g{i}", "role": "content_body"} for i in range(1, 7)],
+    }
+    by_id = {
+        "d1": {"element_id": "d1", "area": 45000, "raw_bbox": {"x": 260, "y": 80, "w": 560, "h": 140}},
+        "d2": {"element_id": "d2", "area": 36000, "raw_bbox": {"x": 1080, "y": 80, "w": 460, "h": 140}},
+        "d3": {"element_id": "d3", "area": 42000, "raw_bbox": {"x": 310, "y": 310, "w": 460, "h": 140}},
+        "d4": {"element_id": "d4", "area": 36000, "raw_bbox": {"x": 1080, "y": 310, "w": 460, "h": 140}},
+        "d5": {"element_id": "d5", "area": 38000, "raw_bbox": {"x": 360, "y": 540, "w": 360, "h": 140}},
+        "d6": {"element_id": "d6", "area": 36000, "raw_bbox": {"x": 1080, "y": 540, "w": 460, "h": 140}},
+        "cap_char1": {"element_id": "cap_char1", "area": 420, "raw_bbox": {"x": 490, "y": 236, "w": 30, "h": 38}},
+        "cap_char2": {"element_id": "cap_char2", "area": 410, "raw_bbox": {"x": 528, "y": 236, "w": 30, "h": 38}},
+        "arrow_l2_l3": {"element_id": "arrow_l2_l3", "area": 1850, "raw_bbox": {"x": 515, "y": 465, "w": 56, "h": 62}},
+        "arrow_speck": {"element_id": "arrow_speck", "area": 35, "raw_bbox": {"x": 540, "y": 488, "w": 5, "h": 9}},
+    }
+    accepted = [
+        {"group_id": "g1", "element_ids": ["d1", "cap_char1", "cap_char2"], "element_origins": {"d1": "model", "cap_char1": "model", "cap_char2": "model"}},
+        {"group_id": "g2", "element_ids": ["d2"], "element_origins": {"d2": "model"}},
+        {"group_id": "g3", "element_ids": ["d3", "arrow_l2_l3", "arrow_speck"], "element_origins": {"d3": "model", "arrow_l2_l3": "model", "arrow_speck": "model"}},
+        {"group_id": "g4", "element_ids": ["d4"], "element_origins": {"d4": "model"}},
+        {"group_id": "g5", "element_ids": ["d5"], "element_origins": {"d5": "model"}},
+        {"group_id": "g6", "element_ids": ["d6"], "element_origins": {"d6": "model"}},
+    ]
+    rebinds = _rebind_intergroup_flow_connectors(
+        accepted, by_id, {f"g{i}": f"d{i}" for i in range(1, 7)}, {}, slide=funnel_slide
+    )
+    assert [(r["element_id"], r["from_group_id"], r["to_group_id"], r["axis"]) for r in rebinds] == [
+        ("arrow_l2_l3", "g3", "g5", "vertical_layer"),
+        ("arrow_speck", "g3", "g5", "vertical_layer"),
+    ]
+    assert "cap_char1" in accepted[0]["element_ids"]
+    assert "cap_char2" in accepted[0]["element_ids"]
+
+
+def test_text_style_fingerprint_palette_and_dense_annotation_limits(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from PIL import Image, ImageDraw
+    import annotation_planner
+    import image_workflow_service as iw
+
+    # 1. Dense annotation cap scales smoothly for >=6 beats while preserving standard 1/2/3 caps
+    assert annotation_planner.effective_max_suggestions("moderate", 4) == 2
+    assert annotation_planner.effective_max_suggestions("strong", 5) == 3
+    assert annotation_planner.effective_max_suggestions("moderate", 8) == 4
+    assert annotation_planner.effective_max_suggestions("strong", 10) == 6
+
+    # 2. Slide-1 text style fingerprint extracts deterministic palette and caches on disk
+    run_dir = tmp_path / "run_fp"
+    (run_dir / "planning").mkdir(parents=True)
+    img_path = run_dir / "slide_001.png"
+    img = Image.new("RGB", (640, 360), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((40, 40, 260, 200), fill=(244, 106, 56))
+    draw.rectangle((320, 40, 560, 200), fill=(62, 148, 212))
+    img.save(img_path)
+
+    monkeypatch.setattr(iw, "get_setting", lambda key, default="": "")
+    proj = SimpleNamespace(run_dir=str(run_dir))
+    first = iw._get_or_extract_text_style_fingerprint(proj, str(img_path))
+    assert first is not None
+    assert first["cache_hit"] is False
+    assert first["source"] == "palette_only"
+    assert len(first["palette_hexes"]) >= 2
+    assert first["palette_hexes"][0] in first["fingerprint_text"]
+
+    second = iw._get_or_extract_text_style_fingerprint(proj, str(img_path))
+    assert second is not None
+    assert second["cache_hit"] is True
+    assert second["fingerprint_text"] == first["fingerprint_text"]
+
 
 
 

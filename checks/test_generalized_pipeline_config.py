@@ -136,11 +136,19 @@ def test_timeline_binding_keeps_reveal_duration() -> None:
                         {
                             "id": "e1",
                             "target": "reveal_crop_g1",
-                            "action": "scratch_reveal",
+                            "action": "wipe_left_to_right",
                             "at": 0.2,
                             "duration": 0.9,
                             "narration_beat_id": "beat_01",
-                        }
+                        },
+                        {
+                            "id": "e2",
+                            "target": "reveal_crop_g2",
+                            "action": "scratch_reveal",
+                            "at": 1.6,
+                            "duration": 0.9,
+                            "narration_beat_id": "beat_02",
+                        },
                     ],
                 }
             ),
@@ -150,20 +158,34 @@ def test_timeline_binding_keeps_reveal_duration() -> None:
             json.dumps(
                 {
                     "slide_id": "slide_001",
-                    "duration_sec": 2,
-                    "segments": [{"id": "seg_01", "start": 0.4, "end": 1.6, "text": "hello"}],
+                    "duration_sec": 3.4,
+                    "segments": [
+                        {"id": "seg_01", "start": 0.4, "end": 1.6, "text": "hello"},
+                        {"id": "seg_02", "start": 1.6, "end": 3.4, "text": "world"},
+                    ],
                 }
             ),
             encoding="utf-8",
         )
         (slide_dir / "narration_beats.json").write_text(
-            json.dumps({"slide_id": "slide_001", "beats": [{"id": "beat_01", "linked_segment_id": "seg_01"}]}),
+            json.dumps(
+                {
+                    "slide_id": "slide_001",
+                    "beats": [
+                        {"id": "beat_01", "linked_segment_id": "seg_01"},
+                        {"id": "beat_02", "linked_segment_id": "seg_02"},
+                    ],
+                }
+            ),
             encoding="utf-8",
         )
         assert bind_slide(slide_dir, lead_sec=0, preserve_existing_at=False) is True
         timeline = read_json(slide_dir / "animation_timeline.json")
         assert timeline["events"][0]["at"] == 0.4
         assert timeline["events"][0]["duration"] == 0.9
+        # scratch_reveal adapts calmly to its narration window (1.2s–2.4s)
+        assert timeline["events"][1]["at"] == 1.6
+        assert 1.15 <= timeline["events"][1]["duration"] <= 2.4
 
 
 if __name__ == "__main__":

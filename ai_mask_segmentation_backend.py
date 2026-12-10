@@ -89,6 +89,7 @@ NODE_CLASSES = {
 PROBE_CACHE_TTL = 60.0
 BREAKER_TTL = 120.0
 HTTP_CONNECT_TIMEOUT = 1.0
+LOOPBACK_CONNECT_TIMEOUT = 0.20
 POLL_INTERVAL = 0.6
 POLL_TIMEOUT = 120.0
 
@@ -186,10 +187,22 @@ def _trip_breaker(reason: str) -> None:
 # HTTP 客户端（自定义 base_url，trust_env=False）
 # ---------------------------------------------------------------------------
 
+def _is_loopback_url(base_url: str) -> bool:
+    lowered = str(base_url or "").strip().lower()
+    return (
+        lowered.startswith("http://127.0.0.1")
+        or lowered.startswith("https://127.0.0.1")
+        or lowered.startswith("http://localhost")
+        or lowered.startswith("https://localhost")
+        or lowered.startswith("http://[::1]")
+    )
+
+
 def _make_client(base_url: str, timeout: float = 30.0) -> httpx.Client:
+    connect_timeout = LOOPBACK_CONNECT_TIMEOUT if _is_loopback_url(base_url) else HTTP_CONNECT_TIMEOUT
     return httpx.Client(
         base_url=base_url.rstrip("/"),
-        timeout=httpx.Timeout(timeout, connect=HTTP_CONNECT_TIMEOUT),
+        timeout=httpx.Timeout(timeout, connect=connect_timeout),
         trust_env=False,
         limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
     )

@@ -32,7 +32,16 @@ logger = logging.getLogger("PPTStudio.AnnotationPlanner")
 
 VALID_STYLES = ("ellipse", "underline", "highlighter")
 MAX_SUGGESTIONS = EMPHASIS_LIMITS
+DENSE_EMPHASIS_LIMITS = {"weak": 2, "moderate": 4, "strong": 6}
+DENSE_BEAT_THRESHOLD = 6
 MAX_RANGE_CODEPOINTS = 40
+
+
+def effective_max_suggestions(emphasis: str, beat_count: int) -> int:
+    """Scale annotation cap smoothly for high-density panoramic slides (>=6 beats)."""
+    if beat_count >= DENSE_BEAT_THRESHOLD:
+        return DENSE_EMPHASIS_LIMITS.get(emphasis, DENSE_EMPHASIS_LIMITS["moderate"])
+    return MAX_SUGGESTIONS.get(emphasis, MAX_SUGGESTIONS["moderate"])
 _MISMATCH_PUNCT_RE = re.compile(r"[\s，。、；：！？,.!?:;（）()\[\]【】「」『』“”\"'·—\-~～/\\|]+")
 
 
@@ -123,7 +132,7 @@ class AnnotationPlanner:
             beats,
             candidates,
             issues,
-            max_suggestions=MAX_SUGGESTIONS.get(emphasis, MAX_SUGGESTIONS["moderate"]),
+            max_suggestions=effective_max_suggestions(emphasis, len(beats)),
             protected_items=protected,
             existing_targets=[
                 tuple(item.target.token_ids)

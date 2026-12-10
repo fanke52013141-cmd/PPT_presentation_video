@@ -1334,7 +1334,7 @@ def _rebind_intergroup_flow_connectors(
                                 continue
                             elem = by_id[eid]
                             area = int(elem.get("area", 0))
-                            if area <= 0 or area > min_dom_area * 0.25:
+                            if area <= 0 or area > min_dom_area * 0.48:
                                 continue
                             box = elem.get("raw_bbox") if isinstance(elem.get("raw_bbox"), dict) else elem.get("bbox", {})
                             eb = _box_xyxy(box)
@@ -1353,7 +1353,7 @@ def _rebind_intergroup_flow_connectors(
                                 and ew >= 10.0
                                 and eh >= ew * 0.70
                                 and eh <= max(180.0, corridor_h * 1.4 + 40.0)
-                                and fill_ratio <= 0.78
+                                and fill_ratio <= 0.65
                                 and ey1 >= upper_y2 - 20.0
                                 and ey2 <= bottom_y1 + 24.0
                                 and (upper_y2 - 4.0) <= cy <= (bottom_y1 + 4.0)
@@ -1467,6 +1467,126 @@ def _rebind_intergroup_flow_connectors(
                     arc_moves.append(eid)
             for eid in arc_moves:
                 _move_component(prev_gid, next_gid, eid, "cycle_arc")
+
+    # Layout-aware pass E: non-consecutive same-column or inter-layer vertical ↓ arrows
+    # in high-density multi-column / layered diagrams (e.g. left funnel/pyramid tiers
+    # alternating with right callouts, or 3+4+3 layered system architectures).
+    if len(ordered_body_ids) >= 6 and diagram_layout not in {"cycle_loop", "radial_anatomy"}:
+        for u_idx, upper_gid in enumerate(ordered_body_ids[:-1]):
+            ub = dominant_bounds.get(upper_gid)
+            if not ub:
+                continue
+            ux1, uy1, ux2, uy2 = ub
+            upper_item = by_group[upper_gid]
+            upper_boxes: dict[str, tuple[float, float, float, float]] = {}
+            for _raw in upper_item.get("element_ids", []) or []:
+                _sid = str(_raw)
+                if _sid in by_id:
+                    _bx = by_id[_sid].get("raw_bbox") if isinstance(by_id[_sid].get("raw_bbox"), dict) else by_id[_sid].get("bbox", {})
+                    _xy = _box_xyxy(_bx)
+                    if _xy:
+                        upper_boxes[_sid] = _xy
+            layer_moves: list[tuple[str, str]] = []
+            for raw_eid in list(upper_item.get("element_ids", []) or []):
+                eid = str(raw_eid)
+                if eid not in by_id or eid == dominant_ids.get(upper_gid) or eid in forced_owners:
+                    continue
+                elem = by_id[eid]
+                area = int(elem.get("area", 0))
+                if area <= 0 or area > 6500:
+                    continue
+                eb = upper_boxes.get(eid)
+                if not eb:
+                    continue
+                ex1, ey1, ex2, ey2 = eb
+                ew, eh = max(1.0, ex2 - ex1), max(1.0, ey2 - ey1)
+                cx, cy = (ex1 + ex2) * 0.5, (ey1 + ey2) * 0.5
+                fill_ratio = area / max(1.0, ew * eh)
+                # Must have exited upper_gid's dominant bottom edge (allowing up to 16px
+                # bbox overlap from slanted/curved hand-drawn card bottoms) and look like
+                # an isolated vertical connector arrow rather than a horizontal text glyph.
+                if (
+                    eh < 24.0
+                    or ew < 10.0
+                    or eh < ew * 0.72
+                    or eh > 160.0
+                    or fill_ratio > 0.65
+                    or ey1 < uy2 - 16.0
+                    or cy < uy2 + 2.0
+                ):
+                    continue
+                # Reject characters belonging to a horizontal caption line under upper_gid
+                # (must be a real glyph-sized neighbor strictly to the left/right, not tiny
+                # pencil-outline specks nested inside the arrow's own bounding box).
+                has_same_row_sibling = False
+                for other_eid, obx in upper_boxes.items():
+                    if other_eid == eid or other_eid == dominant_ids.get(upper_gid):
+                        continue
+                    other_elem = by_id.get(other_eid) or {}
+                    other_area = int(other_elem.get("area", 0))
+                    ow, oh = max(1.0, obx[2] - obx[0]), max(1.0, obx[3] - obx[1])
+                    if other_area < 80 or ow < 8.0 or oh < 12.0:
+                        continue
+                    ocy = (obx[1] + obx[3]) * 0.5
+                    if abs(ocy - cy) <= max(14.0, eh * 0.55):
+                        x_gap = max(ex1 - obx[2], obx[0] - ex2, 0.0)
+                        if 0.0 < x_gap <= 32.0:
+                            has_same_row_sibling = True
+                            break
+                if has_same_row_sibling:
+                    continue
+                # Find the closest lower-row group (appearing later in reveal order) directly under the arrow
+                best_lower: tuple[float, str] | None = None
+                for lower_gid in ordered_body_ids[u_idx + 1:]:
+                    lb = group_union_bounds.get(lower_gid) or dominant_bounds.get(lower_gid)
+                    if not lb:
+                        continue
+                    lx1, ly1, lx2, ly2 = lb
+                    if ly1 < uy2 + 8.0:
+                        continue
+                    min_dom_area = min(dominant_areas.get(upper_gid, 1), dominant_areas.get(lower_gid, 1))
+                    if area > min_dom_area * 0.26:
+                        continue
+                    corridor_h = ly1 - uy2
+                    if corridor_h > 220.0:
+                        continue
+                    if not (ey2 <= ly1 + 20.0 and (uy2 + 2.0) <= cy <= (ly1 + 4.0)):
+                        continue
+                    if eh < max(36.0, corridor_h * 0.35) and ey2 < ly1 - 28.0:
+                        continue
+                    # Horizontal alignment: arrow center must fall near lower group's horizontal span
+                    horiz_pad = max(60.0, (lx2 - lx1) * 0.35)
+                    if not (lx1 - horiz_pad <= cx <= lx2 + horiz_pad):
+                        continue
+                    v_gap_lower = max(0.0, ly1 - ey2)
+                    if v_gap_lower > max(95.0, corridor_h * 0.75 + 16.0):
+                        continue
+                    h_dist = max(0.0, max(lx1 - cx, cx - lx2))
+                    score = v_gap_lower + h_dist * 1.2
+                    if best_lower is None or score < best_lower[0]:
+                        best_lower = (score, lower_gid)
+                if best_lower is not None:
+                    layer_moves.append((eid, best_lower[1]))
+                    # Bring along any tiny pencil-stroke specks nested inside the arrow's box
+                    for other_eid, obx in upper_boxes.items():
+                        if (
+                            other_eid == eid
+                            or other_eid == dominant_ids.get(upper_gid)
+                            or other_eid in forced_owners
+                        ):
+                            continue
+                        other_area = int((by_id.get(other_eid) or {}).get("area", 0))
+                        if other_area <= 600:
+                            ocx = (obx[0] + obx[2]) * 0.5
+                            ocy = (obx[1] + obx[3]) * 0.5
+                            if (ex1 - 4.0) <= ocx <= (ex2 + 4.0) and (ey1 - 4.0) <= ocy <= (ey2 + 4.0):
+                                layer_moves.append((other_eid, best_lower[1]))
+            seen_layer_moves: set[str] = set()
+            for eid, target_gid in layer_moves:
+                if eid in seen_layer_moves:
+                    continue
+                seen_layer_moves.add(eid)
+                _move_component(upper_gid, target_gid, eid, "vertical_layer")
 
     return rebinds
 

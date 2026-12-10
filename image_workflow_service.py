@@ -1819,6 +1819,150 @@ def _seed_step6_text_layout_cache(
         return False
 
 
+_STYLE_FINGERPRINT_LOCK = threading.Lock()
+SLIDE1_STYLE_FINGERPRINT_FILE = "slide1_style_fingerprint.json"
+
+
+def _extract_dominant_accent_hexes(image_path: str, max_colors: int = 4) -> List[str]:
+    """Fast (~25ms) pure-NumPy dominant non-white/non-black accent palette extraction."""
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(image_path) as handle:
+        rgb = np.asarray(handle.convert("RGB").resize((240, 135), Image.Resampling.BILINEAR), dtype=np.uint8)
+    flat = rgb.reshape(-1, 3)
+    cmax = flat.max(axis=1)
+    cmin = flat.min(axis=1)
+    sat = cmax - cmin
+    # Keep vivid/pastel chromatic pixels; drop pure white background and charcoal ink outlines.
+    keep = (cmin < 242) & (cmax > 55) & (sat >= 22)
+    vivid = flat[keep]
+    if vivid.shape[0] < 30:
+        return []
+    # Quantize to 24-step buckets so subtle paper/crayon noise clusters cleanly.
+    q = (vivid // 24) * 24 + 12
+    q = np.clip(q, 0, 255)
+    packed = (q[:, 0].astype(np.int32) << 16) | (q[:, 1].astype(np.int32) << 8) | q[:, 2].astype(np.int32)
+    uniq, counts = np.unique(packed, return_counts=True)
+    order = np.argsort(-counts)
+    selected: List[tuple[int, int, int]] = []
+    for idx in order:
+        val = int(uniq[idx])
+        r, g, b = (val >> 16) & 255, (val >> 8) & 255, val & 255
+        if all(((r - sr) ** 2 + (g - sg) ** 2 + (b - sb) ** 2) ** 0.5 >= 58.0 for sr, sg, sb in selected):
+            selected.append((r, g, b))
+            if len(selected) >= max_colors:
+                break
+    return [f"#{r:02X}{g:02X}{b:02X}" for r, g, b in selected]
+
+
+def _get_or_extract_text_style_fingerprint(
+    project: Project,
+    anchor_path: str,
+) -> Optional[Dict[str, Any]]:
+    """Return a cached pure-style text anchor extracted from Slide 1 for text-only image models.
+
+    Runs when ``auto_style_anchor`` is enabled on providers like ``gpt-image-2.6``
+    that do not accept binary reference images. Combines a deterministic accent
+    palette with an optional single cached VLM style-only summary.
+    """
+    if os.environ.get("PPT_STUDIO_STEP3_TEXT_STYLE_FINGERPRINT", "1").strip() == "0":
+        return None
+    anchor_sha = sha256_file(anchor_path)
+    if not anchor_sha:
+        return None
+    cache_path = Path(project.run_dir) / "planning" / SLIDE1_STYLE_FINGERPRINT_FILE
+    with _STYLE_FINGERPRINT_LOCK:
+        cached = read_json_file(str(cache_path), {})
+        if (
+            isinstance(cached, dict)
+            and cached.get("anchor_sha256") == anchor_sha
+            and str(cached.get("fingerprint_text") or "").strip()
+        ):
+            return {**cached, "cache_hit": True}
+
+        palette = _extract_dominant_accent_hexes(anchor_path, max_colors=4)
+        palette_clause = (
+            f"核心主题色板保持一致（参考主辅色：{', '.join(palette)}）"
+            if palette
+            else "保持与首页一致的柔和配色体系"
+        )
+        fingerprint_text = f"{palette_clause}；线条粗细、描边质感、留白比例与标签色带样式与首页严格统一。"
+        source = "palette_only"
+
+        llm_api_key = str(get_setting("llm_api_key") or "").strip()
+        llm_base_url = str(get_setting("llm_base_url") or "").strip()
+        llm_model = str(get_setting("llm_model") or "").strip()
+        if llm_api_key and llm_model:
+            client = None
+            try:
+                import base64
+                from io import BytesIO
+                from PIL import Image
+                from llm_concurrency import governed_llm_request
+
+                with Image.open(anchor_path) as handle:
+                    im = handle.convert("RGB")
+                    if im.width > 640:
+                        im = im.resize((640, max(1, round(im.height * 640 / im.width))), Image.Resampling.LANCZOS)
+                    buf = BytesIO()
+                    im.save(buf, format="JPEG", quality=84, optimize=True)
+                    b64_img = base64.b64encode(buf.getvalue()).decode("ascii")
+
+                client = get_openai_client(
+                    api_key=llm_api_key,
+                    base_url=llm_base_url,
+                    timeout=15.0,
+                    max_retries=0,
+                )
+                sys_msg = (
+                    "你是视觉美术总监。请用不超过 120 个汉字，仅总结这张信息图的【纯视觉风格指纹】"
+                    "（描边材质与粗细、上色质感、主辅配色、标签色带样式、若有固定人物则简述其发型与服装色调）。"
+                    "严禁提及图中的任何文字、主题内容、数字或版式结构，只输出一段可直接用于后续生图保持画风统一的纯中文描述。"
+                )
+                user_msg = [
+                    {"type": "text", "text": f"已测主辅色板：{', '.join(palette) or '自动识别'}。请输出简洁视觉风格指纹。"},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                ]
+                with governed_llm_request(llm_base_url):
+                    resp = client.chat.completions.create(
+                        model=llm_model,
+                        temperature=0.1,
+                        max_tokens=220,
+                        timeout=15.0,
+                        messages=[
+                            {"role": "system", "content": sys_msg},
+                            {"role": "user", "content": user_msg},
+                        ],
+                    )
+                text = str(resp.choices[0].message.content or "").strip()
+                text = re.sub(r"\s+", " ", text)[:220]
+                if len(text) >= 18:
+                    fingerprint_text = f"{palette_clause}。{text}" if palette and palette[0] not in text else text
+                    source = "vlm_and_palette"
+            except Exception as exc:
+                logger.debug("Text style fingerprint VLM extraction fell back to palette: %s", exc)
+            finally:
+                if client is not None:
+                    try:
+                        client.close()
+                    except Exception:
+                        pass
+
+        record = {
+            "version": "slide1_style_fingerprint_v1",
+            "anchor_sha256": anchor_sha,
+            "palette_hexes": palette,
+            "fingerprint_text": fingerprint_text,
+            "source": source,
+        }
+        try:
+            write_json_atomic(str(cache_path), record)
+        except Exception:
+            pass
+        return {**record, "cache_hit": False}
+
+
 def _auto_slide1_style_anchor_path(project: Project, slide_id: str) -> Optional[str]:
     """Return slide_001's visual_draft.png as an automatic style anchor for slides 2..N."""
     if os.environ.get("PPT_STUDIO_STEP3_AUTO_STYLE_ANCHOR", "1").strip() == "0":
@@ -2022,12 +2166,36 @@ def _generate_slide_image_impl(
             detail="当前图片模型未启用参考图能力，请在模型设置中开启后再生成。",
         )
     if reference_paths and not use_reference_images:
-        if reference_status == "not_requested":
-            reference_status = "fallback_text_only"
-        logger.info(
-            "Skipping binary style reference images for %s: active references are not compatible with current model/style.",
-            slide_id,
-        )
+        text_fingerprint_applied = False
+        if not preview and reference_policy["policy"] != "text_only":
+            fp_anchor = (
+                style_reference_paths[0]
+                if (auto_anchor_used and style_reference_paths)
+                else _auto_slide1_style_anchor_path(project, str(slide_id))
+            )
+            if fp_anchor:
+                fp = _get_or_extract_text_style_fingerprint(project, fp_anchor)
+                if fp and fp.get("fingerprint_text"):
+                    effective_prompt += (
+                        "\n\n风格一致性视觉锚点（从首页提取，仅锁定配色、笔触质感与固定角色外观，严禁复刻首页文字或构图）：\n"
+                        f"{fp['fingerprint_text']}"
+                    )
+                    reference_status = "text_fingerprint_anchor"
+                    text_fingerprint_applied = True
+                    logger.info(
+                        "Applied Slide-1 text visual style fingerprint for %s (source=%s, cache_hit=%s, palette=%s)",
+                        slide_id,
+                        fp.get("source"),
+                        fp.get("cache_hit"),
+                        ",".join(fp.get("palette_hexes") or []),
+                    )
+        if not text_fingerprint_applied:
+            if reference_status == "not_requested":
+                reference_status = "fallback_text_only"
+            logger.info(
+                "Skipping binary style reference images for %s: active references are not compatible with current model/style.",
+                slide_id,
+            )
 
     def current_input_version() -> str:
         current_prompt = enforce_white_generation_background(prompt, project)
@@ -2188,12 +2356,14 @@ def _generate_slide_image_impl(
             info = None
 
         if info is None:
-            # ── 轻量纯 NumPy QA 闸门：检出严重硬伤（暖白污染/严重字幕溢出/竖屏塌缩）时最多自动重绘 1 次 ──
+            # ── 轻量纯 NumPy QA 闸门：先采样原始边白度并执行无损字幕安全区缩图，再判定是否确需重绘 ──
+            # 避免原本 0.25s 无损缩放即可清零字幕溢出的好图误触发 60-120s 付费重绘。
             if max_qa_retries > 0:
                 try:
                     from image_layout_service import (
                         audit_generated_slide_image,
                         detect_severe_step3_image_defects,
+                        fit_generated_body_to_safe_area,
                         step3_image_qa_score,
                     )
 
@@ -2201,6 +2371,27 @@ def _generate_slide_image_impl(
                     qa_subs = _project_requires_subtitle_safe_zone(project)
                     qa_title = project_slide_title_enabled(project)
                     qa_is_portrait = qa_canvas.get("orientation") == "portrait"
+                    qa_raw_path = mask_source_raw_path(Path(save_path))
+                    pre_fit_raw_border_min_p10 = None
+                    pre_fit_raw_border_white = None
+                    if qa_raw_path.exists():
+                        qa_raw_audit = audit_generated_slide_image(
+                            qa_raw_path,
+                            qa_canvas,
+                            subtitles_enabled=qa_subs,
+                            title_enabled=qa_title,
+                        )
+                        pre_fit_raw_border_min_p10 = qa_raw_audit["border_min_p10"]
+                        pre_fit_raw_border_white = qa_raw_audit["border_pure_white_ratio"]
+                    if qa_subs:
+                        fit_area = dict(qa_canvas["content_safe_area"])
+                        if not qa_title:
+                            fit_area["top"] = 64 if qa_is_portrait else 60
+                        if fit_generated_body_to_safe_area(save_path, fit_area):
+                            logger.info(
+                                "Pre-QA lossless safe-area fit applied for %s (avoiding false subtitle-overflow redraw)",
+                                slide_id,
+                            )
                     qa_expected_body_count = 0
                     qa_diagram_layout = ""
                     try:
@@ -2234,16 +2425,9 @@ def _generate_slide_image_impl(
                         expected_body_count=qa_expected_body_count,
                         diagram_layout=qa_diagram_layout,
                     )
-                    qa_raw_path = mask_source_raw_path(Path(save_path))
-                    if qa_raw_path.exists():
-                        qa_raw_audit = audit_generated_slide_image(
-                            qa_raw_path,
-                            qa_canvas,
-                            subtitles_enabled=qa_subs,
-                            title_enabled=qa_title,
-                        )
-                        qa_audit["raw_border_min_p10"] = qa_raw_audit["border_min_p10"]
-                        qa_audit["raw_border_pure_white_ratio"] = qa_raw_audit["border_pure_white_ratio"]
+                    if pre_fit_raw_border_min_p10 is not None:
+                        qa_audit["raw_border_min_p10"] = pre_fit_raw_border_min_p10
+                        qa_audit["raw_border_pure_white_ratio"] = pre_fit_raw_border_white
                     qa_defects = detect_severe_step3_image_defects(
                         qa_audit,
                         subtitles_enabled=qa_subs,

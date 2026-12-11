@@ -139,7 +139,7 @@ def presenter_readiness(run_dir: str | Path, config: dict | None = None) -> dict
         source_stale = bool(video.is_file() and presenter_source_stale(root, cfg, entry))
         audio_stale = bool(video.is_file() and presenter_audio_stale(root, entry, "full"))
     elif mode == "latentsync":
-        if not str(project_avatars(root).get(cfg.get("avatar_id"), "")).startswith("footage-v1:"):
+        if not str(project_avatars(root).get(cfg.get("avatar_id"), "")).startswith(("footage-v1:", "footage-v2:")):
             checks["presenter"].append("footage_missing")
         video = digi_dir / "digi_full.mp4"
         entry = (cfg.get("slides") or {}).get("full") or {}

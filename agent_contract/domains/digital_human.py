@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from digital_human_contracts import (
     DigitalHumanMode,
     DigitalHumanShortVideoPolicy,
+    DigitalHumanSyncMode,
 )
 from agent_contract.registry import AgentCapability, CapabilityStatus
 from agent_contract.domains.freeform import FreeFormRequest, OptionalFreeFormRequest
@@ -61,8 +62,8 @@ class DigitalHumanConfigPatch(BaseModel):
     avatar_id: Optional[str] = Field(
         None, description="项目已上传并通过校验的讲师形象 ID",
     )
-    sync_mode: Optional[str] = Field(
-        None, description="口型同步模式（例如 accurate）",
+    sync_mode: Optional[DigitalHumanSyncMode] = Field(
+        None, description="fast=12步，accurate=20步，detailed=30步且关闭加速（更慢）",
     )
     position: Optional[dict[str, Any]] = Field(
         None, description="讲师窗口位置覆盖（可选）",
@@ -89,7 +90,7 @@ class DigitalHumanConfigView(BaseModel):
     upload_short_video_policy: str = "reject"
     shape: str = "circle"
     avatar_id: str = ""
-    sync_mode: str = "fast"
+    sync_mode: DigitalHumanSyncMode = DigitalHumanSyncMode.fast
     circle: DigitalHumanCircle = Field(default_factory=DigitalHumanCircle)
     video: DigitalHumanVideoLayout = Field(default_factory=DigitalHumanVideoLayout)
     position: Optional[dict[str, Any]] = None
@@ -144,7 +145,7 @@ CAPABILITIES = [
     _cap(
         id="digital_human.slide.generate",
         version="1.1",
-        behavior_version="5",
+        behavior_version="7",
         description="Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.",
         request_model=OptionalFreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/generate",
@@ -229,7 +230,7 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="digital_human.avatars.upload", behavior_version="3",
+        id="digital_human.avatars.upload", behavior_version="4",
         description="Upload one digital-human live-action MP4/MOV footage (multipart/form-data).",
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/avatars/upload",
         cli_command="digital-human upload-avatar",

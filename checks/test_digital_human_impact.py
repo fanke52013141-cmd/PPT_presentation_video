@@ -104,6 +104,26 @@ def test_avatar_or_sync_setting_while_disabled_does_not_stale_output(
     assert list_impacts(tmp_path) == []
 
 
+def test_detailed_mode_changes_generation_source_and_keeps_existing_video(tmp_path: Path) -> None:
+    from digital_human_source_service import generation_source_fingerprint
+
+    project = FakeProject(tmp_path)
+    db = FakeSession()
+    routes.update_digital_human_config(project, {"enabled": True, "mode": "latentsync", "sync_mode": "accurate"})
+    old = routes._load_config(project)
+    previous_video = tmp_path / "videos" / "existing.mp4"
+    previous_video.parent.mkdir()
+    previous_video.write_bytes(b"previous-output")
+    updated = routes.update_digital_human_config_with_impact(project, {"sync_mode": "detailed"}, db)
+    assert updated["sync_mode"] == "detailed"
+    assert generation_source_fingerprint(project.run_dir, old) != generation_source_fingerprint(project.run_dir, updated)
+    assert project.get_step_status()["8"] == "pending_reconfirmation"
+    assert db.commits == 1
+    assert previous_video.read_bytes() == b"previous-output"
+    routes.update_digital_human_config_with_impact(project, {"sync_mode": "detailed"}, db)
+    assert db.commits == 1
+
+
 def test_identical_uploaded_presenter_is_noop_and_replacement_keeps_old_output(
     tmp_path: Path,
     monkeypatch,

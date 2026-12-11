@@ -107,6 +107,7 @@
 ### 3. 待测推理参数（5080 16G）
 - **默认日常档（`sync_mode="fast"`）**：`--inference_steps 12 --guidance_scale 1.5 --enable_deepcache`（**待测耗时**）
 - **精修终片档（`sync_mode="accurate"`）**：`--inference_steps 20 --guidance_scale 1.5 --enable_deepcache`（**待测耗时**）
+- **细致档（`sync_mode="detailed"`）**：30 步、引导强度 1.5，关闭 DeepCache。RTX 5080 上单独测试 5 秒素材约 3 分钟；实际课程耗时和右下角小窗效果需以项目成片验证为准。
 
 ---
 
@@ -146,3 +147,7 @@
 Windows 部署配置由 `PPT_DIGITAL_HUMAN_LATENTSYNC_REPO`、`PPT_DIGITAL_HUMAN_LATENTSYNC_PYTHON`、`PPT_DIGITAL_HUMAN_LATENTSYNC_CONFIG`、`PPT_DIGITAL_HUMAN_LATENTSYNC_CKPT` 提供。安装好外部环境后运行 `scripts/start_digital_human_stack.ps1`。健康检查验证推理脚本、解释器、配置和模型文件是否存在。官方标注 1.6 推理显存最低 18 GB，RTX 5080 16 GB 的实际显存峰值、口型质量与吞吐仍待真机验收。见 [LatentSync 官方说明](https://github.com/bytedance/LatentSync#-inference)。
 
 Agent API 4.0.0 使用 `latentsync` 和 `upload` 两个模式。实拍底片仍经 avatars 上传，动作模板和数字人 ComfyUI 工作流入口已移除。FFmpeg 媒体链路可在模型替身下验证，真实模型场景在能力覆盖表标记为 partial。
+
+## 画质调整
+
+底片规范化、按页截取和最终页片段编码使用 H.264 CRF 16，减少反复编码带来的细节损失。已保存的旧底片仍使用先前版本的编码质量，重新上传原始视频可生成新的高质量底片。使用同一 720p 素材和 5 秒旁白在 RTX 5080 上实测，12 步耗时 59.0 秒，20 步耗时 78.5 秒。两者的同一时刻抽帧中，背景细节较旧输出改善，嘴部细节仍受模型重绘和源画面人物尺寸限制。口型听视质量仍需人工审看。

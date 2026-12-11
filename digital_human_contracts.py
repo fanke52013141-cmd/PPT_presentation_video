@@ -33,6 +33,12 @@ class DigitalHumanShortVideoPolicy(str, Enum):
     loop = "loop"
 
 
+class DigitalHumanSyncMode(str, Enum):
+    fast = "fast"
+    accurate = "accurate"
+    detailed = "detailed"
+
+
 #: Live footage lip-sync or direct finished-video upload.
 DIGITAL_HUMAN_MODES = tuple(mode.value for mode in DigitalHumanMode)
 DIGITAL_HUMAN_DEFAULT_MODE = DigitalHumanMode.latentsync.value
@@ -45,6 +51,7 @@ DEFAULT_MOTION_SOURCE = DigitalHumanMotionSource.default.value
 #: Short uploaded-video handling: reject or loop the uploaded presenter video.
 SHORT_VIDEO_POLICIES = tuple(policy.value for policy in DigitalHumanShortVideoPolicy)
 DEFAULT_SHORT_VIDEO_POLICY = DigitalHumanShortVideoPolicy.reject.value
+SYNC_MODES = tuple(mode.value for mode in DigitalHumanSyncMode)
 
 #: Presenter window shapes.
 WINDOW_SHAPES = ("circle", "rect")

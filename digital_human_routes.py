@@ -44,6 +44,7 @@ from digital_human_contracts import (
     DEFAULT_CIRCLE,
     DIGITAL_HUMAN_MODES,
     SHORT_VIDEO_POLICIES,
+    SYNC_MODES,
     default_config,
     digital_human_render_config,
     load_config,
@@ -171,7 +172,7 @@ def update_digital_human_config(project: Project, payload: Dict[str, Any]) -> Di
     """
     previous = _load_config(project)
     cfg = _load_config(project)
-    if "sync_mode" in payload and payload["sync_mode"] not in {"fast", "accurate"}:
+    if "sync_mode" in payload and payload["sync_mode"] not in SYNC_MODES:
         raise HTTPException(status_code=422, detail="请选择有效的口型质量档位")
     if "mode" in payload and payload["mode"] not in DIGITAL_HUMAN_MODES:
         raise HTTPException(status_code=400, detail="不支持的数字人模式")
@@ -437,7 +438,7 @@ async def upload_dh_avatar(
     digest = sha256_bytes(content)
     with project_artifact_lock(project.run_dir):
         reusable = next((avatar for avatar, saved_hash in project_avatars(project.run_dir).items()
-                         if saved_hash == "footage-v1:" + digest), None)
+                         if saved_hash == "footage-v2:" + digest), None)
     if reusable:
         return {"success": True, "avatar_id": reusable, "name": name, "reused": True}
     import tempfile
@@ -452,7 +453,7 @@ async def upload_dh_avatar(
         result = client.upload_avatar(name, tmp_path)
         if result.get("avatar_id"):
             with project_artifact_lock(project.run_dir):
-                register_project_avatar(project.run_dir, result["avatar_id"], "footage-v1:" + digest)
+                register_project_avatar(project.run_dir, result["avatar_id"], "footage-v2:" + digest)
         return result
     except DigitalHumanUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc))
@@ -477,7 +478,7 @@ def list_dh_avatars(project_id: str, db: Session = Depends(get_db)) -> Dict[str,
     try:
         owned = project_avatars(project.run_dir)
         return {"success": True, "avatars": [avatar for avatar in client.list_avatars()
-                                             if str(owned.get(avatar.get("avatar_id"), "")).startswith("footage-v1:")]}
+                                             if str(owned.get(avatar.get("avatar_id"), "")).startswith(("footage-v1:", "footage-v2:"))]}
     except DigitalHumanUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
@@ -497,7 +498,7 @@ def _submit_dh(project: Project, slide_id: str, payload: Dict[str, Any]) -> Dict
         avatar = str(payload.get("avatar_id") or cfg.get("avatar_id") or "").strip()
         if not avatar:
             raise HTTPException(status_code=400, detail="请先上传并选择真人实拍底片")
-        if not str(project_avatars(project.run_dir).get(avatar, "")).startswith("footage-v1:"):
+        if not str(project_avatars(project.run_dir).get(avatar, "")).startswith(("footage-v1:", "footage-v2:")):
             raise HTTPException(status_code=403, detail="实拍底片不属于当前项目")
         if avatar != cfg.get("avatar_id"):
             raise HTTPException(status_code=409, detail="请先保存实拍底片选择，再生成视频")

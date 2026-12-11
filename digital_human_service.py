@@ -41,7 +41,7 @@ from urllib.parse import urlsplit
 # 复用项目已有的 killable 子进程执行器（超时后终止整个进程树，含孙进程）
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runtime_support import run_subprocess_killable
-from digital_human_contracts import DEFAULT_CIRCLE
+from digital_human_contracts import DEFAULT_CIRCLE, SYNC_MODES
 
 logger = logging.getLogger("PPTStudio.DigitalHuman")
 
@@ -814,8 +814,8 @@ def create_job(payload: Dict[str, Any]) -> Dict[str, Any]:
     audio_path_raw = str(payload.get("audio_path") or "").strip()
     slide_id = str(payload.get("slide_id") or "slide_000").strip()
     sync_mode = str(payload.get("sync_mode") or "accurate").strip()
-    if sync_mode not in ("accurate", "fast"):
-        sync_mode = "accurate"
+    if sync_mode not in SYNC_MODES:
+        raise HTTPException(status_code=422, detail="请选择有效的口型质量档位")
 
     if not re.fullmatch(r"av_[a-zA-Z0-9_-]+", avatar_id) or not audio_path_raw:
         raise HTTPException(status_code=400, detail="avatar_id 与 audio_path 必填")

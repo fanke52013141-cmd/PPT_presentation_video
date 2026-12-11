@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "4.1.0",
+  "agent_api_version": "4.3.0",
   "capabilities": [
     {
       "behavior_version": "3",
@@ -3640,7 +3640,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "project_id": "path"
       },
@@ -3649,7 +3649,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a181b96570e17b6a8f0fe307",
+      "contract_revision": "637ecc75c3b41ba5089c9533",
       "description": "Read presenter settings, per-slide outputs, and narration readiness.",
       "destructive": false,
       "domain": "digital_human",
@@ -3757,9 +3757,8 @@
                 "type": "string"
               },
               "sync_mode": {
-                "default": "fast",
-                "title": "Sync Mode",
-                "type": "string"
+                "$ref": "#/$defs/DigitalHumanSyncMode",
+                "default": "fast"
               },
               "upload_short_video_policy": {
                 "default": "reject",
@@ -3785,6 +3784,15 @@
               "upload"
             ],
             "title": "DigitalHumanMode",
+            "type": "string"
+          },
+          "DigitalHumanSyncMode": {
+            "enum": [
+              "fast",
+              "accurate",
+              "detailed"
+            ],
+            "title": "DigitalHumanSyncMode",
             "type": "string"
           },
           "DigitalHumanVideoLayout": {
@@ -3859,7 +3867,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "config": "body",
         "project_id": "path"
@@ -3869,7 +3877,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "220e25d1c930f11745e9706e",
+      "contract_revision": "b4f508c2472ddf75db9a9944",
       "description": "Configure live footage with LatentSync 1.6 or direct presenter-video upload. Only supplied fields change.",
       "destructive": false,
       "domain": "digital_human",
@@ -4003,15 +4011,14 @@
               "sync_mode": {
                 "anyOf": [
                   {
-                    "type": "string"
+                    "$ref": "#/$defs/DigitalHumanSyncMode"
                   },
                   {
                     "type": "null"
                   }
                 ],
                 "default": null,
-                "description": "口型同步模式（例如 accurate）",
-                "title": "Sync Mode"
+                "description": "fast=12步，accurate=20步，detailed=30步且关闭加速（更慢）"
               },
               "upload_short_video_policy": {
                 "anyOf": [
@@ -4070,6 +4077,15 @@
               "loop"
             ],
             "title": "DigitalHumanShortVideoPolicy",
+            "type": "string"
+          },
+          "DigitalHumanSyncMode": {
+            "enum": [
+              "fast",
+              "accurate",
+              "detailed"
+            ],
+            "title": "DigitalHumanSyncMode",
             "type": "string"
           },
           "DigitalHumanVideoLayout": {
@@ -4202,9 +4218,8 @@
                 "type": "string"
               },
               "sync_mode": {
-                "default": "fast",
-                "title": "Sync Mode",
-                "type": "string"
+                "$ref": "#/$defs/DigitalHumanSyncMode",
+                "default": "fast"
               },
               "upload_short_video_policy": {
                 "default": "reject",
@@ -4230,6 +4245,15 @@
               "upload"
             ],
             "title": "DigitalHumanMode",
+            "type": "string"
+          },
+          "DigitalHumanSyncMode": {
+            "enum": [
+              "fast",
+              "accurate",
+              "detailed"
+            ],
+            "title": "DigitalHumanSyncMode",
             "type": "string"
           },
           "DigitalHumanVideoLayout": {
@@ -4384,7 +4408,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "10",
       "bindings": {
         "project_id": "path"
       },
@@ -4393,7 +4417,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9e90a1e964e8340d5385b202",
+      "contract_revision": "9b0e5f881721734affcd41ea",
       "description": "Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.",
       "destructive": false,
       "domain": "digital_human",
@@ -14655,7 +14679,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "7",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14666,7 +14690,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c902c9b396efa88c6f0cfc86",
+      "contract_revision": "2778bf28a55d6591e3669d1d",
       "description": "Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.",
       "destructive": false,
       "domain": "digital_human",
@@ -15177,7 +15201,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path"
       },
@@ -15186,7 +15210,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b5f41c712067c5af3cdfc0c5",
+      "contract_revision": "f4c79f3855a586215aa79da2",
       "description": "Upload one digital-human live-action MP4/MOV footage (multipart/form-data).",
       "destructive": false,
       "domain": "digital_human",
@@ -19222,5 +19246,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "89e7220309fefdcc"
+  "contract_hash": "fa558a73d5a8e171"
 }

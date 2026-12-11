@@ -405,7 +405,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="digital_human.config.get",
         version="1.3",
-        behavior_version="6",
+        behavior_version="7",
         status=CapabilityStatus.stable,
         description="Read presenter settings, per-slide outputs, and narration readiness.",
         request_model=BaseModel,
@@ -419,7 +419,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="digital_human.config.update",
         version="1.3",
-        behavior_version="6",
+        behavior_version="7",
         status=CapabilityStatus.stable,
         description="Configure live footage with LatentSync 1.6 or direct presenter-video upload. Only supplied fields change.",
         request_model=DigitalHumanConfigUpdateRequest,
@@ -447,7 +447,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="digital_human.generate",
         version="2.1",
-        behavior_version="8",
+        behavior_version="10",
         status=CapabilityStatus.stable,
         description="Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.",
         request_model=BaseModel,

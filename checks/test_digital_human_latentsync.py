@@ -9,7 +9,10 @@ import digital_human_latentsync as latentsync
 from scripts.media_tools import probe_media_duration_sec, resolve_media_tool
 
 
-def test_normalize_slice_wrap_and_publish_with_original_audio(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode,steps,cache", [
+    ("fast", "12", True), ("accurate", "20", True), ("detailed", "30", False),
+])
+def test_normalize_slice_wrap_and_publish_with_original_audio(tmp_path, monkeypatch, mode, steps, cache):
     ffmpeg = resolve_media_tool("ffmpeg")
     if not ffmpeg or not resolve_media_tool("ffprobe"):
         pytest.skip("FFmpeg and ffprobe are required")
@@ -41,7 +44,26 @@ def test_normalize_slice_wrap_and_publish_with_original_audio(tmp_path, monkeypa
                         lambda: (tmp_path, sys.executable, tmp_path / "config", tmp_path / "weights"))
     result = tmp_path / "result.mp4"
     latentsync.synthesize(footage, voice, result, ffmpeg, offset_sec=.88,
-                          sync_mode="fast", page_windows=[.76, .84])
+                          sync_mode=mode, page_windows=[.76, .84])
     assert len(calls) == 2
-    assert all(call[call.index("--inference_steps") + 1] == "12" for call in calls)
+    assert all(call[call.index("--inference_steps") + 1] == steps for call in calls)
+    assert all(("--enable_deepcache" in call) == cache for call in calls)
     assert probe_media_duration_sec(result) == pytest.approx(1.6, abs=.08)
+
+
+def test_worker_preserves_detailed_preset_for_job(tmp_path, monkeypatch):
+    import digital_human_service as worker
+
+    avatars = tmp_path / "avatars"
+    avatars.mkdir()
+    (avatars / "av_test.mp4").write_bytes(b"video")
+    audio = tmp_path / "voice.wav"
+    audio.write_bytes(b"audio")
+    monkeypatch.setattr(worker, "AVATAR_DIR", avatars)
+    monkeypatch.setattr(worker, "JOB_DIR", tmp_path / "jobs")
+    monkeypatch.setattr(worker, "_jobs", {})
+    monkeypatch.setattr(worker, "latentsync_ready", lambda: True)
+    monkeypatch.setattr(worker.threading.Thread, "start", lambda self: None)
+    response = worker.create_job({"avatar_id": "av_test", "audio_path": str(audio),
+                                  "sync_mode": "detailed"})
+    assert worker._jobs[response["job_id"]]["sync_mode"] == "detailed"

@@ -96,7 +96,7 @@ _DOMAIN_CAPABILITIES = (
 
 CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
-        id="project.state", version="1.1", behavior_version="3", status=CapabilityStatus.stable,
+        id="project.state", version="1.1", behavior_version="4", status=CapabilityStatus.stable,
         description="Observe eight visible steps, saved internal statuses, source-owned artifact checks, resource hashes, annotation decision, optional presenter readiness (motion/presenter/audio issues), render blocking reasons, pending impacts and authorized candidate actions. Read-only; not a render-success guarantee or a global concurrency lock. Actions marked requires_input need additional schema-valid input.",
         request_model=BaseModel, response_model=ProjectStateResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/state",
@@ -349,7 +349,7 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="video.render",
-        version="2.2", behavior_version="6",
+        version="2.2", behavior_version="7",
         status=CapabilityStatus.stable,
         description="Start video rendering for the project. Submission is rejected when image provenance, audio confirmation or an enabled digital-human presenter (motion/presenter/audio freshness) is not ready.",
         request_model=VideoRenderRequest,
@@ -405,7 +405,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="digital_human.config.get",
         version="1.3",
-        behavior_version="7",
+        behavior_version="8",
         status=CapabilityStatus.stable,
         description="Read presenter settings, per-slide outputs, and narration readiness.",
         request_model=BaseModel,
@@ -447,7 +447,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="digital_human.generate",
         version="2.1",
-        behavior_version="10",
+        behavior_version="11",
         status=CapabilityStatus.stable,
         description="Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.",
         request_model=BaseModel,

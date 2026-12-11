@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 4.3.0
-- **Contract Hash**: `fa558a73d5a8e171`
+- **Agent API Version**: 4.4.0
+- **Contract Hash**: `dde25ee1cdb67112`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -463,9 +463,9 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_annotation_jobs_cancel` — Request cancellation of one annotation job at a safe boundary.
 - `ppt_annotation_preview_export` — Export an annotation preview video for one slide; returns a token addressable by the download transport.
 - `ppt_digital_human_slide_generate` — Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.
-- `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing and submission_unknown are non-terminal; stale marks a result built from changed footage, quality or audio inputs.
+- `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal; stale marks a result built from changed footage, quality or audio inputs.
 - `ppt_digital_human_slide_compose` — Compose the slide video with the digital-human presenter overlay.
-- `ppt_digital_human_audio_export` — Export the full digital-human narration audio for the project.
+- `ppt_digital_human_audio_export` — Export full narration aligned to the final video timeline by default; align_to_video=false exports legacy gap-based audio unsuitable for presenter generation.
 - `ppt_digital_human_avatars_list` — List uploaded digital-human avatars.
 - `ppt_course_tree_get` — Read the full course/chapter/project tree.
 - `ppt_course_reorder` — Reorder courses with an ordered id list.

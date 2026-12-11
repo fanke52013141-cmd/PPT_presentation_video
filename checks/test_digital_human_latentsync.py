@@ -67,3 +67,24 @@ def test_worker_preserves_detailed_preset_for_job(tmp_path, monkeypatch):
     response = worker.create_job({"avatar_id": "av_test", "audio_path": str(audio),
                                   "sync_mode": "detailed"})
     assert worker._jobs[response["job_id"]]["sync_mode"] == "detailed"
+
+
+def test_worker_does_not_accept_job_if_persistence_fails(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    import digital_human_service as worker
+
+    avatars = tmp_path / "avatars"
+    avatars.mkdir()
+    (avatars / "av_test.mp4").write_bytes(b"video")
+    audio = tmp_path / "voice.wav"
+    audio.write_bytes(b"audio")
+    monkeypatch.setattr(worker, "AVATAR_DIR", avatars)
+    monkeypatch.setattr(worker, "JOB_DIR", tmp_path / "jobs")
+    monkeypatch.setattr(worker, "_jobs", {})
+    monkeypatch.setattr(worker, "latentsync_ready", lambda: True)
+    monkeypatch.setattr(worker.Path, "write_text", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(worker.threading.Thread, "start", lambda self: pytest.fail("must not start"))
+    with pytest.raises(HTTPException) as error:
+        worker.create_job({"avatar_id": "av_test", "audio_path": str(audio)})
+    assert error.value.status_code == 503
+    assert not worker._jobs

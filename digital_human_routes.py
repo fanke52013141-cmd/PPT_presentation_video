@@ -245,7 +245,7 @@ def _slide_digi_path(project: Project, slide_id: str) -> Path:
 def _digi_audio_hash(project: Project, slide_id: str) -> str:
     if slide_id == "full":
         from digital_human_audio_service import full_audio_current
-        if not full_audio_current(project.run_dir):
+        if not full_audio_current(project.run_dir, require_timeline=True):
             return ""
     audio_path = (
         _full_audio_path(project) if slide_id == "full"
@@ -505,8 +505,8 @@ def _submit_dh(project: Project, slide_id: str, payload: Dict[str, Any]) -> Dict
         audio = _full_audio_path(project) if slide_id == "full" else _slide_audio_path(project, slide_id)
         if slide_id == "full":
             from digital_human_audio_service import full_audio_current
-            if not full_audio_current(project.run_dir):
-                raise HTTPException(status_code=409, detail="整段语音缺失或已过期，请重新导出整段语音")
+            if not full_audio_current(project.run_dir, require_timeline=True):
+                raise HTTPException(status_code=409, detail="整段语音缺失或视频时间线已变化，请重新导出与视频对齐的整段语音")
         if not audio.is_file():
             raise HTTPException(status_code=400, detail="旁白音频未生成")
         from tts_artifacts import is_audio_confirmed
@@ -520,15 +520,10 @@ def _submit_dh(project: Project, slide_id: str, payload: Dict[str, Any]) -> Dict
         windows = []
         if slide_id == "full":
             from pipeline_lifecycle import read_json_file
-            from scripts.media_tools import probe_media_duration_sec
-
             record = read_json_file(audio.with_suffix(".source.json")) or {}
-            gap = float(record.get("gap_sec", 0))
-            for sid in read_contract_slide_ids(project.run_dir):
-                seconds = probe_media_duration_sec(_slide_audio_path(project, sid))
-                if seconds is None:
-                    raise ValueError("页面旁白时长无法读取")
-                windows.append(seconds + gap)
+            from digital_human_audio_service import PRESENTER_RENDER_FPS
+            for item in record.get("timeline", []):
+                windows.append((item["end_frame"] - item["start_frame"]) / PRESENTER_RENDER_FPS)
         return {"avatar_id": avatar, "audio_path": str(audio), "slide_id": slide_id,
                 "page_windows": windows,
                 "backend": "latentsync", "offset_sec": footage_offset(project.run_dir, slide_id),
@@ -595,8 +590,12 @@ def get_dh_job(
                 if str(item.get("job_id") or "") != job_id:
                     return {"success": True, "job": {**job, "stale": True}}
                 if presenter_source_stale(project.run_dir, cfg, item, pending=True, slide_id=slide_id):
+                    item["status"] = "stale_source"
+                    _save_config(project, cfg)
                     return {"success": True, "job": {**job, "stale": True, "video_exists": False}}
                 if str(item.get("audio_sha256") or "") != _digi_audio_hash(project, slide_id):
+                    item["status"] = "stale_audio"
+                    _save_config(project, cfg)
                     return {"success": True, "job": {**job, "stale": True, "video_exists": False}}
                 if ((item.get("published") or {}).get("job_id") == job_id
                         and _slide_digi_path(project, slide_id).is_file()):
@@ -619,6 +618,11 @@ def get_dh_job(
                                 or presenter_source_stale(project.run_dir, latest, latest_item, pending=True, slide_id=slide_id)
                                 or str(latest_item.get("audio_sha256") or "") != _digi_audio_hash(project, slide_id)):
                             job = {**job, "stale": True}
+                            if str(latest_item.get("job_id") or "") == job_id:
+                                latest_item["status"] = "stale_source"
+                                _save_config(project, latest)
+                        elif ((latest_item.get("published") or {}).get("job_id") == job_id and dest.is_file()):
+                            published = True
                         else:
                             os.replace(temporary, dest)
                             latest_item["status"] = "done"
@@ -640,15 +644,22 @@ def get_dh_job(
                                 _mark_digital_human_output_changed(project, db)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("download digi failed: %s", exc)
+                    job = {**job, "publication_error": "数字人视频保存失败，请检查磁盘空间和权限，系统将继续尝试。"}
                 finally:
                     try:
                         temporary.unlink()
                     except FileNotFoundError:
                         pass
                 job = {**job, "video_exists": published,
-                       "status": "done" if published or job.get("stale") else "processing",
+                       "status": "done" if published or job.get("stale") else "publication_failed",
                        "publication_pending": not published and not job.get("stale")}
     return {"success": True, "job": job}
+
+
+@router.on_event("startup")
+def start_presenter_result_monitor() -> None:
+    from digital_human_result_monitor import start_monitor
+    start_monitor()
 
 
 @router.get("/api/projects/{project_id}/digital-human/slides/{slide_id}/video")
@@ -797,9 +808,13 @@ def export_full_audio(
     ids = read_contract_slide_ids(project.run_dir)
     gap = (payload or {}).get("gap_sec", 0.6)
     try:
+        align_to_video = (payload or {}).get("align_to_video", True)
+        if not isinstance(align_to_video, bool):
+            raise ValueError("align_to_video 必须为布尔值")
         result = export_audio(project.run_dir, ids, [_slide_audio_path(project, sid) for sid in ids],
             _full_audio_path(project), gap=0.6 if gap is None else gap, ffmpeg=_find_ffmpeg(),
-            run_command=subprocess.run, probe=lambda path: probe_media_duration_sec(path, repo_root=REPO_ROOT))
+            run_command=subprocess.run, probe=lambda path: probe_media_duration_sec(path, repo_root=REPO_ROOT),
+            align_to_video=align_to_video)
     except FullAudioConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ValueError, TypeError) as exc:

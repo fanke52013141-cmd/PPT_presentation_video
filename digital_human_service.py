@@ -180,7 +180,7 @@ def _job_file(job_id: str) -> Path:
     return JOB_DIR / f"{job_id}.json"
 
 
-def _persist_job(job: Dict[str, Any]) -> None:
+def _persist_job(job: Dict[str, Any], *, required: bool = False) -> None:
     try:
         JOB_DIR.mkdir(parents=True, exist_ok=True)
         tmp = _job_file(job["job_id"]).with_suffix(".json.tmp")
@@ -189,6 +189,8 @@ def _persist_job(job: Dict[str, Any]) -> None:
         )
         tmp.replace(_job_file(job["job_id"]))
     except OSError as exc:  # pragma: no cover
+        if required:
+            raise
         logger.warning("persist job failed: %s", exc)
 
 
@@ -882,8 +884,11 @@ def create_job(payload: Dict[str, Any]) -> Dict[str, Any]:
             "output_path": str(output_path),
             "created_at": _now(),
         }
+        try:
+            _persist_job(job, required=True)
+        except OSError as exc:
+            raise HTTPException(status_code=503, detail="数字人任务无法保存，请检查磁盘空间和权限后重试") from exc
         _jobs[job_id] = job
-        _persist_job(job)
 
     thread = threading.Thread(target=_execute_job, args=(job_id,), daemon=True)
     thread.start()

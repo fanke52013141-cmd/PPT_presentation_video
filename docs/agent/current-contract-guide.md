@@ -176,7 +176,7 @@ method/path 走专用 HTTP 传输，不能用 invoke 下载或上传。自由形
 使用 `payload` 信封字段，字段级校验仍由 source-owned 服务负责；
 `project.change_preview` 提供合约变更的只读影响预检。
 
-## 数字人讲师（API 4.3.0）
+## 数字人讲师（API 4.4.0）
 
 可见 Step 7 可选择 `latentsync`（上传人物视频并按已确认旁白对口型）或 `upload`（直接上传成品视频）。数字人是可选步骤。
 `digital_human.config.get/update` 共享 Web 的配置、校验与来源失效规则。
@@ -192,6 +192,8 @@ method/path 走专用 HTTP 传输，不能用 invoke 下载或上传。自由形
 | `shape` / `circle` / `video` / `position` / `border` | — | 窗口布局和样式 |
 
 切换质量档位会使既有讲师结果需要重新生成，旧视频保留；重复保存相同值是 no-op。生成需要选用本项目底片和已确认旁白。生成任务通过 `digital_human.generate` / `digital_human.slide.generate` 提交，并通过 `digital_human.jobs.get` 查询；结果未知时检查原任务，不使用新幂等键盲目重试。上传素材和下载视频属于文件传输，按发现目录中的 HTTP 契约操作。
+
+`digital_human.audio.export` 默认按最终视频逐页时间线导出，页面时间线改变后需重新导出并生成讲师视频。设置 `align_to_video=false` 只用于按固定间隔导出音频，不能用于整段数字人生成。结果由后台恢复并发布；`publication_failed` 表示结果保存失败且可继续查询同一任务重试。
 
 ## 精确产物与二进制下载
 

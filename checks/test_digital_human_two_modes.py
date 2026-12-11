@@ -48,3 +48,21 @@ def test_invalid_source_configuration_has_no_side_effects(tmp_path, payload):
         routes.update_digital_human_config(FakeProject(tmp_path), payload)
     assert error.value.status_code == 400
     assert not (tmp_path / "planning/digital_human.json").exists()
+
+
+def test_publication_failure_reports_recoverable_status(tmp_path, monkeypatch):
+    project, db = FakeProject(tmp_path), FakeSession()
+    cfg = routes.update_digital_human_config(project, {"mode": "latentsync", "avatar_id": "av_original"})
+    cfg["slides"] = {"full": {"job_id": "job_test", "status": "processing", "audio_sha256": "audio"}}
+    routes._save_config(project, cfg)
+    monkeypatch.setattr(routes, "_project_or_404", lambda *args: project)
+    monkeypatch.setattr(routes, "presenter_source_stale", lambda *args, **kwargs: False)
+    monkeypatch.setattr(routes, "_digi_audio_hash", lambda *args: "audio")
+    def fail(*args):
+        raise OSError("disk full")
+    monkeypatch.setattr(routes, "get_digital_human_client", lambda: SimpleNamespace(
+        get_job=lambda job_id: {"status": "done", "slide_id": "full"}, download_result=fail))
+    result = routes.get_dh_job(project.id, "job_test", db)["job"]
+    assert result["status"] == "publication_failed"
+    assert result["publication_pending"]
+    assert "保存失败" in result["publication_error"]

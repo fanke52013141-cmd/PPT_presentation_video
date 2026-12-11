@@ -95,7 +95,7 @@ def presenter_audio_stale(run_dir: str | Path, entry: dict, slide_id: str) -> bo
     if slide_id == "full":
         from digital_human_audio_service import full_audio_current
         path = Path(run_dir) / "planning/digital_human/audio_full.mp3"
-        return not full_audio_current(run_dir) or stored != sha256_file(path)
+        return not full_audio_current(run_dir, require_timeline=True) or stored != sha256_file(path)
     return stored != sha256_file(Path(run_dir) / "slides" / slide_id / "voice.mp3")
 
 

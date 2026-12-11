@@ -24,7 +24,7 @@ def test_audio_export_failure_cleans_temporary_files(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "_find_ffmpeg", lambda: "fake-ffmpeg")
     monkeypatch.setattr(routes.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=1, stderr="transcode failed"))
     with pytest.raises(HTTPException) as exc:
-        routes.export_full_audio("p", {}, None)
+        routes.export_full_audio("p", {"align_to_video": False}, None)
     assert exc.value.status_code == 500
     assert not (output.parent / ".tmp_audio_export").exists()
 

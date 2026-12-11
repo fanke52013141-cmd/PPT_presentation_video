@@ -78,3 +78,31 @@ def test_metadata_failure_restores_previous_audio(tmp_path, monkeypatch):
         export(tmp_path, ids, files, output, gap=.6)
     assert (output.read_bytes(), record.read_bytes()) == before
     assert not list(output.parent.glob("*.rollback"))
+
+
+def test_presenter_audio_follows_render_timing_and_becomes_stale_on_edit(tmp_path):
+    ids, files, output = setup_audio(tmp_path)
+    for path in files:
+        subprocess.run([resolve_media_tool("ffmpeg"), "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "sine=frequency=800:duration=1", "-f", "wav", str(path)], check=True)
+    for index, sid in enumerate(ids):
+        folder = tmp_path / "slides" / sid
+        (folder / "audio_timeline.json").write_text(json.dumps({"audio_start_sec": .45, "duration_sec": 1.45, "segments": []}))
+        animation = {"events": [{"at": 0, "duration": 2.4}], "duration_sec": 2.4} if index == 0 else {"events": []}
+        (folder / "animation_timeline.json").write_text(json.dumps(animation))
+    result = service.export_full_audio(tmp_path, ids, files, output, gap=.4,
+        ffmpeg=resolve_media_tool("ffmpeg"), run_command=subprocess.run,
+        probe=probe_media_duration_sec, align_to_video=True)
+    record = json.loads(output.with_suffix(".source.json").read_text())
+    assert record["timeline"][0]["audio_offset_frames"] == 14
+    assert record["timeline"][1]["start_frame"] == 72
+    assert result["duration_sec"] == pytest.approx(4.25, abs=.12)
+    detection = subprocess.run([resolve_media_tool("ffmpeg"), "-hide_banner", "-i", str(output), "-af",
+                                "silencedetect=noise=-35dB:d=0.1", "-f", "null", "-"],
+                               capture_output=True, text=True, check=True)
+    import re
+    ends = [float(value) for value in re.findall(r"silence_end: ([0-9.]+)", detection.stderr)]
+    assert ends[:2] == pytest.approx([14 / 30, (72 + 14) / 30], abs=.06)
+    assert service.full_audio_current(tmp_path, require_timeline=True)
+    (tmp_path / "slides" / ids[1] / "audio_timeline.json").write_text(json.dumps({"audio_start_sec": .8, "duration_sec": 1.8, "segments": []}))
+    assert not service.full_audio_current(tmp_path, require_timeline=True)

@@ -688,10 +688,21 @@
     dhState.polling[jobId] = true;
     var label = slideId === "full" ? "整段" : "页面 " + slideId;
     try {
-      for (var i = 0; i < 3600; i++) {
+      var lastWarning = 0;
+      while (true) {
         await sleep(2000);
         if (projectId() !== pid) return;
-        var res = await API.get(PROJECT_PREFIX + "/" + encodeURIComponent(pid) + "/digital-human/jobs/" + encodeURIComponent(jobId), { silent: true });
+        var res;
+        try {
+          res = await API.get(PROJECT_PREFIX + "/" + encodeURIComponent(pid) + "/digital-human/jobs/" + encodeURIComponent(jobId), { silent: true });
+        } catch (error) {
+          if (Date.now() - lastWarning > 60000) {
+            showToast("暂时无法查询数字人任务，正在重试；请勿重复提交。");
+            lastWarning = Date.now();
+          }
+          await sleep(5000);
+          continue;
+        }
         if (projectId() !== pid) return;
         var job = res && res.job ? res.job : res;
         if (job && job.stale) {
@@ -719,6 +730,13 @@
           markSlideStatus(slideId, "failed");
           if (!silent) showToast("该任务不可用，请确认模型与服务状态");
           break;
+        } else if (status === "publication_failed") {
+          markSlideStatus(slideId, "publishing");
+          if (Date.now() - lastWarning > 60000) {
+            showToast(job.publication_error || "数字人视频保存失败，正在重试。");
+            lastWarning = Date.now();
+          }
+          await sleep(5000);
         } else {
           markSlideStatus(slideId, status || "processing");
         }
@@ -759,7 +777,7 @@
       setUiTaskState(statusEl, 'running', '正在合并 ' + ready + ' 页音频');
       renderPageTaskState(statusEl.parentElement, 'digital-human-submit', 'running', '正在准备数字人视频与旁白音频', 'video');
       var gapSec = dhState.config.mode === "latentsync" ? 0.4 : 0.6;
-      var exportRes = await API.post(base() + "/export-audio", { gap_sec: gapSec }, { timeoutMs: 900000 });
+      var exportRes = await API.post(base() + "/export-audio", { gap_sec: gapSec, align_to_video: true }, { timeoutMs: 900000 });
       if (projectId() !== pid) return;
       if (!exportRes || !exportRes.success) {
         setUiTaskState(statusEl, 'error', "音频合并失败");

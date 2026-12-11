@@ -156,10 +156,10 @@ CAPABILITIES = [
     _cap(
         id="digital_human.jobs.get",
         version="1.3",
-        behavior_version="6",
+        behavior_version="7",
         description=(
             "Read one digital-human generation job by id. waiting_external, "
-            "publishing and submission_unknown are non-terminal; stale marks a "
+            "publishing, publication_failed and submission_unknown are non-terminal; stale marks a "
             "result built from changed footage, quality or audio inputs."
         ),
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/jobs/{job_id}",
@@ -194,8 +194,8 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="digital_human.audio.export", version="1.1", behavior_version="2",
-        description="Export the full digital-human narration audio for the project.",
+        id="digital_human.audio.export", version="1.1", behavior_version="3",
+        description="Export full narration aligned to the final video timeline by default; align_to_video=false exports legacy gap-based audio unsuitable for presenter generation.",
         request_model=OptionalFreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/export-audio",
         cli_command="digital-human export-audio",

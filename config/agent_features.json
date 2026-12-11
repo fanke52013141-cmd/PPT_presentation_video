@@ -1259,7 +1259,7 @@
       "digital_human.jobs.get"
     ],
     "coverage": "partial",
-    "reason": "LatentSync 1.6 live-footage contract and isolated scenarios are implemented. Real target-GPU acceptance remains pending."
+    "reason": "Isolated scenarios cover failed publication and account-scoped background recovery. Real target-GPU acceptance of automatic publication remains pending."
   },
   "digital_human_routes.get_dh_slide_video": {
     "source": "digital_human_routes.py",
@@ -1322,8 +1322,8 @@
     "capabilities": [
       "digital_human.audio.export"
     ],
-    "coverage": "complete",
-    "reason": "Local ComfyUI real non-mock acceptance 2026-10-30: avatar, single/full jobs, source-checked audio, exact-engine-ID recovery, verified downloads and audio-preserving composition; isolated scenarios cover failed media and stale inputs."
+    "coverage": "partial",
+    "reason": "Isolated FFmpeg scenarios verify audio offsets, animation extension and timing freshness. Full multi-page render and presenter lip-sync acceptance remains pending."
   },
   "digital_human_routes.get_full_audio": {
     "source": "digital_human_routes.py",

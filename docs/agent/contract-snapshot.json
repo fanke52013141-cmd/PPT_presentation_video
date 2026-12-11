@@ -1,8 +1,8 @@
 {
-  "agent_api_version": "4.3.0",
+  "agent_api_version": "4.4.0",
   "capabilities": [
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path"
       },
@@ -11,7 +11,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "85ac16d203864282f018203f",
+      "contract_revision": "e63e6dd71605f4b912fbc5e6",
       "description": "Observe eight visible steps, saved internal statuses, source-owned artifact checks, resource hashes, annotation decision, optional presenter readiness (motion/presenter/audio issues), render blocking reasons, pending impacts and authorized candidate actions. Read-only; not a render-success guarantee or a global concurrency lock. Actions marked requires_input need additional schema-valid input.",
       "destructive": false,
       "domain": "project",
@@ -3151,7 +3151,7 @@
       "version": "2.0"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path"
@@ -3161,7 +3161,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "1aa83bfae330931a7975f5a9",
+      "contract_revision": "db52a9d29c8ebde9f573d15d",
       "description": "Start video rendering for the project. Submission is rejected when image provenance, audio confirmation or an enabled digital-human presenter (motion/presenter/audio freshness) is not ready.",
       "destructive": false,
       "domain": "video",
@@ -3640,7 +3640,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "project_id": "path"
       },
@@ -3649,7 +3649,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "637ecc75c3b41ba5089c9533",
+      "contract_revision": "6960f6142e2fe8e55b49b86e",
       "description": "Read presenter settings, per-slide outputs, and narration readiness.",
       "destructive": false,
       "domain": "digital_human",
@@ -4408,7 +4408,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "10",
+      "behavior_version": "11",
       "bindings": {
         "project_id": "path"
       },
@@ -4417,7 +4417,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9b0e5f881721734affcd41ea",
+      "contract_revision": "ac5dcd28a12067653c7c1104",
       "description": "Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.",
       "destructive": false,
       "domain": "digital_human",
@@ -14751,7 +14751,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -14761,8 +14761,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b33b3fe541fa085a60ac1410",
-      "description": "Read one digital-human generation job by id. waiting_external, publishing and submission_unknown are non-terminal; stale marks a result built from changed footage, quality or audio inputs.",
+      "contract_revision": "3cd9680d04ab34b3403f1c5a",
+      "description": "Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal; stale marks a result built from changed footage, quality or audio inputs.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.jobs.get",
@@ -14986,7 +14986,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14996,8 +14996,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "82560944eb3b0387158a3207",
-      "description": "Export the full digital-human narration audio for the project.",
+      "contract_revision": "493eadaed52f4f06e3edab4b",
+      "description": "Export full narration aligned to the final video timeline by default; align_to_video=false exports legacy gap-based audio unsuitable for presenter generation.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.audio.export",
@@ -19246,5 +19246,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "fa558a73d5a8e171"
+  "contract_hash": "dde25ee1cdb67112"
 }

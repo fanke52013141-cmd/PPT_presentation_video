@@ -1202,6 +1202,10 @@ def synthesize_tts_resumable(
                             logger.info("TTS loudness normalized for %s (target=%s LUFS)", slide_id, norm_res.get("target_i_lufs"))
                     except Exception:
                         logger.debug("TTS loudness normalization skipped for %s", slide_id, exc_info=True)
+                    staged = job["stage_paths"]
+                    timeline = json.loads(Path(staged["timeline"]).read_text(encoding="utf-8-sig"))
+                    timeline["generated_srt_sha256"] = sha256_file(Path(staged["srt"]))
+                    write_json_atomic(staged["timeline"], timeline)
                     if not _promote_staged_tts_outputs(job, project, db):
                         failed_slides.append({
                             "slide_id": slide_id,

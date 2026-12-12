@@ -287,3 +287,36 @@ def test_ffmpeg_crossfade_mixes_pixels_and_preserves_frame_count(tmp_path: Path)
         "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
     ])
     assert abs(len(end_samples) // 2 - 3 * 48000) <= 1024
+
+
+def test_concurrent_snapshots_preserve_previous_assets(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    runner = _make_runner(tmp_path, [])
+    project = SimpleNamespace(run_dir=tmp_path / "run1")
+    remotion = tmp_path / "remotion"
+    monkeypatch.setenv("PPT_STUDIO_REMOTION_BUNDLE_CACHE", "1")
+    barrier = threading.Barrier(3)
+
+    def bundle(args, **kwargs):
+        def option(key):
+            return Path(next(a.split("=", 1)[1] for a in args if a.startswith(key + "=")))
+        output = option("--out-dir")
+        shutil.copytree(option("--public-dir"), output / "public")
+        (output / "index.html").touch()
+        barrier.wait(timeout=5)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(rr, "run_subprocess_killable", bundle)
+    asset = Path("runtime/run1/slide_001/voice.mp3")
+
+    def build(index):
+        public = tmp_path / str(index) / "public"
+        (public / asset).parent.mkdir(parents=True)
+        (public / asset).write_bytes(bytes([index % 2]))
+        return Path(runner._ensure_remotion_bundle(project, remotion, "npx", public))
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        a, b, c = pool.map(build, range(3))
+    assert a == c and a != b
+    assert (a / "public" / asset).read_bytes() == bytes([0])
+    assert (b / "public" / asset).read_bytes() == bytes([1])

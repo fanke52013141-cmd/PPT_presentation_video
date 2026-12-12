@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 import uuid
 from generation_control import GenerationStopped
 from typing import Any, Callable
@@ -79,21 +80,19 @@ class RemotionRunner:
         set_stage("building_reveal")
         self.dependencies.build_reveal_assets(project)
         self._bind_timeline(project, set_stage)
-        props, public_dir = self._build_remotion_props(
-            project,
-            set_stage,
-            slide_id=slide_id,
-        )
-        self._ensure_remotion_dependencies(project)
-        output_path, output_filename = self._render_video(
-            project,
-            props,
-            public_dir,
-            output_dir,
-            set_stage,
-            encoder_selection,
-            slide_id=slide_id,
-        )
+        with tempfile.TemporaryDirectory(prefix="ppt-render-") as scratch:
+            job = Path(scratch)
+            props, public_dir = self._build_remotion_props(
+                project, set_stage, slide_id=slide_id, job=job,
+            )
+            self._ensure_remotion_dependencies(project)
+            output_path, output_filename = self._render_video(
+                project, props, public_dir, output_dir, set_stage, encoder_selection,
+                slide_id=slide_id,
+            )
+            if not slide_id:
+                from pipeline_lifecycle import write_json_atomic
+                write_json_atomic(Path(project.run_dir) / "remotion_props.json", props)
         try:
             color_validation = self._validate_render_color(
                 project, output_path, set_stage, encoder_selection,
@@ -272,6 +271,7 @@ class RemotionRunner:
         set_stage: Callable[[str], None],
         *,
         slide_id: str | None = None,
+        job: Path | None = None,
     ) -> tuple[dict[str, Any], Path]:
         set_stage("building_props")
         script = (
@@ -279,7 +279,7 @@ class RemotionRunner:
             / "scripts"
             / "build_remotion_props.py"
         )
-        public_dir = (
+        public_dir = job / "public" if job else (
             self.config.repo_root
             / "scripts"
             / "remotion"
@@ -305,6 +305,8 @@ class RemotionRunner:
             "--height",
             str(canvas["height"]),
         ]
+        props_path = (job or Path(project.run_dir)) / ("remotion_props.preview.json" if slide_id else "remotion_props.json")
+        cmd.extend(["--out", str(props_path)])
         if slide_id:
             cmd.extend(["--slide-id", str(slide_id)])
         result = self.dependencies.run_subprocess_bounded(
@@ -332,7 +334,6 @@ class RemotionRunner:
             elapsed_sec=round(time.time() - started, 3),
             stdout=(result.stdout or "").strip(),
         )
-        props_path = Path(project.run_dir) / "remotion_props.json"
         props = json.loads(props_path.read_text(encoding="utf-8"))
         return props, public_dir
 
@@ -385,21 +386,8 @@ class RemotionRunner:
             stdout=(result.stdout or "").strip(),
         )
 
-    def _ensure_remotion_bundle(
-        self,
-        project: Project,
-        remotion_dir: Path,
-        npx_cmd: str,
-    ) -> str:
-        """Cache the compiled Remotion bundle keyed by source file hashes.
-
-        Eliminates 5-12s of repeated Webpack/Rspack bundling on every render.
-        Falls back cleanly to 'src/index.tsx' if bundling is disabled or fails.
-        """
-        if os.environ.get("PPT_STUDIO_REMOTION_BUNDLE_CACHE", "1").strip() == "0":
-            return "src/index.tsx"
+    def _source_digest(self, remotion_dir: Path) -> str:
         import hashlib
-
         hasher = hashlib.sha256()
         tracked: list[Path] = []
         src_dir = remotion_dir / "src"
@@ -414,11 +402,43 @@ class RemotionRunner:
         for p in tracked:
             hasher.update(str(p.name).encode("utf-8"))
             hasher.update(p.read_bytes())
+        return hasher.hexdigest()
+
+    def _ensure_remotion_bundle(
+        self,
+        project: Project,
+        remotion_dir: Path,
+        npx_cmd: str,
+        public_dir: Path | None = None,
+    ) -> str:
+        """Cache the compiled Remotion bundle keyed by source file hashes.
+
+        Eliminates 5-12s of repeated Webpack/Rspack bundling on every render.
+        Falls back cleanly to 'src/index.tsx' if bundling is disabled or fails.
+        """
+        if os.environ.get("PPT_STUDIO_REMOTION_BUNDLE_CACHE", "1").strip() == "0":
+            return "src/index.tsx"
+        import hashlib
+
+        hasher = hashlib.sha256()
+        hasher.update(self._source_digest(remotion_dir).encode())
+        # Remotion embeds a snapshot of public/ in each bundle.
+        public_dir = public_dir or remotion_dir / "public"
+        runtime = public_dir / "runtime"
+        if getattr(project, "run_dir", None):
+            runtime /= Path(project.run_dir).name
+        for asset in sorted(runtime.rglob("*")):
+            if asset.is_file():
+                hasher.update(asset.relative_to(public_dir).as_posix().encode())
+                with asset.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        hasher.update(chunk)
         bundle_hash = hasher.hexdigest()[:16]
         bundle_root = remotion_dir / ".remotion_bundle"
         bundle_dir = bundle_root / bundle_hash
         if (bundle_dir / "index.html").is_file():
             return str(bundle_dir)
+        staging = bundle_root / uuid.uuid4().hex
         try:
             bundle_dir.parent.mkdir(parents=True, exist_ok=True)
             res = run_subprocess_killable(
@@ -427,7 +447,8 @@ class RemotionRunner:
                     "remotion",
                     "bundle",
                     "src/index.tsx",
-                    f"--out-dir={bundle_dir}",
+                    f"--out-dir={staging}",
+                    f"--public-dir={public_dir}",
                 ],
                 cwd=str(remotion_dir),
                 capture_output=True,
@@ -436,16 +457,22 @@ class RemotionRunner:
                 errors="replace",
                 timeout_sec=180,
             )
-            if res.returncode == 0 and (bundle_dir / "index.html").is_file():
-                # Prune stale older bundles
+            if res.returncode == 0 and (staging / "index.html").is_file():
+                try:
+                    staging.rename(bundle_dir)
+                except OSError:
+                    if not (bundle_dir / "index.html").is_file():
+                        raise
+                # Never evict a parallel render's fresh snapshot.
                 for sibling in bundle_root.iterdir():
-                    if sibling.is_dir() and sibling.name != bundle_hash:
-                        import shutil
-
+                    if (sibling != bundle_dir and re.fullmatch("[a-f0-9]{16}", sibling.name)
+                            and sibling.stat().st_mtime < time.time() - 86400):
                         shutil.rmtree(sibling, ignore_errors=True)
                 return str(bundle_dir)
         except Exception:
             pass
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
         return "src/index.tsx"
 
     def _slide_clip_cache_enabled(
@@ -520,6 +547,10 @@ class RemotionRunner:
             asset_hashes["digital_human_video"] = self._hash_public_asset(public_dir, dh.get("video_asset"))
 
         audio_mix = props.get("audio_mix") if isinstance(props.get("audio_mix"), dict) else {}
+        for event in (slide.get("annotation_timeline") or {}).get("events") or []:
+            for stroke in event.get("strokes") or []:
+                for frame in (stroke.get("ink") or {}).get("frames") or []:
+                    asset_hashes[frame] = self._hash_public_asset(public_dir, frame)
         per_slide_audio_mix = {
             "sfx_enabled": bool(audio_mix.get("sfx_enabled", True)),
             "sfx_volume": audio_mix.get("sfx_volume"),
@@ -528,7 +559,7 @@ class RemotionRunner:
             "pen_sfx_hash": self._hash_public_asset(public_dir, audio_mix.get("pen_sfx_asset")),
         }
         payload = {
-            "cache_version": "slide_clip_v1",
+            "cache_version": "slide_clip_v2",
             "bundle_key": bundle_key,
             "fps": props.get("fps", 30),
             "width": props.get("width", 1920),
@@ -776,7 +807,7 @@ class RemotionRunner:
         slides = props.get("slides") or []
         cache_dir = Path(project.run_dir) / "output" / ".slide_clip_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        bundle_key = Path(serve_entry).name if Path(serve_entry).is_dir() else str(serve_entry)
+        bundle_key = self._source_digest(remotion_dir)
 
         set_stage("rendering")
         started = time.time()
@@ -880,6 +911,7 @@ class RemotionRunner:
                             "ArticleVideo",
                             str(tmp_clip),
                             f"--props={tmp_props}",
+                            *([f"--public-dir={public_dir}"] if serve_entry == "src/index.tsx" else []),
                             "--codec=h264",
                             *format_args,
                             "--pixel-format=yuv420p",
@@ -1042,12 +1074,13 @@ class RemotionRunner:
             + f"_{uuid.uuid4().hex[:6]}.mp4"
         )
         output_path = output_dir / output_filename
-        props_path = Path(project.run_dir) / "remotion_props.json"
+        props_root = Path(project.run_dir) if public_dir == remotion_dir / "public" else public_dir.parent
+        props_path = props_root / ("remotion_props.preview.json" if slide_id else "remotion_props.json")
         npx_cmd = "npx.cmd" if sys.platform == "win32" else "npx"
         remotion_hardware_acceleration = _remotion_hardware_acceleration(
             encoder_selection
         )
-        serve_entry = self._ensure_remotion_bundle(project, remotion_dir, npx_cmd)
+        serve_entry = self._ensure_remotion_bundle(project, remotion_dir, npx_cmd, public_dir)
         image_format = str(
             get_config_value(
                 project,
@@ -1110,6 +1143,7 @@ class RemotionRunner:
             "ArticleVideo",
             str(output_path),
             f"--props={props_path}",
+            *([f"--public-dir={public_dir}"] if serve_entry == "src/index.tsx" else []),
             "--codec=h264",
             *format_args,
             "--pixel-format=yuv420p",

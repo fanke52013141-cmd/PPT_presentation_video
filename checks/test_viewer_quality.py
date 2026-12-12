@@ -22,7 +22,8 @@ def test_missing_word_changes_only_the_unmatched_fragment():
 
 def test_number_at_capacity():
     for split in (split_subtitle_text, split_subtitles):
-        for number in ("1.5", "12.34", "0.07%", "1.67", "-12.3%"):
+        for number in ("1.5", "12.34", "0.07%", "1.67", "-12.3%", "1:2", "9:30", "3.12.1",
+                       "1,234.5", "1.2万元", "-5℃", "2026-12-12", "30%", "3/4", "12.34%"):
             for offset in range(26):
                 parts = split("甲" * offset + number + "乙" * 30, 26)
                 assert any(number in p for p in parts)
@@ -98,3 +99,58 @@ def test_out_of_order_and_shared_scratch_window(tmp_path):
     assert [e["at"] for e in actual] == [3, 0, 0, 1.25]
     assert actual[1]["duration"] == actual[2]["duration"] == 1.95
     assert actual[-1] == events[-1]
+
+
+def test_internal_original_anchors():
+    parts = ["看房顶。", "阳光会提高房间温度。", "再看门窗。", "玻璃减少热量损失。"]
+    elements = [dict(narration=t) for t in ["看屋顶。", *parts[1:3], "玻璃减少损失。"]]
+    _reassign_narrations_from_source(elements, "".join(parts))
+    assert [e["narration"] for e in elements] == parts
+
+
+def test_provider_cuts_use_word_times_and_consume_repeated_text():
+    from narration_audio_service import _provider_beat_segments
+    words = [dict(text="看温度", start=0), dict(text="温度", start=1.75)]
+    segments = [dict(text="看温度温度", start=0, end=2, words=words),
+                dict(text="下降", start=2, end=3)]
+    result = list(_provider_beat_segments(["看温度", "温度下降"], segments))
+    assert [i for _, i in result] == [0, 1, 1]
+    assert result[0][0]["end"] == result[1][0]["start"] == 1.75
+    assert "".join(seg["text"] for seg, _ in result) == "看温度温度下降"
+
+
+def test_automatic_and_edited_srt(tmp_path):
+    from artifact_fingerprint import sha256_file
+    from subtitle_export_service import build_subtitle_export
+    folder = tmp_path / "slides/slide_001"
+    folder.mkdir(parents=True)
+    srt = folder / "subtitles.srt"
+    srt.write_text("1\n00:00:00,000 --> 00:00:02,000\n比例1:2\n", encoding="utf8")
+    timeline = dict(duration_sec=2, generated_srt_sha256=sha256_file(srt),
+                    segments=[dict(text="比例1:2", start=0.25, end=1.85)])
+    (folder / "audio_timeline.json").write_text(json.dumps(timeline), encoding="utf8")
+    assert "00:00:00,250" in build_subtitle_export(tmp_path, ["slide_001"]).content
+    srt.write_text("1\n00:00:00,100 --> 00:00:02,000\n人工校准\n", encoding="utf8")
+    edited = build_subtitle_export(tmp_path, ["slide_001"]).content
+    assert "00:00:00,100" in edited and "人工校准" in edited
+
+
+def test_partial_alignment_keeps_entire_cue():
+    from annotation_alignment import enrich_audio_timeline_with_word_alignment
+    cue = dict(id="a", beat_id="a", start=0, end=6, text="甲乙丙丁戊己")
+    token = dict(beat_id="a", range=[3, 4], text="丁", source="forced_alignment",
+                 precision="character", start=3, end=4)
+    result = enrich_audio_timeline_with_word_alignment(
+        dict(segments=[cue]), dict(tokens=[token]), [dict(id="a", spoken_text=cue["text"])])
+    assert result["segments"] == [cue]
+
+
+def test_numeric_identity_and_ocr_labels():
+    from visual_contract_service import narration_dedupe_key
+    from image_layout_service import audit_step3_ocr_text_fidelity
+    for expected, actual in [("增长1.5%", "增长：15%"), ("长度10厘米", "长度10毫米"),
+                             ("配比1:2", "配比12"), ("温度-5℃", "温度5℃")]:
+        assert narration_dedupe_key(expected) != narration_dedupe_key(actual)
+        result = audit_step3_ocr_text_fidelity(
+            [dict(text=actual, probability_average=.99)], dict(main_title=expected))
+        assert result["quantity_conflicts"] == [expected]

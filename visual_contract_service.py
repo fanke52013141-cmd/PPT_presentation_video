@@ -104,6 +104,9 @@ def narration_dedupe_key(value: Any) -> str:
         "",
         text,
     )
+    text = text.translate(str.maketrans("：％−", ":%-"))
+    text = re.sub(r"(?<=\d)[.:,/](?=\d)|[<>≤≥+=-](?=\d)|(?<=\d)[%‰℃]",
+                  lambda m: f"sym{ord(m[0])}x", text)
     return re.sub(r"[\W_]+", "", text, flags=re.UNICODE)
 
 

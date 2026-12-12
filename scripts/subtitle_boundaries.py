@@ -1,7 +1,7 @@
 """Keep numeric expressions intact in both subtitle splitters."""
 import re
 
-_NUMBER = re.compile(r"[+\-−]?\d+(?:[.,]\d+)*[%％‰]?")
+_NUMBER = re.compile(r"[+\-−]?\d+(?:[.,:：/\-]\d+)*(?:[%％‰℃]|万元|亿元|厘米|毫米|千米|kg|cm|mm|km|°C)?")
 
 
 def safe_cut_index(text: str, index: int, limit: int) -> int:

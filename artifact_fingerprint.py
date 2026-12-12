@@ -92,6 +92,7 @@ def render_input_fingerprint(
     *,
     visual_settings: Mapping[str, Any],
     pipeline_version: str,
+    audio_mix: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Fingerprint every source that can materially change an MP4 render."""
     root = Path(run_dir)
@@ -118,11 +119,19 @@ def render_input_fingerprint(
                 "tts_metadata.json",
                 "subtitles.srt",
                 "audio_timeline.json",
+                "word_alignment.json",
+                "narration_beats.json",
                 "annotation_timeline.json",
             )
         )
 
     components = _component_hashes(root, relative_paths)
+    from scripts.build_remotion_props import read_audio_mix_config
+    mix = read_audio_mix_config(root, audio_mix)
+    components["effective_audio_mix"] = sha256_json(mix)
+    components["render_revision"] = "viewer_20261212_v2"
+    if mix.get("bgm_enabled") and mix.get("bgm_path"):
+        components["bgm_content"] = sha256_file(mix["bgm_path"])
     digital_config_path = root / "planning" / "digital_human.json"
     digital_config_key = "planning/digital_human.json"
     if digital_config_key in components:

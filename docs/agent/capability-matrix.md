@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 4.4.1
-- **Contract Hash**: `639f684a052e12fd`
+- **Agent API Version**: 4.4.2
+- **Contract Hash**: `ff4203d420d52e57`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.

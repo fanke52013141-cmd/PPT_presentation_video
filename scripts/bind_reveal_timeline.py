@@ -111,10 +111,17 @@ def linked_segment_for_event(
             return linked_segment_id
         if any(str(segment.get("id", "")).strip() == beat_id for segment in segments):
             return beat_id
+        for segment in segments:
+            if segment.get("beat_id") == beat_id and segment.get("id"):
+                return str(segment["id"])
+        if any(seg.get("beat_id") for seg in segments):
+            continue
         if beat_id in beat_order:
             inferred = infer_segment_for_beat(beat_order.index(beat_id), segments)
             if inferred:
                 return inferred
+    if event_beat_ids(event) and any(seg.get("beat_id") for seg in segments):
+        return ""
     return infer_segment_for_beat(event_index, segments) or ""
 
 

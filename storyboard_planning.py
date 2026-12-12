@@ -552,7 +552,21 @@ def _reassign_narrations_from_source(
         elements = elements[left:right]
         source = remainder
 
+    # A unique interior verbatim span can anchor two independent repairs.
+    # Reject repeated phrases and leave enough text on each side.
     count = len(elements)
+    for i in sorted(range(1, count - 1), key=lambda i: abs(i - count // 2)):
+        anchor = str(elements[i].get("narration") or "").strip()
+        if len(content(anchor)) < 3 or source.count(anchor) != 1:
+            continue
+        before, _, after = source.partition(anchor)
+        if len(content(before)) < i or len(content(after)) < count - i - 1:
+            continue
+        if sum(str(e.get("narration") or "").strip() == anchor for e in elements) != 1:
+            continue
+        _reassign_narrations_from_source(elements[:i], before)
+        _reassign_narrations_from_source(elements[i+1:], after)
+        return
     per = len(source) // count
     extra = len(source) % count
     start = 0

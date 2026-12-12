@@ -162,6 +162,31 @@ def build_subtitle_export(run_dir: str | Path, slide_ids: list[str]) -> Subtitle
         except OSError as exc:
             raise _fail(slide_id, "字幕文件无法读取，请重新生成该页音频。") from exc
         timeline = _read_timeline(timeline_path, slide_id=slide_id)
+        from artifact_fingerprint import sha256_file
+        from scripts.build_remotion_props import align_audio_timeline_to_voice, caption_timeline
+
+        segments = timeline.get("segments") or []
+        stamp = timeline.get("generated_srt_sha256")
+        # Legacy automatic captions are identifiable only when text AND times match.
+        automatic = stamp == sha256_file(srt_path) if stamp else (
+            len(segments) == len(cues) and all(
+                isinstance(seg, dict) and seg.get("text") == cue.text
+                and all(isinstance(seg.get(k), (float, int)) and abs(seg[k] * 1000 - ms) <= 1
+                        for k, ms in (("start", cue.start_ms), ("end", cue.end_ms)))
+                for cue, seg in zip(cues, segments)
+            )
+        )
+        voice = timeline_path.parent / "voice.mp3"
+        if voice.is_file():
+            timeline = align_audio_timeline_to_voice(timeline, voice)
+        if automatic and segments:
+            aligned = caption_timeline(timeline_path.parent, timeline)["segments"]
+            generated = [SubtitleCue(start_ms=round(seg["start"] * 1000),
+                                     end_ms=round(seg["end"] * 1000), text=seg["text"])
+                         for seg in aligned if seg.get("text", "").strip()
+                         and seg.get("end", 0) > seg.get("start", 0)]
+            if generated:
+                cues = generated
         # 静态页/历史页可能没有 animation_timeline.json：缺失等价于无动画扩展。
         animation_path = slide_file(root, slide_id, "animation_timeline.json")
         animation_timeline = (

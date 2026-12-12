@@ -183,7 +183,7 @@ CAPABILITIES = [
         long_running=True,
     ),
     AgentCapability(
-        id="subtitles.readiness", version="1.0", behavior_version="1",
+        id="subtitles.readiness", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Read merged SRT subtitle export readiness for the current slides.",
         request_model=BaseModel, response_model=SubtitleReadinessResult,
@@ -192,7 +192,7 @@ CAPABILITIES = [
         service_ref="subtitle_export_service.subtitle_export_readiness",
     ),
     AgentCapability(
-        id="subtitles.download", version="1.0", behavior_version="1",
+        id="subtitles.download", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Download the merged SRT subtitle file as text/srt binary content (not a JSON tool result).",
         request_model=BaseModel, response_model=BaseModel,

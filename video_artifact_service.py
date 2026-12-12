@@ -173,8 +173,10 @@ class VideoArtifactService:
         self,
         project: Project,
     ) -> dict[str, Any]:
+        from project_config_runtime import get_config_value
         return render_input_fingerprint(
             project.run_dir,
+            audio_mix=get_config_value(project, "audio_mix", None),
             visual_settings=self.visual_settings(project),
             pipeline_version=self.dependencies.pipeline_version,
         )

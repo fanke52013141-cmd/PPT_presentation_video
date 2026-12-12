@@ -222,7 +222,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.run",
         version="1.1",
-        behavior_version="7",
+        behavior_version="8",
         status=CapabilityStatus.stable,
         description="Start or resume the automated pipeline. Supports stop_at checkpoints.",
         request_model=PipelineRunRequest,
@@ -251,7 +251,7 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.resume",
         version="1.1",
-        behavior_version="7",
+        behavior_version="8",
         status=CapabilityStatus.stable,
         description="Resume a paused or failed pipeline from the last checkpoint.",
         request_model=PipelineResumeRequest,
@@ -308,7 +308,7 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="image.regenerate",
-        version="1.1", behavior_version="3",
+        version="1.1", behavior_version="4",
         status=CapabilityStatus.stable,
         description="Regenerate a single slide image with optional modification instruction.",
         request_model=ImageRegenerateRequest,
@@ -335,7 +335,7 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="tts.synthesize",
-        version="2.0", behavior_version="3",
+        version="2.0", behavior_version="4",
         status=CapabilityStatus.stable,
         description="Submit durable background TTS synthesis for the whole project. Returns operation_id for operation.get; slide_ids is not supported yet.",
         request_model=TtsSynthesizeRequest,
@@ -349,7 +349,7 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="video.render",
-        version="2.2", behavior_version="8",
+        version="2.2", behavior_version="9",
         status=CapabilityStatus.stable,
         description="Start video rendering for the project. Submission is rejected when image provenance, audio confirmation or an enabled digital-human presenter (motion/presenter/audio freshness) is not ready.",
         request_model=VideoRenderRequest,
@@ -729,7 +729,7 @@ CAPABILITIES: list[AgentCapability] = [
         service_ref="storyboard_service.get_step2_visual_plan",
     ),
     AgentCapability(
-        id="storyboard.visual.update", version="1.0", behavior_version="2",
+        id="storyboard.visual.update", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Save a normalized visual plan (manual edit); narration fragments are re-bound deterministically from the stored script plan.",
         request_model=StoryboardVisualPlanPayload, response_model=StoryboardVisualPlanResult,
@@ -738,7 +738,7 @@ CAPABILITIES: list[AgentCapability] = [
         service_ref="storyboard_service.update_step2_visual_plan",
     ),
     AgentCapability(
-        id="storyboard.visual.execute", version="1.0", behavior_version="2",
+        id="storyboard.visual.execute", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Run the Step 2B script-to-visual LLM planning call synchronously; requires a stored script plan.",
         request_model=BaseModel, response_model=StoryboardVisualPlanResult,
@@ -748,7 +748,7 @@ CAPABILITIES: list[AgentCapability] = [
         long_running=True,
     ),
     AgentCapability(
-        id="storyboard.compose", version="1.0", behavior_version="2",
+        id="storyboard.compose", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Compose and persist the Visual Contract from the stored script and visual plans, run contract validation, and apply downstream invalidation; stale visual plans are rejected before any write.",
         request_model=BaseModel, response_model=StoryboardComposeResult,
@@ -803,7 +803,7 @@ CAPABILITIES: list[AgentCapability] = [
         service_ref="storyboard_service.submit_step2_manual_skeleton",
     ),
     AgentCapability(
-        id="storyboard.execute", version="1.0", behavior_version="2",
+        id="storyboard.execute", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Legacy one-shot composite (script execute + visual execute + compose) kept in parity with the business route; Agents should prefer the two-phase storyboard.script/visual/compose flow which reports intermediate results.",
         request_model=StoryboardScriptExecuteRequest, response_model=BaseModel,

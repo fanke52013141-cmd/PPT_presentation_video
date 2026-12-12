@@ -505,7 +505,9 @@ def enrich_audio_timeline_with_word_alignment(
                 else:
                     cp_times[cp] = (tok["start"], tok["end"])
 
-        if not cp_times:
+        # Partial timing must not collapse an entire sentence onto a few words.
+        if not cp_times or any(ch.isalnum() and seg_cp_start + i not in cp_times
+                               for i, ch in enumerate(seg_text)):
             enriched_segments.append(copy_seg)
             continue
 

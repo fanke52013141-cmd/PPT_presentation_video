@@ -778,6 +778,70 @@ def sync_narration_sources_from_contract(
     return True
 
 
+def _provider_beat_segments(signatures, segments):
+    """Map ordered beat boundaries to provider text, including merged cues."""
+    from bisect import bisect_right
+    from difflib import SequenceMatcher
+    from itertools import accumulate
+
+    cues = [item for item in segments if isinstance(item, dict)]
+    positions = [[i for i, ch in enumerate(str(cue.get("text") or ""))
+                  if re.match(r"[0-9A-Za-z\u4e00-\u9fff]", ch)] for cue in cues]
+    source = "".join(signatures).casefold()
+    target = "".join(cue["text"][i] for cue, indices in zip(cues, positions)
+                     for i in indices).casefold()
+    cuts = list(accumulate(map(len, signatures)))[:-1]
+    if not source or not target:
+        cuts = []
+    elif source != target:
+        blocks = SequenceMatcher(None, source, target, autojunk=False).get_opcodes()
+        def project(offset):
+            for _, a, b, x, y in blocks:
+                if a <= offset < b:
+                    return round(x + (offset - a) * (y - x) / (b - a))
+            return len(target)
+        cuts = [project(cut) for cut in cuts]
+
+    offset = 0
+    for cue, indices in zip(cues, positions):
+        size = len(indices)
+        splits = sorted({cut - offset for cut in cuts if offset < cut < offset + size})
+        start, end = float(cue.get("start") or 0), float(cue.get("end") or 0)
+        if not splits or end <= start:
+            yield cue, bisect_right(cuts, offset)
+        else:
+            text = cue["text"]
+            boundaries = [0, *splits, size]
+            times = {n: round(start + (end - start) * n / size, 3) for n in boundaries}
+            measured = {}
+            words = cue.get("words") or []
+            if words and all(isinstance(w, dict) for w in words):
+                joined = "".join(str(w.get("text") or "") for w in words)
+                if joined == text:
+                    pos = 0
+                    for word in words:
+                        t = word.get("start")
+                        if isinstance(t, (int, float)) and start < t < end:
+                            measured[pos] = t
+                        pos += len(str(word.get("text") or ""))
+            for n in splits:
+                t = measured.get(indices[n])
+                if t is not None:
+                    times[n] = t
+            if any(times[a] >= times[b] for a, b in zip(boundaries, boundaries[1:])):
+                measured.clear()
+                times = {n: start + (end - start) * n / size for n in boundaries}
+            for lo, hi in zip(boundaries, boundaries[1:]):
+                part = dict(cue)
+                part.pop("words", None)
+                part.update(text=text[indices[lo] if lo else 0:indices[hi] if hi < size else None],
+                            start=times[lo], end=times[hi],
+                            estimated_boundary=any(n in splits and indices[n] not in measured
+                                                   for n in (lo, hi)))
+                yield part, bisect_right(cuts, offset + lo)
+        offset += size
+
+
 def rewrite_audio_timeline_by_beats(
     timeline_path: str,
     slide_id: str,
@@ -853,28 +917,13 @@ def rewrite_audio_timeline_by_beats(
             for beat in clean_beats
         ]
         beat_part_counts: Dict[str, int] = {}
-        active_beat_index = 0
-        for segment in provider_segments:
-            if not isinstance(segment, dict):
-                continue
-            segment_signature = re.sub(
-                r"[^0-9A-Za-z\u4e00-\u9fff]+",
-                "",
-                clean_tts_text(
-                    str(segment.get("text") or "")
-                ),
-            )
-            if segment_signature:
-                for beat_index in range(
-                    active_beat_index,
-                    len(beat_signatures),
-                ):
-                    if (
-                        segment_signature
-                        in beat_signatures[beat_index]
-                    ):
-                        active_beat_index = beat_index
-                        break
+        known = {beat["id"]: i for i, beat in enumerate(clean_beats)}
+        if all(isinstance(seg, dict) and seg.get("beat_id") in known for seg in provider_segments):
+            aligned = [(seg, known[seg["beat_id"]]) for seg in provider_segments]
+        else:
+            aligned = list(_provider_beat_segments(beat_signatures, provider_segments))
+        provider_segments = [segment for segment, _ in aligned]
+        for segment, active_beat_index in aligned:
             beat_id = clean_beats[active_beat_index]["id"]
             part_number = beat_part_counts.get(beat_id, 0) + 1
             beat_part_counts[beat_id] = part_number

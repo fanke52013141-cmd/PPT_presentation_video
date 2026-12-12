@@ -630,33 +630,16 @@ def restore_caption_boundaries(timeline: dict[str, Any], beats: list[dict[str, A
             continue
         start = source.find(text, cursor)
         if start < 0:
-            return
+            continue
         gap = source[cursor:start].strip()
         if cursor and gap in {"。", "，", "、", "！", "？", "；", "："}:
             segment["boundary_before"] = gap
         cursor = start + len(text)
 
 
-def build_slide(
-    slide_dir: Path,
-    repo_root: Path,
-    asset_store: RuntimeAssetStore,
-    start_sec: float,
-    fps: int = 30,
-) -> dict[str, Any]:
-    scene = convert_scene_assets(read_json(slide_dir / "scene.json"), slide_dir, repo_root, asset_store)
-    audio_timeline = read_json(slide_dir / "audio_timeline.json")
-    animation_timeline = read_json(slide_dir / "animation_timeline.json")
-
-    validate_audio_timeline(audio_timeline, slide_dir)
-    layer_ids = {str(layer["id"]) for layer in scene["layers"]}
-    validate_animation_timeline(animation_timeline, layer_ids, slide_dir)
-
-    voice_path = slide_dir / "voice.mp3"
-    audio_timeline = align_audio_timeline_to_voice(audio_timeline, voice_path)
-    audio_file = asset_store.copy(str(voice_path), slide_dir, repo_root, subdir="audio", required_suffix=".mp3")
+def caption_timeline(slide_dir: Path, audio_timeline: dict[str, Any]) -> dict[str, Any]:
+    """Apply identical verified speech timing to downloadable and rendered captions."""
     converted_audio_timeline = dict(audio_timeline)
-    converted_audio_timeline["audio_file"] = audio_file
     try:
         from annotation_alignment import (
             enrich_audio_timeline_with_word_alignment,
@@ -689,6 +672,29 @@ def build_slide(
                 restore_caption_boundaries(converted_audio_timeline, beats)
         except BuildError:
             pass
+    return converted_audio_timeline
+
+
+def build_slide(
+    slide_dir: Path,
+    repo_root: Path,
+    asset_store: RuntimeAssetStore,
+    start_sec: float,
+    fps: int = 30,
+) -> dict[str, Any]:
+    scene = convert_scene_assets(read_json(slide_dir / "scene.json"), slide_dir, repo_root, asset_store)
+    audio_timeline = read_json(slide_dir / "audio_timeline.json")
+    animation_timeline = read_json(slide_dir / "animation_timeline.json")
+
+    validate_audio_timeline(audio_timeline, slide_dir)
+    layer_ids = {str(layer["id"]) for layer in scene["layers"]}
+    validate_animation_timeline(animation_timeline, layer_ids, slide_dir)
+
+    voice_path = slide_dir / "voice.mp3"
+    audio_timeline = align_audio_timeline_to_voice(audio_timeline, voice_path)
+    audio_file = asset_store.copy(str(voice_path), slide_dir, repo_root, subdir="audio", required_suffix=".mp3")
+    converted_audio_timeline = caption_timeline(slide_dir, audio_timeline)
+    converted_audio_timeline["audio_file"] = audio_file
     slide_id = require_slide_id(
         slide_dir,
         scene.get("slide_id"),

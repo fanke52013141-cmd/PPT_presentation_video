@@ -66,7 +66,7 @@ CAPABILITIES = [
         service_ref="image_batch_service.get_latest",
     ),
     AgentCapability(
-        id="image.batch.submit", version="1.0", behavior_version="2",
+        id="image.batch.submit", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result.",
         request_model=ImageBatchRequest, response_model=ImageBatchStatus,
@@ -102,7 +102,7 @@ CAPABILITIES = [
         service_ref="image_workflow_service.get_slide_prompts",
     ),
     AgentCapability(
-        id="image.generate", version="1.3", behavior_version="6",
+        id="image.generate", version="1.3", behavior_version="7",
         status=CapabilityStatus.stable,
         description="Generate one slide image synchronously through the generation governor; keeps the raw source pair and registers downstream invalidation.",
         request_model=ImageGenerateRequest, response_model=BaseModel,

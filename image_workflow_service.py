@@ -2319,6 +2319,7 @@ def _generate_slide_image_impl(
                         )
                         if ocr_qa and ocr_qa.get("checked"):
                             qa_audit["ocr_text_avg_ratio"] = ocr_qa["avg_ratio"]
+                            qa_audit["body_check"] = ocr_qa.get("body_check")
                             qa_audit["matched_text_heights"] = ocr_qa.get("matched_text_heights", [])
                             ocr_qa_capture = (
                                 ocr_qa.get("_ocr_result"),

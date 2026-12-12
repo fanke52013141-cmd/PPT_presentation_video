@@ -303,6 +303,9 @@ def detect_severe_step3_image_defects(
     # Require v_fill > 0.02 so blank synthetic stubs in unit tests never trigger redraws.
     if is_portrait and 0.02 < v_fill < 0.50:
         defects.append(f"portrait_vertical_collapse({v_fill:.2f})")
+    body = audit_report.get("body_check") or {}
+    if body.get("expected") and not body.get("matched"):
+        score -= 0.25
     if audit_report.get("elements_merged") is True:
         defects.append(str(audit_report.get("elements_merged_defect") or "elements_merged"))
     return defects
@@ -349,7 +352,11 @@ def _extract_expected_step3_phrases(
         if str(group.get("role") or "").strip().lower() == "title":
             continue
         vtype = str(group.get("visual_type") or group.get("type") or "").strip().lower()
-        anchor = str(group.get("visual_anchor") or group.get("content") or group.get("visible_text") or "").strip()
+        visible = str(group.get("visible_text") or "").strip()
+        if visible:
+            _add(visible)
+            continue
+        anchor = str(group.get("visual_anchor") or group.get("content") or "").strip()
         if vtype == "text" and anchor:
             _add(anchor)
         elif anchor:
@@ -398,7 +405,7 @@ def _phrase_ocr_match_ratio(expected_norm: str, ocr_full_norm: str, ocr_line_nor
 
 
 _QUANTITY = re.compile(
-    r"(?:<=|>=|[<>≤≥=≈])?[+\-]?\d+(?:[.:/]\d+)*(?:%|‰|°[cf]|km|cm|mm|kg|mg|ml|ms|元|万元|亿元|秒|分钟|小时|米|千米|克|千克|吨|岁|倍|万|亿|[mgsl])?"
+    r"(?:<=|>=|[<>≤≥=≈])?[+\-]?\d+(?:[.:/]\d+)*(?:%|‰|°[cf]|km|cm|mm|kg|mg|ml|ms|元|万元|亿元|秒|分钟|小时|毫米|厘米|米|千米|克|千克|吨|岁|倍|万|亿|[mgsl])?"
 )
 
 
@@ -406,6 +413,7 @@ def _quantity_signature(text: str) -> tuple[str, tuple[str, ...]]:
     value = unicodedata.normalize("NFKC", text).lower().replace("−", "-")
     value = re.sub(r"\s+", "", value).replace(">=", "≥").replace("<=", "≤")
     value = re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", value)
+    value = re.sub(r"(?<=[一-鿿a-z]):(?=[+\-≤≥<>\d])", "", value)
     label = _QUANTITY.sub("#", value).strip("，。,:;!?")
     return label, tuple(_QUANTITY.findall(value))
 
@@ -464,6 +472,9 @@ def audit_step3_ocr_text_fidelity(
         ratio = _phrase_ocr_match_ratio(_normalize_ocr_compare_text(phrase), full_norm, line_norms)
         label, values = _quantity_signature(phrase)
         candidates = quantities.get(label, [])
+        if not candidates and label.endswith("#"):
+            candidates = [entry for suffix in ("(同比)", "(环比)")
+                          for entry in quantities.get(label + suffix, [])]
         if values and candidates and not any(actual == values for actual, _ in candidates):
             # Only an unambiguous, labeled, high-confidence mismatch warrants a redraw.
             if len(candidates) == 1 and candidates[0][1] and re.search(r"[a-z一-鿿]", label):
@@ -495,6 +506,11 @@ def audit_step3_ocr_text_fidelity(
 
     return {
         "checked": True,
+        "body_check": {
+            "expected": len(body_phrases),
+            "matched": sum(ratios[p] >= 0.50 for p in body_phrases),
+            "missing": [p for p in body_phrases if p in missing],
+        },
         "quantity_conflicts": conflicts,
         "quantity_uncertain": uncertain,
         "matched_text_heights": matched_heights,

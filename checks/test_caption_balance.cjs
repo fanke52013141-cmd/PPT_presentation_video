@@ -32,3 +32,16 @@ for (const limit of [8, 12, 16, 20, 28, 38, 47]) {
   }
 }
 console.log(count, 'pagination checks passed');
+
+for (const number of ['1:2', '9:30', '3.12.1', '1,234.5', '1.2万元', '-5℃', '2026-12-12', '30%', '3/4', '12.34%']) {
+  for (let offset = 0; offset < 26; offset++) {
+    const text = '甲'.repeat(offset) + number + '乙'.repeat(30);
+    const words = Array.from(text, (text, i) => ({text, start: i, end: i + 1}));
+    for (const measured of [true, false]) {
+      const pages = split({id: 'number', text, start: 0, end: text.length, words: measured ? words : undefined}, 14);
+      assert.equal(pages.map(p => p.text).join(''), text);
+      assert(pages.some(p => p.text.includes(number)), number);
+    }
+  }
+}
+console.log('520 numeric pagination checks passed');

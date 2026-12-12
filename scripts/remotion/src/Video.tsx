@@ -231,7 +231,7 @@ const splitSentenceToTokens = (
   endMs: number,
 ): CaptionToken[] => {
   const durationMs = Math.max(0, endMs - startMs);
-  const pieces = text.match(/[\u4e00-\u9fff]|[+\-−]?\d+(?:[.,]\d+)+[%％‰]?|[A-Za-z0-9]+|\s+|[^\s\u4e00-\u9fffA-Za-z0-9]/g) || [text];
+  const pieces = text.match(/[\u4e00-\u9fff]|[+\-−]?\d+(?:[.,:：/\-]\d+)*(?:[%％‰℃]|万元|亿元|厘米|毫米|千米|kg|cm|mm|km|°C|(?![A-Za-z0-9]))|[A-Za-z0-9]+|\s+|[^\s\u4e00-\u9fffA-Za-z0-9]/g) || [text];
   // 权重：CJK=1，拉丁词=字母数，标点=0.3（让标点有微小时长以稳定显示），空白=0
   const weights = pieces.map((piece) => {
     if (/\s/.test(piece)) return 0;
@@ -260,7 +260,9 @@ const splitSentenceToTokens = (
 
 const subtitleTextUnits = (text: string): number => Array.from(text).reduce((total, character) => {
   if (/\s/.test(character)) return total + 0.35;
-  if (/[A-Za-z0-9]/.test(character)) return total + 0.58;
+  if (/[MWmw]/.test(character)) return total + 1;
+  if (/[A-Z]/.test(character)) return total + 0.8;
+  if (/[a-z0-9]/.test(character)) return total + 0.62;
   return total + 1;
 }, 0);
 
@@ -275,7 +277,26 @@ const segmentToTokens = (segment: TimelineSegment): CaptionToken[] => {
       measured.push({text: w.text, fromMs, toMs: Math.max(fromMs, toMs)});
     }
     if (measured.length > 0) {
-      return measured;
+      // Word providers may report every digit and separator separately.
+      const text = measured.map((token) => token.text).join('');
+      const insideNumber = new Set<number>();
+      for (const match of text.matchAll(/[+\-−]?\d+(?:[.,:：/\-]\d+)*(?:[%％‰℃]|万元|亿元|厘米|毫米|千米|kg|cm|mm|km|°C)?/g)) {
+        const start = match.index ?? 0;
+        for (let i = 1; i < match[0].length; i++) insideNumber.add(start + i);
+      }
+      const grouped: CaptionToken[] = [];
+      let offset = 0;
+      for (const token of measured) {
+        const last = grouped[grouped.length - 1];
+        if (last && insideNumber.has(offset)) {
+          last.text += token.text;
+          last.toMs = Math.max(last.toMs, token.toMs);
+        } else {
+          grouped.push({...token});
+        }
+        offset += token.text.length;
+      }
+      return grouped;
     }
   }
   return splitSentenceToTokens(segment.text, segment.start * 1000, segment.end * 1000);
@@ -286,7 +307,17 @@ const splitSegmentForCapacity = (
   maxTextUnits: number,
 ): TimelineSegment[] => {
   if (subtitleTextUnits(segment.text) <= maxTextUnits) return [segment];
-  const tokens = segmentToTokens(segment);
+  const tokens = segmentToTokens(segment).flatMap((token) => {
+    const units = subtitleTextUnits(token.text);
+    if (units <= maxTextUnits) return [token];
+    const chars = Array.from(token.text);
+    const duration = token.toMs - token.fromMs;
+    return chars.map((text, index) => ({
+      ...token, text,
+      fromMs: token.fromMs + duration * index / chars.length,
+      toMs: token.fromMs + duration * (index + 1) / chars.length,
+    }));
+  });
   const chunks: TimelineSegment[] = [];
   let chunkTokens: CaptionToken[] = [];
   let chunkUnits = 0;
@@ -1239,16 +1270,6 @@ const SlideView: React.FC<{
       interpolate(frame, [0, overlapInFrames], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'}),
     );
   }
-  if (slideIndex < totalSlides - 1 && overlapOutFrames > 1 && frame >= baseDurationFrames) {
-    slideOpacity = Math.min(
-      slideOpacity,
-      interpolate(frame, [baseDurationFrames, baseDurationFrames + overlapOutFrames], [1, 0], {
-        extrapolateLeft: 'clamp',
-        extrapolateRight: 'clamp',
-      }),
-    );
-  }
-
   // Subtle SFX events (only when explicitly enabled) & scratch-pen gate
   const sfxEnabled = audioMix?.sfx_enabled === true;
   const sfxVolume = audioMix?.sfx_volume ?? 0.22;
@@ -1280,7 +1301,7 @@ const SlideView: React.FC<{
   const subtitleSafePad = isPortraitCanvas ? 80 : 56;
   const subtitleCharWidthFactor = isPortraitCanvas ? 1.18 : 1.08;
   const subtitleTextCapacity = Math.max(
-    8,
+    1,
     Math.floor((canvasWidth - subtitleHorizontalMargin * 2 - subtitleSafePad) / (subtitleFontSize * subtitleCharWidthFactor)) * subtitleMaxLines,
   );
   const pages = React.useMemo(
@@ -1402,7 +1423,7 @@ const SlideView: React.FC<{
 };
 
 export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_style, audio_mix}) => {
-  const {fps} = useVideoConfig();
+  const {fps, durationInFrames: totalFrames} = useVideoConfig();
   const startFrames = slides.map((slide) => Math.round(slide.start_sec * fps));
   const bgmSrc = audio_mix?.bgm_enabled ? toAssetSrc(audio_mix?.bgm_asset) : undefined;
   const bgmVolume = audio_mix?.bgm_volume ?? 0.14;
@@ -1435,12 +1456,12 @@ export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_styl
         const baseDurationFrames =
           index < slides.length - 1
             ? Math.max(1, startFrames[index + 1] - from)
-            : Math.max(1, Math.round(slide.duration_sec * fps));
+            : Math.max(1, totalFrames - from);
         const nextBaseFrames =
           index < slides.length - 1
             ? index + 1 < slides.length - 1
               ? Math.max(1, startFrames[index + 2] - startFrames[index + 1])
-              : Math.max(1, Math.round(slides[index + 1].duration_sec * fps))
+              : Math.max(1, totalFrames - startFrames[index + 1])
             : 0;
         const overlapOutFrames =
           index < slides.length - 1

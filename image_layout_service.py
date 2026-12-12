@@ -329,15 +329,17 @@ def _extract_expected_step3_phrases(
             title_phrase = raw_title
 
     phrases: List[str] = []
-    seen: set[str] = set()
+    seen: set[Any] = set()
     if title_phrase:
-        seen.add(_normalize_ocr_compare_text(title_phrase))
+        seen.add(_quantity_signature(title_phrase) if re.search(r"\d", title_phrase)
+                 else _normalize_ocr_compare_text(title_phrase))
 
     def _add(candidate: str) -> None:
         norm = _normalize_ocr_compare_text(candidate)
-        if not (2 <= len(norm) <= 18) or norm in seen:
+        identity = _quantity_signature(candidate) if re.search(r"\d", candidate) else norm
+        if not (2 <= len(norm) <= 18) or identity in seen:
             return
-        seen.add(norm)
+        seen.add(identity)
         phrases.append(candidate.strip())
 
     # 1. Explicit text-typed visual groups / body elements
@@ -395,6 +397,19 @@ def _phrase_ocr_match_ratio(expected_norm: str, ocr_full_norm: str, ocr_line_nor
     return round(max(best, min(ordered_recall, bag_recall)), 4)
 
 
+_QUANTITY = re.compile(
+    r"(?:<=|>=|[<>≤≥=≈])?[+\-]?\d+(?:[.:/]\d+)*(?:%|‰|°[cf]|km|cm|mm|kg|mg|ml|ms|元|万元|亿元|秒|分钟|小时|米|千米|克|千克|吨|岁|倍|万|亿|[mgsl])?"
+)
+
+
+def _quantity_signature(text: str) -> tuple[str, tuple[str, ...]]:
+    value = unicodedata.normalize("NFKC", text).lower().replace("−", "-")
+    value = re.sub(r"\s+", "", value).replace(">=", "≥").replace("<=", "≤")
+    value = re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", value)
+    label = _QUANTITY.sub("#", value).strip("，。,:;!?")
+    return label, tuple(_QUANTITY.findall(value))
+
+
 def audit_step3_ocr_text_fidelity(
     ocr_lines: Iterable[Any],
     slide: Optional[Dict[str, Any]],
@@ -422,17 +437,41 @@ def audit_step3_ocr_text_fidelity(
         }
 
     line_norms: List[str] = []
+    quantities = {}
+    matched_heights = []
+    conflicts = []
+    uncertain = []
+    expected_norms = {_normalize_ocr_compare_text(p) for p in expected}
     for item in ocr_lines or ():
         txt = item.text if hasattr(item, "text") else (item.get("text") if isinstance(item, dict) else str(item))
         norm = _normalize_ocr_compare_text(txt)
         if norm:
             line_norms.append(norm)
+            confidence = (item.get("probability_average") if isinstance(item, dict)
+                          else getattr(item, "probability_average", None))
+            height = item.get("height") if isinstance(item, dict) else getattr(item, "height", None)
+            if norm in expected_norms and isinstance(height, (int, float)) and height > 0:
+                matched_heights.append(height)
+            label, values = _quantity_signature(str(txt))
+            if values:
+                reliable = isinstance(confidence, (int, float)) and 0.95 <= confidence <= 1
+                quantities.setdefault(label, []).append((values, reliable))
     full_norm = "".join(line_norms)
 
     ratios: Dict[str, float] = {}
     missing: List[str] = []
     for phrase in expected:
         ratio = _phrase_ocr_match_ratio(_normalize_ocr_compare_text(phrase), full_norm, line_norms)
+        label, values = _quantity_signature(phrase)
+        candidates = quantities.get(label, [])
+        if values and candidates and not any(actual == values for actual, _ in candidates):
+            # Only an unambiguous, labeled, high-confidence mismatch warrants a redraw.
+            if len(candidates) == 1 and candidates[0][1] and re.search(r"[a-z一-鿿]", label):
+                conflicts.append(phrase)
+                ratio = 0.0
+            else:
+                uncertain.append(phrase)
+                ratio = min(ratio, 0.85)
         ratios[phrase] = ratio
         if ratio < 0.50:
             missing.append(phrase)
@@ -444,7 +483,10 @@ def audit_step3_ocr_text_fidelity(
 
     severe = False
     defect_code: Optional[str] = None
-    if title_ratio is not None and title_ratio < 0.50:
+    if conflicts:
+        severe = True
+        defect_code = "ocr_quantity_mismatch"
+    elif title_ratio is not None and title_ratio < 0.50:
         severe = True
         defect_code = f"ocr_title_garbled_or_missing({title_ratio:.2f})"
     elif len(expected) >= 2 and avg_ratio < 0.55:
@@ -453,6 +495,9 @@ def audit_step3_ocr_text_fidelity(
 
     return {
         "checked": True,
+        "quantity_conflicts": conflicts,
+        "quantity_uncertain": uncertain,
+        "matched_text_heights": matched_heights,
         "expected_phrases": expected,
         "missing_phrases": missing,
         "match_ratios": ratios,
@@ -484,6 +529,11 @@ def step3_image_qa_score(
         score += (float(ocr_avg) - 1.0) * 1.5
     if audit_report.get("elements_merged") is True:
         score -= 1.5
+    # Prefer legible text among comparable candidates, never trigger redraw on size alone.
+    heights = audit_report.get("matched_text_heights") or []
+    short_side = min(audit_report.get("width") or 0, audit_report.get("height") or 0)
+    if len(heights) >= 2 and short_side > 0:
+        score -= 0.25 * sum(h < short_side * 0.02 for h in heights) / len(heights)
     return round(score, 4)
 
 

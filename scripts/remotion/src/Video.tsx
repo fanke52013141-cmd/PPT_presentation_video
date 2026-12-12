@@ -57,6 +57,7 @@ export type Scene = {
 };
 
 export type TimelineSegment = {
+  boundary_before?: string;
   id: string;
   start: number;
   end: number;
@@ -209,6 +210,7 @@ type CaptionToken = {
   text: string;
   fromMs: number;
   toMs: number;
+  estimated?: boolean;
 };
 
 type CaptionPage = {
@@ -229,7 +231,7 @@ const splitSentenceToTokens = (
   endMs: number,
 ): CaptionToken[] => {
   const durationMs = Math.max(0, endMs - startMs);
-  const pieces = text.match(/[\u4e00-\u9fff]|[A-Za-z0-9]+|\s+|[^\s\u4e00-\u9fffA-Za-z0-9]/g) || [text];
+  const pieces = text.match(/[\u4e00-\u9fff]|[+\-−]?\d+(?:[.,]\d+)+[%％‰]?|[A-Za-z0-9]+|\s+|[^\s\u4e00-\u9fffA-Za-z0-9]/g) || [text];
   // 权重：CJK=1，拉丁词=字母数，标点=0.3（让标点有微小时长以稳定显示），空白=0
   const weights = pieces.map((piece) => {
     if (/\s/.test(piece)) return 0;
@@ -247,6 +249,7 @@ const splitSentenceToTokens = (
     const dur = (durationMs * weights[i]) / total;
     const token: CaptionToken = {
       text: piece,
+      estimated: true,
       fromMs: cursor,
       toMs: cursor + dur,
     };
@@ -291,6 +294,7 @@ const splitSegmentForCapacity = (
     if (chunkTokens.length === 0) return;
     chunks.push({
       id: `${segment.id}_page_${chunks.length + 1}`,
+      boundary_before: chunks.length === 0 ? segment.boundary_before : undefined,
       start: chunkTokens[0].fromMs / 1000,
       end: chunkTokens[chunkTokens.length - 1].toMs / 1000,
       text: chunkTokens.map((token) => token.text).join(''),
@@ -305,9 +309,31 @@ const splitSegmentForCapacity = (
     chunkTokens = [];
     chunkUnits = 0;
   };
+  let remaining = tokens.reduce((sum, t) => sum + subtitleTextUnits(t.text), 0);
   tokens.forEach((token) => {
     const units = subtitleTextUnits(token.text);
-    if (chunkTokens.length > 0 && chunkUnits + units > maxTextUnits) flush();
+    if (chunkTokens.length > 0 && chunkUnits + units > maxTextUnits) {
+      // Move whole tokens to a short final page, keeping their timestamps.
+      let split = chunkTokens.length;
+      if (remaining <= 3 && maxTextUnits >= 8) {
+        let left = chunkUnits;
+        let best = Infinity;
+        for (let i = split - 1; i > 0; i--) {
+          left -= subtitleTextUnits(chunkTokens[i].text);
+          const right = chunkUnits + remaining - left;
+          if (right > maxTextUnits || left < 3) break;
+          if (right < 3 || /^[，。！？；：、,.!?]/.test(chunkTokens[i].text)) continue;
+          const natural = /[，。！？；：、,\s]$/.test(chunkTokens[i - 1].text);
+          const cost = Math.abs(left - right) - (natural ? 4 : 0);
+          if (cost < best) {split = i; best = cost;}
+        }
+      }
+      const moved = chunkTokens.splice(split);
+      flush();
+      chunkTokens = moved;
+      chunkUnits = subtitleTextUnits(moved.map((t) => t.text).join(''));
+    }
+    remaining -= units;
     chunkTokens.push(token);
     chunkUnits += units;
   });
@@ -354,7 +380,7 @@ const buildCaptionPages = (
     const gapMs = currentTokens.length > 0 ? segStartMs - currentEndMs : 0;
     const needsLatinSpace = /[A-Za-z0-9]$/.test(currentText) && /^[A-Za-z0-9]/.test(segment.text);
     const needsClausePauseSpace = currentTokens.length > 0 && gapMs >= 60 && !/[，。！？；：、\s]$/.test(currentText);
-    const separator = needsLatinSpace || needsClausePauseSpace ? ' ' : '';
+    const separator = segment.boundary_before || (needsLatinSpace || needsClausePauseSpace ? ' ' : '');
     const combinedText = `${currentText}${separator}${segment.text}`;
     const shouldStartNewPage = currentTokens.length > 0 && (
       segStartMs - currentEndMs > pagingWindowMs
@@ -367,9 +393,7 @@ const buildCaptionPages = (
     if (currentTokens.length === 0) {
       currentStartMs = segStartMs;
     }
-    const currentNeedsLatin = /[A-Za-z0-9]$/.test(currentText) && /^[A-Za-z0-9]/.test(segment.text);
-    const currentNeedsPause = currentTokens.length > 0 && (segStartMs - currentEndMs) >= 60 && !/[，。！？；：、\s]$/.test(currentText);
-    const currentSeparator = currentNeedsLatin || currentNeedsPause ? ' ' : '';
+    const currentSeparator = currentTokens.length ? separator : '';
     if (currentSeparator) {
       currentTokens.push({text: currentSeparator, fromMs: segStartMs, toMs: segStartMs});
     }
@@ -1098,10 +1122,8 @@ const LayerView: React.FC<{
     );
   }
 
-  const effectiveEvents = scratchPenEnabled
-    ? layerEvents
-    : layerEvents.filter((event) => event.action !== 'scratch_reveal');
-  const style = animatedStyle(frame, fps, effectiveEvents, base);
+  // Without a pen tip, revealStyle still controls when the layer becomes visible.
+  const style = animatedStyle(frame, fps, layerEvents, base);
 
   return (
     <Img
@@ -1157,7 +1179,7 @@ const SubtitleView: React.FC<{
         textShadow: '0 0 8px rgba(254, 253, 249, 0.92), 0 1px 2px rgba(254, 253, 249, 0.85)',
         // 分页器已按可用宽度和行数控量，这里不再裁切文字。
         whiteSpace: 'pre-wrap',
-        wordBreak: 'keep-all',
+        wordBreak: maxLines > 1 ? 'normal' : 'keep-all',
         overflowWrap: 'normal',
         fontFamily,
         overflow: 'visible',
@@ -1170,7 +1192,7 @@ const SubtitleView: React.FC<{
           : isHighlighted
             ? 1
             : sameHighlightColor
-              ? 0.38
+              ? (token.estimated ? 0.75 : 0.38)
               : 0.72;
         return (
           <span
@@ -1338,7 +1360,7 @@ const SlideView: React.FC<{
             lineHeight: fallbackLineHeight,
             textAlign: 'center',
             whiteSpace: 'pre-wrap',
-            wordBreak: 'keep-all',
+            wordBreak: fallbackMaxLines > 1 ? 'normal' : 'keep-all',
             overflowWrap: 'normal',
             fontFamily: subtitleFont,
             overflow: 'hidden',

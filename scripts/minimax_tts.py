@@ -33,8 +33,10 @@ from typing import Any
 import httpx
 
 try:
+    from scripts.subtitle_boundaries import safe_cut_index
     from scripts.media_tools import probe_media_duration_sec
 except ModuleNotFoundError:
+    from subtitle_boundaries import safe_cut_index
     from media_tools import probe_media_duration_sec
 
 
@@ -504,6 +506,7 @@ def split_subtitle_chunks(sentence: str, max_chars: int = DEFAULT_MAX_SUBTITLE_C
             cut_index = hard_cut if hard_cut >= max(8, max_chars // 2) else soft_cut
             if cut_index < max(8, max_chars // 2) or cut_index >= max_chars:
                 cut_index = max_chars - 1
+            cut_index = safe_cut_index(remaining, cut_index, max_chars)
             chunk = remaining[: cut_index + 1]
             remaining = remaining[cut_index + 1 :].strip()
         chunk = chunk.strip(SUBTITLE_EDGE_PUNCTUATION)

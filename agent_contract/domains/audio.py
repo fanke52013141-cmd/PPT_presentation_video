@@ -95,7 +95,7 @@ CAPABILITIES = [
         long_running=True,
     ),
     AgentCapability(
-        id="tts.sync_synthesize", version="1.0", behavior_version="1",
+        id="tts.sync_synthesize", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Legacy synchronous TTS synthesis kept in parity with the business route; Agents should prefer tts.synthesize which returns a durable operation_id.",
         request_model=BaseModel, response_model=BaseModel,

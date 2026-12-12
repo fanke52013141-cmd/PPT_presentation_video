@@ -251,17 +251,19 @@ def _reject_sensitive_values(value: Any, *, path: str = "payload") -> None:
             _reject_sensitive_values(child, path=f"{path}[{index}]")
 
 
-def redact_sensitive_payload(value: Any) -> Any:
+def redact_sensitive_payload(value: Any, *, _path: tuple[str, ...] = ()) -> Any:
     """Return a defensive, presentation-safe copy of an arbitrary payload."""
     if isinstance(value, dict):
         return {
             str(key): "__PPT_STUDIO_REDACTED__"
-            if _key_is_sensitive(key)
-            else redact_sensitive_payload(child)
+            if _key_is_sensitive(key) and not (
+                _path == ("subtitle",) and key == "token_highlight" and isinstance(child, bool)
+            )
+            else redact_sensitive_payload(child, _path=(*_path, str(key)))
             for key, child in value.items()
         }
     if isinstance(value, list):
-        return [redact_sensitive_payload(child) for child in value]
+        return [redact_sensitive_payload(child, _path=(*_path, "[]")) for child in value]
     return deepcopy(value)
 
 

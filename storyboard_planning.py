@@ -518,6 +518,40 @@ def _reassign_narrations_from_source(
     source = clean_planning_text(source_narration)
     if not source or not elements:
         return
+    # Recover original punctuation without moving already aligned words.
+    def content(text: str) -> str:
+        return re.sub(r"[\s。！？；，、]", "", text)
+
+    keys = [content(str(e.get("narration") or "")) for e in elements]
+    if all(keys) and "".join(keys) == content(source):
+        positions = [i for i, char in enumerate(source) if content(char)]
+        cursor = start = 0
+        for key, element in zip(keys, elements):
+            cursor += len(key)
+            end = positions[cursor] if cursor < len(positions) else len(source)
+            element["narration"] = source[start:end].strip()
+            start = end
+        return
+
+    # Keep verbatim prefix/suffix spans around a localized omission.
+    left, right = 0, len(elements)
+    remainder = source
+    while left + 1 < right:
+        prefix = str(elements[left].get("narration") or "").strip()
+        if not prefix or not remainder.startswith(prefix):
+            break
+        remainder = remainder[len(prefix):].lstrip()
+        left += 1
+    while left + 1 < right:
+        suffix = str(elements[right - 1].get("narration") or "").strip()
+        if not suffix or not remainder.endswith(suffix):
+            break
+        remainder = remainder[:-len(suffix)].rstrip()
+        right -= 1
+    if len(content(remainder)) >= right - left:
+        elements = elements[left:right]
+        source = remainder
+
     count = len(elements)
     per = len(source) // count
     extra = len(source) % count

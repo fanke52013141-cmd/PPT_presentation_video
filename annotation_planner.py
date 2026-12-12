@@ -497,4 +497,11 @@ class AnnotationPlanner:
         if len(items) > max_suggestions:
             issues.append(Issue("suggestions", "limit_exceeded", f"建议超过当前密度上限 {max_suggestions} 条，已截取优先项"))
             items = items[:max_suggestions]
+        # On dense slides reserve persistent ink for the two highest priorities.
+        # This list contains new AI suggestions only, before merging manual edits.
+        if len(items) >= 4:
+            items[2:] = [
+                replace(item, timing=replace(item.timing, hold_mode="beat_end", exit_duration_sec=0.2))
+                for item in items[2:]
+            ]
         return items

@@ -39,7 +39,8 @@ def test_legacy_checks():
     assert "subtitleTextCapacity" in video, "必须根据字号、边距和最大行数计算每页容量"
     assert "splitSegmentForCapacity" in video, "超长单句必须支持安全拆页"
     assert "overflow: 'visible'" in video, "主字幕路径不得隐藏溢出文字"
-    assert "wordBreak: 'keep-all'" in video, "wordBreak 必须为 keep-all 防止词内切断"
+    assert "wordBreak: maxLines > 1 ? 'normal' : 'keep-all'" in video, "单行保护词内完整，多行允许中文折行"
+    assert "wordBreak: fallbackMaxLines > 1 ? 'normal' : 'keep-all'" in video
     assert "whiteSpace: 'pre-wrap'" in video, "whiteSpace 必须为 pre-wrap 保留空格"
     assert "overflowWrap: 'normal'" in video, "overflowWrap 必须为 normal 不允许任意位置折断"
     # 旧的"任意位置折断"必须被移除

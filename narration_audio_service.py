@@ -12,6 +12,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import HTTPException
+from scripts.subtitle_boundaries import safe_cut_index
 from pipeline_lifecycle import project_artifact_lock
 from project_storage import UnsafeProjectPath, slide_dir as storage_slide_dir
 
@@ -214,7 +215,7 @@ def split_subtitle_text(
             chunk = remaining
             remaining = ""
         else:
-            window = remaining[: max_chars + 1]
+            window = re.sub(r"(?<=\d)[.,](?=\d)", "x", remaining[:max_chars + 2])[:max_chars + 1]
             hard_cut = max(
                 (
                     window.rfind(mark)
@@ -239,6 +240,7 @@ def split_subtitle_text(
                 or cut_at >= max_chars
             ):
                 cut_at = max_chars - 1
+            cut_at = safe_cut_index(remaining, cut_at, max_chars)
             chunk = remaining[: cut_at + 1]
             remaining = remaining[cut_at + 1 :].strip()
         chunk = chunk.strip(SUBTITLE_EDGE_PUNCTUATION)

@@ -189,31 +189,30 @@ def bind_slide(
     if changed and not preserve_audio_timeline and final_audio_delay > initial_audio_delay:
         audio_timeline["audio_start_sec"] = round(final_audio_delay, 3)
 
-    # Pass 2: assign consistent `at` and `narration_start_at` using final_audio_delay,
-    # keeping bound reveal events monotonically non-decreasing.
-    prev_at = 0.0
+    # Only sort the working list. Preserve scene order and manual entries.
+    bound_events.sort(key=lambda pair: segment_by_id[pair[1]])
     for event, linked_segment_id in bound_events:
         desired_at = max(0.0, final_audio_delay + segment_by_id[linked_segment_id] - visual_lead)
-        if desired_at < prev_at:
-            desired_at = prev_at
         event["at"] = round(desired_at, 3)
         event["narration_start_at"] = round(segment_by_id[linked_segment_id] + final_audio_delay, 3)
-        prev_at = desired_at
 
     # Fit scratch_reveal duration gently to each element's narration window (1.4s–2.4s)
     # so the 45-deg marker sweeps calmly while speaking and finishes before the next element.
     total_audio_span = float(audio_timeline.get("duration_sec") or 0.0)
-    for idx, (event, _seg_id) in enumerate(bound_events):
+    # Simultaneous layers share a window up to the next distinct onset.
+    starts = sorted({float(event["at"]) for event, _ in bound_events})
+    next_start = dict(zip(starts, starts[1:]))
+    for event, _seg_id in bound_events:
         if str(event.get("action") or "") != "scratch_reveal":
             continue
         cur_at = float(event.get("at", 0.0))
-        if idx + 1 < len(bound_events):
-            window = max(0.6, float(bound_events[idx + 1][0].get("at", cur_at)) - cur_at)
+        if cur_at in next_start:
+            window = next_start[cur_at] - cur_at
         else:
             window = max(1.8, total_audio_span - cur_at) if total_audio_span > cur_at else 1.8
         fitted = max(1.2, min(2.4, window * 0.65))
         if window < 1.2:
-            fitted = max(0.5, window * 0.85)
+            fitted = min(window, max(0.5, window * 0.85))
         event["duration"] = round(fitted, 2)
 
     final_audio_delay = float(audio_timeline.get("audio_start_sec", 0.0) or 0.0)

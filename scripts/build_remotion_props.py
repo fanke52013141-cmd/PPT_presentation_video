@@ -620,6 +620,23 @@ def _attach_raster_assets(
             }
 
 
+def restore_caption_boundaries(timeline: dict[str, Any], beats: list[dict[str, Any]]) -> None:
+    """Recover separators only for adjacent verbatim spans in the narration."""
+    source = "".join(str(b.get("spoken_text") or "") for b in beats if isinstance(b, dict))
+    cursor = 0
+    for segment in timeline.get("segments", []):
+        text = str(segment.get("text") or "").strip()
+        if not text:
+            continue
+        start = source.find(text, cursor)
+        if start < 0:
+            return
+        gap = source[cursor:start].strip()
+        if cursor and gap in {"。", "，", "、", "！", "？", "；", "："}:
+            segment["boundary_before"] = gap
+        cursor = start + len(text)
+
+
 def build_slide(
     slide_dir: Path,
     repo_root: Path,
@@ -664,6 +681,14 @@ def build_slide(
             )
     except Exception:
         pass
+    beats_path = slide_dir / "narration_beats.json"
+    if beats_path.is_file():
+        try:
+            beats = read_json(beats_path).get("beats")
+            if isinstance(beats, list):
+                restore_caption_boundaries(converted_audio_timeline, beats)
+        except BuildError:
+            pass
     slide_id = require_slide_id(
         slide_dir,
         scene.get("slide_id"),
@@ -707,7 +732,7 @@ DEFAULT_AUDIO_MIX = {
 }
 
 
-def read_audio_mix_config(run_dir: Path) -> dict[str, Any]:
+def read_audio_mix_config(run_dir: Path, package_mix: dict[str, Any] | None = None) -> dict[str, Any]:
     """Read optional audio_mix / transition config from project_config and visual_settings."""
     import os
 
@@ -721,6 +746,15 @@ def read_audio_mix_config(run_dir: Path) -> dict[str, Any]:
         except BuildError:
             continue
         block = data.get("audio_mix")
+        if rel == "planning/project_config.json":
+            payload = data.get("payload")
+            inherited = package_mix if package_mix is not None else (
+                payload.get("audio_mix") if isinstance(payload, dict) else None
+            )
+            if isinstance(inherited, dict):
+                # Local media paths are restricted to explicit project settings.
+                defaults = {key: value for key, value in inherited.items() if key != "bgm_path"}
+                block = {**defaults, **(block if isinstance(block, dict) else {})}
         if isinstance(block, dict):
             for key in (
                 "sfx_enabled",
@@ -757,9 +791,10 @@ def prepare_audio_mix_assets(
     run_dir: Path,
     slides: list[dict[str, Any]],
     asset_store: RuntimeAssetStore,
+    package_mix: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve paper-stroke SFX, optional real BGM, and scratch-pen policy."""
-    config = read_audio_mix_config(run_dir)
+    config = read_audio_mix_config(run_dir, package_mix)
     fx_dir = asset_store.public_dir / "runtime" / asset_store.run_id / "_audio_fx"
 
     has_scratch = False
@@ -817,6 +852,7 @@ def build_props(
     height: int,
     slide_ids: set[str] | None = None,
     subtitle_style: dict[str, Any] | None = None,
+    package_mix: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     slides_dir = run_dir / "slides"
     if not slides_dir.exists():
@@ -847,7 +883,7 @@ def build_props(
         slides.append(slide)
         start_sec += float(slide["duration_sec"])
 
-    audio_mix = prepare_audio_mix_assets(run_dir, slides, asset_store)
+    audio_mix = prepare_audio_mix_assets(run_dir, slides, asset_store, package_mix)
 
     return {
         "fps": fps,
@@ -886,6 +922,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fps", default=DEFAULT_FPS, type=int)
     parser.add_argument("--width", default=DEFAULT_WIDTH, type=int)
     parser.add_argument("--height", default=DEFAULT_HEIGHT, type=int)
+    parser.add_argument("--audio-mix-json")
     parser.add_argument("--subtitle-style-json")
     return parser.parse_args()
 
@@ -912,6 +949,7 @@ def main() -> int:
             width=args.width,
             height=args.height,
             slide_ids=set(args.slide_ids) if args.slide_ids else None,
+            package_mix=json.loads(args.audio_mix_json) if args.audio_mix_json else None,
             subtitle_style=json.loads(args.subtitle_style_json) if args.subtitle_style_json else None,
         )
         out_path.parent.mkdir(parents=True, exist_ok=True)

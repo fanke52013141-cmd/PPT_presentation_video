@@ -23,6 +23,7 @@ from database import Project
 from canvas_profile_service import get_project_canvas
 from runtime_support import run_subprocess_killable
 from project_config_runtime import get_config_value
+from project_config_runtime import get_config_value
 from scripts.build_remotion_props import read_subtitle_style
 from video_acceleration import (
     VideoEncoderSelection,
@@ -295,6 +296,8 @@ class RemotionRunner:
             str(self.config.repo_root),
             "--remotion-public-dir",
             str(public_dir),
+            "--audio-mix-json",
+            json.dumps(get_config_value(project, "audio_mix", None)),
             "--subtitle-style-json",
             json.dumps(read_subtitle_style(Path(project.run_dir), project)),
             "--width",
@@ -519,6 +522,7 @@ class RemotionRunner:
         audio_mix = props.get("audio_mix") if isinstance(props.get("audio_mix"), dict) else {}
         per_slide_audio_mix = {
             "sfx_enabled": bool(audio_mix.get("sfx_enabled", True)),
+            "sfx_volume": audio_mix.get("sfx_volume"),
             "scratch_pen_enabled": bool(audio_mix.get("scratch_pen_enabled", False)),
             "scratch_sfx_hash": self._hash_public_asset(public_dir, audio_mix.get("scratch_sfx_asset")),
             "pen_sfx_hash": self._hash_public_asset(public_dir, audio_mix.get("pen_sfx_asset")),

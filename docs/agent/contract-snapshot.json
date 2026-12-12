@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "4.4.0",
+  "agent_api_version": "4.4.1",
   "capabilities": [
     {
       "behavior_version": "4",
@@ -2279,7 +2279,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "idempotency_key": "body",
         "mode": "body",
@@ -2292,7 +2292,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "32851bed1827d2fd1f986e73",
+      "contract_revision": "db9d8fe6065167c81bd6cd66",
       "description": "Start or resume the automated pipeline. Supports stop_at checkpoints.",
       "destructive": false,
       "domain": "pipeline",
@@ -2510,7 +2510,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path",
@@ -2521,7 +2521,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "f65aaeb274ba7a91badd0841",
+      "contract_revision": "8f679d70002c9bfa7d0dc900",
       "description": "Resume a paused or failed pipeline from the last checkpoint.",
       "destructive": false,
       "domain": "pipeline",
@@ -2852,7 +2852,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "idempotency_key": "body",
         "instruction": "body",
@@ -2864,7 +2864,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a83a35aa369e4e6b98e5285c",
+      "contract_revision": "86081c5289a2f6f459956a3f",
       "description": "Regenerate a single slide image with optional modification instruction.",
       "destructive": false,
       "domain": "image",
@@ -3047,7 +3047,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path",
@@ -3058,7 +3058,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "eb3c04e73fb9615c94f9af35",
+      "contract_revision": "ce486821e55859ff2a678bbf",
       "description": "Submit durable background TTS synthesis for the whole project. Returns operation_id for operation.get; slide_ids is not supported yet.",
       "destructive": false,
       "domain": "tts",
@@ -3151,7 +3151,7 @@
       "version": "2.0"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path"
@@ -3161,7 +3161,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "db52a9d29c8ebde9f573d15d",
+      "contract_revision": "763e4905b3f66928e4d56b27",
       "description": "Start video rendering for the project. Submission is rejected when image provenance, audio confirmation or an enabled digital-human presenter (motion/presenter/audio freshness) is not ready.",
       "destructive": false,
       "domain": "video",
@@ -6517,7 +6517,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "slides": "body"
@@ -6527,7 +6527,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "87f7add049324dac205c135d",
+      "contract_revision": "2a97a5003abc7a6d1751bef3",
       "description": "Save a normalized visual plan (manual edit); narration fragments are re-bound deterministically from the stored script plan.",
       "destructive": false,
       "domain": "storyboard",
@@ -6596,7 +6596,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -6605,7 +6605,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "70a834a252fb25f7f662af9c",
+      "contract_revision": "91f72390689171be15a1c9ca",
       "description": "Run the Step 2B script-to-visual LLM planning call synchronously; requires a stored script plan.",
       "destructive": false,
       "domain": "storyboard",
@@ -6665,7 +6665,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -6674,7 +6674,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "06cd733b2db4ccfc4cad92e1",
+      "contract_revision": "c735153644b0e6db2a3f6013",
       "description": "Compose and persist the Visual Contract from the stored script and visual plans, run contract validation, and apply downstream invalidation; stale visual plans are rejected before any write.",
       "destructive": false,
       "domain": "storyboard",
@@ -7247,7 +7247,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "requirement": "body"
@@ -7257,7 +7257,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "ba3255920bdd5e6240e63aec",
+      "contract_revision": "52f70c5b43e91a0f1ab69708",
       "description": "Legacy one-shot composite (script execute + visual execute + compose) kept in parity with the business route; Agents should prefer the two-phase storyboard.script/visual/compose flow which reports intermediate results.",
       "destructive": false,
       "domain": "storyboard",
@@ -7670,7 +7670,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -7679,7 +7679,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "14180913520e91cd37a962c1",
+      "contract_revision": "e8cf33c65b60f0c04196b04d",
       "description": "Legacy synchronous TTS synthesis kept in parity with the business route; Agents should prefer tts.synthesize which returns a durable operation_id.",
       "destructive": false,
       "domain": "tts",
@@ -9281,7 +9281,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "request_id": "body",
@@ -9292,7 +9292,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "41c58ab09f8916ab8f02e73c",
+      "contract_revision": "f544f5c67a499b519faaa9cd",
       "description": "Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result.",
       "destructive": false,
       "domain": "image",
@@ -9590,7 +9590,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "disposition": "body",
         "expected_version": "body",
@@ -9605,7 +9605,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "676803128d49e8e189667a80",
+      "contract_revision": "98aff927832f35213add73ea",
       "description": "Generate one slide image synchronously through the generation governor; keeps the raw source pair and registers downstream invalidation.",
       "destructive": false,
       "domain": "image",
@@ -13328,7 +13328,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "slide_id": "path"
@@ -13338,7 +13338,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2a9e1b57951bb861a6350eee",
+      "contract_revision": "feb5ed2d3de79940616be66b",
       "description": "Build the exact single-slide mask preview and its report.",
       "destructive": false,
       "domain": "mask",
@@ -14156,7 +14156,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14166,7 +14166,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a44b565ddf94d13af0340163",
+      "contract_revision": "221c8ccd877e3257dac78c49",
       "description": "Submit an OCR/annotation planning job. OCR may fall back to line-level localization using the configured vision model.",
       "destructive": false,
       "domain": "annotation",
@@ -19246,5 +19246,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "dde25ee1cdb67112"
+  "contract_hash": "639f684a052e12fd"
 }

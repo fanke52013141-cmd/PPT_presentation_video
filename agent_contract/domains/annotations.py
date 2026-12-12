@@ -114,7 +114,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.3", behavior_version="7",
+        id="annotation.jobs.submit", version="1.3", behavior_version="8",
         status=CapabilityStatus.stable,
         description="Submit an OCR/annotation planning job. OCR may fall back to line-level localization using the configured vision model.",
         request_model=FreeFormRequest, response_model=BaseModel,

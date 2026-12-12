@@ -107,7 +107,7 @@ CAPABILITIES = [
         service_ref="mask_manifest_service.update_step5_result",
     ),
     AgentCapability(
-        id="mask.preview.build", version="1.0", behavior_version="1",
+        id="mask.preview.build", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Build the exact single-slide mask preview and its report.",
         request_model=BaseModel, response_model=BaseModel,

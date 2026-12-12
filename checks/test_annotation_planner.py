@@ -764,3 +764,22 @@ def test_spatial_continuity_rejects_horizontal_cross_card_jump_but_allows_inline
     assert check_spatial_target_continuity(cands, ["t_a", "t_b"]) is True
 
 
+
+
+def test_dense_ai_page_limits_persistent_ink(tmp_path):
+    store, _ = _store()
+    beats = [dict(beat_id=f"b{i}", spoken_text=char) for i, char in enumerate("甲乙丙丁戊己")]
+    candidates = [dict(CANDIDATES[i], text=b["spoken_text"]) for i, b in enumerate(beats[:4])]
+    suggestions = [
+        dict(beat_id=b["beat_id"], range=[0, 1], quote=b["spoken_text"],
+             target_candidate_ids=[c["token_id"]], style="ellipse", priority=p)
+        for b, c, p in zip(beats, candidates, [3, 2, 1, 3])
+    ]
+    planner, _ = _planner(store, {"suggestions": suggestions})
+    items, _, issues = planner.plan_slide(
+        str(tmp_path), "slide_001", beats, candidates, None,
+        emphasis="strong", image_hash="a" * 64, narration_hash="b" * 64, now_iso="t0",
+    )
+    assert not issues
+    assert [item.timing.hold_mode for item in items] == ["slide_end"] * 2 + ["beat_end"] * 2
+    assert [item.recommendation["priority"] for item in items[:2]] == [1, 2]

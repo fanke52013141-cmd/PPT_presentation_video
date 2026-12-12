@@ -1886,6 +1886,11 @@ def _get_or_extract_text_style_fingerprint(project: Project, anchor_path: str) -
     )
 
 
+def _prefer_qa_candidate(best: Optional[Dict[str, Any]], defects: list[str], score: float) -> bool:
+    """Rank severe defect clearance ahead of aesthetic differences."""
+    return best is None or (not defects, score) > (not best["defects"], best["score"])
+
+
 def _find_contract_slide_for_qa(project: Project, slide_id: str) -> Optional[Dict[str, Any]]:
     contract_path = Path(project.run_dir) / "planning" / "visual_contract.json"
     if not contract_path.is_file():
@@ -2314,6 +2319,7 @@ def _generate_slide_image_impl(
                         )
                         if ocr_qa and ocr_qa.get("checked"):
                             qa_audit["ocr_text_avg_ratio"] = ocr_qa["avg_ratio"]
+                            qa_audit["matched_text_heights"] = ocr_qa.get("matched_text_heights", [])
                             ocr_qa_capture = (
                                 ocr_qa.get("_ocr_result"),
                                 ocr_qa.get("_ocr_cfg"),
@@ -2328,7 +2334,7 @@ def _generate_slide_image_impl(
                         subtitles_enabled=qa_subs,
                         is_portrait=qa_is_portrait,
                     )
-                    if best_qa_candidate is None or qa_score > best_qa_candidate["score"]:
+                    if _prefer_qa_candidate(best_qa_candidate, qa_defects, qa_score):
                         shutil.copy2(save_path, best_qa_path)
                         if qa_raw_path.exists():
                             shutil.copy2(qa_raw_path, best_qa_raw_path)

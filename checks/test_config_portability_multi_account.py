@@ -110,11 +110,9 @@ def _account_rows() -> list:
 
 
 def _configured_dependencies(tmp_path: Path, *, with_accounts: bool = True):
-    original = service._deps()
-    values = {
-        field: getattr(original, field)
-        for field in original.__dataclass_fields__
-    }
+    original = service._dependencies
+    values = {"open_validated_image": lambda _data: None, "style_reference_files": {},
+              "template_timestamp": lambda: "2026-01-01T00:00:00Z"}
     models = tmp_path / "model_connections.json"
     configs = tmp_path / "creation_configs.json"
     credentials = tmp_path / "credentials.json"
@@ -178,7 +176,7 @@ def test_multi_account_bundle_exports_every_scoped_store(tmp_path: Path):
             {"llm_api_key": "masked"}, contains_secrets=False
         )
     finally:
-        service.configure_config_portability_dependencies(original)
+        service._dependencies = original
 
     assert bundle["version"] == 3
     accounts = bundle["accounts"]
@@ -235,7 +233,7 @@ def test_sensitive_multi_account_bundle_round_trips_every_account(tmp_path: Path
         restored_configs = _read(str(configs), {})
         restored_credentials = _read(str(credentials), {})
     finally:
-        service.configure_config_portability_dependencies(original)
+        service._dependencies = original
 
     assert result["success"] is True
     assert "已导入 2 个账号" in result["message"]
@@ -305,7 +303,7 @@ def test_legacy_bundle_without_accounts_imports_into_current_account(tmp_path: P
         result = service.import_full_config(payload)
         restored_models = _read(str(models), {})
     finally:
-        service.configure_config_portability_dependencies(original)
+        service._dependencies = original
 
     assert result["success"] is True
     assert "凭据需在当前账号重新配置" in result["message"]
@@ -328,10 +326,70 @@ def test_bundle_without_account_dependencies_degrades_to_legacy(tmp_path: Path):
         result = service.import_full_config(bundle)
         restored_models = _read(str(models), {})
     finally:
-        service.configure_config_portability_dependencies(original)
+        service._dependencies = original
 
     assert result["success"] is True
     assert "模型、创作配置和凭据已导入" in result["message"]
     # Degraded legacy branch restores only the current-account snapshot.
     assert restored_models["connections"]["model-1"]["account_id"] == "default"
     assert "model-other" not in restored_models["connections"]
+
+
+def test_global_models_roundtrip_sensitive_and_redacted_backups(tmp_path, monkeypatch):
+    from model_connection_service import (
+        ModelConnectionDependencies,
+        configure_model_connection_dependencies,
+        list_model_connections,
+    )
+    import credential_store
+    import model_connection_service
+
+    original, models, _, credentials, _, _ = _configured_dependencies(tmp_path)
+    monkeypatch.setattr(credential_store, "_dependencies", None)
+    monkeypatch.setattr(model_connection_service, "_dependencies", None)
+    reference = "credential://two"
+    models_payload = {
+        "version": "model_connections_v2",
+        "connections": {"shared": {
+            "id": "shared", "name": "Shared", "kind": "text", "state": "active",
+            "current_revision": 1, "revisions": [{
+                "revision": 1, "provider": "openai", "model": "fixture",
+                "credential_ref": reference,
+            }],
+        }},
+    }
+    _write(str(models), models_payload)
+    credential_store.configure_credential_dependencies(credential_store.CredentialDependencies(
+        read_store=lambda: _read(str(credentials), None),
+        write_store=lambda value: _write(str(credentials), value),
+    ))
+    configure_model_connection_dependencies(ModelConnectionDependencies(
+        read_registry=lambda: _read(str(models), None),
+        write_registry=lambda value: _write(str(models), value),
+        promote_credential_ref=credential_store.promote_credential_for_global_connection,
+        credential_is_configured=credential_store.global_credential_is_configured,
+    ))
+    try:
+        for contains_secrets in (False, True):
+            _seed_stores(models, tmp_path / "creation_configs.json", credentials)
+            _write(str(models), models_payload)
+            bundle = service.build_config_export_bundle({}, contains_secrets=contains_secrets)
+            assert all(not a["reusable_config"]["models"]["connections"] for a in bundle["accounts"])
+            _write(str(credentials), {"version": "credential_store_v1", "credentials": {}})
+            _write(str(models), {"version": "model_connections_v2", "connections": {}})
+            result = service.import_full_config(bundle)
+            restored = _read(str(credentials), {})["credentials"]
+            assert result["missing_model_credentials"] == (0 if contains_secrets else 1)
+            assert ("凭据均已随包还原" in result["message"]) is contains_secrets
+            rows = list_model_connections()
+            assert [x["id"] for x in rows] == ["shared"]
+            assert rows[0]["revision"]["credential_configured"] is contains_secrets
+            assert "secret_values" not in repr(rows) and reference not in repr(rows)
+            assert set(restored) == ({reference} if contains_secrets else set())
+            if contains_secrets:
+                assert restored[reference]["scope"] == "global"
+                assert credential_store.get_credential(reference) == {"api_token": "token-other"}
+                assert service.import_full_config(bundle) == result
+                assert _read(str(credentials), {})["credentials"] == restored
+    finally:
+        service._dependencies = original

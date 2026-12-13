@@ -203,10 +203,12 @@ class _KeyState:
     timeouts: int = 0
     waited_sec_total: float = 0.0
     rate_limit_events: int = 0
+    budget_checked_at: float = 0.0
 
     def __post_init__(self) -> None:
         self.tokens = float(self.budget.requests_per_minute)
         self.updated_at = time.monotonic()
+        self.budget_checked_at = self.updated_at
         self.limit_current = max(1, int(self.budget.max_concurrency))
 
     @property
@@ -247,14 +249,20 @@ class _KeyState:
         调用方必须在持有 ``condition`` 时调用。令牌余量与当前并发上限都会被
         钳制到新额度内，避免"把额度调小之后仍然按旧额度放行"。
         """
+        previous = self.budget
+        now = time.monotonic()
+        self.refill(now)   # Settle the elapsed interval at the old rate.
         self.budget = budget
+        self.updated_at = now
+        self.budget_checked_at = now
         if budget.unlimited:
             self.tokens = 0.0
+        elif previous.unlimited:
+            self.tokens = float(budget.requests_per_minute)
         else:
             self.tokens = min(self.tokens, float(budget.requests_per_minute))
         ceiling = max(1, int(budget.max_concurrency))
-        if self.limit_current > ceiling:
-            self.limit_current = ceiling
+        self.limit_current = ceiling if self.limit_current >= previous.max_concurrency else min(self.limit_current, ceiling)
 
 
 class GenerationGovernor:
@@ -317,8 +325,8 @@ class GenerationGovernor:
                 return state
         # 额度可以在运行期通过系统设置调整；旧状态必须跟着变，否则会出现
         # "设置里调小了额度但仍在按旧额度超发"。
-        if state.budget != resolved:
-            with state.condition:
+        with state.condition:
+            if state.budget != resolved:
                 state.apply_budget(resolved)
                 state.condition.notify_all()
         return state
@@ -334,16 +342,10 @@ class GenerationGovernor:
         want_slot: bool,
         timeout_sec: Optional[float],
     ) -> None:
-        budget = state.budget
         if not self.enabled:
             return
         safe_cost = max(1, int(cost))
-        # 分段预算(R2-002 修复):预留超过桶容量时按"满桶放行+债务结转"推进,
-        # 而不是等待一个永远到不了的 tokens >= cost——那是确定性死局。
-        # 债务为负会让后续窗口先偿还欠账,长期吞吐仍是 cost/分钟的诚实计量。
-        capacity = float(budget.requests_per_minute) if not budget.unlimited else 0.0
-        required = safe_cost if budget.unlimited else max(1.0, min(float(safe_cost), capacity))
-        limit_sec = budget.max_wait_sec if timeout_sec is None else float(timeout_sec)
+        limit_sec = state.budget.max_wait_sec if timeout_sec is None else float(timeout_sec)
         deadline = time.monotonic() + max(0.01, limit_sec)
         started_at = time.monotonic()
         ticket = -1
@@ -353,6 +355,17 @@ class GenerationGovernor:
             with state.condition:
                 while True:
                     now = time.monotonic()
+                    # Only the queue head probes configuration during a
+                    # quiet period. New callers also push changes via _state.
+                    if state.at_head(ticket) and now - state.budget_checked_at >= 1.0:
+                        resource, scope = state.budget.key
+                        latest = self.budget(resource, "" if scope == "default" else scope)
+                        if latest != state.budget:
+                            state.apply_budget(latest)
+                            state.condition.notify_all()
+                        else:
+                            state.budget_checked_at = now
+                    budget = state.budget
                     state.refill(now)
                     remaining = deadline - now
                     if remaining <= 0:
@@ -362,6 +375,9 @@ class GenerationGovernor:
                             f"{budget.key[0]} 网关 {budget.key[1]} 排队超过 "
                             f"{limit_sec:.0f} 秒仍未获得额度"
                         )
+                    # Costs above capacity wait for a full *current* bucket,
+                    # then debit the actual cost, preserving long-run debt.
+                    required = min(float(safe_cost), float(budget.requests_per_minute))
                     slots_ok = (not want_slot) or state.active < state.limit_current
                     tokens_ok = budget.unlimited or state.tokens >= required
                     if state.at_head(ticket) and slots_ok and tokens_ok:
@@ -374,7 +390,7 @@ class GenerationGovernor:
                         return
                     if not tokens_ok and state.refill_rate > 0:
                         need = (required - state.tokens) / state.refill_rate
-                        wait_sec = min(remaining, max(0.01, need))
+                        wait_sec = min(remaining, 1.0, max(0.01, need))
                     else:
                         # 只在等并发许可/FIFO 号牌：靠 notify_all 唤醒，
                         # 但仍保留一个有界超时，避免极端情况下永久挂起。
@@ -593,12 +609,14 @@ _GOVERNOR_LOCK = threading.Lock()
 
 def configure_generation_governor(
     dependencies: GovernorDependencies,
-) -> GenerationGovernor:
-    """由组合根调用一次；未调用时使用内置默认额度（仍然生效）。"""
+    *,
+    lazy: bool = False,
+) -> GenerationGovernor | None:
+    """Install dependencies without reading settings during app import when lazy."""
     global _DEPENDENCIES, _GOVERNOR
     with _GOVERNOR_LOCK:
         _DEPENDENCIES = dependencies
-        _GOVERNOR = GenerationGovernor(dependencies)
+        _GOVERNOR = None if lazy else GenerationGovernor(dependencies)
         return _GOVERNOR
 
 

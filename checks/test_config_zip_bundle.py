@@ -212,6 +212,7 @@ def test_config_bundle_route_accepts_zip_and_legacy_json() -> None:
         configured_config_dependencies(
             get_all_settings=lambda: {"llm_api_key": "existing"},
             update_settings=capture_update,
+            import_database_transaction=None,
         )
     )
     try:

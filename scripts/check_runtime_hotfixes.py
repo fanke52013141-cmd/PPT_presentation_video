@@ -14,6 +14,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from scripts.check_isolation import standalone_test_process  # noqa: E402
+
 
 class Project:
     id = "source-check"
@@ -117,4 +119,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with standalone_test_process():
+        raise SystemExit(main())

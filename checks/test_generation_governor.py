@@ -428,3 +428,35 @@ def test_snapshot_reports_every_gateway_separately():
     ]
     assert tts_snapshot[0]["requests_per_minute"] == 10
     assert tts_snapshot[0]["passed"] == 1
+
+
+@pytest.mark.parametrize("new_capacity", [3, 1])
+def test_queued_reservation_reprices_while_quiet_without_new_request(monkeypatch, new_capacity):
+    from types import SimpleNamespace
+    import generation_governor as module
+
+    now = 100.0
+    settings = {"tts_gateway_requests_per_minute": 10}
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now))
+    governor = GenerationGovernor(
+        GovernorDependencies(get_bounded_int_setting=lambda key, default, *_: settings.get(key, default)),
+        max_wait_sec=125.0,
+    )
+    state = governor._state(RESOURCE_TTS, "")
+    with governor.request(RESOURCE_TTS, "", cost=10):
+        pass
+    waits = []
+
+    def wait(delay):
+        nonlocal now
+        waits.append(delay)
+        settings["tts_gateway_requests_per_minute"] = new_capacity
+        now += delay
+
+    monkeypatch.setattr(state.condition, "wait", wait)
+    with governor.request(RESOURCE_TTS, "", cost=7, timeout_sec=125):
+        assert state.budget.requests_per_minute == new_capacity
+        assert not state.tickets
+        assert state.tokens == pytest.approx(new_capacity - 7)  # full current bucket minus true cost
+    assert waits and now < 225
+    assert state.passed == 2 and state.timeouts == 0

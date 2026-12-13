@@ -7,6 +7,13 @@ from pathlib import Path
 from typing import Any
 
 
+@dataclass(frozen=True)
+class VideoErrorDiagnostics:
+    error_type: str
+    project_name: str
+    details: dict[str, Any]
+
+
 class VideoRenderError(RuntimeError):
     """HTTP-aware application error raised by video services.
 
@@ -21,11 +28,13 @@ class VideoRenderError(RuntimeError):
         detail: Any,
         *,
         repair_actions: list[dict[str, Any]] | None = None,
+        diagnostics: VideoErrorDiagnostics | None = None,
     ) -> None:
         super().__init__(str(detail))
         self.status_code = status_code
         self.detail = detail
         self.repair_actions = list(repair_actions or [])
+        self.diagnostics = diagnostics
 
 
 @dataclass(frozen=True)

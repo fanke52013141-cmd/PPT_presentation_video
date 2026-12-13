@@ -23,7 +23,9 @@ or shell command arguments.
 | Variable | Default | Use |
 | --- | --- | --- |
 | `PPT_STUDIO_RUNS_DIR` | repository `runs/` | Project runtime-data root. |
-| `PPT_STUDIO_DB_PATH` | repository data database | SQLite path. Keep it on a local, writable volume. |
+| `PPT_STUDIO_DATA_DIR` | repository `data/` | Project-independent account, provider, template and settings storage. |
+| `PPT_STUDIO_DB_PATH` | `<data-dir>/projects.db` | SQLite path. Keep it on a local, writable volume. |
+| `PPT_STUDIO_LOGS_DIR` | repository `logs/` | Persistent diagnostic log root (checks substitute their own temporary path). |
 | `PPT_STUDIO_JOURNAL_MODE` | application default | SQLite journal override for diagnosed deployment needs only. |
 | `PPT_STUDIO_FFMPEG_DIR` | auto-detected by launchers | Directory containing `ffmpeg` and `ffprobe`. |
 | `PPT_STUDIO_ASSETS_DIR` | `D:\PPT_Studio_Assets\InfiniteTalk_TTS` in Windows launchers | Shared local asset root, also used by the digital-human launcher. |

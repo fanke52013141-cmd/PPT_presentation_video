@@ -1083,7 +1083,7 @@
       "diagnostics.error_log"
     ],
     "coverage": "complete",
-    "reason": "Domain adapter shares the business service entry; isolated scenario acceptance passed."
+    "reason": "Web and Agent share bounded newest-first reads; isolated cross-date and damaged-line acceptance passed."
   },
   "diagnostics_routes.get_latest_error_log": {
     "source": "diagnostics_routes.py",
@@ -2364,7 +2364,7 @@
       "pipeline.run"
     ],
     "coverage": "complete",
-    "reason": "Scenario acceptance: docs/agent/rehearsal-log-2026-10-29.md (live ToAPIs/volcengine/MiniMax/Remotion isolated run and preview export)."
+    "reason": "Scenario acceptance: docs/agent/rehearsal-log-2026-10-29.md (live ToAPIs/volcengine/MiniMax/Remotion isolated run and preview export). Follow-up: checks/test_workflow_orchestration_repair.py exercises the real isolated HTTP adapters and workers with controlled production dependencies."
   },
   "one_click_routes.get_one_click_status_route": {
     "source": "one_click_routes.py",
@@ -2380,7 +2380,7 @@
       "pipeline.status"
     ],
     "coverage": "complete",
-    "reason": "Scenario acceptance: docs/agent/rehearsal-log-2026-10-29.md (live ToAPIs/volcengine/MiniMax/Remotion isolated run and preview export)."
+    "reason": "Scenario acceptance: docs/agent/rehearsal-log-2026-10-29.md (live ToAPIs/volcengine/MiniMax/Remotion isolated run and preview export). Follow-up: checks/test_workflow_orchestration_repair.py exercises the real isolated HTTP adapters and workers with controlled production dependencies."
   },
   "one_click_routes.pause_one_click_route": {
     "source": "one_click_routes.py",
@@ -2396,7 +2396,7 @@
       "pipeline.pause"
     ],
     "coverage": "complete",
-    "reason": "Real isolated Agent scenario: checks/agent/test_state_mask_annotation_acceptance.py::test_pipeline_real_worker_pause_resume_and_exact_history. Business storage, revisions and worker lifecycle execute normally; upstream preflight is controlled for the pipeline boundary scenario."
+    "reason": "Real isolated Agent scenario: checks/agent/test_state_mask_annotation_acceptance.py::test_pipeline_real_worker_pause_resume_and_exact_history. Business storage, revisions and worker lifecycle execute normally; upstream preflight is controlled for the pipeline boundary scenario. Follow-up: checks/test_workflow_orchestration_repair.py exercises the real isolated HTTP adapters and workers with controlled production dependencies."
   },
   "one_click_routes.batch_one_click_status_route": {
     "source": "one_click_routes.py",
@@ -2412,7 +2412,7 @@
       "pipeline.statuses.list"
     ],
     "coverage": "complete",
-    "reason": "Domain adapter shares the business service entry; isolated scenario acceptance passed."
+    "reason": "Domain adapter shares the business service entry; isolated scenario acceptance passed. Follow-up: checks/test_workflow_orchestration_repair.py exercises the real isolated HTTP adapters and workers with controlled production dependencies."
   },
   "pptx_routes.pptx_readiness": {
     "source": "pptx_routes.py",
@@ -2733,7 +2733,7 @@
       "project.delete"
     ],
     "coverage": "complete",
-    "reason": "Shared Web and Agent deletion covers ownership, revision checks, and removal of stale records only when both recorded and canonical run directories are absent. Verified in checks/agent/test_project_lifecycle_acceptance.py."
+    "reason": "Shared Web and Agent deletion covers ownership, revision checks, and removal of stale records only when both recorded and canonical run directories are absent. Verified in checks/agent/test_project_lifecycle_acceptance.py. Follow-up: checks/test_workflow_orchestration_repair.py exercises the real isolated HTTP adapters and workers with controlled production dependencies."
   },
   "project_style_routes.get_project_profile_templates": {
     "source": "project_style_routes.py",
@@ -3933,7 +3933,7 @@
       "tts.sync_synthesize"
     ],
     "coverage": "complete",
-    "reason": "Real provider rehearsal 2026-10-24 (docs/agent/rehearsal-log-2026-10-24.md): live synchronous synthesis succeeded."
+    "reason": "Real provider rehearsal 2026-10-24 (docs/agent/rehearsal-log-2026-10-24.md): live synchronous synthesis succeeded. Follow-up: checks/test_workflow_orchestration_repair.py exercises the real isolated HTTP adapters and workers with controlled production dependencies."
   },
   "tts_routes.create_tts_synthesis_job": {
     "source": "tts_routes.py",
@@ -3949,7 +3949,7 @@
       "tts.synthesize"
     ],
     "coverage": "complete",
-    "reason": "Domain adapter shares the business service entry; isolated scenario acceptance passed (mocked-provider full workflow / live transfer client)."
+    "reason": "Domain adapter shares the business service entry; isolated scenario acceptance passed (mocked-provider full workflow / live transfer client). Follow-up: checks/test_workflow_orchestration_repair.py exercises the real isolated HTTP adapters and workers with controlled production dependencies."
   },
   "tts_routes.list_tts_synthesis_jobs": {
     "source": "tts_routes.py",

@@ -1,9 +1,20 @@
 // Step 3 image-generation Prompt loading, preview, editing, reset, and persistence.
 // Image grid state lives in images.js; shared modal and API utilities live in ui_foundation.js / workflow_state.js / api_client.js.
 
+let step3PromptReadRevision = 0;
+
+window.invalidateStep3PromptCache = function invalidateStep3PromptCache() {
+  step3PromptReadRevision++;
+  slidePrompts = [];
+  step3BatchPrompt = '';
+};
+
 async function refreshStep3Prompts(options = {}) {
-  if (!state.currentProject?.id) return [];
-  const promptRes = await API.get(`/api/projects/${state.currentProject.id}/steps/3/prompts`);
+  const operation = step3WorkspaceOperation();
+  if (!step3OperationIsCurrent(operation)) return [];
+  const expected = ++step3PromptReadRevision;
+  const promptRes = await API.get(`/api/projects/${operation.projectId}/steps/3/prompts`);
+  if (expected !== step3PromptReadRevision || !step3OperationIsCurrent(operation)) return [];
   if (promptRes.success) {
     slidePrompts = promptRes.prompts || [];
     step3BatchPrompt = promptRes.batch_prompt || '';
@@ -41,7 +52,7 @@ function updateStep3PromptFullPreview() {
       : JSON.stringify(settings.current_input || settings.input_example || {}, null, 2);
   }
   if (fullPreview) {
-    const ipSegment = String(settings.ip_prompt_segment || '').trim();
+    const ipSegment = String(promptInfo?.ip_prompt_segment ?? settings.ip_prompt_segment ?? '').trim();
     const parts = [
       '=== 图片生成 System Content ===',
       systemContent.trim(),

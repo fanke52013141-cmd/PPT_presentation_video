@@ -148,7 +148,7 @@ def test_project_list_invoke_applies_the_declared_status_filter(api):
     assert filtered.status_code == 200, filtered.text
     assert project["project_id"] in {item["project_id"] for item in filtered.json()["projects"]}
     assert all(item["status"] == "completed" for item in filtered.json()["projects"])
-    direct = api.get("/api/agent/v1/projects", params={"status": "completed", "limit": 200})
+    direct = api.get("/api/agent/v1/projects", params={"status_filter": "completed", "limit": 200})
     assert direct.json() == filtered.json()
 
 

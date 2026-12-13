@@ -21,10 +21,11 @@ from __future__ import annotations
 
 import re
 import base64
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 from typing import Any, Optional
 
 from agent_client.client import AgentClient
+from agent_contract.capabilities import get_capability
 
 
 # URI patterns (order matters — most specific first)
@@ -103,8 +104,8 @@ def list_resource_templates() -> list[dict[str, Any]]:
         {
             "uriTemplate": "ppt://projects/{project_id}/videos/latest",
             "name": "Latest Video",
-            "description": "Get the most recently rendered video.",
-            "mimeType": "video/mp4",
+            "description": "Download descriptor for the latest published full video.",
+            "mimeType": "application/json",
         },
         {
             "uriTemplate": "ppt://projects/{project_id}/artifacts",
@@ -133,8 +134,8 @@ def list_resource_templates() -> list[dict[str, Any]]:
         {
             "uriTemplate": "ppt://projects/{project_id}/digital-human/videos/{slide_id}",
             "name": "Digital Human Slide Video",
-            "description": "Get the digital-human presenter video for a specific slide.",
-            "mimeType": "video/mp4",
+            "description": "Availability and download descriptor for a slide presenter video.",
+            "mimeType": "application/json",
         },
     ]
 
@@ -173,13 +174,13 @@ def read_resource(uri: str, client: AgentClient) -> dict[str, Any]:
 
     elif rtype == "slides":
         data = client.get_project(project_id)
-        return {
-            "contents": [{
-                "uri": uri,
-                "mimeType": "application/json",
-                "text": _to_json_text(data),
-            }]
-        }
+        slides = [
+            {"slide_id": slide_id,
+             "image_uri": f"ppt://projects/{quote(project_id, safe='')}/slides/{quote(slide_id, safe='')}/image",
+             "audio_uri": f"ppt://projects/{quote(project_id, safe='')}/slides/{quote(slide_id, safe='')}/audio"}
+            for slide_id in data.get("slide_ids", []) if isinstance(slide_id, str)
+        ]
+        return _json_resource(uri, {"project_id": project_id, "slides": slides})
 
     elif rtype == "slide_image":
         data, mime_type = client.get_bytes(
@@ -206,15 +207,12 @@ def read_resource(uri: str, client: AgentClient) -> dict[str, Any]:
         }
 
     elif rtype == "video_latest":
-        return {
-            "contents": [{
-                "uri": uri,
-                "mimeType": "application/json",
-                "text": _to_json_text({
-                    "download_url": f"{client.base_url}/api/agent/v1/projects/{project_id}/videos/latest"
-                }),
-            }]
-        }
+        path = _download_path("video.latest", project_id)
+        return _json_resource(uri, {
+            "download_url": client.base_url + path,
+            "download_path": path,
+            "mime_type": "video/mp4",
+        })
 
     elif rtype == "artifacts":
         data = client.list_artifacts(project_id)
@@ -248,48 +246,22 @@ def read_resource(uri: str, client: AgentClient) -> dict[str, Any]:
 
     elif rtype == "dh_videos":
         health = client.check_digital_human_health(project_id)
-        config = client.get_digital_human_config(project_id)
-        data = {
-            "service": health,
-            "config": config,
-            "videos": {},
-        }
-        if config.get("enabled") and config.get("slides"):
-            for slide_id in config["slides"]:
-                data["videos"][slide_id] = {
-                    "uri": f"ppt://projects/{project_id}/digital-human/videos/{slide_id}",
-                    "status": "pending",
-                }
-        return {
-            "contents": [{
-                "uri": uri,
-                "mimeType": "application/json",
-                "text": _to_json_text(data),
-            }]
-        }
+        data = client.get_digital_human_config(project_id)
+        config = data.get("config") or {}
+        slides = data.get("slides") or {}
+        videos = {
+            slide_id: _digital_human_video(project_id, slide_id, details, client)
+            for slide_id, details in slides.items() if isinstance(details, dict)
+        } if config.get("enabled") and isinstance(slides, dict) else {}
+        return _json_resource(uri, {"service": health, "config": config, "videos": videos})
 
     elif rtype == "dh_video_slide":
-        slide_id = params.get("slide_id", "")
-        config = client.get_digital_human_config(project_id)
-        slide_cfg = {}
-        if isinstance(config.get("slides"), dict):
-            slide_cfg = config["slides"].get(slide_id, {})
-        elif isinstance(config.get("slides"), list) and slide_id in config.get("slides", []):
-            slide_cfg = {"slide_id": slide_id, "configured": True}
-        data = {
-            "project_id": project_id,
-            "slide_id": slide_id,
-            "configured": bool(slide_cfg),
-            "config": slide_cfg,
-            "download_url": f"{client.base_url}/api/agent/v1/projects/{project_id}/digital-human/videos/{slide_id}",
-        }
-        return {
-            "contents": [{
-                "uri": uri,
-                "mimeType": "application/json",
-                "text": _to_json_text(data),
-            }]
-        }
+        slide_id = params["slide_id"]
+        data = client.get_digital_human_config(project_id)
+        config = data.get("config") or {}
+        slides = data.get("slides") or {}
+        details = slides.get(slide_id) if config.get("enabled") and isinstance(slides, dict) else None
+        return _json_resource(uri, _digital_human_video(project_id, slide_id, details, client))
 
     return {
         "contents": [{
@@ -303,3 +275,31 @@ def read_resource(uri: str, client: AgentClient) -> dict[str, Any]:
 def _to_json_text(data: Any) -> str:
     import json
     return json.dumps(data, indent=2, ensure_ascii=False, default=str)
+
+
+def _download_path(capability: str, project_id: str, slide_id: str = "") -> str:
+    return get_capability(capability).agent_api_path.format(
+        project_id=quote(project_id, safe=""), slide_id=quote(slide_id, safe=""),
+    )
+
+
+def _json_resource(uri: str, data: dict[str, Any]) -> dict[str, Any]:
+    return {"contents": [{"uri": uri, "mimeType": "application/json", "text": _to_json_text(data)}]}
+
+
+def _digital_human_video(project_id: str, slide_id: str, details, client: AgentClient) -> dict[str, Any]:
+    recorded = details if isinstance(details, dict) else {}
+    available = bool(recorded.get("video_exists")) and not recorded.get("video_stale", False)
+    data = {
+        "project_id": project_id,
+        "slide_id": slide_id,
+        "uri": f"ppt://projects/{quote(project_id, safe='')}/digital-human/videos/{quote(slide_id, safe='')}",
+        "configured": isinstance(details, dict),
+        "config": recorded,
+        "status": "ready" if available else ("stale" if recorded.get("video_stale") else recorded.get("status") or "pending"),
+        "available": available,
+    }
+    if available:
+        path = _download_path("digital_human.slide_video.get", project_id, slide_id)
+        data.update(download_path=path, download_url=client.base_url + path, mime_type="video/mp4")
+    return data

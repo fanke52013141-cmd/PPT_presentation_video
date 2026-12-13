@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ai_mask_config import ai_mask_config_payload, save_ai_mask_settings
 from ai_mask_service import get_ai_mask_task_service
+from mask_manifest_service import MaskManifestError
 from account_context import get_current_account_id
 from database import Project, get_db
 
@@ -54,6 +55,10 @@ def annotate_ai_mask_route(
     if slide_ids is not None and not isinstance(slide_ids, list):
         raise HTTPException(status_code=400, detail="slide_ids 必须是数组")
     try:
-        return get_ai_mask_task_service().annotate_project(project, settings, slide_ids)
+        return get_ai_mask_task_service().annotate_project(
+            project, settings, slide_ids, revision_payload=payload, db=db,
+        )
+    except MaskManifestError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

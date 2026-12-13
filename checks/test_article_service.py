@@ -359,3 +359,57 @@ def test_article_generation_uses_project_snapshot_prompt_and_connection(
     assert calls[1]["model"] == "project-writing-model"
     assert calls[1]["messages"][0]["content"] == "PROJECT ARTICLE PROMPT"
     assert secret not in repr(logs)
+
+
+def test_identical_article_retry_finishes_previously_failed_state_update(tmp_path, monkeypatch):
+    project = SimpleNamespace(id="article", name="Test", run_dir=str(tmp_path))
+    attempts = []
+
+    def migrate(project, db):
+        attempts.append("transition")
+        if len(attempts) == 1:
+            raise RuntimeError("simulated commit failure")
+
+    monkeypatch.setattr(service, "_deps", lambda: SimpleNamespace(
+        begin_storyboard_after_article_import=migrate, get_setting=lambda key, default:default,
+    ))
+    with pytest.raises(RuntimeError):
+        service.import_article(project, "# changed", None)
+    assert service.get_step1_result(project)["commit_pending"]
+    second = service.import_article(project, "# changed", None)
+    assert second["success"] and len(attempts) == 2
+    assert not service.get_step1_result(project)["commit_pending"]
+    service.import_article(project, "# changed", None)
+    assert len(attempts) == 2
+
+
+def test_blank_update_and_empty_canonical_file_do_not_restore_old_article(tmp_path):
+    project = SimpleNamespace(id="article", name="Test", run_dir=str(tmp_path))
+    plans = tmp_path / "planning"
+    plans.mkdir()
+    (plans / "article_brief.json").write_text(json.dumps({"content":"old"}), encoding="utf-8")
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    target = inputs / "article.md"
+    target.write_text("", encoding="utf-8")
+    assert service.read_project_article_source(project, required=False)["content"] == ""
+    with pytest.raises(HTTPException) as err:
+        service.update_step1_result(project, {"content":"  "}, None)
+    assert err.value.status_code == 400
+    assert target.read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize("configured, scope, editable", [
+    ("Project prompt", "project_snapshot", False),
+    (None, "global_default", True),
+])
+def test_result_exposes_the_actual_generation_prompt_even_before_import(tmp_path, monkeypatch, configured, scope, editable):
+    project = SimpleNamespace(id="article", name="Test", run_dir=str(tmp_path))
+    monkeypatch.setattr(service, "get_config_value", lambda *args:configured)
+    monkeypatch.setattr(service, "read_article_generation_system_content", lambda:"Global prompt")
+    result = service.get_step1_result(project)
+    assert not result["success"]
+    assert result["article_generation"] == {
+        "source":scope, "editable":editable, "system_content":configured or "Global prompt",
+    }
+    assert result["article_generation"]["system_content"] == service.read_project_article_generation_system_content(project)

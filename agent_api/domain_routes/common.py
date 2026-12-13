@@ -24,18 +24,17 @@ def _idempotency_replay_or_raise(claim_result) -> Optional[dict[str, Any]]:
 def finalize_claim_failure(claim, exc: BaseException) -> None:
     """Terminalize an idempotency claim after a failed execution.
 
-    4xx contract failures (validation, resource-not-found, CAS conflict) are
-    raised before any business side effect, so the exact same request may
-    re-claim the key (``failed_retryable``). Anything else keeps the
-    conservative burned-key semantics: the client must verify project state
-    and retry with a NEW key (OPERATION_OUTCOME_UNKNOWN).
+    Pre-execution client errors may re-claim the key. A service that reports
+    a local conflict after an external submission must preserve the claim:
+    the HTTP status alone does not prove the operation was never executed.
     """
     from agent_idempotency_service import get_idempotency_service
 
     status_code = getattr(exc, "status_code", None)
-    if isinstance(exc, HTTPException):
-        status_code = exc.status_code
-    retryable = isinstance(status_code, int) and 400 <= status_code < 500
+    retryable = (
+        isinstance(status_code, int) and 400 <= status_code < 500
+        and not getattr(exc, "execution_may_have_completed", False)
+    )
     get_idempotency_service().finalize(claim.record_pk, False, None, retryable=retryable)
 
 

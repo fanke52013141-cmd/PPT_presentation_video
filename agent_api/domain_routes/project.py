@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any
 import json
 from fastapi import Depends, Query, Request, HTTPException
 from sqlalchemy.orm import Session
@@ -12,14 +12,14 @@ from agent_contract.models import (
     ProjectSummary,
     ProjectCreateRequest,
     ProjectCreateResult,
-    ProjectListResult,
+    ProjectListRequest, ProjectListResult,
     ProjectGetResult,
     ProjectUpdateRequest,
     ProjectUpdateResult,
     ProjectDeleteRequest,
     ProjectStateResult,
 )
-from agent_api.errors import ValidationFailedError, ConflictError
+from agent_api.errors import ConflictError
 from agent_api.fingerprints import request_fingerprint
 from agent_idempotency_service import (
     AgentIdempotencyService,
@@ -51,6 +51,7 @@ def agent_project_state(project_id: str, request: Request, db: Session = Depends
     from project_storage import safe_identifier, UnsafeProjectPath
     from visual_contract_service import read_contract_slide_ids
     from video_render_service import get_video_render_service
+    from one_click_orchestrator import active_one_click_operation_id
 
     project = _resolve_project(db, project_id)
     project_run_dir_or_500(project)
@@ -70,14 +71,18 @@ def agent_project_state(project_id: str, request: Request, db: Session = Depends
                 "can_render": False, "blocking": [{"reason": "annotation_state_unavailable", "status_code": exc.status_code}],
             }}
     scopes = getattr(request.state, "agent_scopes", set())
-    authenticated = getattr(request.state, "agent_authenticated", False)
+    restricted = getattr(request.state, "agent_scope_restricted", bool(scopes))
     authorized = {cap.id for cap in CAPABILITIES if cap.status.value != "removed"
-                  and (not authenticated or not scopes or required_scope(cap) in scopes)}
+                  and (not restricted or required_scope(cap) in scopes)}
     active = db.query(LocalJob.id).filter(LocalJob.project_id == project_id, LocalJob.status.in_(("queued", "running"))).order_by(LocalJob.id).all()
+    active_jobs = ["job:" + row[0] for row in active]
+    pipeline = active_one_click_operation_id(project)
+    if pipeline:
+        active_jobs.append(pipeline)
     return inspect_project_state(project, annotation=annotation,
                                  digital_human_enabled=bool(_load_config(project).get("enabled")),
                                  render_submission=get_video_render_service().inspect_submission(project),
-                                 active_jobs=["job:" + row[0] for row in active], authorized_capabilities=authorized)
+                                 active_jobs=active_jobs, authorized_capabilities=authorized)
 
 
 def _project_summary(project: Project) -> ProjectSummary:
@@ -126,13 +131,35 @@ def agent_create_project(
     """Create a new project via Agent API."""
     from project_service import ProjectCreate, get_project_service
 
+    internal_payload = ProjectCreate(
+        name=payload.name,
+        description=payload.description,
+        canvas_profile=payload.canvas_profile.value,
+        review_policy=payload.review_policy.value,
+        production_mode=payload.production_mode.value,
+        mask_enabled=payload.mask_enabled,
+        config_package_id=payload.config_package_id,
+        config_package_version=payload.config_package_version,
+        config_overrides=payload.config_overrides,
+        course_id=payload.course_id,
+        chapter_id=payload.chapter_id,
+        **({"ai_mode": payload.automation_mode.value} if "automation_mode" in payload.model_fields_set else {}),
+        **({"presentation_mode": payload.presentation_mode.value} if "presentation_mode" in payload.model_fields_set else {}),
+        **payload.model_dump(include={"target_duration_sec", "manual_pause_steps", "image_style_template"}, exclude_unset=True),
+    )
+    # Preserve fields whose presence, not just value, affects project setup.
+    fingerprint_payload = internal_payload.model_dump(mode="json")
+    for key in ("ai_mode", "presentation_mode", "manual_pause_steps"):
+        if key not in internal_payload.model_fields_set:
+            fingerprint_payload.pop(key, None)
+
     idempotency = get_idempotency_service()
     try:
         claim = idempotency.claim(
             "project.create",
             "",
             payload.idempotency_key or "",
-            request_fingerprint("project.create", payload.model_dump(mode="json")),
+            request_fingerprint("project.create", fingerprint_payload),
         )
     except IdempotencyConflictError as e:
         raise ConflictError(str(e), details=e.details)
@@ -141,34 +168,7 @@ def agent_create_project(
         return replay
 
     try:
-        # Map Agent API request to existing service
         service = get_project_service()
-        internal_payload = ProjectCreate(
-            name=payload.name,
-            description=payload.description,
-            ai_mode=payload.automation_mode.value
-            if payload.automation_mode
-            else "auto",
-            canvas_profile=payload.canvas_profile.value
-            if payload.canvas_profile
-            else "landscape_16_9",
-            review_policy=payload.review_policy.value
-            if payload.review_policy
-            else "none",
-            mask_enabled=payload.mask_enabled,
-            production_mode=payload.production_mode.value
-            if payload.production_mode
-            else "guided",
-            presentation_mode=payload.presentation_mode.value
-            if payload.presentation_mode
-            else "full_frame",
-            config_package_id=payload.config_package_id,
-            config_package_version=payload.config_package_version,
-            config_overrides=payload.config_overrides,
-            course_id=payload.course_id,
-            chapter_id=payload.chapter_id,
-            **payload.model_dump(include={"target_duration_sec", "manual_pause_steps", "image_style_template"}, exclude_unset=True),
-        )
         result = service.create(internal_payload, db)
         project_id = result.get("project", {}).get("id", "")
         project = (
@@ -192,15 +192,15 @@ def agent_create_project(
 
 @router.get("/projects")
 def agent_list_projects(
-    status_filter: Optional[str] = Query(None, alias="status"),
-    limit: int = Query(50, ge=1, le=200),
+    payload: Annotated[ProjectListRequest, Query()],
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """List projects via Agent API."""
+    status_filter = payload.status_filter
     query = db.query(Project).filter(Project.account_id == get_current_account_id())
     if status_filter and status_filter != "all":
         query = query.filter(Project.status == status_filter)
-    query = query.order_by(Project.created_at.desc()).limit(limit)
+    query = query.order_by(Project.created_at.desc()).limit(payload.limit)
     projects = query.all()
 
     return ProjectListResult(
@@ -251,80 +251,32 @@ def agent_update_project(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Update project metadata via Agent API."""
-    project = _resolve_project(db, project_id)
+    _resolve_project(db, project_id)
+    from project_service import ProjectUpdate, get_project_service
+    from agent_api.domain_routes.common import raise_typed_http_error
 
     idempotency = get_idempotency_service()
     try:
         claim = idempotency.claim(
-            "project.update",
-            project_id,
-            payload.idempotency_key or "",
-            request_fingerprint(
-                "project.update", payload.model_dump(mode="json"), project_id=project_id
-            ),
+            "project.update", project_id, payload.idempotency_key or "",
+            request_fingerprint("project.update", payload.model_dump(mode="json"), project_id=project_id),
         )
-    except IdempotencyConflictError as e:
-        raise ConflictError(str(e), details=e.details)
+    except IdempotencyConflictError as exc:
+        raise ConflictError(str(exc), details=exc.details) from exc
     replay = _idempotency_replay_or_raise(claim)
     if replay is not None:
         return replay
 
     try:
-        AgentIdempotencyService.check_revision(project, payload.expected_revision)
-    except IdempotencyConflictError as e:
-        idempotency.finalize(claim.record_pk, False, None, retryable=True)
-        raise ConflictError(str(e), details=e.details)
-
-    try:
-        edits = payload.model_dump(
-            mode="json",
-            exclude_none=True,
-            exclude={"expected_revision", "idempotency_key"},
-        )
-        if all(getattr(project, key) == value for key, value in edits.items()):
-            response = ProjectUpdateResult(
-                project=_project_summary(project), updated=False
-            ).model_dump()
-            idempotency.finalize(claim.record_pk, True, response)
-            return response
-        AgentIdempotencyService.bump_revision(db, project)
-        if payload.name is not None:
-            project.name = payload.name
-        if payload.description is not None:
-            project.description = payload.description
-        if payload.ai_mode is not None:
-            project.ai_mode = payload.ai_mode
-        if payload.production_mode is not None:
-            project.production_mode = payload.production_mode.value
-            if project.production_mode == "one_click":
-                project.presentation_mode = "full_frame"
-                project.mask_enabled = 0
-        if payload.presentation_mode is not None:
-            if (
-                project.production_mode == "one_click"
-                and payload.presentation_mode.value == "reveal"
-            ):
-                raise ValidationFailedError("一键生成仅支持整页展示")
-            project.presentation_mode = payload.presentation_mode.value
-            project.mask_enabled = 1 if project.presentation_mode == "reveal" else 0
-
-        db.commit()
-        db.refresh(project)
-
-        response = ProjectUpdateResult(
-            project=_project_summary(project),
-            updated=True,
-        ).model_dump()
+        command = ProjectUpdate.model_validate(payload.model_dump(mode="json", exclude={"idempotency_key"}))
+        project, changed = get_project_service().apply_update(project_id, command, db)
+        response = ProjectUpdateResult(project=_project_summary(project), updated=changed).model_dump()
         idempotency.finalize(claim.record_pk, True, response)
         return response
-    except IdempotencyConflictError as e:
-        db.rollback()
-        idempotency.finalize(claim.record_pk, False, None, retryable=True)
-        raise ConflictError(str(e), details=e.details)
     except Exception as exc:
         db.rollback()
         finalize_claim_failure(claim, exc)
-        raise
+        raise_typed_http_error(exc)
 
 
 @router.delete("/projects/{project_id}")
@@ -335,6 +287,7 @@ def agent_delete_project(
 ) -> dict[str, Any]:
     """Delete a project and all its artifacts."""
     from project_service import get_project_service
+    from project_execution_guard import project_execution_guard
 
     idempotency = get_idempotency_service()
     try:
@@ -350,10 +303,11 @@ def agent_delete_project(
     if replay is not None:
         return replay
     try:
-        project = _resolve_project(db, project_id)
-        AgentIdempotencyService.check_revision(project, payload.expected_revision)
-        AgentIdempotencyService.bump_revision(db, project)
-        result = get_project_service().delete(project_id, db)
+        with project_execution_guard(project_id):
+            project = _resolve_project(db, project_id)
+            AgentIdempotencyService.check_revision(project, payload.expected_revision)
+            AgentIdempotencyService.bump_revision(db, project)
+            result = get_project_service().delete(project_id, db)
         response = {"project_id": project_id, "deleted": True, "details": result}
         idempotency.finalize(claim.record_pk, True, response)
         return response
@@ -429,11 +383,12 @@ def agent_update_project_ai_mode(
     payload: AiModeUpdateRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    from project_routes import AiModeUpdate, get_project_service
+    from agent_api.domain_routes.common import raise_typed_http_error
+    from project_service import AiModeUpdate, get_project_service
 
-    body = {"ai_mode": payload.ai_mode}
-    if payload.expected_revision is not None:
-        body["expected_revision"] = payload.expected_revision
-    return get_project_service().update_ai_mode(
-        project_id, AiModeUpdate.model_validate(body), db
-    )
+    try:
+        return get_project_service().update_ai_mode(
+            project_id, AiModeUpdate.model_validate(payload.model_dump(mode="json")), db
+        )
+    except HTTPException as exc:
+        raise_typed_http_error(exc)

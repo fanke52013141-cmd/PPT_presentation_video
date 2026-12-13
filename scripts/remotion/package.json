@@ -4,7 +4,8 @@
   "scripts": {
     "preview": "remotion preview src/index.tsx",
     "render": "remotion render src/index.tsx ArticleVideo ../../runs/demo/video/final.mp4",
-    "build:annotation-preview": "esbuild src/AnnotationPlayer.tsx --bundle --minify --define:process.env.NODE_ENV=\\\"production\\\" --outfile=../../static/annotation_player.bundle.js"
+    "build:annotation-preview": "node build_annotation_preview.cjs",
+    "check:annotation-preview": "node build_annotation_preview.cjs --check"
   },
   "dependencies": {
     "@remotion/cli": "4.0.481",
@@ -16,6 +17,7 @@
   "devDependencies": {
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
-    "typescript": "^5.4.0"
+    "typescript": "^5.4.0",
+    "esbuild": "0.28.1"
   }
 }

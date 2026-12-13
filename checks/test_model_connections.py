@@ -234,6 +234,8 @@ def test_legacy_account_connections_are_migrated_to_one_global_registry(
     }
 
     assert service.list_model_connections()[0]["id"] == "legacy-global"
+    assert registry["value"]["version"] == "model_connections_v1"
+    service.migrate_legacy_registry()
     assert registry["value"]["version"] == service.REGISTRY_VERSION
     assert "account_id" not in registry["value"]["connections"]["legacy-global"]
 
@@ -282,3 +284,36 @@ def test_delete_archives_unreferenced_connection_for_safe_historical_resolution(
     }
     assert service.list_model_connections() == []
     assert service.resolve_model_connection(created["id"]).model == "writing-v1"
+
+
+def test_model_history_is_not_rewritten_on_read_and_unknown_version_is_rejected(registry):
+    created = service.create_model_connection(_text_connection())
+    data = registry["value"]
+    item = data["connections"][created["id"]]
+    old = item["revisions"][0]
+    item["revisions"].append({**old, "revision": 2, "model": "historical-v2"})
+    item["current_revision"] = 2
+    assert service.get_model_connection(created["id"])["revision"]["model"] == "historical-v2"
+    assert len(registry["value"]["connections"][created["id"]]["revisions"]) == 2
+    assert service.resolve_model_connection(created["id"], revision=1).model == "writing-v1"
+    with pytest.raises(service.ModelConnectionNotFoundError):
+        service.resolve_model_connection(created["id"], revision=99)
+    updated = service.update_model_connection(created["id"], ModelConnectionUpdate(model="new-current"))
+    assert updated["current_revision"] == 2
+    assert service.resolve_model_connection(created["id"], revision=1).model == "writing-v1"
+    assert service.resolve_model_connection(created["id"]).model == "new-current"
+
+
+def test_provider_credential_atomic_file_has_owner_only_posix_mode(tmp_path):
+    import json
+    import os
+    import stat
+
+    from pipeline_lifecycle import write_json_atomic
+
+    path = tmp_path / "synthetic-credentials.json"
+    contents = {"credentials": {"fixture": {"secret_values": {"key": "offline-synthetic"}}}}
+    write_json_atomic(path, contents, owner_only=True)
+    assert json.loads(path.read_text()) == contents
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600

@@ -40,7 +40,7 @@ def test_video_collection_route_is_registered() -> None:
     assert hasattr(video_routes, "router")
 
 
-def test_render_status_returns_active_task_without_type_error(tmp_path) -> None:
+def test_render_status_returns_active_task_without_type_error(tmp_path, monkeypatch) -> None:
     project_id = "route-status-project"
     project = SimpleNamespace(id=project_id, run_dir=str(tmp_path))
     task_id = "task-route-status"
@@ -57,6 +57,7 @@ def test_render_status_returns_active_task_without_type_error(tmp_path) -> None:
         "videos": [{"filename": "existing.mp4"}],
     }
     service = server.video_render_service
+    monkeypatch.setattr(service, "list_video_items", lambda _project, _db: [{"filename": "refreshed.mp4"}])
     with service._tasks_lock:
         service._tasks[task_id] = task
     try:
@@ -71,7 +72,7 @@ def test_render_status_returns_active_task_without_type_error(tmp_path) -> None:
 
     assert result["status"] == "rendering"
     assert result["task_id"] == task_id
-    assert result["videos"] == [{"filename": "existing.mp4"}]
+    assert result["videos"] == [{"filename": "refreshed.mp4"}]
 
 
 def test_video_source_has_no_server_module_or_legacy_routes() -> None:

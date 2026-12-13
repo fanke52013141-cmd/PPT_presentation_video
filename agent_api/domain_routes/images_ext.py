@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
@@ -44,7 +44,7 @@ def agent_generate_image(
     payload: ImageGenerateRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    from agent_api.errors import ConflictError
+    from agent_api.errors import AgentAPIError, ConflictError
     from agent_api.fingerprints import request_fingerprint
     from agent_api.domain_routes.common import _idempotency_replay_or_raise
     from agent_idempotency_service import get_idempotency_service, IdempotencyConflictError
@@ -83,6 +83,15 @@ def agent_generate_image(
         from agent_api.domain_routes.common import finalize_claim_failure
 
         finalize_claim_failure(claim, exc)
+        if isinstance(exc, HTTPException) and getattr(exc, "execution_may_have_completed", False):
+            raise AgentAPIError(
+                "IMAGE_GENERATION_ALREADY_SUBMITTED", str(exc.detail), exc.status_code,
+                details={
+                    "executed": True,
+                    "execution_may_have_completed": True,
+                    "repair_actions": [{"action": "inspect_original_operation"}],
+                },
+            ) from exc
         raise
 
 
@@ -162,10 +171,10 @@ def agent_download_all_images(project_id: str, db: Session = Depends(get_db)):
 @router.delete("/projects/{project_id}/images")
 def agent_delete_all_images(
     project_id: str,
-    payload: OptionalFreeFormRequest,
+    payload: OptionalFreeFormRequest | None = None,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return service.delete_all_slide_images(project_id, db, payload.payload or {})
+    return service.delete_all_slide_images(project_id, db, (payload.payload or {}) if payload else {})
 
 
 @router.delete("/projects/{project_id}/images/{slide_id}")

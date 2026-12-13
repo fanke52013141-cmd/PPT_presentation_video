@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 from annotation_store import AnnotationStore
+from canvas_profile_service import get_project_canvas
 
 logger = logging.getLogger("PPTStudio.AnnotationInvalidation")
 
@@ -87,15 +88,23 @@ def _remove(path: Path, removed: List[Path]) -> None:
         logger.warning("Failed to remove annotation artifact %s: %s", path, exc)
 
 
+def _invalidation_canvas(project: Any, canvas: Optional[Tuple[int, int]]) -> Tuple[int, int]:
+    if canvas is not None:
+        return canvas
+    profile = get_project_canvas(project)
+    return int(profile["width"]), int(profile["height"])
+
+
 def invalidate_for_image_change(
     project: Any,
     slide_id: str,
     store: Optional[AnnotationStore] = None,
-    canvas: Tuple[int, int] = (1920, 1080),
+    canvas: Optional[Tuple[int, int]] = None,
 ) -> List[Path]:
     """图片替换/删除后的勾画失效;返回被删除/更新的产物路径。"""
     removed: List[Path] = []
     run_dir = str(project.run_dir)
+    canvas = _invalidation_canvas(project, canvas)
     _remove(_layout_file(run_dir, slide_id), removed)
     _remove(_timeline_file(run_dir, slide_id), removed)
     store = store or _default_store()
@@ -140,11 +149,12 @@ def invalidate_for_narration_change(
     project: Any,
     slide_id: str,
     store: Optional[AnnotationStore] = None,
-    canvas: Tuple[int, int] = (1920, 1080),
+    canvas: Optional[Tuple[int, int]] = None,
 ) -> List[Path]:
     """讲稿修改后的勾画失效:锚定条目确认失效、时间置 stale;空间样式保留。"""
     removed: List[Path] = []
     run_dir = str(project.run_dir)
+    canvas = _invalidation_canvas(project, canvas)
     _remove(_timeline_file(run_dir, slide_id), removed)
     store = store or _default_store()
     if store is None:
@@ -192,11 +202,12 @@ def invalidate_for_audio_change(
     project: Any,
     slide_id: str,
     store: Optional[AnnotationStore] = None,
-    canvas: Tuple[int, int] = (1920, 1080),
+    canvas: Optional[Tuple[int, int]] = None,
 ) -> List[Path]:
     """音频重生成后的勾画失效:仅时间维度;空间、样式、讲稿关联保留。"""
     removed: List[Path] = []
     run_dir = str(project.run_dir)
+    canvas = _invalidation_canvas(project, canvas)
     _remove(_timeline_file(run_dir, slide_id), removed)
     store = store or _default_store()
     if store is None:

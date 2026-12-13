@@ -85,3 +85,40 @@ if __name__ == "__main__":
     test_imported_reference_requires_valid_bounded_image()
     test_reference_upload_reads_only_limit_plus_one()
     print("config import limit checks passed")
+
+
+def test_agent_import_transport_rejects_oversize_before_all_import_adapters(monkeypatch):
+    import agent_api.domain_routes.system_ext as agent_config
+
+    def must_not_import(*_args, **_kwargs):
+        raise AssertionError("oversize input reached config mutation")
+
+    monkeypatch.setattr(agent_config, "_import_full_config", must_not_import)
+    monkeypatch.setattr(agent_config, "_import_bundle_bytes", must_not_import)
+    monkeypatch.setattr("settings_routes._max_config_import_bytes", 64)
+    client = TestClient(server.app)
+    for path in ("/api/agent/v1/config/import", "/api/agent/v1/invoke"):
+        body = b'{"payload":"' + b'x' * 96 + b'"}'
+        result = client.post(path, content=body, headers={"content-type": "application/json"})
+        assert result.status_code == 413, result.text
+        # A streamed request does not get to bypass the header check.
+        result = client.post(path, content=(x for x in (body[:48], body[48:])),
+                             headers={"content-type": "application/json"})
+        assert result.status_code == 413, result.text
+    result = client.post("/api/agent/v1/config/import-zip", files={"file": ("fixture.zip", b"x" * 65, "application/zip")})
+    assert result.status_code == 413, result.text
+
+
+def test_agent_import_respects_exact_limit_for_json_and_zip(monkeypatch):
+    import agent_api.domain_routes.system_ext as agent_config
+
+    json_body = b'{"payload":' + b' ' * 50 + b'{}}'
+    assert len(json_body) == 64
+    monkeypatch.setattr("settings_routes._max_config_import_bytes", 64)
+    monkeypatch.setattr(agent_config, "_import_full_config", lambda p: {"seen": p})
+    monkeypatch.setattr(agent_config, "_import_bundle_bytes", lambda p: {"size": len(p)})
+    client = TestClient(server.app)
+    accepted = client.post("/api/agent/v1/config/import", content=json_body, headers={"content-type": "application/json"})
+    assert accepted.status_code == 200 and accepted.json() == {"seen": {}}
+    accepted = client.post("/api/agent/v1/config/import-zip", files={"file": ("limit.zip", b"x" * 64, "application/zip")})
+    assert accepted.status_code == 200 and accepted.json() == {"size": 64}

@@ -7,7 +7,7 @@ from agent_client.client import AgentClient
 
 
 def execute(args):
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     if args.command == "capability":
         result = client.describe(args.capability_id) if args.action == "show" else client.discover(
             q=args.q, domain=args.domain, offset=args.offset, limit=args.limit)

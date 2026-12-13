@@ -58,8 +58,7 @@ def download_file(client, path: str, destination: str | Path, *,
     if expected_sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256):
         raise ValueError("expected_sha256 must contain 64 hex characters")
     headers = {"Accept": "*/*", "Accept-Encoding": "identity"}
-    if client.app_token:
-        headers["Authorization"] = "Bearer " + client.app_token
+    headers.update(client.authentication_headers())
     request = Request(client.base_url + path, method="GET", headers=headers)
     target = Path(destination)
     temporary = None
@@ -164,8 +163,7 @@ def upload_file(client, path: str, file_path: str | Path, *,
         "Transfer-Encoding": "chunked",
         "Accept": "application/json",
     }
-    if client.app_token:
-        headers["Authorization"] = "Bearer " + client.app_token
+    headers.update(client.authentication_headers())
 
     connection_class = http.client.HTTPSConnection if base.scheme == "https" else http.client.HTTPConnection
     connection = connection_class(base.hostname, base.port, timeout=client.timeout)

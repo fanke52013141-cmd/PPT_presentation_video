@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
 import json
 import re
@@ -9,7 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, create_model
 
-from agent_contract.capabilities import AgentCapability
+from agent_contract.capabilities import AgentCapability, CAPABILITIES
 from agent_contract.schema import capability_input_schema, capability_output_schema, path_parameter_type
 
 
@@ -27,13 +28,39 @@ def path_names(cap: AgentCapability) -> list[str]:
 def required_scope(cap: AgentCapability) -> str:
     # 账号管理与令牌铸造属于账号级管理面：任何 project:write 令牌都不得
     # 触达（否则可自我铸造全量令牌形成提权链）。读取自身账号信息保持只读。
-    if cap.id.startswith("accounts.") and cap.agent_api_method != "GET":
+    if (
+        cap.id.startswith("settings.config.")
+        or cap.id.startswith(("accounts.", "settings.", "connections."))
+        and cap.agent_api_method != "GET"
+    ):
         return "account:manage"
     if "/runs" in cap.agent_api_path or cap.agent_api_path.endswith("/render"):
         return "pipeline:write"
     if "/artifacts" in cap.agent_api_path and cap.agent_api_method == "GET":
         return "artifact:read"
     return "project:read" if cap.agent_api_method == "GET" else "project:write"
+
+
+@lru_cache(maxsize=1)
+def _direct_capabilities() -> dict[str, list[tuple[re.Pattern[str], AgentCapability]]]:
+    """Resolve HTTP scope from the same capability entry used by invoke."""
+    routes: dict[str, list[tuple[re.Pattern[str], AgentCapability]]] = {}
+    ordered = sorted(CAPABILITIES, key=lambda cap: (
+        len(path_names(cap)), -len(cap.agent_api_path),
+    ))
+    for cap in ordered:
+        if cap.status.value == "removed":
+            continue
+        pattern = re.sub(r"\\{[a-zA-Z_][a-zA-Z_0-9]*\\}", "[^/]+", re.escape(cap.agent_api_path))
+        routes.setdefault(cap.agent_api_method, []).append((re.compile(pattern), cap))
+    return routes
+
+
+def direct_required_scope(method: str, path: str) -> str | None:
+    for matcher, cap in _direct_capabilities().get(method.upper(), ()):
+        if matcher.fullmatch(path.rstrip("/")):
+            return required_scope(cap)
+    return None
 
 
 def response_kind(cap: AgentCapability) -> str:
@@ -64,7 +91,7 @@ def describe_capability(cap: AgentCapability) -> dict[str, Any]:
     names = path_names(cap)
     schema = capability_input_schema(cap)
     fields = schema.get("properties", {})
-    location = "query" if cap.agent_api_method in {"GET", "DELETE"} else "body"
+    location = cap.request_binding or ("query" if cap.agent_api_method in {"GET", "DELETE"} else "body")
     data = {
         "id": cap.id, "version": cap.version, "behavior_version": cap.behavior_version,
         "status": cap.status.value, "domain": cap.id.split(".")[0],

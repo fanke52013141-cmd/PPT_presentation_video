@@ -11,12 +11,14 @@ import uuid
 from artifact_fingerprint import sha256_file
 from pipeline_lifecycle import project_artifact_lock, write_json_atomic
 from project_storage import slide_dir
+from render_frame_plan import RENDER_FPS, frame_index, frame_windows
 from visual_contract_service import read_contract_slide_ids
 
 
 FULL_AUDIO_SOURCE_VERSION = "digital_human_full_audio_v1"
-PRESENTER_TIMELINE_VERSION = "presenter_render_timeline_v1"
-PRESENTER_RENDER_FPS = 30
+PRESENTER_TIMELINE_VERSION = "presenter_render_timeline_v2"
+PRESENTER_LEGACY_TIMELINE_VERSION = "presenter_render_timeline_v1"
+PRESENTER_RENDER_FPS = RENDER_FPS
 
 
 class FullAudioConflict(RuntimeError):
@@ -27,33 +29,40 @@ def audio_inputs(run_dir, ids):
     return [{"slide_id": sid, "sha256": sha256_file(slide_dir(run_dir, sid) / "voice.mp3")} for sid in ids]
 
 
-def presenter_timeline(run_dir, ids):
-    """Mirror Remotion's per-slide starts, audio offsets and rounded frames."""
+def presenter_slide_timing(run_dir, slide_id: str) -> tuple[float, float]:
+    """Return effective page duration and local audio offset in seconds."""
     from scripts.build_remotion_props import align_audio_timeline_to_voice, compute_slide_presentation_duration
 
+    folder = slide_dir(run_dir, slide_id)
+    try:
+        audio = json.loads((folder / "audio_timeline.json").read_text(encoding="utf-8-sig"))
+        animation_path = folder / "animation_timeline.json"
+        animation = json.loads(animation_path.read_text(encoding="utf-8-sig")) if animation_path.is_file() else {}
+        aligned = align_audio_timeline_to_voice(audio, folder / "voice.mp3")
+        duration = compute_slide_presentation_duration(aligned, animation)
+        offset = float(aligned.get("audio_start_sec") or 0)
+        if not math.isfinite(duration) or duration <= 0 or not math.isfinite(offset) or offset < 0:
+            raise ValueError("invalid slide timing")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise ValueError(f"页面 {slide_id} 时间线尚未就绪，请先确认旁白和 Mask") from exc
+    return duration, offset
+
+
+def presenter_timeline(run_dir, ids):
+    """Mirror Remotion's per-slide starts, audio offsets and rounded frames."""
     timeline = []
+    pages = []
     cursor = 0.0
     fps = PRESENTER_RENDER_FPS
     for sid in ids:
-        folder = slide_dir(run_dir, sid)
-        try:
-            audio = json.loads((folder / "audio_timeline.json").read_text(encoding="utf-8-sig"))
-            animation = json.loads((folder / "animation_timeline.json").read_text(encoding="utf-8-sig"))
-            aligned = align_audio_timeline_to_voice(audio, folder / "voice.mp3")
-            duration = compute_slide_presentation_duration(aligned, animation)
-            offset = max(0.0, float(aligned.get("audio_start_sec") or 0))
-            if not math.isfinite(duration) or duration <= 0 or not math.isfinite(offset):
-                raise ValueError("invalid slide timing")
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            raise ValueError(f"页面 {sid} 时间线尚未就绪，请先确认旁白和 Mask") from exc
-        # Remotion rounds each slide start and each slide's audio offset separately.
-        start_frame = math.floor(round(cursor, 3) * fps + 0.5)
-        offset_frames = math.floor(offset * fps + 0.5)
-        timeline.append({"slide_id": sid, "start_frame": start_frame, "audio_offset_frames": offset_frames})
+        duration, offset = presenter_slide_timing(run_dir, sid)
+        pages.append({"start_sec": round(cursor, 3), "duration_sec": duration})
+        timeline.append({"slide_id": sid, "audio_offset_frames": frame_index(offset, fps)})
         cursor += duration
-    timeline[-1]["end_frame"] = timeline[-1]["start_frame"] + max(1, math.floor(duration * fps + 0.5))
-    for index in range(len(timeline) - 1):
-        timeline[index]["end_frame"] = timeline[index + 1]["start_frame"]
+    if not timeline:
+        raise ValueError("尚无可用的分镜时间线")
+    for item, (start, end) in zip(timeline, frame_windows(pages, fps, round(cursor, 3))):
+        item.update(start_frame=start, end_frame=end)
     return timeline
 
 
@@ -67,7 +76,7 @@ def full_audio_current(run_dir, *, require_timeline=False):
                        and record["output_sha256"] == sha256_file(output))
         if not current:
             return False
-        if record.get("timeline_version") == PRESENTER_TIMELINE_VERSION:
+        if record.get("timeline_version") in {PRESENTER_TIMELINE_VERSION, PRESENTER_LEGACY_TIMELINE_VERSION}:
             return record.get("timeline") == presenter_timeline(run_dir, ids)
         return not require_timeline
     except (OSError, ValueError, KeyError, TypeError):
@@ -93,7 +102,7 @@ def export_full_audio(run_dir, ids, audio_files, output, *, gap, ffmpeg, run_com
             timeline = presenter_timeline(run_dir, ids) if align_to_video else None
             if full_audio_current(run_dir):
                 record = json.loads(record_path.read_text(encoding="utf-8"))
-                if ((align_to_video and record.get("timeline") == timeline and record.get("timeline_version") == PRESENTER_TIMELINE_VERSION)
+                if ((align_to_video and record.get("timeline") == timeline and record.get("timeline_version") in {PRESENTER_TIMELINE_VERSION, PRESENTER_LEGACY_TIMELINE_VERSION})
                         or (not align_to_video and not record.get("timeline_version") and record.get("gap_sec") == gap)):
                     return {"success": True, "slides": len(ids), "gap_sec": gap,
                         "duration_sec": record["duration_sec"], "bytes": output.stat().st_size, "reused": True}

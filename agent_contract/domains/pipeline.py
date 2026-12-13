@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class PipelineRunRequest(BaseModel):
-    start_from: str = Field("preflight", description="起始阶段；未显式提供时按编排器恢复策略执行")
+    start_from: Optional[str] = Field(None, description="省略时自动选择恢复位置；显式 preflight 表示从预检起始")
     stop_at: Optional[str] = Field(None, description="停止阶段，如 image_review")
     mode: str = Field("resume", description="resume / restart")
     idempotency_key: Optional[str] = None
@@ -32,6 +32,10 @@ class PipelineStatusResult(BaseModel):
     blocking_errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     artifacts: list[dict[str, Any]] = Field(default_factory=list)
+    review_checkpoint: str = ""
+    review_revision: int | None = None
+    review_decision: str = ""
+    candidate_video: dict[str, Any] | None = None
 
 
 class PipelineResumeRequest(BaseModel):
@@ -47,7 +51,9 @@ class StageGetResult(BaseModel):
 
 
 class CheckpointApproveRequest(BaseModel):
-    checkpoint: str = Field(..., description="storyboard_review / image_review / etc.")
+    checkpoint: str = Field(..., description="当前 pipeline.status 返回的 review_checkpoint")
+    operation_id: str = Field(..., description="待审批的精确 pipeline 操作 ID", pattern=r"^pipeline:[A-Za-z0-9_-]+$")
+    review_revision: int = Field(..., description="当前 pipeline.status 返回的 review_revision", ge=0)
     approved: bool = True
     notes: str = ""
     idempotency_key: Optional[str] = None
@@ -55,6 +61,7 @@ class CheckpointApproveRequest(BaseModel):
 
 class CheckpointResult(BaseModel):
     project_id: str
+    operation_id: str
     checkpoint: str
     approved: bool
     next_stage: str = ""

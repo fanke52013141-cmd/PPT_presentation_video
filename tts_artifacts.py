@@ -181,23 +181,48 @@ def timeline_duration_sec(path: str | Path) -> float | None:
         return None
 
 
+def _legacy_confirmed_artifacts_match(run_dir: str | Path, slide_id: str) -> bool:
+    """An unchanged reviewed legacy page is trusted, not an arbitrary old MP3."""
+    try:
+        payload = json.loads(confirmation_path(run_dir).read_text(encoding="utf-8-sig"))
+        expected = payload["artifacts"][slide_id]
+        if (payload.get("schema_version") not in (2, CONFIRMATION_SCHEMA_VERSION)
+                or payload.get("confirmed") is not True or slide_id not in payload.get("slide_ids", [])):
+            return False
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    current = artifact_hashes(run_dir, slide_id)
+    return isinstance(expected, dict) and all(current.get(key) and current[key] == expected.get(key)
+                                               for key in CONFIRMATION_HASH_KEYS)
+
+
+def _synthesis_input_issue(run_dir: str | Path, slide_id: str, paths: Mapping[str, Path]) -> str | None:
+    text_hash = sha256_file(paths["text"])
+    if not text_hash:
+        return "narration_input_missing"
+    try:
+        metadata = json.loads(paths["metadata"].read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return "metadata_invalid"
+    if not isinstance(metadata, dict):
+        return "metadata_invalid"
+    if "synthesis_input_sha256" in metadata:
+        return None if metadata["synthesis_input_sha256"] == text_hash else "narration_changed"
+    return None if _legacy_confirmed_artifacts_match(run_dir, slide_id) else "unverified_legacy_audio"
+
+
 def artifact_status(run_dir: str | Path, slide_id: str) -> dict[str, Any]:
     paths = artifact_paths(run_dir, slide_id)
     exists = {name: nonempty_file(paths[name]) for name in REQUIRED_OUTPUT_KEYS}
     complete = all(exists.values())
-    stale = False
-    if complete and paths["text"].exists():
-        try:
-            text_mtime = paths["text"].stat().st_mtime
-            oldest_output_mtime = min(paths[name].stat().st_mtime for name in REQUIRED_OUTPUT_KEYS)
-            stale = oldest_output_mtime + 0.5 < text_mtime
-        except OSError:
-            stale = True
+    stale_reason = _synthesis_input_issue(run_dir, slide_id, paths) if complete else None
+    stale = stale_reason is not None
     return {
         "slide_id": slide_id,
         "audio_exists": exists["audio"],
         "complete": complete and not stale,
         "stale": stale,
+        "stale_reason": stale_reason,
         "missing_artifacts": [name for name, present in exists.items() if not present],
         "audio_bytes": paths["audio"].stat().st_size if exists["audio"] else 0,
         "duration_sec": timeline_duration_sec(paths["timeline"]),

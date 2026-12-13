@@ -223,19 +223,69 @@ def test_noop_project_edit_preserves_revision(api, project):
     assert result.json()["project"]["revision"] == before["revision"]
 
 
-def test_noop_narration_edit_preserves_version_and_artifact(api, project, monkeypatch):
-    from unittest.mock import MagicMock
-    services = MagicMock()
-    services.narration.return_value = {"beats": {"slides": [{"slide_id": "slide_001", "tts_text": "Existing speech"}]}}
-    monkeypatch.setattr("pipeline_services.get_project_pipeline_services", lambda db, pid: services)
+def _seed_spoken_beats(project, *texts):
+    from narration_audio_service import persist_narration_beats
+    from pipeline_lifecycle import write_json_atomic
+
+    path = Path(project.run_dir)
+    slide = {"slide_id": "slide_001", "beats": [
+        {"id": f"b{index}", "spoken_text": text} for index, text in enumerate(texts, start=1)]}
+    write_json_atomic(path / "planning" / "visual_contract.json", {"slides": [{"slide_id": "slide_001"}]})
+    persist_narration_beats(project, {"slides": [slide]})
+    return path / "slides" / "slide_001" / "tts_text.txt"
+
+
+def test_noop_narration_edit_preserves_version_and_artifact(api, project):
+    path = _seed_spoken_beats(project, "Existing speech")
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
     result = call(api, "narration.update", {"project_id": project.id, "slide_id": "slide_001",
                                            "narration_text": "Existing speech", "expected_revision": 0})
     assert result.status_code == 200, result.text
     assert result.json()["updated"] is False
     assert result.json()["revision"] == 0
-    services.save_narration.assert_not_called()
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
     with SessionLocal() as db:
         assert db.get(Project, project.id).revision == 0
+
+
+def test_agent_updates_spoken_beats_but_rejects_stale_or_ambiguous_page_edit(api, project):
+    path = _seed_spoken_beats(project, "旧稿甲", "旧稿乙")
+    current = call(api, "narration.result.get", {"project_id": project.id}).json()
+    base = {"project_id": project.id, "slide_id": "slide_001",
+            "expected_narration_sha256": current["narration_sha256"]}
+    bad = call(api, "narration.update", {**base, "narration_text": "错误地合成一条"})
+    assert bad.status_code == 422
+    assert path.read_text().splitlines() == ["旧稿甲", "旧稿乙"]
+    result = call(api, "narration.update", {**base, "narration_text": "新稿甲\n新稿乙"})
+    assert result.status_code == 200, result.text
+    assert result.json()["updated"] is True
+    assert path.read_text().splitlines() == ["新稿甲", "新稿乙"]
+    replay = call(api, "narration.result.get", {"project_id": project.id}).json()
+    assert [beat["id"] for beat in replay["beats"]["slides"][0]["beats"]] == ["b1", "b2"]
+    stale = call(api, "narration.update", {**base, "narration_text": "a\nb"})
+    assert stale.status_code == 409
+    assert path.read_text().splitlines() == ["新稿甲", "新稿乙"]
+
+
+def test_agent_scoped_tts_uses_same_durable_job_options(api, project, monkeypatch):
+    import tts_service
+    from pipeline_lifecycle import write_json_atomic
+
+    write_json_atomic(Path(project.run_dir) / "planning" / "visual_contract.json",
+                      {"slides": [{"slide_id": "slide_001"}, {"slide_id": "slide_002"}]})
+    worker = tts_service.get_tts_async_service()
+    monkeypatch.setattr(worker, "submit", lambda _job: None)
+    arguments = {"project_id": project.id, "slide_ids": ["slide_002"], "force": True}
+    result = call(api, "tts.synthesize", arguments)
+    assert result.status_code == 200, result.text
+    job_id = result.json()["job_id"]
+    with SessionLocal() as db:
+        job_payload = db.get(LocalJob, job_id).get_payload()
+    assert job_payload["slide_id"] == "slide_002" and job_payload["force"] is True
+    bad = call(api, "tts.synthesize", {**arguments, "slide_ids": ["not_in_project"]})
+    assert bad.status_code == 404, bad.text
+    empty = call(api, "tts.synthesize", {**arguments, "slide_ids": []})
+    assert empty.status_code == 422, empty.text
 
 
 def test_exact_wait_stops_at_completion_without_cancelling(monkeypatch):
@@ -275,6 +325,6 @@ def test_tts_control_conflict_does_not_leave_a_queued_orphan(api, project, monke
     assert response.status_code == 409, response.text
     executor.submit.assert_not_called()
     with SessionLocal() as db:
-        job = db.query(LocalJob).filter(LocalJob.project_id == project.id, LocalJob.job_type == "tts_synthesis").one()
-        assert job.status == "interrupted" and job.finished_at is not None
+        jobs = db.query(LocalJob).filter(LocalJob.project_id == project.id, LocalJob.job_type == "tts_synthesis").all()
+        assert not jobs, "refusing an overlap must not create a durable operation"
     assert generation_control.status(project.id, "tts")["operation_id"] == "existing_synchronous_operation"

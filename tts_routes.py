@@ -20,7 +20,7 @@ def synthesize_tts_resumable(
     project_id: str,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return service.synthesize_tts_resumable(project_id, db)
+    return service.synthesize_tts_exclusive(project_id, db)
 
 
 @router.post("/api/projects/{project_id}/steps/7/synthesize-async")
@@ -73,4 +73,4 @@ def confirm_tts_audio(
     payload: Optional[Dict[str, Any]] = None,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return service.confirm_tts_audio(project_id, db=db, payload=payload)
+    return service.confirm_tts_exclusive(project_id, db=db, payload=payload)

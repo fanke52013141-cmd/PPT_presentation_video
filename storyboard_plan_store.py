@@ -3,7 +3,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 from typing import Any, Dict
+from artifact_fingerprint import sha256_file
+from project_config_runtime import PROJECT_VISUAL_SETTINGS_FILENAME
+from storyboard_profiles import storyboard_profile_path
+from storyboard_prompt_templates import step2_script_plan_path, step2_visual_plan_path
 import invalidation_service
 from pipeline_lifecycle import write_json_atomic
 from storyboard_planning import _step2_script_plan_fingerprint
@@ -86,7 +91,8 @@ def _persist_step2_script_plan(
     *, visual_path: str, script_path: str,
 ) -> tuple[bool, bool, bool, bool]:
     _sync_visual_plan_for_script_reorder(project, previous_plan, plan, visual_path=visual_path)
-    write_json_atomic(script_path, plan)
+    if previous_plan != plan or not os.path.isfile(script_path):
+        write_json_atomic(script_path, plan)
     _mark_step2_visual_plan_stale(project, previous_plan, plan, visual_path=visual_path)
     visual_plan_exists, visual_stale = _step2_visual_plan_status(project, plan, visual_path=visual_path)
     existing_contract = os.path.isfile(
@@ -107,3 +113,17 @@ def _persist_step2_script_plan(
     step2_status = project.get_step_status().get("2")
     workflow_pending = step2_status is not None and step2_status != "completed"
     return visual_exists, visual_stale, workflow_changed, workflow_pending
+
+
+def step2_input_revision(project: Any) -> tuple[str | None, ...]:
+    """Caller holds project_artifact_lock; all Step 2 model outputs are conditional writes."""
+    root = Path(project.run_dir)
+    return tuple(sha256_file(path) for path in (
+        root / "inputs/article.md",
+        step2_script_plan_path(project),
+        step2_visual_plan_path(project),
+        root / "planning/visual_contract.json",
+        root / "planning/project_config.json",
+        root / PROJECT_VISUAL_SETTINGS_FILENAME,
+        storyboard_profile_path(project),
+    ))

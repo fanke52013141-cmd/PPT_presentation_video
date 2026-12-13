@@ -99,7 +99,6 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
         )
     )
     annotation_job_store = AnnotationJobStore(DatabaseSessionLocal)
-    annotation_job_store.interrupt_orphaned()
     _annotation_job_manager = AnnotationJobManager(
         AnnotationJobDependencies(
             job_store=annotation_job_store,
@@ -126,10 +125,11 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
         )
     )
     app.include_router(annotation_router)
+    return annotation_job_store
 
 
 def _annotation_prepare_playback(project, slide_id):
-    """Use the same production reveal build and binding as video export."""
+    """Prepare derived Reveal visuals without changing the confirmed audio clock."""
     from mask_manifest_service import build_current_reveal_assets
     from scripts.bind_reveal_timeline import bind_slide
     from tts_service import REVEAL_VISUAL_LEAD_SEC
@@ -143,4 +143,4 @@ def _annotation_prepare_playback(project, slide_id):
 
     with reveal_lock_for(project):
         build_current_reveal_assets(project, slide_id=slide_id)
-        bind_slide(directory, REVEAL_VISUAL_LEAD_SEC, False)
+        bind_slide(directory, REVEAL_VISUAL_LEAD_SEC, False, preserve_audio_timeline=True)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -130,6 +131,9 @@ def test_render_coordinator_delegates_and_publishes(
             return None
 
     class FakeArtifacts:
+        def staging_directory(self, _project):
+            return nullcontext(output_path.parent)
+
         def project_video_dir(self, _project):
             return output_path.parent
 
@@ -151,7 +155,7 @@ def test_render_coordinator_delegates_and_publishes(
             **_kwargs,
         ):
             recorded_metadata.update(_kwargs["render_metadata"])
-            return SimpleNamespace(id="artifact-test")
+            return nullcontext((SimpleNamespace(id="artifact-test"), _path))
 
         def video_item(self, _project, path, *_args):
             return {"filename": Path(path).name}
@@ -180,7 +184,8 @@ def test_render_coordinator_delegates_and_publishes(
         )
     )
     service.job_store = SimpleNamespace(
-        update=lambda *_args, **_kwargs: None
+        update=lambda *_args, **_kwargs: None,
+        mark_published=lambda *_args, **_kwargs: None,
     )
     service._tasks["task-test"] = {
         "task_id": "task-test",
@@ -229,7 +234,7 @@ def test_render_does_not_publish_when_source_changes_during_job(tmp_path: Path) 
 
     service = VideoRenderService(VideoRenderDependencies(
         session_factory=FakeDb,
-        artifact_service=SimpleNamespace(project_video_dir=lambda _project: tmp_path),
+        artifact_service=SimpleNamespace(staging_directory=lambda _project: nullcontext(tmp_path)),
         remotion_runner=FakeRunner(),
         config=_config(tmp_path),
     ))

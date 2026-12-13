@@ -21,7 +21,8 @@ STYLE_REFERENCE_VERSION = "step3_style_references_v1"
 LEGACY_STYLE_REFERENCE_VERSION = "project_style_references_v1"
 
 
-def _read_json(path: Path, fallback: Any) -> Any:
+def read_reference_json(path: Path, fallback: Any) -> Any:
+    """Read a reference manifest/profile, preserving a valid JSON null or scalar."""
     if not path.exists():
         return fallback
     try:
@@ -101,7 +102,7 @@ def _reference_url(project_id: str, index: int) -> str:
 
 
 def _normalize_manifest(project: Any, project_id: str) -> dict[str, Any]:
-    manifest = _read_json(_manifest_path(project), {})
+    manifest = read_reference_json(_manifest_path(project), {})
     if not isinstance(manifest, dict):
         manifest = {}
     images = manifest.get("images") if isinstance(manifest.get("images"), list) else []
@@ -137,7 +138,7 @@ def _normalize_manifest(project: Any, project_id: str) -> dict[str, Any]:
 
 def _sync_step3_style_references(project: Any, manifest: dict[str, Any]) -> None:
     state_path = _step3_style_state_path(project)
-    state = _read_json(state_path, {})
+    state = read_reference_json(state_path, {})
     if not isinstance(state, dict):
         state = {}
     state.setdefault("version", "step3_image_style_v1")
@@ -162,7 +163,7 @@ def _write_normalized_manifest(project: Any, manifest: dict[str, Any]) -> None:
     _sync_step3_style_references(project, cleaned)
 
     companion_path = _run_dir(project) / "planning" / "project_profile_prompt_companion.json"
-    companion = _read_json(companion_path, {})
+    companion = read_reference_json(companion_path, {})
     if not isinstance(companion, dict):
         companion = {}
     companion["style_reference_images"] = cleaned["images"]

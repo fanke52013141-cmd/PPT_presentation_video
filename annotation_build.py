@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from annotation_alignment import beat_times_from_alignment, calibration_audio_delay, resolve_anchor_times
 from annotation_geometry import FragmentInput, GeometryInputV2, build_manual_path_stroke, build_strokes_v2
 from annotation_ink import INK_VERSION, InkRequest, cached_ink_metadata, frames_needed, render_and_write
-from annotation_target_resolver import compute_side_pads, resolve_phrase_target
+from annotation_target_resolver import TargetResolutionError, compute_side_pads, resolve_phrase_target
 from annotation_timeline import RESOLVER_VERSION, build_annotation_timeline
 
 
@@ -93,14 +93,23 @@ def content_hash(items):
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
+def stale_spatial_issues(items, image_hash):
+    """Only an explicit retarget on the current image can clear stale geometry."""
+    return [{"annotation_id": item.annotation_id, "reason": "stale_target"}
+            for item in items if item.status.content != "disabled"
+            and (item.status.spatial == "stale"
+                 or (item.inputs.image_hash is not None and item.inputs.image_hash != image_hash))]
+
+
 def input_snapshot(slide_dir, items, canvas, fps=30):
     slide_dir = Path(slide_dir)
     return {
         **{name: file_hash(slide_dir / filename) for name, filename in (
             ("image_hash", "visual_draft.png"), ("narration_hash", "narration_beats.json"),
             ("audio_hash", "voice.mp3"), ("audio_timeline_hash", "audio_timeline.json"),
-            ("animation_hash", "animation_timeline.json"), ("scene_hash", "scene.json"),
-            ("alignment_hash", "word_alignment.json"))},
+            ("animation_hash", "animation_timeline.json"), ("scene_hash", "scene.json"))},
+        **({"alignment_hash": file_hash(slide_dir / "word_alignment.json")}
+           if any(item.status.content != "disabled" and item.timing.trigger_mode != "manual" for item in items) else {}),
         "layout_hash": selected_layout_hash(slide_dir, items),
         "content_hash": content_hash(items), "canvas": list(canvas), "fps": int(fps), "ink_version": INK_VERSION,
         "geometry_revision": "annotation_precision_v2.2",
@@ -129,7 +138,7 @@ def selected_layout_hash(slide_dir, items):
         return file_hash(path)
 
 
-def item_strokes(item, layout):
+def item_strokes(item, layout, *, resolved_target=None):
     paths = item.target.path_strokes or ((item.target.path_points,) if item.target.path_points else ())
     if paths:
         result = []
@@ -141,7 +150,7 @@ def item_strokes(item, layout):
     if item.target.kind == "text":
         if layout is None:
             raise AnnotationBuildError([{"annotation_id": item.annotation_id, "reason": "text_layout_missing"}])
-        resolved = resolve_phrase_target(layout=layout, token_ids=list(item.target.token_ids),
+        resolved = resolved_target or resolve_phrase_target(layout=layout, token_ids=list(item.target.token_ids),
                                         expected_layout_revision=item.target.layout_revision)
         polygons = [fragment["polygons"] for fragment in resolved["fragments"]]
         pads = [compute_side_pads(layout=layout, fragment=fragment, selected_token_ids=list(item.target.token_ids))
@@ -217,15 +226,24 @@ def compile_slide(slide_dir, page, *, canvas, fps=30, alignment=None, cancel_eve
     """Build complete assets without publishing confirmation or mutating a page."""
     slide_dir = Path(slide_dir)
     active = [item for item in page.items if item.status.content != "disabled"]
-    for item in active:
-        if item.target.kind == "text":
-            layout = read_json(slide_dir / "text_layout.json", optional=True)
-            if layout is not None:
-                resolved = resolve_phrase_target(layout=layout, token_ids=item.target.token_ids,
-                    expected_layout_revision=item.target.layout_revision)
-                if any(marker in resolved["screen_quote"] for marker in ("▣", "�", "\ufffc")):
-                    raise AnnotationBuildError([{"annotation_id": item.annotation_id, "reason": "ocr_text_uncertain"}])
     snapshot = input_snapshot(slide_dir, page.items, canvas, fps)
+    spatial_issues = stale_spatial_issues(active, snapshot["image_hash"])
+    if spatial_issues:
+        raise AnnotationBuildError(spatial_issues)
+    text_targets = [item for item in active if item.target.kind == "text"]
+    layout = read_json(slide_dir / "text_layout.json", optional=True) if text_targets else None
+    resolved_targets = {}
+    for item in text_targets:
+        if layout is None:
+            raise AnnotationBuildError([{"annotation_id": item.annotation_id, "reason": "text_layout_missing"}])
+        try:
+            resolved = resolve_phrase_target(layout=layout, token_ids=item.target.token_ids,
+                expected_layout_revision=item.target.layout_revision)
+        except TargetResolutionError as exc:
+            raise AnnotationBuildError([{"annotation_id": item.annotation_id, "reason": exc.code}]) from exc
+        if any(marker in resolved["screen_quote"] for marker in ("▣", "�", "\ufffc")):
+            raise AnnotationBuildError([{"annotation_id": item.annotation_id, "reason": "ocr_text_uncertain"}])
+        resolved_targets[item.annotation_id] = resolved
     if not active:
         return {"resolver_version": RESOLVER_VERSION, "events": [], "needs_review": [],
                 "inputs": snapshot, "slide_id": page.slide_id, "canvas": list(canvas), "fps": fps}
@@ -243,18 +261,17 @@ def compile_slide(slide_dir, page, *, canvas, fps=30, alignment=None, cancel_eve
             raise AnnotationBuildError([{"reason": "audio_timeline_invalid"}]) from exc
         beat_times = {}
     anchors = {}
-    if legacy_timing:
+    if any(item.timing.trigger_mode != "manual" for item in active):
         alignment = alignment or read_json(slide_dir / "word_alignment.json", optional=True)
         if alignment is None and isinstance(audio.get("words"), list):
             alignment = {"tokens": audio["words"], "audio_hash": snapshot["audio_hash"],
                          "narration_hash": snapshot["narration_hash"], "time_reference": "audio"}
         anchors = resolve_anchor_times(active, alignment, audio_hash=snapshot["audio_hash"],
                                        narration_hash=snapshot["narration_hash"])
-    layout = read_json(slide_dir / "text_layout.json", optional=True)
     wrapped = []
     for item in active:
         try:
-            strokes = item_strokes(item, layout)
+            strokes = item_strokes(item, layout, resolved_target=resolved_targets.get(item.annotation_id))
         except AnnotationBuildError:
             raise
         except Exception as exc:
@@ -329,6 +346,9 @@ def validate_timeline(slide_dir, page, *, canvas, fps=30, timeline=None):
     if timeline.get("build_id") != timeline_build_id(timeline):
         raise AnnotationBuildError([{"reason": "timeline_content_corrupt"}])
     snapshot = input_snapshot(slide_dir, page.items, canvas, fps)
+    spatial_issues = stale_spatial_issues(active, snapshot["image_hash"])
+    if spatial_issues:
+        raise AnnotationBuildError(spatial_issues)
     if any(timeline.get("inputs", {}).get(key) != value for key, value in snapshot.items()):
         raise AnnotationBuildError([{"reason": "timeline_inputs_stale"}])
     ids = {event.get("annotation_id") for event in timeline.get("events", [])}

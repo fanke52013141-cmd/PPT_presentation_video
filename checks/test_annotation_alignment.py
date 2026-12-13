@@ -96,3 +96,35 @@ def test_beat_times_for_timeline_builder():
     assert temporal == "sentence_fallback"
     assert beat_times["slide_001_beat_001"] == (0.0, 3.743)
     assert beat_times["slide_001_beat_002"] == (3.743, 6.2)
+
+
+@pytest.mark.parametrize("state", ["good", "missing_audio_hash", "missing_narration_hash", "changed_audio",
+                                   "changed_narration", "missing_file"])
+def test_measured_onsets_require_both_matching_input_hashes(tmp_path, state):
+    import hashlib
+    import json
+    from annotation_alignment import measured_beat_starts_from_alignment
+
+    audio = tmp_path / "voice.mp3"
+    narration = tmp_path / "narration_beats.json"
+    audio.write_bytes(b"fixture-audio")
+    narration.write_bytes(b"fixture-narration")
+    payload = {
+        "schema_version": 1, "time_reference": "audio",
+        "audio_hash": hashlib.sha256(audio.read_bytes()).hexdigest(),
+        "narration_hash": hashlib.sha256(narration.read_bytes()).hexdigest(),
+        "tokens": [{"beat_id": "b1", "range": [0, 1], "source": "qwen_alignment", "precision": "character",
+                    "start": 0.05, "end": 0.22, "text": "甲"}],
+    }
+    if state == "missing_audio_hash":
+        payload.pop("audio_hash")
+    elif state == "missing_narration_hash":
+        payload.pop("narration_hash")
+    elif state == "changed_audio":
+        audio.write_bytes(b"different")
+    elif state == "changed_narration":
+        narration.write_bytes(b"different")
+    elif state == "missing_file":
+        narration.unlink()
+    (tmp_path / "word_alignment.json").write_text(json.dumps(payload), encoding="utf-8")
+    assert measured_beat_starts_from_alignment(tmp_path) == ({"b1": 0.05} if state == "good" else {})

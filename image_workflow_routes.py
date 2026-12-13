@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
@@ -54,17 +55,49 @@ def generate_slide_image(
     preview: bool = Form(False),
     disposition: str = Form("keep"),
     expected_version: str = Form(""),
+    idempotency_key: str = Form(""),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return service.generate_slide_image(
-        project_id,
-        slide_id,
-        prompt,
-        preview,
-        db,
-        disposition=disposition,
-        expected_version=expected_version or None,
-    )
+    def generate():
+        return service.generate_slide_image(
+            project_id,
+            slide_id,
+            prompt,
+            preview,
+            db,
+            disposition=disposition,
+            expected_version=expected_version or None,
+        )
+
+    if not idempotency_key:
+        return generate()
+    from agent_idempotency_service import IdempotencyConflictError, compute_fingerprint, get_idempotency_service
+    from project_path_service import project_or_404
+
+    try:
+        key = UUID(idempotency_key).hex
+    except (TypeError, ValueError):
+        raise HTTPException(422, detail="生图请求编号无效") from None
+    project_or_404(db, project_id)  # Verify account ownership before creating/replaying a claim.
+    idempotency = get_idempotency_service()
+    try:
+        claim = idempotency.claim("image.web.generate", project_id, key, compute_fingerprint({
+            "slide_id": slide_id, "prompt": prompt, "preview": preview,
+            "disposition": disposition, "expected_version": expected_version,
+        }))
+    except IdempotencyConflictError as exc:
+        raise HTTPException(409, detail={"message": str(exc), **exc.details}) from exc
+    if claim.replay_response is not None:
+        return claim.replay_response
+    try:
+        result = generate()
+        idempotency.finalize(claim.record_pk, True, result)
+        return result
+    except Exception as exc:
+        status = getattr(exc, "status_code", None)
+        retryable = isinstance(status, int) and 400 <= status < 500 and not getattr(exc, "execution_may_have_completed", False)
+        idempotency.finalize(claim.record_pk, False, None, retryable=retryable)
+        raise
 
 
 @router.post("/api/projects/{project_id}/steps/3/upload")

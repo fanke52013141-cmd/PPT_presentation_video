@@ -1,32 +1,21 @@
 #!/usr/bin/env python3
-"""Stable local launcher for PPT Visualization Studio.
-
-`python server.py` still works, but it starts Uvicorn from the import string
-`server:app`, which can import the large server module a second time in some
-local environments. This launcher imports `server.app` once and passes the app
-object directly to Uvicorn.
-
-`server` is imported lazily inside `main()` so that importing this module
-(e.g. from test discovery) never triggers composition-root side effects.
-
-Usage:
-
-    python start_server.py
-
-Optional environment variables:
-
-    PPT_STUDIO_HOST=127.0.0.1
-    PPT_STUDIO_PORT=8000
-"""
+"""Single-process desktop launcher and cooperative stop command."""
 
 from __future__ import annotations
 
+import argparse
+import atexit
 import os
+import subprocess
+import sys
+import threading
+import webbrowser
 
 import uvicorn
 
 from check_port_free import is_free
 from network_guard import validate_network_security
+from studio_instance import StudioAlreadyRunning, StudioLease, StudioPaths, active_registration, request_stop
 
 
 def _int_env(name: str, default: int) -> int:
@@ -42,22 +31,117 @@ def _int_env(name: str, default: int) -> int:
     return value
 
 
-def main() -> int:
+def _browser_url(host: str, port: int) -> str:
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    return f"http://{'[' + host + ']' if ':' in host else host}:{port}"
+
+
+def _watch_server(server, lease, url, open_browser, finished):
+    published = False
+    while not finished.wait(0.15):
+        if lease.stop_requested():
+            server.should_exit = True
+            return
+        if server.started and not published:
+            published = True
+            try:
+                lease.publish(url, ready=True)
+                if open_browser:
+                    webbrowser.open(url)
+            except OSError as exc:
+                print(f"Unable to publish the browser address: {exc}", file=sys.stderr)
+
+
+def _presenter_child(paths):
+    port = _int_env("PPT_DIGITAL_HUMAN_PORT", 9001)
+    if not is_free(port, "127.0.0.1"):
+        print(f"[presenter] local port {port} already in use; leaving the existing service alone.")
+        return None
+    return subprocess.Popen([sys.executable, str(paths.repo / "digital_human_service.py")], cwd=paths.repo)
+
+
+def _stop_owned_child(child):
+    if child is None or child.poll() is not None:
+        return
+    child.terminate()
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+
+
+def main(argv=(), *, hold_until_exit=False) -> int:
+    parser = argparse.ArgumentParser(description="PPT Studio desktop lifecycle")
+    parser.add_argument("--open-browser", action="store_true")
+    parser.add_argument("--with-presenter", action="store_true")
+    parser.add_argument("--portable", action="store_true")
+    parser.add_argument("--stop", action="store_true")
+    args = parser.parse_args(argv)
+    paths = StudioPaths.from_environment()
+    if args.stop:
+        if not request_stop(paths):
+            print("没有找到此安装启动的运行实例。")
+            return 1
+        print("已向当前 PPT Studio 实例发送关闭请求。")
+        return 0
+
     host = os.environ.get("PPT_STUDIO_HOST", "127.0.0.1").strip() or "127.0.0.1"
     validate_network_security(host)
     port = _int_env("PPT_STUDIO_PORT", 8000)
-    # 单机单进程硬约束：生图去重锁、TTS 节流闸、LLM 并发闸和工件锁都是进程内
-    # threading 原语，第二个实例会静默绕过全部并发保护，必须在启动前拒绝。
-    if not is_free(port, host):
-        raise SystemExit(
-            f"端口 {host}:{port} 已被占用：PPT Studio 只允许单实例运行（并发锁仅在单进程内有效）。\n"
-            "请先关闭已在运行的 PPT Studio，再重新启动。"
-        )
-    from server import app  # 延迟导入：仅在真正启动时触发组合根副作用
+    url = _browser_url(host, port)
+    try:
+        lease = StudioLease(paths).__enter__()
+    except StudioAlreadyRunning as exc:
+        record = active_registration(paths)
+        if record:
+            print(f"此 PPT Studio 已在 {record['url']} 运行。")
+            if args.open_browser and record.get("ready"):
+                webbrowser.open(record["url"])
+            return 0
+        raise SystemExit(str(exc)) from exc
 
-    uvicorn.run(app, host=host, port=port, reload=False)
-    return 0
+    if hold_until_exit:
+        # The interpreter waits for background executors before regular
+        # atexit handlers. A second process cannot take their data meanwhile.
+        atexit.register(lease.close)
+    try:
+        if not is_free(port, host):
+            raise SystemExit(f"端口 {host}:{port} 已被占用；PPT Studio 单实例启动已停止。")
+        config = uvicorn.Config("server:app", host=host, port=port, reload=False)
+        # Bind before any database migration, also closing the check/bind race.
+        with config.bind_socket() as listening:
+            lease.publish(url, ready=False)
+            if args.portable:
+                # The bundle relocation mutates paths; never do it before
+                # owning the data, or on a development checkout by accident.
+                from scripts.portable_relocate import MARKER, main as relocate
+                if MARKER.is_file() and paths.data == MARKER.parent.resolve():
+                    relocate()
+            from server import app
+
+            app.state.desktop_lease = lease
+            config.app = app
+            server = uvicorn.Server(config)
+            child = _presenter_child(paths) if args.with_presenter else None
+            finished = threading.Event()
+            watcher = threading.Thread(
+                target=_watch_server, args=(server, lease, url, args.open_browser, finished),
+                name="ppt-studio-desktop-watcher", daemon=True,
+            )
+            watcher.start()
+            try:
+                server.run(sockets=[listening])
+            finally:
+                finished.set()
+                watcher.join()
+                _stop_owned_child(child)
+                app.state.desktop_lease = None
+            return 0 if server.started else 1
+    finally:
+        if not hold_until_exit:
+            lease.close()
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:], hold_until_exit=True))

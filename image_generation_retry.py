@@ -23,6 +23,7 @@ from image_generation_errors import (
     CODE_GATEWAY_BUSY,
     CODE_UPSTREAM_TASK_FAILED,
     ImageGenerationErrorInfo,
+    PHASE_SUBMIT, PHASE_POLL, RETRY_SCOPE_RESUME_TASK,
     recoverable_codes,
 )
 
@@ -110,17 +111,16 @@ def compute_backoff(
 ) -> float:
     """指数退避 + 随机抖动；上游给了 ``Retry-After`` 则尊重它。
 
-    返回值保证 ``0 <= delay <= policy.max_backoff_sec``，且随机抖动让多张
-    失败图片不会在同一瞬间重试。
+    上游明确指定的最短等待不能被本地退避上限截短；预算由调用方另行裁决。
     """
     if info.retry_after_seconds is not None and info.retry_after_seconds > 0:
-        return float(min(policy.max_backoff_sec, info.retry_after_seconds))
+        return float(info.retry_after_seconds)
     safe_attempt = max(0, int(attempt) - 1)
     delay = policy.initial_backoff_sec * (2 ** safe_attempt)
     delay = min(delay, policy.max_backoff_sec)
     if policy.jitter_sec > 0:
         delay += max(0.0, float(random_source(0.0, policy.jitter_sec)))
-    return float(min(delay, policy.max_backoff_sec * 1.5))
+    return float(min(delay, policy.max_backoff_sec))
 
 
 def decide_retry(
@@ -151,6 +151,11 @@ def decide_retry(
                 )
         except Exception:
             pass
+    if info.outcome_unknown and info.phase in {PHASE_SUBMIT, PHASE_POLL} and not (
+        info.upstream_task_id and info.retry_scope == RETRY_SCOPE_RESUME_TASK
+    ):
+        # No reliable way to poll the original request: another submit can incur a second charge.
+        return RetryVerdict(retry=False, recoverable=True, reason="submission_outcome_unknown")
     if not policy.enabled:
         return RetryVerdict(
             retry=False,

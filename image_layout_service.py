@@ -303,9 +303,6 @@ def detect_severe_step3_image_defects(
     # Require v_fill > 0.02 so blank synthetic stubs in unit tests never trigger redraws.
     if is_portrait and 0.02 < v_fill < 0.50:
         defects.append(f"portrait_vertical_collapse({v_fill:.2f})")
-    body = audit_report.get("body_check") or {}
-    if body.get("expected") and not body.get("matched"):
-        score -= 0.25
     if audit_report.get("elements_merged") is True:
         defects.append(str(audit_report.get("elements_merged_defect") or "elements_merged"))
     return defects
@@ -543,6 +540,9 @@ def step3_image_qa_score(
     ocr_avg = audit_report.get("ocr_text_avg_ratio")
     if ocr_avg is not None:
         score += (float(ocr_avg) - 1.0) * 1.5
+    body = audit_report.get("body_check") or {}
+    if body.get("expected") and not body.get("matched"):
+        score -= 0.25
     if audit_report.get("elements_merged") is True:
         score -= 1.5
     # Prefer legible text among comparable candidates, never trigger redraw on size alone.

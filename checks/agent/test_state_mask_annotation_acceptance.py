@@ -73,18 +73,19 @@ def test_mask_draft_noop_keeps_manifest_and_audio(workflow, api):
     result = invoke(api, "mask.result.get", {"project_id": pid})
     assert result.status_code == 200 and result.json()["success"]
     manifest = result.json()["manifest"]
-    first = invoke(api, "mask.draft.update", {"project_id": pid, "payload": manifest})
+    first = invoke(api, "mask.draft.update", {"project_id": pid, "payload": manifest, "expected_manifest_sha256": result.json()["manifest_sha256"]})
     assert first.status_code == 200, first.text
     with SessionLocal() as db:
         path = Path(db.get(Project, pid).run_dir) / "reveal_manifest.json"
     before = (path.read_bytes(), path.stat().st_mtime_ns)
     audio = invoke(api, "tts.audio_status.get", {"project_id": pid}).json()
-    repeated = invoke(api, "mask.draft.update", {"project_id": pid, "payload": manifest})
+    repeated = invoke(api, "mask.draft.update", {"project_id": pid, "payload": manifest, "expected_manifest_sha256": first.json()["manifest_sha256"]})
     assert repeated.status_code == 200 and repeated.json()["changed"] is False
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
     assert invoke(api, "tts.audio_status.get", {"project_id": pid}).json() == audio
     finalized = invoke(api, "mask.result.update", {
         "project_id": pid, "payload": manifest, "build_assets": True,
+        "expected_manifest_sha256": first.json()["manifest_sha256"],
     })
     assert finalized.status_code == 200, finalized.text
     assert finalized.json()["built_assets"] is True

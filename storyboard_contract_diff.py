@@ -120,8 +120,8 @@ def diff_storyboard_contracts(
     visual = tuple(
         slide_id
         for slide_id in shared
-        if _canonical_contract_value(_visual_slide_input(previous_by_id[slide_id]))
-        != _canonical_contract_value(_visual_slide_input(current_by_id[slide_id]))
+        if _canonical_contract_value(visual_slide_input(previous_by_id[slide_id]))
+        != _canonical_contract_value(visual_slide_input(current_by_id[slide_id]))
     )
     narration = tuple(
         slide_id

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 import json
 import logging
@@ -10,6 +11,9 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 import invalidation_service
+
+from artifact_fingerprint import sha256_json
+from mask_manifest_versions import effective_mask_manifest
 
 from ai_mask_contracts import AI_MASK_STAGE_REVEAL, elapsed_ms
 from canvas_profile_service import get_project_canvas
@@ -21,10 +25,40 @@ logger = logging.getLogger("PPTStudio.MaskManifest")
 
 
 class MaskManifestError(RuntimeError):
-    def __init__(self, status_code: int, detail: str) -> None:
-        super().__init__(detail)
+    def __init__(self, status_code: int, detail: str | dict[str, Any]) -> None:
+        super().__init__(detail if isinstance(detail, str) else detail.get("message", "Mask 校验失败"))
         self.status_code = status_code
         self.detail = detail
+
+
+def read_mask_manifest(project: Any) -> dict[str, Any] | None:
+    path = Path(project.run_dir) / "reveal_manifest.json"
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def mask_manifest_digest(manifest: dict[str, Any] | None) -> str | None:
+    return sha256_json(manifest) if manifest is not None else None
+
+
+def check_mask_revision(manifest, payload, *, required=False) -> None:
+    if ("expected_manifest_sha256" in payload and payload["expected_manifest_sha256"] != mask_manifest_digest(manifest)
+            or required and "expected_manifest_sha256" not in payload):
+        raise MaskManifestError(409, {
+            "code": "revision_conflict",
+            "message": "Mask 已在其他位置更新。当前修改未覆盖，请先核对最新版本。",
+            "manifest_sha256": mask_manifest_digest(manifest),
+        })
+
+
+def mark_mask_change(project, previous, current) -> bool:
+    if effective_mask_manifest(previous) == effective_mask_manifest(current):
+        return False
+    invalidation_service.mask_content_changed(project)
+    return True
 
 
 def _not_configured(*_args: Any, **_kwargs: Any) -> Any:
@@ -453,16 +487,21 @@ def refresh_reveal_semantic_blocks(
 def semantic_blocks_project(
     project: Any,
     payload: Optional[Dict[str, Any]] = None,
+    *,
+    db: Any = None,
 ) -> Dict[str, Any]:
     requested_slide_id = str(
         (payload or {}).get("slide_id") or ""
     ).strip()
-    manifest, processed_count = refresh_reveal_semantic_blocks(
-        project,
-        requested_slide_id,
-    )
+    with _deps().reveal_lock_for(project):
+        before = read_mask_manifest(project)
+        check_mask_revision(before, payload or {})
+        manifest, processed_count = refresh_reveal_semantic_blocks(project, requested_slide_id)
+        if db is not None and mark_mask_change(project, before, manifest):
+            db.commit()
     return {
         "success": True,
+        "manifest_sha256": mask_manifest_digest(manifest),
         "vision_used": False,
         "processed": processed_count,
         "manifest": manifest,
@@ -500,6 +539,7 @@ def get_step5_result(project: Any) -> Dict[str, Any]:
     return {
         "success": True,
         "manifest": manifest,
+        "manifest_sha256": mask_manifest_digest(manifest),
         "repair": {
             "required": bool(reasons),
             "reasons": reasons,
@@ -510,7 +550,7 @@ def get_step5_result(project: Any) -> Dict[str, Any]:
     }
 
 
-def repair_step5_result(project: Any) -> Dict[str, Any]:
+def repair_step5_result(project: Any, *, db: Any = None) -> Dict[str, Any]:
     manifest_path = Path(project.run_dir) / "reveal_manifest.json"
     if not manifest_path.exists():
         raise MaskManifestError(
@@ -518,15 +558,21 @@ def repair_step5_result(project: Any) -> Dict[str, Any]:
             "尚未确认图片",
         )
     with _deps().reveal_lock_for(project):
-        before = manifest_path.read_bytes()
+        try:
+            before = read_mask_manifest(project)
+        except ValueError:
+            before = None
         _deps().sync_reveal_manifest_to_contract(project)
         manifest, processed_count = refresh_reveal_semantic_blocks(project)
-        changed = manifest_path.read_bytes() != before
+        changed = before != manifest
+        if db is not None and mark_mask_change(project, before, manifest):
+            db.commit()
     return {
         "success": True,
         "changed": changed,
         "processed": processed_count,
         "manifest": manifest,
+        "manifest_sha256": mask_manifest_digest(manifest),
     }
 
 
@@ -607,6 +653,8 @@ def _prepare_manifest_for_save(
     project: Any,
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
+    payload = copy.deepcopy(payload)
+    payload.pop("expected_manifest_sha256", None)
     canvas = get_project_canvas(project)
     subtitles_enabled = project_subtitles_enabled(project)
     reveal_canvas = {
@@ -656,21 +704,40 @@ def _prepare_manifest_for_save(
     return prune_stale_mask_groups(project, payload)
 
 
+def _prepare_checked_mask(project, payload, previous, *, require_revision=False):
+    if not isinstance(payload.get("slides"), list):
+        raise MaskManifestError(422, "Mask 清单需要完整的页面列表")
+    requested_ids = [str(slide.get("slide_id") or "").strip()
+                     for slide in payload["slides"] if isinstance(slide, dict)]
+    if (len(requested_ids) != len(payload["slides"])
+            or not all(requested_ids) or len(set(requested_ids)) != len(requested_ids)):
+        raise MaskManifestError(422, "Mask 清单存在缺失或重复的页面 ID")
+    current_ids = _deps().read_contract_slide_ids(project.run_dir)
+    if require_revision and current_ids and set(requested_ids) != set(current_ids):
+        raise MaskManifestError(409, "分镜页面已变化。请核对最新页面后再保存 Mask。")
+    prepared = _prepare_manifest_for_save(project, payload)
+    if prepared != previous:
+        check_mask_revision(previous, payload, required=require_revision)
+    return prepared
+
+
 def update_step5_draft(
     project: Any,
     payload: Dict[str, Any],
+    *,
+    db: Any = None,
+    require_revision: bool = False,
 ) -> Dict[str, Any]:
     with _deps().reveal_lock_for(project):
-        prepared = _prepare_manifest_for_save(project, payload)
-        manifest_path = Path(project.run_dir) / "reveal_manifest.json"
-        try:
-            previous = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            previous = None
+        previous = read_mask_manifest(project)
+        prepared = _prepare_checked_mask(project, payload, previous, require_revision=require_revision)
         changed = previous != prepared
         if changed:
+            manifest_path = Path(project.run_dir) / "reveal_manifest.json"
             _deps().write_json_atomic(manifest_path, prepared)
-    return {"success": True, "changed": changed}
+            if db is not None and mark_mask_change(project, previous, prepared):
+                db.commit()
+    return {"success": True, "changed": changed, "manifest_sha256": mask_manifest_digest(prepared)}
 
 
 def validate_current_reveal_assets(project: Any, *, slide_id: str = "") -> None:
@@ -785,18 +852,19 @@ def update_step5_result(
     *,
     build_assets: bool,
     db: Any,
+    require_revision: bool = False,
 ) -> Dict[str, Any]:
     dependencies = _deps()
     from project_impact_service import resolve_impacts, snapshot_impacts
 
     impact_snapshot = snapshot_impacts(project.run_dir, affected=("Mask", "reveal layers"))
     with dependencies.reveal_lock_for(project):
-        prepared = _prepare_manifest_for_save(project, payload)
         manifest_path = Path(project.run_dir) / "reveal_manifest.json"
         try:
-            previous = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            previous = read_mask_manifest(project)
+        except ValueError:
             previous = None
+        prepared = _prepare_checked_mask(project, payload, previous, require_revision=require_revision)
         changed = previous != prepared
         if changed:
             dependencies.write_json_atomic(manifest_path, prepared)
@@ -817,7 +885,7 @@ def update_step5_result(
                 raise
             built_assets = True
         if changed:
-            invalidation_service.mask_content_changed(project)
+            mark_mask_change(project, previous, prepared)
         if built_assets:
             dependencies.handle_step_navigation(project, 5, db)
             resolve_impacts(
@@ -825,4 +893,5 @@ def update_step5_result(
             )
         else:
             db.commit()
-    return {"success": True, "built_assets": built_assets, "changed": changed}
+    return {"success": True, "built_assets": built_assets, "changed": changed,
+            "manifest_sha256": mask_manifest_digest(prepared)}

@@ -1,8 +1,8 @@
 {
-  "agent_api_version": "4.5.0",
+  "agent_api_version": "5.0.0",
   "capabilities": [
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path"
       },
@@ -11,8 +11,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e63e6dd71605f4b912fbc5e6",
-      "description": "Observe eight visible steps, saved internal statuses, source-owned artifact checks, resource hashes, annotation decision, optional presenter readiness (motion/presenter/audio issues), render blocking reasons, pending impacts and authorized candidate actions. Read-only; not a render-success guarantee or a global concurrency lock. Actions marked requires_input need additional schema-valid input.",
+      "contract_revision": "281be188c45d717ff4f1e683",
+      "description": "Observe eight visible steps, source-owned checks, annotation decision, optional presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.",
       "destructive": false,
       "domain": "project",
       "id": "project.state",
@@ -945,7 +945,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "automation_mode": "body",
         "canvas_profile": "body",
@@ -970,7 +970,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "4390e0c860dc3c5ac6b6af07",
+      "contract_revision": "15a8e22bdedbe273c89a3c0e",
       "description": "Create a project with canvas, production/presentation mode, versioned creation configuration, and optional course/chapter ownership.",
       "destructive": false,
       "domain": "project",
@@ -987,8 +987,7 @@
           "AutomationMode": {
             "enum": [
               "auto",
-              "manual",
-              "agent"
+              "manual"
             ],
             "title": "AutomationMode",
             "type": "string"
@@ -1031,7 +1030,8 @@
         "properties": {
           "automation_mode": {
             "$ref": "#/$defs/AutomationMode",
-            "default": "auto"
+            "default": "auto",
+            "description": "省略时继承创作包的自动化模式"
           },
           "canvas_profile": {
             "$ref": "#/$defs/CanvasProfile",
@@ -1081,7 +1081,7 @@
               }
             ],
             "default": null,
-            "description": "创作配置包版本；不填时固定当前最新版本"
+            "description": "创作配置包保存版本；不填使用当前配置"
           },
           "course_id": {
             "anyOf": [
@@ -1135,7 +1135,7 @@
           },
           "mask_enabled": {
             "default": false,
-            "description": "旧版兼容字段；新项目默认整页展示",
+            "description": "兼容字段；仅未指定 presentation_mode 时，显式 true 启用元素动画",
             "type": "boolean"
           },
           "name": {
@@ -1245,7 +1245,7 @@
                   }
                 ],
                 "default": null,
-                "description": "项目固定使用的创作配置包版本摘要",
+                "description": "建项时创作配置版本及有效快照摘要；活动包未覆盖项随当前值更新",
                 "title": "Creation Config"
               },
               "current_step": {
@@ -1302,7 +1302,7 @@
               },
               "revision": {
                 "default": 0,
-                "description": "乐观锁版本号，每次写操作递增",
+                "description": "乐观锁版本号；已声明的项目元数据/旁白变更递增",
                 "title": "Revision",
                 "type": "integer"
               },
@@ -1359,10 +1359,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.7"
+      "version": "1.8"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "limit": "query",
         "status_filter": "query"
@@ -1372,7 +1372,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a91cf542132fbb23a4d63db0",
+      "contract_revision": "65560bb8aceac0dc4dafdca5",
       "description": "List all projects with optional status filter.",
       "destructive": false,
       "domain": "project",
@@ -1474,7 +1474,7 @@
                   }
                 ],
                 "default": null,
-                "description": "项目固定使用的创作配置包版本摘要",
+                "description": "建项时创作配置版本及有效快照摘要；活动包未覆盖项随当前值更新",
                 "title": "Creation Config"
               },
               "current_step": {
@@ -1531,7 +1531,7 @@
               },
               "revision": {
                 "default": 0,
-                "description": "乐观锁版本号，每次写操作递增",
+                "description": "乐观锁版本号；已声明的项目元数据/旁白变更递增",
                 "title": "Revision",
                 "type": "integer"
               },
@@ -1597,7 +1597,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.5"
+      "version": "1.6"
     },
     {
       "behavior_version": "3",
@@ -1609,7 +1609,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "156e7adb6a87b79ab7c71e89",
+      "contract_revision": "b9b925b3bd034cc8bfa56c38",
       "description": "Get project details including article/contract status, slide IDs, and mask mode.",
       "destructive": false,
       "domain": "project",
@@ -1701,7 +1701,7 @@
                   }
                 ],
                 "default": null,
-                "description": "项目固定使用的创作配置包版本摘要",
+                "description": "建项时创作配置版本及有效快照摘要；活动包未覆盖项随当前值更新",
                 "title": "Creation Config"
               },
               "current_step": {
@@ -1758,7 +1758,7 @@
               },
               "revision": {
                 "default": 0,
-                "description": "乐观锁版本号，每次写操作递增",
+                "description": "乐观锁版本号；已声明的项目元数据/旁白变更递增",
                 "title": "Revision",
                 "type": "integer"
               },
@@ -1835,7 +1835,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "ai_mode": "body",
         "description": "body",
@@ -1851,7 +1851,7 @@
         "expected_revision_supported": true,
         "resource_scope": "project"
       },
-      "contract_revision": "0259caf89269e257dfe84985",
+      "contract_revision": "38348da8a98591e29ece1ab7",
       "description": "Update project name, description, AI mode, production mode, or presentation mode.",
       "destructive": false,
       "domain": "project",
@@ -1865,6 +1865,14 @@
       },
       "input_schema": {
         "$defs": {
+          "AutomationMode": {
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "title": "AutomationMode",
+            "type": "string"
+          },
           "PresentationMode": {
             "enum": [
               "full_frame",
@@ -1887,7 +1895,7 @@
           "ai_mode": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/$defs/AutomationMode"
               },
               {
                 "type": "null"
@@ -1909,6 +1917,7 @@
           "expected_revision": {
             "anyOf": [
               {
+                "minimum": 0,
                 "type": "integer"
               },
               {
@@ -2042,7 +2051,7 @@
                   }
                 ],
                 "default": null,
-                "description": "项目固定使用的创作配置包版本摘要",
+                "description": "建项时创作配置版本及有效快照摘要；活动包未覆盖项随当前值更新",
                 "title": "Creation Config"
               },
               "current_step": {
@@ -2099,7 +2108,7 @@
               },
               "revision": {
                 "default": 0,
-                "description": "乐观锁版本号，每次写操作递增",
+                "description": "乐观锁版本号；已声明的项目元数据/旁白变更递增",
                 "title": "Revision",
                 "type": "integer"
               },
@@ -2161,7 +2170,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.3"
+      "version": "1.4"
     },
     {
       "behavior_version": "2",
@@ -2279,7 +2288,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "10",
       "bindings": {
         "idempotency_key": "body",
         "mode": "body",
@@ -2292,8 +2301,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2407edbdb6139c0b125ac2c8",
-      "description": "Start or resume the automated pipeline. Supports stop_at checkpoints.",
+      "contract_revision": "4d62e425f988c48e6a08126a",
+      "description": "Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.run",
@@ -2329,9 +2338,16 @@
             "type": "string"
           },
           "start_from": {
-            "default": "preflight",
-            "description": "起始阶段；未显式提供时按编排器恢复策略执行",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "省略时自动选择恢复位置；显式 preflight 表示从预检起始"
           },
           "stop_at": {
             "anyOf": [
@@ -2394,10 +2410,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "project_id": "path"
       },
@@ -2406,8 +2422,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "dc53b0a9d227e688f9547ed1",
-      "description": "Get current pipeline status including stage progress and blocking errors.",
+      "contract_revision": "13e2504a554774513cd2e160",
+      "description": "Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.status",
@@ -2451,6 +2467,19 @@
             "title": "Blocking Errors",
             "type": "array"
           },
+          "candidate_video": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Candidate Video"
+          },
           "current_stage": {
             "title": "Current Stage",
             "type": "string"
@@ -2472,6 +2501,28 @@
           "project_id": {
             "title": "Project Id",
             "type": "string"
+          },
+          "review_checkpoint": {
+            "default": "",
+            "title": "Review Checkpoint",
+            "type": "string"
+          },
+          "review_decision": {
+            "default": "",
+            "title": "Review Decision",
+            "type": "string"
+          },
+          "review_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Review Revision"
           },
           "stages": {
             "items": {
@@ -2510,7 +2561,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path",
@@ -2521,8 +2572,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c7555164cf98222f787d3b87",
-      "description": "Resume a paused or failed pipeline from the last checkpoint.",
+      "contract_revision": "6b365328e2bf68df5a802820",
+      "description": "Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.resume",
@@ -2615,7 +2666,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "project_id": "path"
       },
@@ -2624,8 +2675,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "5c71f949901efa688297bc17",
-      "description": "Stream real-time pipeline progress via Server-Sent Events (SSE).",
+      "contract_revision": "c23f72c912ae5ae0377e7702",
+      "description": "Stream progress and pending review revision and candidate; the stream closes on a safe pause, checkpoint or terminal state.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.stream",
@@ -2665,21 +2716,23 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "approved": "body",
         "checkpoint": "path",
         "idempotency_key": "body",
         "notes": "body",
-        "project_id": "path"
+        "operation_id": "body",
+        "project_id": "path",
+        "review_revision": "body"
       },
       "cli_command": "approve",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "37bb3b4311be51cc14a93da1",
-      "description": "Approve or reject a pipeline checkpoint to continue or halt.",
+      "contract_revision": "568092ec210a5be04ca09041",
+      "description": "Approve or reject the current checkpoint using its exact operation_id and review_revision from pipeline.status. Stale requests are rejected. If the reviewed inputs change before the worker starts the next stage, the same run returns to review without running that stage. Final video approval publishes only the reviewed result.",
       "destructive": false,
       "domain": "checkpoint",
       "id": "checkpoint.approve",
@@ -2717,15 +2770,27 @@
             "default": "",
             "type": "string"
           },
+          "operation_id": {
+            "description": "待审批的精确 pipeline 操作 ID",
+            "pattern": "^pipeline:[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
           "project_id": {
             "description": "The project ID.",
             "minLength": 1,
             "type": "string"
+          },
+          "review_revision": {
+            "description": "当前 pipeline.status 返回的 review_revision",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "checkpoint",
-          "project_id"
+          "operation_id",
+          "project_id",
+          "review_revision"
         ],
         "type": "object"
       },
@@ -2749,6 +2814,10 @@
             "title": "Next Stage",
             "type": "string"
           },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          },
           "project_id": {
             "title": "Project Id",
             "type": "string"
@@ -2756,6 +2825,7 @@
         },
         "required": [
           "project_id",
+          "operation_id",
           "checkpoint",
           "approved"
         ],
@@ -2767,7 +2837,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "2.0"
     },
     {
       "behavior_version": "2",
@@ -2960,6 +3030,7 @@
     {
       "behavior_version": "2",
       "bindings": {
+        "expected_narration_sha256": "body",
         "expected_revision": "body",
         "idempotency_key": "body",
         "narration_text": "body",
@@ -2971,8 +3042,8 @@
         "expected_revision_supported": true,
         "resource_scope": "project"
       },
-      "contract_revision": "435d9329d2b3bd69aa1d622d",
-      "description": "Update narration text for a specific slide.",
+      "contract_revision": "290e8987884059302a51e805",
+      "description": "Update one slide’s spoken beat text and preserve the existing beat IDs. Multi-beat input requires one line per beat.",
       "destructive": false,
       "domain": "narration",
       "id": "narration.update",
@@ -2986,6 +3057,18 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "expected_narration_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "expected_revision": {
             "anyOf": [
               {
@@ -3009,6 +3092,7 @@
             "default": null
           },
           "narration_text": {
+            "description": "替换本页可朗读文字；多句段时按当前顺序每行一段",
             "type": "string"
           },
           "project_id": {
@@ -3044,11 +3128,12 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "6",
       "bindings": {
+        "force": "body",
         "idempotency_key": "body",
         "project_id": "path",
         "slide_ids": "body"
@@ -3058,8 +3143,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "7dc7c1c378b1297de96f7df1",
-      "description": "Submit durable background TTS synthesis for the whole project. Returns operation_id for operation.get; slide_ids is not supported yet.",
+      "contract_revision": "467ac3cd0d7194aa3717a76c",
+      "description": "Submit durable TTS for an entire project or exactly one selected slide. Use force to bypass reuse. A shared ownership gate rejects overlap with one-click or synchronous synthesis without leaving a phantom operation; returns operation_id.",
       "destructive": false,
       "domain": "tts",
       "id": "tts.synthesize",
@@ -3073,6 +3158,11 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "force": {
+            "default": false,
+            "description": "不使用现有音频缓存，重新生成指定范围",
+            "type": "boolean"
+          },
           "idempotency_key": {
             "anyOf": [
               {
@@ -3095,6 +3185,8 @@
                 "items": {
                   "type": "string"
                 },
+                "maxItems": 1,
+                "minItems": 1,
                 "type": "array"
               },
               {
@@ -3102,7 +3194,7 @@
               }
             ],
             "default": null,
-            "description": "指定 slide，None 表示全部"
+            "description": "指定一页；省略则生成全项目不新鲜的音频"
           }
         },
         "required": [
@@ -3148,10 +3240,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "2.0"
+      "version": "2.1"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "13",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path"
@@ -3161,8 +3253,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "ee11c3737b6d0e57d0972cc3",
-      "description": "Start video rendering for the project. Submission is rejected when image provenance, audio confirmation or an enabled digital-human presenter (motion/presenter/audio freshness) is not ready.",
+      "contract_revision": "2e69ddd3f38a25db3c98d2f5",
+      "description": "Start a full-length rendering job pinned to the current project inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
       "destructive": false,
       "domain": "video",
       "id": "video.render",
@@ -3640,7 +3732,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "project_id": "path"
       },
@@ -3649,7 +3741,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6960f6142e2fe8e55b49b86e",
+      "contract_revision": "e4f83f3f4000f49a2a723ccd",
       "description": "Read presenter settings, per-slide outputs, and narration readiness.",
       "destructive": false,
       "domain": "digital_human",
@@ -3696,7 +3788,7 @@
               },
               "r": {
                 "default": 0.12,
-                "description": "窗口半径（相对页面宽度）",
+                "description": "窗口半径（相对页面短边）",
                 "title": "R",
                 "type": "number"
               }
@@ -3786,6 +3878,41 @@
             "title": "DigitalHumanMode",
             "type": "string"
           },
+          "DigitalHumanOutputReadiness": {
+            "properties": {
+              "enabled": {
+                "default": false,
+                "title": "Enabled",
+                "type": "boolean"
+              },
+              "issues": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Issues",
+                "type": "array"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Message"
+              },
+              "ready": {
+                "default": true,
+                "title": "Ready",
+                "type": "boolean"
+              }
+            },
+            "title": "DigitalHumanOutputReadiness",
+            "type": "object"
+          },
           "DigitalHumanSyncMode": {
             "enum": [
               "fast",
@@ -3812,7 +3939,7 @@
               },
               "zoom": {
                 "default": 1.0,
-                "description": "视频缩放",
+                "description": "填满窗口后的放大倍数，生效范围 1–4",
                 "title": "Zoom",
                 "type": "number"
               }
@@ -3836,6 +3963,17 @@
           },
           "config": {
             "$ref": "#/$defs/DigitalHumanConfigView"
+          },
+          "output_readiness": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DigitalHumanOutputReadiness"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "slides": {
             "additionalProperties": {
@@ -3864,10 +4002,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.3"
+      "version": "1.4"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "config": "body",
         "project_id": "path"
@@ -3877,7 +4015,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b4f508c2472ddf75db9a9944",
+      "contract_revision": "97830f529a93c87229c0ab79",
       "description": "Configure live footage with LatentSync 1.6 or direct presenter-video upload. Only supplied fields change.",
       "destructive": false,
       "domain": "digital_human",
@@ -3905,7 +4043,7 @@
               },
               "r": {
                 "default": 0.12,
-                "description": "窗口半径（相对页面宽度）",
+                "description": "窗口半径（相对页面短边）",
                 "title": "R",
                 "type": "number"
               }
@@ -4105,7 +4243,7 @@
               },
               "zoom": {
                 "default": 1.0,
-                "description": "视频缩放",
+                "description": "填满窗口后的放大倍数，生效范围 1–4",
                 "title": "Zoom",
                 "type": "number"
               }
@@ -4157,7 +4295,7 @@
               },
               "r": {
                 "default": 0.12,
-                "description": "窗口半径（相对页面宽度）",
+                "description": "窗口半径（相对页面短边）",
                 "title": "R",
                 "type": "number"
               }
@@ -4247,6 +4385,41 @@
             "title": "DigitalHumanMode",
             "type": "string"
           },
+          "DigitalHumanOutputReadiness": {
+            "properties": {
+              "enabled": {
+                "default": false,
+                "title": "Enabled",
+                "type": "boolean"
+              },
+              "issues": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Issues",
+                "type": "array"
+              },
+              "message": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Message"
+              },
+              "ready": {
+                "default": true,
+                "title": "Ready",
+                "type": "boolean"
+              }
+            },
+            "title": "DigitalHumanOutputReadiness",
+            "type": "object"
+          },
           "DigitalHumanSyncMode": {
             "enum": [
               "fast",
@@ -4273,7 +4446,7 @@
               },
               "zoom": {
                 "default": 1.0,
-                "description": "视频缩放",
+                "description": "填满窗口后的放大倍数，生效范围 1–4",
                 "title": "Zoom",
                 "type": "number"
               }
@@ -4297,6 +4470,17 @@
           },
           "config": {
             "$ref": "#/$defs/DigitalHumanConfigView"
+          },
+          "output_readiness": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DigitalHumanOutputReadiness"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "slides": {
             "additionalProperties": {
@@ -4325,10 +4509,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.3"
+      "version": "1.4"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "project_id": "path"
       },
@@ -4337,7 +4521,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "eb0a2649973d230bc9dfa9c9",
+      "contract_revision": "08bf1baa2726e9f02a54f422",
       "description": "Check presenter worker availability and the LatentSync 1.6 runtime files.",
       "destructive": false,
       "domain": "digital_human",
@@ -4408,7 +4592,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "11",
+      "behavior_version": "12",
       "bindings": {
         "project_id": "path"
       },
@@ -4417,7 +4601,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "ac5dcd28a12067653c7c1104",
+      "contract_revision": "688c5a919f05c3fbc1f57ac2",
       "description": "Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.",
       "destructive": false,
       "domain": "digital_human",
@@ -4458,7 +4642,7 @@
       "version": "2.1"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "expected_revision": "query",
         "idempotency_key": "query",
@@ -4469,8 +4653,8 @@
         "expected_revision_supported": true,
         "resource_scope": "project"
       },
-      "contract_revision": "699eb00b7e83d7e25fbd58bb",
-      "description": "Delete a project and its derived artifacts with optional revision checking and account-scoped idempotent replay. Stale records can be removed when both recorded and current run directories are absent. Destructive and irreversible.",
+      "contract_revision": "08189dc6b5600d35a839d23c",
+      "description": "Delete a project and derived artifacts with revision checking and account-scoped replay. Active production prevents deletion. Stale records may be removed only when both recorded and current project directories are absent.",
       "destructive": true,
       "domain": "project",
       "id": "project.delete",
@@ -4984,7 +5168,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -4993,8 +5177,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "de0d8930e2cfd5fa7a4bb190",
-      "description": "Read the project article source (title, summary, content). success=false with message when no article is imported yet.",
+      "contract_revision": "e58893e888961e80c411c3a2",
+      "description": "Read the project article source and effective article-generation prompt/scope. success=false with a message and the prompt settings when no article is imported yet.",
       "destructive": false,
       "domain": "article",
       "id": "article.result.get",
@@ -5023,6 +5207,20 @@
       "method": "GET",
       "output_schema": {
         "properties": {
+          "article_generation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "生效的文章提示词、来源 project_snapshot/global_default 及是否可编辑",
+            "title": "Article Generation"
+          },
           "brief": {
             "anyOf": [
               {
@@ -5035,6 +5233,11 @@
             ],
             "default": null,
             "title": "Brief"
+          },
+          "commit_pending": {
+            "default": false,
+            "title": "Commit Pending",
+            "type": "boolean"
           },
           "message": {
             "anyOf": [
@@ -5064,10 +5267,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "content": "body",
         "project_id": "path"
@@ -5077,7 +5280,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2d2d9c2940371f4fa9bf5a3b",
+      "contract_revision": "951b6aee4453a383bc26b1d1",
       "description": "Replace the project article content; an identical save is a no-op without downstream invalidation, a changed save invalidates Step 2+ artifacts.",
       "destructive": false,
       "domain": "article",
@@ -5112,6 +5315,20 @@
       "method": "PUT",
       "output_schema": {
         "properties": {
+          "article_generation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "生效的文章提示词、来源 project_snapshot/global_default 及是否可编辑",
+            "title": "Article Generation"
+          },
           "brief": {
             "anyOf": [
               {
@@ -5124,6 +5341,11 @@
             ],
             "default": null,
             "title": "Brief"
+          },
+          "commit_pending": {
+            "default": false,
+            "title": "Commit Pending",
+            "type": "boolean"
           },
           "message": {
             "anyOf": [
@@ -5153,7 +5375,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -6231,7 +6453,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "slides": "body"
@@ -6241,7 +6463,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "7c32913cca5c53c7fed77cf5",
+      "contract_revision": "e55ad8dda6683f2ada805354",
       "description": "Save a normalized speech script plan (manual edit); an empty slides list clears the storyboard chain; replanning effects are reported via workflow_changed/workflow_pending.",
       "destructive": false,
       "domain": "storyboard",
@@ -6338,7 +6560,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "requirement": "body"
@@ -6348,7 +6570,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9f85b80d26c49840ed2dd3d2",
+      "contract_revision": "7eafcdd4fbaf5933bc7b9f88",
       "description": "Run the Step 2A article-to-script LLM planning call synchronously; uses the configured LLM provider and the storyboard cooperative stop signal.",
       "destructive": false,
       "domain": "storyboard",
@@ -6596,7 +6818,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path"
       },
@@ -6605,7 +6827,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "07c5ef1a914221bc55108aa1",
+      "contract_revision": "eb65c2f4bc211d6544d643d8",
       "description": "Run the Step 2B script-to-visual LLM planning call synchronously; requires a stored script plan.",
       "destructive": false,
       "domain": "storyboard",
@@ -6665,7 +6887,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path"
       },
@@ -6674,7 +6896,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c2dcd1c4a2eea6f9d18f0194",
+      "contract_revision": "e9659a12067d608be52d4033",
       "description": "Compose and persist the Visual Contract from the stored script and visual plans, run contract validation, and apply downstream invalidation; stale visual plans are rejected before any write.",
       "destructive": false,
       "domain": "storyboard",
@@ -6709,6 +6931,18 @@
             "title": "Contract",
             "type": "object"
           },
+          "contract_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Contract Sha256"
+          },
           "success": {
             "title": "Success",
             "type": "boolean"
@@ -6739,7 +6973,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -6847,7 +7081,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -6856,7 +7090,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "8bf825e0e22531ccb16f527b",
+      "contract_revision": "67d94472d5731639b24648c5",
       "description": "Read the normalized Visual Contract with its canonical SHA-256 CAS baseline and schema-repair hints; success=false before the first compose.",
       "destructive": false,
       "domain": "storyboard",
@@ -6968,19 +7202,20 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "contract": "body",
         "expected_contract_sha256": "body",
-        "project_id": "path"
+        "project_id": "path",
+        "require_valid_contract": "body"
       },
       "cli_command": "storyboard contract --set",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "57b8d168973d94cfd7c1205c",
-      "description": "Save the Visual Contract under CAS: pass the previously read contract_sha256 as expected_contract_sha256; a stale baseline returns 409 with zero side effects, an identical save is a no-op. Manual edits trigger validation, reveal/narration sync and registered downstream impacts.",
+      "contract_revision": "72e42f6b06d2b105e6cd4bd5",
+      "description": "Save the Visual Contract under CAS: pass the previously read contract_sha256 as expected_contract_sha256; a stale baseline returns 409 with zero side effects, an identical save is a no-op. Set require_valid_contract to validate before publishing (invalid result: 422, previous contract unchanged). Manual draft edits still trigger validation, reveal/narration sync and registered downstream impacts.",
       "destructive": false,
       "domain": "storyboard",
       "id": "storyboard.contract.update",
@@ -7012,6 +7247,11 @@
             "description": "The project ID.",
             "minLength": 1,
             "type": "string"
+          },
+          "require_valid_contract": {
+            "default": false,
+            "description": "仅在候选合约通过校验时提交；不合格返回 422，保留已存分镜",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7065,7 +7305,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -7137,7 +7377,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "slides": "body"
@@ -7147,7 +7387,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "720dcecc68a777799f9595ce",
+      "contract_revision": "9680d84088ae8e61415ee033",
       "description": "Manual mode: build a Visual Contract from title + narration slides only (empty visual groups, static pages), set ai_mode=manual and finish Step 2.",
       "destructive": false,
       "domain": "storyboard",
@@ -7247,7 +7487,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path",
         "requirement": "body"
@@ -7257,7 +7497,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "656f79b54523bff07cf515bc",
+      "contract_revision": "073e1f8d696e6db785242da1",
       "description": "Legacy one-shot composite (script execute + visual execute + compose) kept in parity with the business route; Agents should prefer the two-phase storyboard.script/visual/compose flow which reports intermediate results.",
       "destructive": false,
       "domain": "storyboard",
@@ -7310,7 +7550,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -7319,7 +7559,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "24a36c7c7a212581a89f2c50",
+      "contract_revision": "53a44727cd99c4c75f377f38",
       "description": "Initialize Step 6 narration beats from the current Visual Contract.",
       "destructive": false,
       "domain": "narration",
@@ -7357,10 +7597,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -7369,8 +7609,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2d2871d3668ca5b6d456fc2e",
-      "description": "Read the stored Step 6 narration result (per-slide narration beats and sources).",
+      "contract_revision": "045353fc05ab08a52a686090",
+      "description": "Read the stored narration beats, their source text, and narration_sha256 for safe editing.",
       "destructive": false,
       "domain": "narration",
       "id": "narration.result.get",
@@ -7407,11 +7647,12 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
+        "expected_narration_sha256": "body",
         "payload": "body",
         "project_id": "path"
       },
@@ -7420,8 +7661,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "eb6366d4b3b8476561be59eb",
-      "description": "Save the Step 6 narration result; semantic changes retain the audio confirmation record for hash revalidation, identical saves are no-ops.",
+      "contract_revision": "dcad51653f87ed1927096a60",
+      "description": "Save a complete narration snapshot against its exact version. Stable beat IDs survive repeated text; identical saves are no-ops.",
       "destructive": false,
       "domain": "narration",
       "id": "narration.result.update",
@@ -7432,9 +7673,21 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "expected_narration_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取旁白返回的 narration_sha256；初次写入时传 null"
+          },
           "payload": {
             "additionalProperties": true,
-            "description": "Step 6 旁白结果载荷；由 narration_service 校验",
+            "description": "当前完整旁白稿，不按重复文字合并不同句段 ID",
             "type": "object"
           },
           "project_id": {
@@ -7444,6 +7697,7 @@
           }
         },
         "required": [
+          "expected_narration_sha256",
           "payload",
           "project_id"
         ],
@@ -7464,10 +7718,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "2.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -7476,7 +7730,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "cca532381da0c5ffc1752ffe",
+      "contract_revision": "7621288b55395b5b1a01d664",
       "description": "Explicitly repair/normalize the stored narration result without mutating on read.",
       "destructive": false,
       "domain": "narration",
@@ -7514,7 +7768,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -7605,8 +7859,9 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
+        "expected_narration_sha256": "body",
         "payload": "body",
         "project_id": "path"
       },
@@ -7615,8 +7870,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "80477e15e3083de439662847",
-      "description": "Run the AI narration annotation LLM call synchronously; uses the configured provider and the cooperative stop signal.",
+      "contract_revision": "1bbc2ae5dc363dd5ccffdc36",
+      "description": "Annotate current narration delivery without rewriting authored text. Results are rejected if narration or its storyboard changes while the model works.",
       "destructive": false,
       "domain": "narration",
       "id": "narration.annotate",
@@ -7626,8 +7881,20 @@
       },
       "input_schema": {
         "additionalProperties": false,
-        "description": "Optional business payload envelope.",
         "properties": {
+          "expected_narration_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "可传所编辑旁白稿的 narration_sha256；变化时不发布旧模型结果"
+          },
           "payload": {
             "anyOf": [
               {
@@ -7667,10 +7934,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path"
       },
@@ -7679,8 +7946,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e74c10a18ea6152f28912406",
-      "description": "Legacy synchronous TTS synthesis kept in parity with the business route; Agents should prefer tts.synthesize which returns a durable operation_id.",
+      "contract_revision": "a2e52b69126e30fe264fa25e",
+      "description": "Synchronous TTS shares the one-click and durable-job ownership gate and rejects overlap. Prefer tts.synthesize for a durable operation_id.",
       "destructive": false,
       "domain": "tts",
       "id": "tts.sync_synthesize",
@@ -7720,7 +7987,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -7729,8 +7996,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c39c395a9302d1e8709410b6",
-      "description": "Read per-slide TTS audio status including freshness and confirmation state.",
+      "contract_revision": "931dba6f9dd59038be5a49b2",
+      "description": "Read per-slide audio freshness, stale_reason, and confirmation; reuse requires evidence of the current narration input.",
       "destructive": false,
       "domain": "tts",
       "id": "tts.audio_status.get",
@@ -7767,10 +8034,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -7780,8 +8047,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d1879be5acf9e1030a4d6490",
-      "description": "Confirm generated slide audio; confirmation validates artifact hashes and is required before rendering.",
+      "contract_revision": "b5bfa708cdd35885c974904a",
+      "description": "Confirm current generated slide audio against artifact and source hashes. Audio from a different narration or voice cannot be confirmed; confirmation cannot run against another active synthesis.",
       "destructive": false,
       "domain": "tts",
       "id": "tts.audio.confirm",
@@ -8048,7 +8315,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -8057,8 +8324,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e30173f5d4ef8ba4cba2e708",
-      "description": "List rendered videos with freshness metadata; exact artifacts are addressed via artifacts.list.",
+      "contract_revision": "7b5e105fa6fcbf62510d86b8",
+      "description": "List published MP4s, distinguished as full renders, single-slide previews or speed variants, with input freshness.",
       "destructive": false,
       "domain": "video",
       "id": "video.list",
@@ -8086,6 +8353,72 @@
       "mcp_tool": "ppt_video_list",
       "method": "GET",
       "output_schema": {
+        "$defs": {
+          "VideoArtifactResult": {
+            "additionalProperties": true,
+            "properties": {
+              "artifact_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Artifact Id"
+              },
+              "artifact_state": {
+                "enum": [
+                  "current",
+                  "stale",
+                  "legacy",
+                  "invalid"
+                ],
+                "title": "Artifact State",
+                "type": "string"
+              },
+              "filename": {
+                "title": "Filename",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "full",
+                  "preview",
+                  "speed"
+                ],
+                "title": "Kind",
+                "type": "string"
+              },
+              "preview_slide_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Preview Slide Id"
+              },
+              "url": {
+                "title": "Url",
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "kind",
+              "url",
+              "artifact_state"
+            ],
+            "title": "VideoArtifactResult",
+            "type": "object"
+          }
+        },
         "properties": {
           "success": {
             "default": true,
@@ -8095,8 +8428,7 @@
           "videos": {
             "default": [],
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/$defs/VideoArtifactResult"
             },
             "title": "Videos",
             "type": "array"
@@ -8110,10 +8442,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "filename": "path",
         "project_id": "path"
@@ -8123,8 +8455,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d84d6a90292aedb88b84cd58",
-      "description": "Download one rendered MP4 by filename as binary content (FileResponse stream, not a JSON tool result).",
+      "contract_revision": "f38ec1fbb0ea18122161ab70",
+      "description": "Download one published MP4 by exact filename as binary content; no temporary or incomplete files.",
       "destructive": false,
       "domain": "video",
       "id": "video.download",
@@ -8170,7 +8502,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -8179,8 +8511,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "5d5874af5850253be470a508",
-      "description": "Read the final-video status including the current rendered artifact reference.",
+      "contract_revision": "eb5d118fe7d16608eda9b669",
+      "description": "Resolve the same published full-length video as the default download; single-slide previews and speed variants are excluded.",
       "destructive": false,
       "domain": "video",
       "id": "video.status.get",
@@ -8208,18 +8540,93 @@
       "mcp_tool": "ppt_video_status_get",
       "method": "GET",
       "output_schema": {
-        "properties": {
-          "status": {
-            "anyOf": [
-              {
+        "$defs": {
+          "VideoArtifactResult": {
+            "additionalProperties": true,
+            "properties": {
+              "artifact_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Artifact Id"
+              },
+              "artifact_state": {
+                "enum": [
+                  "current",
+                  "stale",
+                  "legacy",
+                  "invalid"
+                ],
+                "title": "Artifact State",
                 "type": "string"
               },
-              {
-                "type": "null"
+              "filename": {
+                "title": "Filename",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "full",
+                  "preview",
+                  "speed"
+                ],
+                "title": "Kind",
+                "type": "string"
+              },
+              "preview_slide_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Preview Slide Id"
+              },
+              "url": {
+                "title": "Url",
+                "type": "string"
               }
+            },
+            "required": [
+              "filename",
+              "kind",
+              "url",
+              "artifact_state"
             ],
-            "default": null,
-            "title": "Status"
+            "title": "VideoArtifactResult",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "exists": {
+            "default": false,
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "default": "missing",
+            "enum": [
+              "current",
+              "stale",
+              "legacy",
+              "missing"
+            ],
+            "title": "Status",
+            "type": "string"
           },
           "success": {
             "default": true,
@@ -8229,15 +8636,25 @@
           "video": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/$defs/VideoArtifactResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "video_url": {
+            "anyOf": [
+              {
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "title": "Video"
+            "title": "Video Url"
           }
         },
         "type": "object"
@@ -8248,10 +8665,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "filename": "path",
         "payload": "body",
@@ -8262,7 +8679,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "3e1123ee63052e76e64914eb",
+      "contract_revision": "35717ea0467ffbeb6e31c31e",
       "description": "Create a speed-adjusted MP4 variant of one rendered video; the new file is registered in the artifact registry.",
       "destructive": false,
       "domain": "video",
@@ -8315,7 +8732,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "filename": "path",
         "project_id": "path"
@@ -8325,7 +8742,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6c7f4dfa61cef2aec0f790fe",
+      "contract_revision": "a2ceffd4454f208d51c9aa83",
       "description": "Delete one rendered MP4 together with its .render.json sidecar and artifact record. Destructive and irreversible.",
       "destructive": true,
       "domain": "video",
@@ -8441,7 +8858,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -8450,8 +8867,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2f5dabb545c632a65c886217",
-      "description": "Submit a persistent image-only PPTX export job; returns a job id addressable via operation.get and pptx.jobs.get.",
+      "contract_revision": "2830dfa6998ec03b07b782eb",
+      "description": "Submit an image-only or Mask-flow PPTX export with mode-specific input validation; returns an exact job ID.",
       "destructive": false,
       "domain": "pptx",
       "id": "pptx.export.create",
@@ -8491,7 +8908,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -8500,8 +8917,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "aa275aea51970e10cffaa73d",
-      "description": "List completed PPTX export artifacts.",
+      "contract_revision": "af823c0d7eeab790454ba659",
+      "description": "List completed PPTX artifacts with freshness based on the selected export mode and effective inputs.",
       "destructive": false,
       "domain": "pptx",
       "id": "pptx.exports.list",
@@ -8530,13 +8947,13 @@
       "method": "GET",
       "output_schema": {
         "properties": {
-          "exports": {
+          "artifacts": {
             "default": [],
             "items": {
               "additionalProperties": true,
               "type": "object"
             },
-            "title": "Exports",
+            "title": "Artifacts",
             "type": "array"
           },
           "success": {
@@ -8553,7 +8970,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "2.0"
     },
     {
       "behavior_version": "1",
@@ -8819,7 +9236,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -8829,7 +9246,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2e1184add8c6bbd0c0eec8c7",
+      "contract_revision": "69abfb17a0685f57c5005122",
       "description": "Retry one failed export job as a new persistent job.",
       "destructive": false,
       "domain": "pptx",
@@ -8876,7 +9293,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -8885,7 +9302,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2039d758f183c1b2d68ece0a",
+      "contract_revision": "73bf910b321906e3e2426abe",
       "description": "Read merged SRT subtitle export readiness for the current slides.",
       "destructive": false,
       "domain": "subtitles",
@@ -8945,7 +9362,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -8954,8 +9371,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "0445398b54debfdebc0b1859",
-      "description": "Download the merged SRT subtitle file as text/srt binary content (not a JSON tool result).",
+      "contract_revision": "e803185a589f8703db4da7c0",
+      "description": "Download a merged binary SRT using the same frame-aligned page and narration starts as the corresponding MP4.",
       "destructive": false,
       "domain": "subtitles",
       "id": "subtitles.download",
@@ -9281,7 +9698,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path",
         "request_id": "body",
@@ -9292,7 +9709,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "09eee60819edaf7b1b0d7f25",
+      "contract_revision": "a998196d38e0b84a251dfbac",
       "description": "Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result.",
       "destructive": false,
       "domain": "image",
@@ -9540,7 +9957,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -9549,7 +9966,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "1ceefc47aeab48d76f192ccb",
+      "contract_revision": "e89724ea98104db43db9f401",
       "description": "Read the composed per-slide image-generation prompts.",
       "destructive": false,
       "domain": "image",
@@ -9590,7 +10007,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "9",
       "bindings": {
         "disposition": "body",
         "expected_version": "body",
@@ -9605,8 +10022,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "f4026b2e04526a90136b499e",
-      "description": "Generate one slide image synchronously through the generation governor; keeps the raw source pair and registers downstream invalidation.",
+      "contract_revision": "83934e96fe3b5ae0273fa6b7",
+      "description": "Generate one slide image synchronously through the generation governor; keeps source provenance, registers downstream invalidation, and does not automatically resubmit an unknown provider outcome.",
       "destructive": false,
       "domain": "image",
       "id": "image.generate",
@@ -9683,7 +10100,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -9692,8 +10109,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "245f684cebcb34b65e57cd49",
-      "description": "Upload one slide image as multipart/form-data (fields: slide_id, file, disposition, expected_version); the reply is JSON but the request is a file transport.",
+      "contract_revision": "8d0ca2a4f78924aeb52ef204",
+      "description": "Upload one slide image as multipart/form-data (fields: slide_id, file, disposition, expected_version); an explicit identical upload can adopt an unverified legacy bitmap without replacing it; reply is JSON.",
       "destructive": false,
       "domain": "image",
       "id": "image.upload",
@@ -9733,7 +10150,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "slide_id": "path"
@@ -9743,7 +10160,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "7bb96dcdb6ca6829884e3120",
+      "contract_revision": "d4f5878ee1fbae9f31da5480",
       "description": "Read the registered downstream impact preview for replacing one slide image.",
       "destructive": false,
       "domain": "image",
@@ -9975,7 +10392,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -9985,8 +10402,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "5831546f756f4bf186492cc3",
-      "description": "Apply a reviewed candidate, optionally within pixel regions; regional writes require matching original/candidate SHA-256 and preserve pixels outside those regions.",
+      "contract_revision": "f047349ef8390c12e73722e7",
+      "description": "Apply a reviewed candidate with its candidate SHA-256 or preview version. Regional writes additionally require matching original SHA-256 and preserve pixels outside those regions.",
       "destructive": false,
       "domain": "image",
       "id": "image.candidate.apply",
@@ -10222,9 +10639,9 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "3",
       "bindings": {
-        "payload": "query",
+        "payload": "body",
         "project_id": "path"
       },
       "cli_command": "image delete-all",
@@ -10232,8 +10649,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "971b86f7b7d679ccb9b0c314",
-      "description": "Delete all slide images with registered downstream invalidation. Destructive and irreversible.",
+      "contract_revision": "a25340e639cbefb3037ae672",
+      "description": "Delete the exact set of current slide images from a versioned change preview; new/mismatched pages reject the whole operation. Recoverable originals are archived.",
       "destructive": true,
       "domain": "image",
       "id": "image.delete_all",
@@ -10284,10 +10701,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "disposition": "query",
         "expected_version": "query",
@@ -10299,7 +10716,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9756476a95397e0e5f137a36",
+      "contract_revision": "5d984d1eca23aaef05c9116e",
       "description": "Delete one slide image (query: disposition, expected_version CAS) with downstream invalidation. Destructive and irreversible.",
       "destructive": true,
       "domain": "image",
@@ -10461,7 +10878,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -10470,7 +10887,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a237a08f49eaeff517990faf",
+      "contract_revision": "8d18bb8ccf8f6cfab1502fe0",
       "description": "Confirm Step 3 images; unblocks the mask and audio stages and validates completeness.",
       "destructive": false,
       "domain": "image",
@@ -12654,7 +13071,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -12663,7 +13080,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c08b312dcc43af77bba5ca85",
+      "contract_revision": "fd0f4a938fc3a78dbaa8fe34",
       "description": "Create or update one IP character with its reference upload (multipart/form-data).",
       "destructive": false,
       "domain": "ip",
@@ -12704,7 +13121,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -12714,7 +13131,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d862869a0b17a85454227138",
+      "contract_revision": "41c5263cdaedf913374fb0e8",
       "description": "Update project IP character configuration (without file upload).",
       "destructive": false,
       "domain": "ip",
@@ -12761,7 +13178,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "character_id": "path",
         "project_id": "path"
@@ -12771,7 +13188,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "0b21e077b68e6ebb209c68fa",
+      "contract_revision": "adf241e9d4ad294f081f5074",
       "description": "Delete one project IP character. Destructive.",
       "destructive": true,
       "domain": "ip",
@@ -12963,8 +13380,9 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
+        "expected_manifest_sha256": "body",
         "project_id": "path",
         "settings": "body",
         "slide_ids": "body"
@@ -12974,8 +13392,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "626393c77bc6328a818951f4",
-      "description": "Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks); honors the generation governor and cooperative stop signals.",
+      "contract_revision": "b3ca3fb3b02fb5c1d8c01b92",
+      "description": "Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. A stale supplied manifest revision is rejected before model work.",
       "destructive": false,
       "domain": "mask",
       "id": "mask.annotate",
@@ -12986,6 +13404,18 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "expected_manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "可传 mask.result.get 返回的 manifest_sha256；清单已变更则返回 409，不启动模型"
+          },
           "project_id": {
             "description": "The project ID.",
             "minLength": 1,
@@ -13040,10 +13470,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -13053,7 +13483,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "68471b92bcb25d69fdd6e518",
+      "contract_revision": "4759c32526324740818bb607",
       "description": "Read or normalize the Step 5 semantic blocks derived from the Reveal Manifest.",
       "destructive": false,
       "domain": "mask",
@@ -13108,7 +13538,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "project_id": "path"
       },
@@ -13117,8 +13547,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "af711f51e412f3ba5eaa405d",
-      "description": "Read the stored Step 5 reveal manifest workspace result.",
+      "contract_revision": "a3688dcf41a21c7bbc533e2e",
+      "description": "Read the stored Step 5 reveal manifest and its manifest_sha256 revision.",
       "destructive": false,
       "domain": "mask",
       "id": "mask.result.get",
@@ -13155,10 +13585,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -13167,7 +13597,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "44efffec55bdd1ea3be0de20",
+      "contract_revision": "df4acccf098b9413db364f14",
       "description": "Explicitly repair the stored Step 5 manifest (stale groups, missing groups) instead of mutating on read.",
       "destructive": false,
       "domain": "mask",
@@ -13205,11 +13635,12 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
+        "expected_manifest_sha256": "body",
         "payload": "body",
         "project_id": "path"
       },
@@ -13218,8 +13649,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9dbc6d62d982052182df7e8a",
-      "description": "Save the Step 5 draft workspace state; a content change registers the mask impact and commits.",
+      "contract_revision": "10207d9e4f240c0161af2f32",
+      "description": "Save a complete draft against its exact manifest revision. Effective changes stale the output, not audio.",
       "destructive": false,
       "domain": "mask",
       "id": "mask.draft.update",
@@ -13229,11 +13660,22 @@
       },
       "input_schema": {
         "additionalProperties": false,
-        "description": "Required business payload envelope (body dict validated by the service).",
         "properties": {
+          "expected_manifest_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "mask.result.get 返回的 manifest_sha256；过期写入返回 409"
+          },
           "payload": {
             "additionalProperties": true,
-            "description": "业务载荷；字段由业务层校验",
+            "description": "完整 Step 5 Manifest，必须含当前全部页面",
             "type": "object"
           },
           "project_id": {
@@ -13243,6 +13685,8 @@
           }
         },
         "required": [
+          "expected_manifest_sha256",
+          "payload",
           "project_id"
         ],
         "type": "object"
@@ -13262,12 +13706,13 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "2.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "build_assets": "body",
+        "expected_manifest_sha256": "body",
         "payload": "body",
         "project_id": "path"
       },
@@ -13276,8 +13721,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "547f0df8c8105cbfb81113f0",
-      "description": "Save the final Step 5 manifest; with build_assets=true exact reveal assets are rebuilt before any render.",
+      "contract_revision": "8f04ca67109904a5b916f1c3",
+      "description": "Save the final Step 5 manifest against its exact revision; build_assets=true rebuilds Reveal assets before rendering.",
       "destructive": false,
       "domain": "mask",
       "id": "mask.result.update",
@@ -13293,9 +13738,21 @@
             "description": "保存后是否重建 Reveal 产物",
             "type": "boolean"
           },
+          "expected_manifest_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "mask.result.get 返回的 manifest_sha256；过期写入返回 409"
+          },
           "payload": {
             "additionalProperties": true,
-            "description": "Step 5 Manifest 载荷；由 mask_manifest_service 校验",
+            "description": "完整 Step 5 Manifest，必须含当前全部页面",
             "type": "object"
           },
           "project_id": {
@@ -13305,6 +13762,7 @@
           }
         },
         "required": [
+          "expected_manifest_sha256",
           "payload",
           "project_id"
         ],
@@ -13325,7 +13783,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "2.0"
     },
     {
       "behavior_version": "2",
@@ -13559,7 +14017,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -13568,7 +14026,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "06e06ec708f1e26cd923b865",
+      "contract_revision": "1f0a0deea20fab51b333363f",
       "description": "Read the project annotation summary: enable decision, per-slide revision and confirm state.",
       "destructive": false,
       "domain": "annotation",
@@ -13723,7 +14181,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -13734,8 +14192,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "db6e7200e5513a74d090f391",
-      "description": "Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Unsupported intervals are rejected.",
+      "contract_revision": "824535f18eadc180d312d3f4",
+      "description": "Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Repositioning after an image change requires current expected_image_hash on the update operation.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.patch",
@@ -14028,7 +14486,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14039,8 +14497,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "4dc3939de1a0a56df5064293",
-      "description": "Prepare one slide for review; explicit audio intervals are validated without silent compression or deferment.",
+      "contract_revision": "8d8cab26bef23ab03dc91560",
+      "description": "Prepare one slide without modifying confirmed audio. Stale image and OCR targets return structured reasons; explicit intervals are not compressed or deferred.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.prepare",
@@ -14092,7 +14550,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14103,8 +14561,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b9a306209250fa62326c6a5f",
-      "description": "Confirm one slide's annotations against the current revision and inputs; invalid explicit audio intervals block confirmation.",
+      "contract_revision": "c2c24e5cbd06c70cdffb72b0",
+      "description": "Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.confirm",
@@ -14156,7 +14614,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "10",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14166,8 +14624,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "424da2df0d4384b8b0241230",
-      "description": "Submit an OCR, planning, or annotation prepare job. OCR may fall back to line-level vision localization; prepare jobs enforce explicit audio interval boundaries.",
+      "contract_revision": "8ddac9cc424cde7f32defb76",
+      "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Obsolete inputs are not published.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.jobs.submit",
@@ -14213,7 +14671,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -14223,7 +14681,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9884b4ca6754f63b44c629dd",
+      "contract_revision": "709e13c36e4909834f863125",
       "description": "Read one annotation job by id; ownership is validated against the account.",
       "destructive": false,
       "domain": "annotation",
@@ -14327,7 +14785,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14338,7 +14796,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "3b40008bae04fb6e046a4369",
+      "contract_revision": "9d9e897ced3e666cfcfcbc4c",
       "description": "Export a slide annotation preview using the validated timeline; returns a token for download.",
       "destructive": false,
       "domain": "annotation",
@@ -14679,7 +15137,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "9",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14690,7 +15148,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2778bf28a55d6591e3669d1d",
+      "contract_revision": "b80f39843e30f8a5cedf1251",
       "description": "Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.",
       "destructive": false,
       "domain": "digital_human",
@@ -14751,7 +15209,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -14761,8 +15219,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "3cd9680d04ab34b3403f1c5a",
-      "description": "Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal; stale marks a result built from changed footage, quality or audio inputs.",
+      "contract_revision": "494bd62442ec8e7e323ccc5c",
+      "description": "Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal. done requires a published media file; awaiting_retry allows explicit same-key retry. stale marks a result built from changed footage, quality or audio inputs.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.jobs.get",
@@ -14986,7 +15444,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14996,7 +15454,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "493eadaed52f4f06e3edab4b",
+      "contract_revision": "8934394f3dc74b2a97100f87",
       "description": "Export full narration aligned to the final video timeline by default; align_to_video=false exports legacy gap-based audio unsuitable for presenter generation.",
       "destructive": false,
       "domain": "digital_human",
@@ -15101,7 +15559,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -15110,7 +15568,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2b5104e20156e71563046e9b",
+      "contract_revision": "8e743af4637c733b2a638181",
       "description": "Upload one digital-human presenter video (multipart/form-data).",
       "destructive": false,
       "domain": "digital_human",
@@ -15960,7 +16418,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "payload": "body"
       },
@@ -15969,7 +16427,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a372ea94515b2620cdd99262",
+      "contract_revision": "5eb64c74a33272f01694c99e",
       "description": "Reorder projects within one chapter.",
       "destructive": false,
       "domain": "project",
@@ -16008,14 +16466,16 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
-      "bindings": {},
+      "behavior_version": "2",
+      "bindings": {
+        "include_archived": "query"
+      },
       "cli_command": "config list",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "40b5ba79739c061a0cb48a0f",
+      "contract_revision": "ab054098a695fb90aa46a4c7",
       "description": "List creation configuration packages (query: include_archived).",
       "destructive": false,
       "domain": "config",
@@ -16026,8 +16486,12 @@
       },
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
-        "required": [],
+        "properties": {
+          "include_archived": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "invocable": true,
@@ -16045,7 +16509,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -16291,7 +16755,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "package_id": "path",
         "version": "path"
@@ -16301,8 +16765,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "13c678250a303302479c4585",
-      "description": "Read one stored version of a creation configuration package.",
+      "contract_revision": "670f00e8d7743d1ef932c0b8",
+      "description": "Read exactly one saved version of a creation configuration package; absent versions return not found.",
       "destructive": false,
       "domain": "config",
       "id": "config.version.get",
@@ -16404,7 +16868,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "package_id": "path",
         "payload": "body"
@@ -16414,8 +16878,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d18a4cfaaed2a6d8a4baaaba",
-      "description": "Snapshot the current package as a new version.",
+      "contract_revision": "4bdf618cc745917eacfc2d57",
+      "description": "Save the current editable package payload without creating a new historical version.",
       "destructive": false,
       "domain": "config",
       "id": "config.version.create",
@@ -16461,7 +16925,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "package_id": "path",
         "payload": "body"
@@ -16471,7 +16935,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2830d34afaa77bbb1161e533",
+      "contract_revision": "aad6ffb902b3e9c32330d7a5",
       "description": "Archive or restore one creation configuration package.",
       "destructive": false,
       "domain": "config",
@@ -16518,7 +16982,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "package_id": "path"
       },
@@ -16527,7 +16991,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "70c94fbc73e2d66841d3eba2",
+      "contract_revision": "ba06a6f8f3feb62fef854652",
       "description": "Delete one creation configuration package. Destructive.",
       "destructive": true,
       "domain": "config",
@@ -16625,9 +17089,8 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "3",
       "bindings": {
-        "payload": "body",
         "project_id": "path"
       },
       "cli_command": "run pause",
@@ -16635,8 +17098,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "f92986cc8234f1892ae7074f",
-      "description": "Pause the active one-click pipeline run at the next safe boundary.",
+      "contract_revision": "2cb98f64c73e2e9ff84dafc0",
+      "description": "Request the active pipeline to pause; each branch stops before its next stage, and paused means the safe boundaries have joined.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.pause",
@@ -16646,21 +17109,7 @@
       },
       "input_schema": {
         "additionalProperties": false,
-        "description": "Optional business payload envelope.",
         "properties": {
-          "payload": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "可选业务载荷；字段由业务层校验"
-          },
           "project_id": {
             "description": "The project ID.",
             "minLength": 1,
@@ -16687,18 +17136,18 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {},
       "cli_command": "run statuses",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "627d5cab7bffc5fe0ea4ef38",
-      "description": "List all active one-click run statuses across projects.",
+      "contract_revision": "a7fc496a9fd5c24a453f66e6",
+      "description": "List project pipeline statuses using the same exact-render recovery rules as pipeline.status.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.statuses.list",
@@ -16986,7 +17435,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "066293634d7b8c0cbb059b09",
+      "contract_revision": "49556d64e375adca8c09b2f9",
       "description": "Update global settings; masked placeholders preserve stored secrets.",
       "destructive": false,
       "domain": "settings",
@@ -17018,7 +17467,7 @@
       },
       "path": "/api/agent/v1/settings",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -17032,7 +17481,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6ac406d5825845bf2bf56135",
+      "contract_revision": "3d1793d51219d62ed0eb8599",
       "description": "Export the portable configuration package (secrets stripped).",
       "destructive": false,
       "domain": "settings",
@@ -17058,7 +17507,7 @@
       },
       "path": "/api/agent/v1/config/export",
       "required_scopes": [
-        "project:read"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -17072,7 +17521,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "ccd711e3ab56785004021f0d",
+      "contract_revision": "6f4e0156518a67b7cd03ee67",
       "description": "Export the portable configuration package as a ZIP byte stream.",
       "destructive": false,
       "domain": "settings",
@@ -17098,7 +17547,7 @@
       },
       "path": "/api/agent/v1/config/export-zip",
       "required_scopes": [
-        "project:read"
+        "account:manage"
       ],
       "response_kind": "binary",
       "status": "stable",
@@ -17114,7 +17563,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6e0358d9a2e8b0c6c3176972",
+      "contract_revision": "ed0a9476430c2d58fe2a8d9b",
       "description": "Export the configuration package including secrets (JSON).",
       "destructive": false,
       "domain": "settings",
@@ -17146,7 +17595,7 @@
       },
       "path": "/api/agent/v1/config/export-with-secrets",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -17162,7 +17611,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c1204891449f9fbdf2ff91d9",
+      "contract_revision": "b2da7f7ee3f99c81437f04ca",
       "description": "Export the configuration package including secrets as a ZIP byte stream.",
       "destructive": false,
       "domain": "settings",
@@ -17194,14 +17643,14 @@
       },
       "path": "/api/agent/v1/config/export-with-secrets-zip",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "binary",
       "status": "stable",
       "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body"
       },
@@ -17210,8 +17659,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "43c4a3211ca90589725daf6f",
-      "description": "Import a configuration package; every image reference is validated before any write.",
+      "contract_revision": "fa01f4f9a6cfc90bd15b5c69",
+      "description": "Import a byte-limited configuration package; reports missing model credentials.",
       "destructive": false,
       "domain": "settings",
       "id": "settings.config.import",
@@ -17242,22 +17691,22 @@
       },
       "path": "/api/agent/v1/config/import",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "3",
       "bindings": {},
       "cli_command": "settings config-import-zip",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "aa93b910fd7e2a02e85ed497",
-      "description": "Import a configuration package from an uploaded ZIP (multipart/form-data).",
+      "contract_revision": "0dcb948e3b08a187594d98e6",
+      "description": "Import a bounded ZIP configuration package as multipart/form-data.",
       "destructive": false,
       "domain": "settings",
       "id": "settings.config.import.zip",
@@ -17282,7 +17731,7 @@
       },
       "path": "/api/agent/v1/config/import-zip",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "file_upload",
       "status": "stable",
@@ -17298,7 +17747,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "80a8032444051437f21de812",
+      "contract_revision": "4518c1b9df2c4cd81bf25062",
       "description": "Test the LLM connection with the supplied credentials; never stores them.",
       "destructive": false,
       "domain": "settings",
@@ -17330,7 +17779,7 @@
       },
       "path": "/api/agent/v1/settings/test-llm",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -17346,7 +17795,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d64a67d9c2bf66dbb617ccef",
+      "contract_revision": "a1b76f20faa5470c89599233",
       "description": "Test the image provider connection with the supplied credentials.",
       "destructive": false,
       "domain": "settings",
@@ -17378,7 +17827,7 @@
       },
       "path": "/api/agent/v1/settings/test-image",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -17394,7 +17843,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "5830c077be96b588e907091f",
+      "contract_revision": "df03dcee2bf71fe1a6d339ae",
       "description": "Test the TTS provider connection with the supplied credentials.",
       "destructive": false,
       "domain": "settings",
@@ -17426,7 +17875,7 @@
       },
       "path": "/api/agent/v1/settings/test-tts",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -17480,7 +17929,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "5d00e11e4ac06082be3c9997",
+      "contract_revision": "a9c429a42ee6d77b6954517a",
       "description": "Upload a global ComfyUI TTS workflow template (multipart/form-data).",
       "destructive": false,
       "domain": "settings",
@@ -17506,21 +17955,23 @@
       },
       "path": "/api/agent/v1/settings/comfyui-tts-workflow",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "file_upload",
       "status": "stable",
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
-      "bindings": {},
+      "behavior_version": "2",
+      "bindings": {
+        "include_disabled": "query"
+      },
       "cli_command": "credentials list",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "bd620f0d889755d1047a32de",
+      "contract_revision": "871c069306ff4fa6654a0f2b",
       "description": "List credential references (query: include_disabled); secret values stay masked.",
       "destructive": false,
       "domain": "credentials",
@@ -17531,8 +17982,12 @@
       },
       "input_schema": {
         "additionalProperties": false,
-        "properties": {},
-        "required": [],
+        "properties": {
+          "include_disabled": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "invocable": true,
@@ -17550,10 +18005,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "payload": "body"
       },
@@ -17562,8 +18017,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "5f871296d19520b7051db941",
-      "description": "Create a credential reference; the secret travels once and is stored hashed.",
+      "contract_revision": "581d79db67ad61d782eb2b69",
+      "description": "Create a write-only provider credential reference; the local service stores a recoverable value and returns only metadata.",
       "destructive": false,
       "domain": "credentials",
       "id": "credentials.create",
@@ -17657,7 +18112,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "3",
       "bindings": {
         "include_archived": "query",
         "kind": "query"
@@ -17667,7 +18122,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "8f595308a6502aba6852aeda",
+      "contract_revision": "608c927e789da53c0cd0e49f",
       "description": "List saved model connections (query: kind, include_archived).",
       "destructive": false,
       "domain": "connections",
@@ -17686,6 +18141,11 @@
           "kind": {
             "anyOf": [
               {
+                "enum": [
+                  "text",
+                  "image",
+                  "tts"
+                ],
                 "type": "string"
               },
               {
@@ -17703,7 +18163,139 @@
       "mcp_tool": "ppt_connections_list",
       "method": "GET",
       "output_schema": {
-        "additionalProperties": true,
+        "$defs": {
+          "ModelConnectionResponse": {
+            "properties": {
+              "archived_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Archived At"
+              },
+              "created_at": {
+                "title": "Created At",
+                "type": "string"
+              },
+              "current_revision": {
+                "title": "Current Revision",
+                "type": "integer"
+              },
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "text",
+                  "image",
+                  "tts"
+                ],
+                "title": "Kind",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "revision": {
+                "$ref": "#/$defs/ModelConnectionRevisionResponse"
+              },
+              "state": {
+                "enum": [
+                  "active",
+                  "disabled",
+                  "archived"
+                ],
+                "title": "State",
+                "type": "string"
+              },
+              "updated_at": {
+                "title": "Updated At",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "kind",
+              "state",
+              "current_revision",
+              "created_at",
+              "updated_at",
+              "revision"
+            ],
+            "title": "ModelConnectionResponse",
+            "type": "object"
+          },
+          "ModelConnectionRevisionResponse": {
+            "properties": {
+              "created_at": {
+                "title": "Created At",
+                "type": "string"
+              },
+              "credential_configured": {
+                "title": "Credential Configured",
+                "type": "boolean"
+              },
+              "endpoint": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Endpoint"
+              },
+              "model": {
+                "title": "Model",
+                "type": "string"
+              },
+              "provider": {
+                "title": "Provider",
+                "type": "string"
+              },
+              "public_config": {
+                "additionalProperties": true,
+                "title": "Public Config",
+                "type": "object"
+              },
+              "revision": {
+                "title": "Revision",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
+              "provider",
+              "model",
+              "credential_configured",
+              "created_at"
+            ],
+            "title": "ModelConnectionRevisionResponse",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "connections": {
+            "items": {
+              "$ref": "#/$defs/ModelConnectionResponse"
+            },
+            "title": "Connections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "connections"
+        ],
         "type": "object"
       },
       "path": "/api/agent/v1/model-connections",
@@ -17712,7 +18304,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -17724,7 +18316,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "42d540564853673e4b4ad9de",
+      "contract_revision": "bbb568f1e47099f67d66566b",
       "description": "Create a saved model connection.",
       "destructive": false,
       "domain": "connections",
@@ -17756,7 +18348,7 @@
       },
       "path": "/api/agent/v1/model-connections",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -17823,7 +18415,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "897828447a87f02236233138",
+      "contract_revision": "e79357247098185eca70fbce",
       "description": "Update one saved model connection.",
       "destructive": false,
       "domain": "connections",
@@ -17863,7 +18455,7 @@
       },
       "path": "/api/agent/v1/model-connections/{connection_id}",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -17879,7 +18471,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6f3ce6c2bd2d48f3084065ca",
+      "contract_revision": "b5cd5f64197762dc81bab818",
       "description": "Upload validated reference audio for a TTS connection; serialize publication and restore the previous file on metadata failure (multipart/form-data).",
       "destructive": false,
       "domain": "connections",
@@ -17913,7 +18505,7 @@
       },
       "path": "/api/agent/v1/model-connections/{connection_id}/reference-audio",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "file_upload",
       "status": "stable",
@@ -17930,7 +18522,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6575e7a3f66af0b0888e7b3d",
+      "contract_revision": "b83dd9d08527768010cf4e9f",
       "description": "Copy one saved model connection.",
       "destructive": false,
       "domain": "connections",
@@ -17970,7 +18562,7 @@
       },
       "path": "/api/agent/v1/model-connections/{connection_id}/copy",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -17986,7 +18578,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2abedc42c8c18c28c6d996be",
+      "contract_revision": "ee5242a50e1903b6bd49c8c1",
       "description": "Test one saved model connection end to end.",
       "destructive": false,
       "domain": "connections",
@@ -18020,7 +18612,7 @@
       },
       "path": "/api/agent/v1/model-connections/{connection_id}/test",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -18037,7 +18629,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e43a248eedc608778b295646",
+      "contract_revision": "40d53b49761229ddbb68fa45",
       "description": "Archive/restore or toggle one saved model connection.",
       "destructive": false,
       "domain": "connections",
@@ -18077,7 +18669,7 @@
       },
       "path": "/api/agent/v1/model-connections/{connection_id}/state",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
@@ -18093,7 +18685,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c83af04383f6043224c12a69",
+      "contract_revision": "dd0f2d369b3b2ac5288f56a0",
       "description": "Delete one saved model connection. Destructive.",
       "destructive": true,
       "domain": "connections",
@@ -18127,21 +18719,21 @@
       },
       "path": "/api/agent/v1/model-connections/{connection_id}",
       "required_scopes": [
-        "project:write"
+        "account:manage"
       ],
       "response_kind": "json",
       "status": "stable",
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {},
       "cli_command": "diagnostics runtime",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "aa7041f6c3e7f5a61144281c",
+      "contract_revision": "b31cbed21d9dd438e8d5923c",
       "description": "Read runtime diagnostics for the current process.",
       "destructive": false,
       "domain": "diagnostics",
@@ -18174,15 +18766,15 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {},
       "cli_command": "diagnostics governor",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "78de3af250d0e1067a03ed03",
-      "description": "Read the generation governor snapshot (gateway quotas and queues).",
+      "contract_revision": "e642bdd1e40228f2142739bc",
+      "description": "Read the gateway quota and queue snapshot. Waiters recompute requests against the current budget after a configuration change.",
       "destructive": false,
       "domain": "diagnostics",
       "id": "diagnostics.governor",
@@ -18214,7 +18806,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "limit": "query"
       },
@@ -18223,8 +18815,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "247b5c6ce0c7141ee13c742e",
-      "description": "Read recent pipeline error log entries (query: limit).",
+      "contract_revision": "50de175885e6b85011cabfbf",
+      "description": "Read newest pipeline error events first across dates; report skipped invalid lines in scanned files.",
       "destructive": false,
       "domain": "diagnostics",
       "id": "diagnostics.error_log",
@@ -18250,7 +18842,41 @@
       "mcp_tool": "ppt_diagnostics_error_log",
       "method": "GET",
       "output_schema": {
-        "additionalProperties": true,
+        "properties": {
+          "entries": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "log_dir": {
+            "title": "Log Dir",
+            "type": "string"
+          },
+          "skipped_invalid_lines": {
+            "minimum": 0,
+            "title": "Skipped Invalid Lines",
+            "type": "integer"
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          },
+          "total": {
+            "minimum": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "success",
+          "entries",
+          "total",
+          "skipped_invalid_lines",
+          "log_dir"
+        ],
         "type": "object"
       },
       "path": "/api/agent/v1/error-log",
@@ -18259,7 +18885,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -18402,7 +19028,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -18412,7 +19038,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "57401b9e1b63884bcb6122d0",
+      "contract_revision": "c3901fd524a377791e24eb4b",
       "description": "Confirm storyboard reuse after a profile switch, with explicit impact acknowledgement.",
       "destructive": false,
       "domain": "project",
@@ -18680,7 +19306,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "ai_mode": "body",
         "expected_revision": "body",
@@ -18691,7 +19317,7 @@
         "expected_revision_supported": true,
         "resource_scope": "project"
       },
-      "contract_revision": "1913ed84e43e259b71a41ef0",
+      "contract_revision": "52db1a7058d398922ba4334f",
       "description": "Update the project AI mode (auto/manual).",
       "destructive": false,
       "domain": "project",
@@ -18701,15 +19327,25 @@
         "supported": false
       },
       "input_schema": {
+        "$defs": {
+          "AutomationMode": {
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "title": "AutomationMode",
+            "type": "string"
+          }
+        },
         "additionalProperties": false,
         "properties": {
           "ai_mode": {
-            "description": "auto 或 manual",
-            "type": "string"
+            "$ref": "#/$defs/AutomationMode"
           },
           "expected_revision": {
             "anyOf": [
               {
+                "minimum": 0,
                 "type": "integer"
               },
               {
@@ -18736,7 +19372,34 @@
       "mcp_tool": "ppt_project_ai_mode_update",
       "method": "PUT",
       "output_schema": {
-        "additionalProperties": true,
+        "$defs": {
+          "AutomationMode": {
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "title": "AutomationMode",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "ai_mode": {
+            "$ref": "#/$defs/AutomationMode"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "ai_mode",
+          "revision"
+        ],
         "type": "object"
       },
       "path": "/api/agent/v1/projects/{project_id}/ai-mode",
@@ -18745,7 +19408,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -18890,7 +19553,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "description": "body",
         "image_style_template_id": "body",
@@ -18908,7 +19571,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d72c5d3e9a1fe56f46e69e54",
+      "contract_revision": "5c6456037d906be7f9679680",
       "description": "Provision a ready-to-run account from the current one without exposing reused secrets.",
       "destructive": false,
       "domain": "accounts",
@@ -19108,7 +19771,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "account_id": "path",
         "package_id": "body",
@@ -19119,7 +19782,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "22edafee1066576539388700",
+      "contract_revision": "3d4ee50eaab65d31da7b5f55",
       "description": "Set or clear one account's default creation configuration; the package must resolve inside that account.",
       "destructive": false,
       "domain": "accounts",
@@ -19150,7 +19813,8 @@
           "version": {
             "anyOf": [
               {
-                "type": "string"
+                "minimum": 1,
+                "type": "integer"
               },
               {
                 "type": "null"
@@ -19179,7 +19843,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -19246,5 +19910,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "66c86ece454ad447"
+  "contract_hash": "a5c6a1718807319b"
 }

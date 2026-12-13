@@ -27,6 +27,12 @@
   ];
 
   let ipManifest = null;
+  let ipConfigSaving = false;
+
+  function invalidateImagePrompts() {
+    window.invalidateStep3PromptCache?.();
+    void window.refreshStep3Prompts?.().catch(() => {});
+  }
 
   function getProjectId() {
     // workflow_state.js 中 state 用 const 声明，属于全局词法作用域而非 window 的属性，
@@ -279,8 +285,10 @@
 
     try {
       const res = await API.post("/api/projects/" + projectId + "/ip-characters", formData);
+      if (getProjectId() !== projectId) return;
       ipManifest = res.data || ipManifest;
       renderConfig();
+      invalidateImagePrompts();
       showToast("IP 形象角色已保存");
     } catch (e) {
       console.error("[IPCharacter] save failed:", e);
@@ -303,8 +311,10 @@
     if (!projectId) return;
     try {
       const res = await API.delete("/api/projects/" + projectId + "/ip-characters/" + id);
+      if (getProjectId() !== projectId) return;
       ipManifest = res.data || ipManifest;
       renderConfig();
+      invalidateImagePrompts();
       showToast("IP 形象角色已删除");
     } catch (e) {
       console.error("[IPCharacter] delete failed:", e);
@@ -317,7 +327,9 @@
     const cards = document.querySelectorAll(".ip-character-card");
     let savedCount = 0;
     let skippedEmpty = 0;
+    const failed = [];
     for (const card of cards) {
+      if (getProjectId() !== projectId) return { savedCount, failed, aborted: true };
       const nameInput = card.querySelector(".ip-char-name");
       const name = ((nameInput && nameInput.value) || "").trim();
       if (!name) {
@@ -330,24 +342,29 @@
       const fileInput = card.querySelector(".ip-char-file");
       const file = fileInput && fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
 
-      const payload = { name: name, position: position };
-      if (id && !id.startsWith("new_")) payload.id = id;
+      // Stable IDs make re-submission safe even if a response to a new card was lost.
+      const payload = { name, position, id: id.startsWith("new_") ? id.slice(4) : id };
 
       const formData = new FormData();
       formData.append("data", JSON.stringify(payload));
       if (file) formData.append("file", file);
       try {
         const res = await API.post("/api/projects/" + projectId + "/ip-characters", formData);
+        if (getProjectId() !== projectId) return { savedCount, failed, aborted: true };
         ipManifest = res.data || ipManifest;
+        card.setAttribute("data-id", payload.id);
+        const deleteButton = card.querySelector(".ip-character-btn-delete");
+        if (deleteButton) deleteButton.setAttribute("data-id", payload.id);
+        if (fileInput) fileInput.value = "";
         savedCount++;
       } catch (e) {
-        console.error("[IPCharacter] batch save failed:", e);
+        failed.push(name);
       }
     }
     if (skippedEmpty > 0) {
       showToast("有 " + skippedEmpty + " 个角色未填写名称，已跳过保存");
     }
-    return savedCount;
+    return { savedCount, failed, aborted: false };
   }
 
   async function saveConfig() {
@@ -356,12 +373,25 @@
       showToast("请先选择一个项目");
       return;
     }
-    // 先保存所有待保存的角色，再保存全局配置，避免角色丢失
-    await saveAllPendingCharacters(projectId);
+    if (ipConfigSaving) return;
+    ipConfigSaving = true;
+    try {
+      const result = await saveAllPendingCharacters(projectId);
+      if (result.aborted || getProjectId() !== projectId) return;
+      if (result.savedCount) invalidateImagePrompts();
+      if (result.failed.length) {
+        showToast(`以下角色未保存：${result.failed.join('、')}。全局设置未修改，可修正后重试。`);
+        return;
+      }
+      await saveGlobalIpConfig(projectId);
+    } finally {
+      ipConfigSaving = false;
+    }
+  }
+
+  async function saveGlobalIpConfig(projectId) {
     const enabledCheckbox = document.getElementById("ip-character-enabled");
     const scopeSelect = document.getElementById("ip-character-page-scope");
-    const selectedInput = document.getElementById("ip-character-selected-ids");
-
     const enabled = enabledCheckbox ? enabledCheckbox.checked : false;
     const page_scope = scopeSelect ? scopeSelect.value : "all";
     const selected_slide_ids = Array.prototype.slice
@@ -377,8 +407,10 @@
         selected_slide_ids: selected_slide_ids,
         prompt_template: prompt_template,
       });
+      if (getProjectId() !== projectId) return;
       ipManifest = res.data || ipManifest;
       renderConfig();
+      invalidateImagePrompts();
       showToast("IP 形象全局设置已保存");
     } catch (e) {
       console.error("[IPCharacter] saveConfig failed:", e);

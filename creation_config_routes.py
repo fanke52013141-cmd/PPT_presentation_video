@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from local_configuration_lock import synchronized_configuration
+
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -154,20 +156,31 @@ def create_creation_config_version(
     )
 
 
+@synchronized_configuration
+def _set_package_availability(package_id: str, *, archived: bool, db: Session) -> dict[str, Any]:
+    package = service.get_creation_config(package_id)
+    account = db.query(Account).filter(Account.id == get_current_account_id()).first()
+    updated = service.archive_creation_config(package_id, archived=archived)
+    default_cleared = False
+    if archived and account is not None and account.default_creation_config_package_id == package_id:
+        try:
+            set_default_creation_config(db, account.id, None, None)
+        except Exception:
+            db.rollback()
+            if not package.get("archived"):
+                service.archive_creation_config(package_id, archived=False)
+            raise
+        default_cleared = True
+    return {"success": True, "package": updated, "default_cleared": default_cleared}
+
+
 @router.put("/api/creation-configs/{package_id}/archive")
 def archive_creation_config(
     package_id: str,
     payload: CreationConfigArchive,
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return _run(
-        lambda: {
-            "success": True,
-            "package": service.archive_creation_config(
-                package_id,
-                archived=payload.archived,
-            ),
-        }
-    )
+    return _run(lambda: _set_package_availability(package_id, archived=payload.archived, db=db))
 
 
 @router.delete("/api/creation-configs/{package_id}")
@@ -176,34 +189,14 @@ def delete_creation_config(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Remove a package from future selection while retaining project history."""
-
     def operation() -> dict[str, Any]:
-        # Resolve ownership before checking the database so a guessed package
-        # ID never reveals another account's default configuration.
-        package = service.get_creation_config(package_id)
-        account = db.query(Account).filter(Account.id == get_current_account_id()).first()
-        deleted = service.delete_creation_config(package_id)
-        default_cleared = False
-        if (
-            account is not None
-            and account.default_creation_config_package_id == package["id"]
-        ):
-            # A deleted default must not leave the account pointing at an
-            # archived package.  The reusable package stays archived so
-            # historical project snapshots remain reproducible.
-            set_default_creation_config(db, account.id, None, None)
-            default_cleared = True
-        return {
-            "success": True,
-            "package": deleted,
-            "default_cleared": default_cleared,
-            "message": (
-                "创作包已删除，已清除当前账号默认创作包；已有项目的配置快照保持不变。"
-                if default_cleared
-                else "创作包已删除，不再用于新项目；已有项目的配置快照保持不变。"
-            ),
-        }
-
+        result = _set_package_availability(package_id, archived=True, db=db)
+        result["message"] = (
+            "创作包已删除，已清除当前账号默认创作包；已有项目的配置快照保持不变。"
+            if result["default_cleared"]
+            else "创作包已删除，不再用于新项目；已有项目的配置快照保持不变。"
+        )
+        return result
     return _run(operation)
 
 

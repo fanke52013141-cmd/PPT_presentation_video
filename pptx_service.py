@@ -36,7 +36,8 @@ from project_storage import (
     presentation_sidecar,
     project_run_dir,
 )
-from visual_settings_service import sync_project_background_color
+from pipeline_lifecycle import project_artifact_lock
+from visual_settings_service import read_project_visual_settings
 
 
 logger = logging.getLogger("PPTStudio.PPTX")
@@ -162,10 +163,7 @@ class PptxExportService:
         except UnsafeProjectPath:
             path = Path(run_dir) / "__invalid__"
         exists = path.is_file()
-        current_fingerprint = (
-            current_fingerprint
-            or presentation_input_fingerprint(run_dir)
-        )
+        current_fingerprint = current_fingerprint or self._input_fingerprint(project, self._artifact_mode(artifact))
         state = "missing"
         if exists:
             state = (
@@ -211,19 +209,42 @@ class PptxExportService:
         )
         return {"success": True, "export_mode": mode, **payload}
 
+    @staticmethod
+    def _artifact_mode(artifact: ArtifactRecord) -> str:
+        return "reveal" if artifact.get_metadata().get("content_mode") == "reveal_layers" else "image_only"
+
+    @staticmethod
+    def _background_override(project: Project, mode: str) -> str | None:
+        if mode != "reveal":
+            return None
+        try:
+            return read_project_visual_settings(project)["video_background"]
+        except RuntimeError:
+            # Standalone exporters can operate against the manifest color
+            # without wiring the application visual-settings service.
+            return None
+
+    def _input_fingerprint(self, project: Project, mode: str) -> dict[str, Any]:
+        return presentation_input_fingerprint(
+            self.project_run_dir(project), mode=mode, title=project.name,
+            background_override=self._background_override(project, mode),
+        )
+
     def _prepared_export_job(self, project: Project, mode: str) -> LocalJob:
         """首发与重试共用的任务构造(R2-001)。
 
         账号归属取自已验证归属的项目,输入指纹与影响快照按提交时刻的当前
         状态重新生成——重试绝不沿用失败任务的旧输入摘要。
         """
-        return self._new_job(
-            project.id,
-            mode=mode,
-            account_id=getattr(project, "account_id", None) or get_current_account_id(),
-            input_digest=presentation_input_fingerprint(self.project_run_dir(project))["digest"],
-            impact_snapshot=snapshot_impacts(self.project_run_dir(project), affected=("output",)),
-        )
+        run_dir = self.project_run_dir(project)
+        with project_artifact_lock(run_dir):
+            return self._new_job(
+                project.id,
+                mode=mode,
+                account_id=getattr(project, "account_id", None) or get_current_account_id(),
+                input_digest=self._input_fingerprint(project, mode)["digest"],
+                impact_snapshot=snapshot_impacts(run_dir, affected=("output",)),
+            )
 
     def create_export(
         self,
@@ -378,20 +399,14 @@ class PptxExportService:
     ) -> dict[str, Any]:
         project = self.get_project(db, project_id)
         artifacts = self._artifacts(db, project_id)
-        fingerprint = presentation_input_fingerprint(
-            self.project_run_dir(project)
-        )
-        return {
-            "success": True,
-            "artifacts": [
-                self.artifact_item(
-                    project,
-                    artifact,
-                    current_fingerprint=fingerprint,
-                )
-                for artifact in artifacts
-            ],
-        }
+        fingerprints: dict[str, dict[str, Any]] = {}
+        items = []
+        for artifact in artifacts:
+            mode = self._artifact_mode(artifact)
+            if mode not in fingerprints:
+                fingerprints[mode] = self._input_fingerprint(project, mode)
+            items.append(self.artifact_item(project, artifact, current_fingerprint=fingerprints[mode]))
+        return {"success": True, "artifacts": items}
 
     def download_export(
         self,
@@ -447,21 +462,7 @@ class PptxExportService:
                 target.unlink()
         db.delete(artifact)
         db.commit()
-        remaining = self._artifacts(db, project_id)
-        fingerprint = presentation_input_fingerprint(
-            self.project_run_dir(project)
-        )
-        return {
-            "success": True,
-            "artifacts": [
-                self.artifact_item(
-                    project,
-                    item,
-                    current_fingerprint=fingerprint,
-                )
-                for item in remaining
-            ],
-        }
+        return self.list_exports(db, project_id)
 
     def submit(self, job_id: str) -> None:
         self.executor.submit(self.run_job, job_id)
@@ -553,81 +554,72 @@ class PptxExportService:
             payload = job.get_payload() or {}
             filename = str(payload.get("filename") or "")
             queued_digest = str(payload.get("input_digest") or "")
-            if queued_digest and presentation_input_fingerprint(self.project_run_dir(project))["digest"] != queued_digest:
-                raise RuntimeError("导出排队期间输入已变化，请重新提交 PPTX 导出")
-            mode = str(payload.get("mode") or "") or self._resolve_export_mode(
-                self.project_run_dir(project)
-            )[0]
+            run_dir = self.project_run_dir(project)
+            mode = str(payload.get("mode") or "") or self._resolve_export_mode(run_dir)[0]
+            with project_artifact_lock(run_dir):
+                background = self._background_override(project, mode)
+                frozen_inputs = presentation_input_fingerprint(
+                    run_dir, mode=mode, title=project.name, background_override=background,
+                )
+                if queued_digest and frozen_inputs["digest"] != queued_digest:
+                    raise RuntimeError("导出排队期间输入已变化，请重新提交 PPTX 导出")
+
+            def update_progress(value: int, stage: str) -> None:
+                self.set_job_progress(job_id, value, stage)
+
             if mode == "reveal":
-                try:
-                    sync_project_background_color(project)
-                except RuntimeError:
-                    logger.info(
-                        "PPTX background sync skipped:"
-                        " visual settings service not configured"
-                    )
+                # Use the effective color without rewriting the input manifest.
                 result = build_reveal_pptx(
-                    self.project_run_dir(project),
-                    filename,
-                    title=project.name,
-                    progress=lambda value, stage: self.set_job_progress(
-                        job_id,
-                        value,
-                        stage,
-                    ),
+                    run_dir, filename, title=project.name, background_override=background,
+                    progress=update_progress,
                 )
             else:
-                result = build_image_only_pptx(
-                    self.project_run_dir(project),
-                    filename,
-                    title=project.name,
-                    progress=lambda value, stage: self.set_job_progress(
-                        job_id,
-                        value,
-                        stage,
+                result = build_image_only_pptx(run_dir, filename, title=project.name, progress=update_progress)
+
+            output_path = Path(result["path"])
+            with project_artifact_lock(run_dir):
+                db.refresh(project)
+                if (result["fingerprint"]["digest"] != frozen_inputs["digest"]
+                        or self._input_fingerprint(project, mode)["digest"] != frozen_inputs["digest"]):
+                    raise RuntimeError("PPTX 生成期间输入已变化，请重新提交导出")
+                artifact = ArtifactRecord(
+                    id=uuid.uuid4().hex,
+                    project_id=project.id,
+                    artifact_type="pptx",
+                    filename=result["filename"],
+                    relative_path=(
+                        f"presentations/{result['filename']}"
+                    ),
+                    mime_type=PPTX_MIME_TYPE,
+                    size_bytes=result["size_bytes"],
+                    source_fingerprint=json.dumps(
+                        result["fingerprint"],
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    metadata_json=json.dumps(
+                        result["metadata"],
+                        ensure_ascii=False,
+                        sort_keys=True,
                     ),
                 )
-            output_path = Path(result["path"])
-            if queued_digest and presentation_input_fingerprint(self.project_run_dir(project))["digest"] != queued_digest:
-                raise RuntimeError("PPTX 生成期间输入已变化，请重新提交导出")
-            artifact = ArtifactRecord(
-                id=uuid.uuid4().hex,
-                project_id=project.id,
-                artifact_type="pptx",
-                filename=result["filename"],
-                relative_path=(
-                    f"presentations/{result['filename']}"
-                ),
-                mime_type=PPTX_MIME_TYPE,
-                size_bytes=result["size_bytes"],
-                source_fingerprint=json.dumps(
-                    result["fingerprint"],
-                    ensure_ascii=False,
-                    sort_keys=True,
-                ),
-                metadata_json=json.dumps(
-                    result["metadata"],
-                    ensure_ascii=False,
-                    sort_keys=True,
-                ),
-            )
-            db.add(artifact)
-            invalidation_service.complete_stage(project, 8)
-            job = (
-                db.query(LocalJob)
-                .filter(LocalJob.id == job_id)
-                .first()
-            )
-            if not job:
-                raise RuntimeError("PPTX 导出任务记录不存在")
-            job.status = "succeeded"
-            job.stage = "completed"
-            job.progress = 100
-            job.error = None
-            job.result_artifact_id = artifact.id
-            job.finished_at = datetime.now()
-            job.updated_at = datetime.now()
-            db.commit()
+                db.add(artifact)
+                invalidation_service.complete_stage(project, 8)
+                job = (
+                    db.query(LocalJob)
+                    .filter(LocalJob.id == job_id)
+                    .first()
+                )
+                if not job:
+                    raise RuntimeError("PPTX 导出任务记录不存在")
+                job.status = "succeeded"
+                job.stage = "completed"
+                job.progress = 100
+                job.error = None
+                job.result_artifact_id = artifact.id
+                job.finished_at = datetime.now()
+                job.updated_at = datetime.now()
+                db.commit()
         except PptxReadinessError as exc:
             self.fail_job(
                 db,

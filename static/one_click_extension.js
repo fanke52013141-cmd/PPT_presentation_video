@@ -2,7 +2,7 @@
   'use strict';
 
   const STATE = {
-    projectId: sessionStorage.getItem('ppt_one_click_project_id') || '',
+    scope: null,
     polling: null,
     lastFollowedStage: '',
     // [轮询自愈 20260904] 记录连续失败次数、最近一次成功刷新时间、后台跳过
@@ -14,7 +14,6 @@
     // [全自动直启 20260908] 会话内已自动触发过续跑的项目集合与进行中标记：
     // 每个项目每次页面会话只自动触发一次，避免固定失败被反复重跑。
     autoTriggered: new Set(),
-    autoStarting: false,
     pauseRequestInFlight: false,
     pauseRequested: false,
     lastStatus: null,
@@ -31,27 +30,12 @@
   // [自动模式跟随 20260813] 后端 stage id -> 左侧菜单 data-step 映射。
   // annotation/digital_human 阶段此前缺失映射:运行进入这两个阶段时
   // stepper 既无"进行中"标记也不自动跟随,用户会误以为流程卡在 TTS。
-  const STAGE_TO_STEP = {
-    preflight: 1,
-    storyboard: 2,
-    images: 3,
-    confirm_images: 3,
-    ai_mask: 5,
-    narration: 6,
-    tts: 6,
-    annotation: 10,
-    digital_human: 9,
-    render: 8,
-  };
-  const STAGE_LABELS = {
-    preflight: '1 导入文章 · 预检查',
-    storyboard: '2 分镜规划',
-    images: '3 图片生成',
-    confirm_images: '3 图片生成 · 确认整页场景',
-    ai_mask: '4 AI Mask 标注',
-    narration: '5 旁白与音频 · 演讲稿',
-    tts: '5 旁白与音频 · 语音合成',
-    render: '8 作品输出 · 渲染视频',
+  const STAGE_TO_STEP = Object.freeze(Object.fromEntries(
+    window.PPTFlow.VISIBLE_FLOW.flatMap(item => item.oneClickStages.map(id => [id, item.step]))
+  ));
+  const STAGE_SUFFIX = {
+    preflight: '预检查', confirm_images: '确认整页场景',
+    narration: '演讲稿', tts: '语音合成', render: '渲染视频',
   };
   const STATUS_LABELS = {
     idle: '未开始',
@@ -60,13 +44,18 @@
     done: '已完成',
     failed: '需要处理',
     paused: '已暂停',
+    waiting_for_user: '待手动继续',
+    waiting_for_review: '待审批',
     cancelled: '已取消',
     pending: '待处理',
     success: '已完成',
   };
 
   function stageLabel(value) {
-    return STAGE_LABELS[value] || value || '准备中';
+    const step = STAGE_TO_STEP[value];
+    if (!step) return value || '准备中';
+    const base = `${window.PPTFlow.visibleStepNumber(step)} ${window.PPTFlow.visibleStepLabel(step)}`;
+    return STAGE_SUFFIX[value] ? `${base} · ${STAGE_SUFFIX[value]}` : base;
   }
 
   function statusLabel(value) {
@@ -144,8 +133,8 @@
           openModal().catch(error => toast(`打开失败：${error.message}`, 6000));
         }
       });
-      panel.prepend(banner);
     }
+    if (banner.parentElement !== panel) panel.prepend(banner);
     const stageItem = (status?.stages || []).find(item => item.id === stage);
     const message = stageItem?.message || stageItem?.title || '处理中';
     const summary = `<span class="button-spinner"></span><span>一键生成进行中：${esc(message)}</span>`;
@@ -156,50 +145,43 @@
     }
   }
 
-  function rememberProjectId(projectId) {
-    if (!projectId) return;
-    STATE.projectId = String(projectId);
-    sessionStorage.setItem('ppt_one_click_project_id', STATE.projectId);
-  }
-
   function activeProjectId() {
-    return STATE.projectId || sessionStorage.getItem('ppt_one_click_project_id') || '';
+    return String(window.PPTStudio?.runtime?.state?.currentProject?.id || '');
   }
 
-  function patchWorkspaceNavigation() {
-    const patch = () => {
-      if (window.enterWorkspace && !window.enterWorkspace.__oneClickPatched) {
-        const originalEnter = window.enterWorkspace;
-        window.enterWorkspace = async function patchedEnterWorkspace(projectId) {
-          rememberProjectId(projectId);
-          const result = await originalEnter.apply(this, arguments);
-          ensureEntryButton();
-          // [全自动直启 20260908] 进入项目后读取一次状态；全自动模式下若
-          // 流程尚未开始或上次失败待处理，直接自动续跑，无需再手动点击
-          // "一键生成"。其余状态保持原有静默刷新行为。
-          enterStatusAndMaybeAutoStart();
-          return result;
-        };
-        window.enterWorkspace.__oneClickPatched = true;
-      }
-      if (window.exitWorkspace && !window.exitWorkspace.__oneClickPatched) {
-        const originalExit = window.exitWorkspace;
-        window.exitWorkspace = function patchedExitWorkspace() {
-          STATE.projectId = '';
-          sessionStorage.removeItem('ppt_one_click_project_id');
-          stopPolling();
-          return originalExit.apply(this, arguments);
-        };
-        window.exitWorkspace.__oneClickPatched = true;
-      }
-    };
-    patch();
-    const timer = setInterval(() => {
-      patch();
-      if (window.enterWorkspace?.__oneClickPatched) clearInterval(timer);
-    }, 500);
+  function ownsScope(scope) {
+    return !!scope && STATE.scope === scope && scope.projectId === activeProjectId();
   }
 
+  function closeScope() {
+    STATE.scope?.controller.abort();
+    STATE.scope = null;
+    STATE.lastFollowedStage = '';
+    STATE.failCount = 0;
+    STATE.lastRefreshAt = 0;
+    STATE.hiddenSkip = 0;
+    STATE.connAlertShown = false;
+    STATE.pauseRequestInFlight = false;
+    STATE.pauseRequested = false;
+    panelRefreshOwner = null;
+    previousPanelStage = '';
+    renderStatus({ status: 'idle' });
+    closeModal();
+    stopPolling();
+  }
+
+  function bindWorkspaceLifecycle() {
+    document.addEventListener('ppt:workspace-closed', closeScope);
+    document.addEventListener('ppt:workspace-opened', event => {
+      const projectId = event.detail.projectId;
+      if (projectId !== activeProjectId() || ownsScope(STATE.scope)) return;
+      closeScope();
+      const scope = { projectId, controller: new AbortController(), nextRequest: 0, appliedRequest: 0 };
+      STATE.scope = scope;
+      ensureEntryButton();
+      void enterStatusAndMaybeAutoStart(scope);
+    });
+  }
 
   function ensureModal() {
     if (document.getElementById('modal-one-click-generate')) return;
@@ -253,7 +235,7 @@
     sidebar.appendChild(entry);
   }
 
-  let panelRefreshInFlight = false;
+  let panelRefreshOwner = null;
   let previousPanelStage = '';
   let oneClickContentStage = '';
   async function syncLivePanel(status) {
@@ -267,24 +249,24 @@
     }
     oneClickContentStage = contentStage;
 
-    if (panelRefreshInFlight) return;
+    const scope = STATE.scope;
+    if (!ownsScope(scope) || panelRefreshOwner === scope) return;
     const runtimeState = window.PPTStudio?.runtime?.state;
-    if (!runtimeState?.currentProject || runtimeState.currentProject.id !== activeProjectId()) return;
     const stage = status?.current_stage || '';
     const previous = previousPanelStage;
     previousPanelStage = stage;
-    panelRefreshInFlight = true;
+    panelRefreshOwner = scope;
     try {
       // Refresh artifacts in the visible panel; never rebuild narration editors
       // while the user is typing. Existing loaders guard project/session races.
       if (runtimeState.currentStep === 3 && ['images', 'confirm_images'].includes(stage)) await window.refreshStep3Images?.();
-      if (runtimeState.currentStep === 6 && stage === 'tts') await window.loadStep7Data?.();
-      if (previous === 'storyboard' && stage !== 'storyboard' && runtimeState.currentStep === 2) await window.loadStep2Data?.();
-      if (previous === 'tts' && stage !== 'tts' && runtimeState.currentStep === 6) await window.loadStep7Data?.();
+      if (ownsScope(scope) && runtimeState.currentStep === 6 && stage === 'tts') await window.loadStep7Data?.();
+      if (ownsScope(scope) && previous === 'storyboard' && stage !== 'storyboard' && runtimeState.currentStep === 2) await window.loadStep2Data?.();
+      if (ownsScope(scope) && previous === 'tts' && stage !== 'tts' && runtimeState.currentStep === 6) await window.loadStep7Data?.();
     } catch (error) {
       console.warn('Live generation presentation refresh failed', error);
     } finally {
-      panelRefreshInFlight = false;
+      if (panelRefreshOwner === scope) panelRefreshOwner = null;
     }
   }
 
@@ -296,6 +278,10 @@
     const current = status?.current_stage || '';
     STATE.lastStatus = status || {};
     if (state !== 'running') STATE.pauseRequested = false;
+    const startButton = document.getElementById('btn-one-click-start');
+    const restartButton = document.getElementById('btn-one-click-restart');
+    if (startButton) startButton.disabled = state === 'waiting_for_review' || STATE.scope?.starting === true;
+    if (restartButton) restartButton.disabled = (state === 'waiting_for_review' && status?.review_decision !== 'rejected') || STATE.scope?.starting === true;
     const pauseButton = document.getElementById('btn-one-click-pause');
     if (pauseButton) {
       pauseButton.hidden = state !== 'running';
@@ -327,18 +313,21 @@
       <strong>状态：</strong><span class="one-click-pill ${esc(state)}">${esc(statusLabel(state))}</span>
       ${current ? `<span style="margin-left:.5rem;">当前阶段：${esc(stageLabel(current))}</span>` : ''}
       ${state === 'running' ? '<br><small>系统会复用已完成且仍有效的产物；你可以继续查看已解锁步骤。</small>' : ''}
+      ${state === 'waiting_for_review' ? status?.review_decision === 'rejected'
+        ? '<br><small>当前阶段已驳回，可以选择从头重跑。</small>'
+        : `<br><small>请在发起审查的 Agent 会话审批当前阶段（${esc(stageLabel(current))}），再继续。</small>` : ''}
+      ${state === 'waiting_for_user' && status?.message ? `<br><small>${esc(status.message)}</small>` : ''}
       ${status?.run_started_at || status?.started_at ? `<br><small>本次开始：${esc(status.run_started_at || status.started_at)}　${state === 'running' ? '已用' : '总耗时'}：${esc(formatElapsedSeconds(status.run_elapsed_seconds))}</small>` : ''}
       ${status?.run_finished_at ? `<br><small>本次结束：${esc(status.run_finished_at)}</small>` : ''}
       ${freshNote ? `<br><small>${freshNote}</small>` : ''}
       ${status?.video?.url ? `<br><a href="${esc(status.video.url)}" target="_blank">打开生成视频</a>` : ''}
+      ${state === 'waiting_for_review' && status?.pending_video?.url
+        ? `<br><a href="${esc(status.pending_video.url)}" target="_blank" rel="noopener">预览待审成片</a>` : ''}
     `;
     const list = Array.isArray(status?.stages) ? status.stages : [];
-    const visibleStages = [
-      ['1 导入文章', ['preflight']], ['2 分镜规划', ['storyboard']],
-      ['3 图片生成', ['images', 'confirm_images']], ['4 AI 标注', ['ai_mask']],
-      ['5 旁白与音频', ['narration', 'tts']], ['6 勾画标注', ['annotation']],
-      ['7 数字人讲解', ['digital_human']], ['8 作品输出', ['render']],
-    ];
+    const edition = document.documentElement?.dataset?.pptEdition;
+    const visibleStages = window.PPTFlow.displayFlow({ edition }).map(({ displayNumber, label, item }) =>
+      [`${displayNumber} ${label}`, item.oneClickStages]);
     const renderReached = list.some(item => item.id === 'render' && item.status !== 'pending');
     const copiedErrors = [];
     stages.innerHTML = visibleStages.map(([title, ids], index) => {
@@ -349,7 +338,7 @@
       else if (members.some(item => item.status === 'running')) cardStatus = state === 'paused' ? 'paused' : 'running';
       else if (members.some(item => item.status === 'paused')) cardStatus = 'paused';
       else if (members.length && ids.every(id => members.some(item => item.id === id && finished(item)))) cardStatus = 'done';
-      else if (!members.length && index >= 5 && index <= 6 && renderReached) cardStatus = 'done';
+      else if (!members.length && renderReached && (ids.includes('annotation') || ids.includes('digital_human'))) cardStatus = 'done';
       const errors = members.flatMap(item => item.blocking_errors?.length ? item.blocking_errors : item.status === 'failed' && item.message ? [item.message] : []);
       const active = members.find(item => item.status === 'running' || item.status === 'failed') || members[members.length - 1];
       const message = errors.length ? `错误：${errors.join(' / ')}` : cardStatus === 'done' ? '' : cardStatus === 'paused' ? '' : active?.message || '';
@@ -384,27 +373,31 @@
     void syncLivePanel(status);
   }
 
-  async function refreshStatus() {
-    const projectId = activeProjectId();
-    if (!projectId) throw new Error('当前没有可识别的项目，请先进入项目工作区。');
-    const result = await apiGet(`/api/projects/${encodeURIComponent(projectId)}/one-click-generate/status`, { silent: true });
-    // [一键进度同步 20260912] 切换项目后重置阶段跟随去重，让新项目的
-    // 运行阶段在首次轮询时就能把左侧步骤带到正确位置，而不是停留在
-    // 上一个项目遗留的最后跟随阶段。
-    if (STATE.lastPolledProject !== projectId) {
-      STATE.lastPolledProject = projectId;
-      STATE.lastFollowedStage = '';
-    }
-    // [轮询自愈 20260904] 任一路径成功即视为链路恢复：
-    // 重置连续失败计数与连接告警标记，并记录本地刷新时刻供新鲜度展示。
+  function applyStatus(scope, result, request) {
+    if (!ownsScope(scope) || request < scope.appliedRequest
+        || (result.status?.project_id && result.status.project_id !== scope.projectId)) return null;
+    scope.appliedRequest = request;
     STATE.failCount = 0;
     STATE.connAlertShown = false;
     STATE.lastRefreshAt = Date.now();
     renderStatus(result.status || {});
-    const state = result.status?.status;
-    if (state === 'running') startPolling();
+    if (result.status?.status === 'running') startPolling();
     else stopPolling();
     return result.status;
+  }
+
+  async function refreshStatus(scope = STATE.scope) {
+    if (!ownsScope(scope)) return null;
+    const request = ++scope.nextRequest;
+    let result;
+    try {
+      result = await apiGet(`/api/projects/${encodeURIComponent(scope.projectId)}/one-click-generate/status`,
+        { silent: true, signal: scope.controller.signal });
+    } catch (error) {
+      if (ownsScope(scope)) throw error;
+      return null;
+    }
+    return applyStatus(scope, result, request);
   }
 
   // [轮询自愈 20260904] 连接中断提示：连续失败达到阈值后写入顶部活动状态条
@@ -438,7 +431,9 @@
       return;
     }
     if (!document.hidden) STATE.hiddenSkip = 0;
-    refreshStatus().catch(() => {
+    const scope = STATE.scope;
+    refreshStatus(scope).catch(() => {
+      if (!ownsScope(scope)) return;
       // [轮询自愈 20260904] 失败不再完全静默：递增连续失败计数，
       // 达到阈值后给出明确连接提示；恢复成功由 refreshStatus 自动复位。
       STATE.failCount += 1;
@@ -456,88 +451,81 @@
   // 条件为全自动模式（body.mode-auto 由 applyProjectAiMode 维护）且状态
   // 属于 AUTO_TRIGGER_STATUSES 且本会话未触发过。任何失败都只提示一次，
   // 不打断进入项目的正常流程。
-  async function enterStatusAndMaybeAutoStart() {
-    let status = null;
+  async function enterStatusAndMaybeAutoStart(scope) {
+    let status;
     try {
-      status = await refreshStatus();
+      status = await refreshStatus(scope);
     } catch (error) {
+      if (!ownsScope(scope)) return;
       STATE.failCount += 1;
       renderConnectionAlert();
       return;
     }
-    const projectId = activeProjectId();
-    if (!projectId || !AUTO_TRIGGER_STATUSES.has((status && status.status) || 'idle')) return;
+    if (!ownsScope(scope) || !AUTO_TRIGGER_STATUSES.has(status?.status)) return;
     if (!document.body.classList.contains('mode-auto')) return;
-    if (STATE.autoStarting || STATE.autoTriggered.has(projectId)) return;
-    await autoStartOneClick();
+    if (scope.starting || STATE.autoTriggered.has(scope.projectId)) return;
+    STATE.autoTriggered.add(scope.projectId);
+    try {
+      await submitOneClick(scope, 'resume', true);
+    } catch (error) {
+      if (ownsScope(scope)) toast(`自动继续失败：${error.message}，可点击左侧"一键生成"重试。`, 6000);
+    }
   }
 
-  // [全自动直启 20260908] 静默启动一键生成（绕过手动模式的确认弹窗）：
-  // 全自动模式本身已声明连续执行意图，resume 语义会自动从最早失效阶段
-  // 续跑并保护人工 Mask、旁白和未过期产物。
-  async function autoStartOneClick() {
-    const projectId = activeProjectId();
-    if (!projectId) return;
-    STATE.autoStarting = true;
-    STATE.autoTriggered.add(projectId);
+  async function submitOneClick(scope, mode, automatic = false) {
+    if (!ownsScope(scope) || scope.starting) return;
+    scope.starting = true;
+    const request = ++scope.nextRequest;
     try {
-      const result = await apiPost(`/api/projects/${encodeURIComponent(projectId)}/one-click-generate`, { mode: 'resume' });
-      renderStatus(result.status || {});
-      toast(result.already_running ? '一键生成正在运行。' : '全自动模式：已自动继续生成流程。', 4000);
-      startPolling();
+      const result = await apiPost(`/api/projects/${encodeURIComponent(scope.projectId)}/one-click-generate`, { mode });
+      if (!ownsScope(scope)) return;
+      applyStatus(scope, result, request);
+      // Reload the actual mode from the server instead of guessing that all
+      // projects use full-frame presentation.
+      Promise.resolve(window.refreshCurrentProjectStatus?.()).catch(error => console.debug('Project mode refresh failed', error));
+      toast(result.already_running ? '一键生成正在运行。'
+        : automatic ? '全自动模式：已自动继续生成流程。' : '自动生成已启动。', 4000);
     } catch (error) {
-      toast(`自动继续失败：${error.message}，可点击左侧"一键生成"重试。`, 6000);
+      if (ownsScope(scope)) throw error;
     } finally {
-      STATE.autoStarting = false;
+      scope.starting = false;
+      if (ownsScope(scope)) renderStatus(STATE.lastStatus || {});
     }
   }
 
   async function startOneClick(mode = 'resume') {
-    const projectId = activeProjectId();
-    if (!projectId) return toast('当前没有可识别的项目，请先进入项目工作区。', 5000);
-    await refreshStatus();
+    const scope = STATE.scope;
+    if (!ownsScope(scope)) return toast('当前没有可识别的项目，请先进入项目工作区。', 5000);
+    const status = await refreshStatus(scope);
+    if (!ownsScope(scope) || (status?.status === 'waiting_for_review'
+        && (mode !== 'restart' || status?.review_decision !== 'rejected'))) return;
     const confirmed = await window.confirmAction('启动自动生成', mode === 'restart'
       ? '将从预检查开始重跑自动流程。已锁定的 Mask 和人工旁白仍会保护，但分镜、图片和音频可能重新生成。继续？'
       : '将重新检查上游产物，自动从最早失效阶段继续，并保护人工 Mask、旁白和未过期产物。继续？');
-    if (!confirmed) return;
-    const button = document.getElementById(mode === 'restart' ? 'btn-one-click-restart' : 'btn-one-click-start');
-    const original = button?.textContent || '智能继续';
-    if (button) {
-      button.disabled = true;
-      button.textContent = '启动中...';
-    }
-    try {
-      const result = await apiPost(`/api/projects/${encodeURIComponent(projectId)}/one-click-generate`, { mode });
-      if (window.state?.currentProject) {
-        Object.assign(window.state.currentProject, { production_mode: 'one_click', presentation_mode: 'full_frame', mask_enabled: false });
-        window.renderProductionModeSummary?.();
-      }
-      renderStatus(result.status || {});
-      toast(result.already_running ? '一键生成正在运行。' : '自动生成已启动。', 4000);
-      startPolling();
-    } finally {
-      if (button) {
-        button.disabled = false;
-        button.textContent = original;
-      }
-    }
+    if (!confirmed || !ownsScope(scope)) return;
+    await submitOneClick(scope, mode);
   }
 
   async function pauseOneClick() {
-    const projectId = activeProjectId();
-    if (!projectId) return toast('当前没有可识别的项目，请先进入项目工作区。', 5000);
+    const scope = STATE.scope;
+    if (!ownsScope(scope)) return toast('当前没有可识别的项目，请先进入项目工作区。', 5000);
     if (STATE.pauseRequestInFlight || STATE.pauseRequested) return;
     STATE.pauseRequestInFlight = true;
+    const request = ++scope.nextRequest;
     renderStatus(STATE.lastStatus || { status: 'running' });
     try {
-      const result = await apiPost(`/api/projects/${encodeURIComponent(projectId)}/one-click-pause`);
+      const result = await apiPost(`/api/projects/${encodeURIComponent(scope.projectId)}/one-click-pause`);
+      if (!ownsScope(scope)) return;
       STATE.pauseRequested = result.pause_requested === true;
-      renderStatus(result.status || STATE.lastStatus || { status: 'running' });
+      applyStatus(scope, result, request);
       toast(STATE.pauseRequested ? '已请求暂停；当前阶段安全完成后会暂停。' : '自动生成已暂停。', 4000);
-      startPolling();
+    } catch (error) {
+      if (ownsScope(scope)) throw error;
     } finally {
-      STATE.pauseRequestInFlight = false;
-      renderStatus(STATE.lastStatus || { status: 'running' });
+      if (ownsScope(scope)) {
+        STATE.pauseRequestInFlight = false;
+        renderStatus(STATE.lastStatus || { status: 'running' });
+      }
     }
   }
 
@@ -567,7 +555,7 @@
   function boot() {
     if (booted) return;
     booted = true;
-    patchWorkspaceNavigation();
+    bindWorkspaceLifecycle();
     ensureEntryButton();
     // [轮询自愈 20260904] 浏览器会把后台标签页的定时器节流到分钟级，切回
     // 前台时屏幕上的状态可能已滞后数分钟。页面重新可见时立即补一次刷新，

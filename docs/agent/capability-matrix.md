@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 4.5.0
-- **Contract Hash**: `66c86ece454ad447`
+- **Agent API Version**: 5.0.0
+- **Contract Hash**: `a5c6a1718807319b`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -18,26 +18,26 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `generation.status` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/generation/{stage}/status` | `ppt_generation_status` | Yes | `generation status` | `generation_control.status` | No | No |
 | `generation.stop` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/generation/{stage}/stop` | `ppt_generation_stop` | Yes | `generation stop` | `generation_control.request_stop` | No | No |
 | `identity.get` | 1.0 | stable | GET | `/api/agent/v1/identity` | `ppt_identity_get` | Yes | `identity` | `agent_api.auth / account_service` | No | No |
-| `project.create` | 1.7 | stable | POST | `/api/agent/v1/projects` | `ppt_project_create` | Yes | `project create` | `project_service.ProjectService.create` | No | No |
-| `project.list` | 1.5 | stable | GET | `/api/agent/v1/projects` | `ppt_project_list` | Yes | `project list` | `project_service.ProjectService.list` | No | No |
+| `project.create` | 1.8 | stable | POST | `/api/agent/v1/projects` | `ppt_project_create` | Yes | `project create` | `project_service.ProjectService.create` | No | No |
+| `project.list` | 1.6 | stable | GET | `/api/agent/v1/projects` | `ppt_project_list` | Yes | `project list` | `project_service.ProjectService.list` | No | No |
 | `project.get` | 1.3 | stable | GET | `/api/agent/v1/projects/{project_id}` | `ppt_project_get` | Yes | `project show` | `project_service.ProjectService.get` | No | No |
-| `project.update` | 1.3 | stable | PATCH | `/api/agent/v1/projects/{project_id}` | `ppt_project_update` | Yes | `project update` | `project_service.ProjectService.update` | No | No |
+| `project.update` | 1.4 | stable | PATCH | `/api/agent/v1/projects/{project_id}` | `ppt_project_update` | Yes | `project update` | `project_service.ProjectService.update` | No | No |
 | `source.set` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/source` | `ppt_source_set` | Yes | `source set` | `article_service.import_article / generate_article_from_topic` | No | No |
-| `pipeline.run` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/runs` | `ppt_pipeline_run` | Yes | `run start` | `one_click_orchestrator.start_one_click` | Yes | No |
+| `pipeline.run` | 1.2 | stable | POST | `/api/agent/v1/projects/{project_id}/runs` | `ppt_pipeline_run` | Yes | `run start` | `one_click_orchestrator.start_one_click` | Yes | No |
 | `pipeline.status` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/runs/latest` | `ppt_pipeline_status` | Yes | `run status` | `one_click_orchestrator.get_one_click_status` | No | No |
 | `pipeline.resume` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/runs/latest/resume` | `ppt_pipeline_resume` | Yes | `run resume` | `one_click_orchestrator.start_one_click` | Yes | No |
 | `pipeline.stream` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/runs/latest/stream` | `ppt_pipeline_stream` | No | `run stream` | `agent_api.routes.agent_pipeline_stream` | Yes | No |
-| `checkpoint.approve` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/checkpoints/{checkpoint}/approve` | `ppt_checkpoint_approve` | Yes | `approve` | `one_click_orchestrator (stage gating)` | No | No |
+| `checkpoint.approve` | 2.0 | stable | POST | `/api/agent/v1/projects/{project_id}/checkpoints/{checkpoint}/approve` | `ppt_checkpoint_approve` | Yes | `approve` | `one_click_orchestrator (stage gating)` | No | No |
 | `stage.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/stages/{stage}` | `ppt_stage_get` | Yes | `stage get` | `various service read functions` | No | No |
 | `image.regenerate` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/images/{slide_id}/regenerate` | `ppt_image_regenerate` | Yes | `image regenerate` | `image_workflow_service.generate_slide_image` | Yes | No |
-| `narration.update` | 1.1 | stable | PATCH | `/api/agent/v1/projects/{project_id}/narration/{slide_id}` | `ppt_narration_update` | Yes | `narration update` | `storyboard_service.update_narration` | No | No |
-| `tts.synthesize` | 2.0 | stable | POST | `/api/agent/v1/projects/{project_id}/tts` | `ppt_tts_synthesize` | Yes | `tts synthesize` | `tts_service.TtsAsyncService.create_job` | Yes | No |
+| `narration.update` | 1.2 | stable | PATCH | `/api/agent/v1/projects/{project_id}/narration/{slide_id}` | `ppt_narration_update` | Yes | `narration update` | `narration_service.build_slide_narration_update` | No | No |
+| `tts.synthesize` | 2.1 | stable | POST | `/api/agent/v1/projects/{project_id}/tts` | `ppt_tts_synthesize` | Yes | `tts synthesize` | `tts_service.TtsAsyncService.create_job` | Yes | No |
 | `video.render` | 2.2 | stable | POST | `/api/agent/v1/projects/{project_id}/videos/render` | `ppt_video_render` | Yes | `video render` | `video_render_service.start_render` | Yes | No |
 | `artifacts.list` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/artifacts` | `ppt_artifacts_list` | Yes | `artifacts list` | `database.ArtifactRecord` | No | No |
 | `artifact.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/artifacts/{artifact_id}` | `ppt_artifact_get` | Yes | `artifact get` | `database.ArtifactRecord` | No | No |
 | `diagnostics` | 1.0 | stable | GET | `/api/agent/v1/diagnostics` | `ppt_diagnostics` | Yes | `diagnostics` | `agent_api.routes.get_diagnostics` | No | No |
-| `digital_human.config.get` | 1.3 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_get` | Yes | `digital-human config` | `digital_human_routes.router` | No | No |
-| `digital_human.config.update` | 1.3 | stable | PATCH | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_update` | Yes | `digital-human config --set` | `digital_human_routes.router` | No | No |
+| `digital_human.config.get` | 1.4 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_get` | Yes | `digital-human config` | `digital_human_routes.router` | No | No |
+| `digital_human.config.update` | 1.4 | stable | PATCH | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_update` | Yes | `digital-human config --set` | `digital_human_routes.router` | No | No |
 | `digital_human.health` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/health` | `ppt_digital_human_health` | Yes | `digital-human health` | `digital_human_client.get_digital_human_client` | No | No |
 | `digital_human.generate` | 2.1 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/generate-full` | `ppt_digital_human_generate` | Yes | `digital-human generate` | `digital_human_routes.generate_dh_full` | Yes | No |
 | `project.delete` | 1.1 | stable | DELETE | `/api/agent/v1/projects/{project_id}` | `ppt_project_delete` | Yes | `project delete` | `project_service.ProjectService.delete` | No | Yes |
@@ -48,8 +48,8 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `artifact.download` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/artifacts/{artifact_id}/content` | `ppt_artifact_download` | No | `artifact download` | `agent_api.routes.agent_download_artifact` | No | No |
 | `article.settings.get` | 1.0 | stable | GET | `/api/agent/v1/article/settings` | `ppt_article_settings_get` | Yes | `article settings` | `article_service.get_article_generation_settings` | No | No |
 | `article.settings.update` | 1.0 | stable | PUT | `/api/agent/v1/article/settings` | `ppt_article_settings_update` | Yes | `article settings --set` | `article_service.update_article_generation_settings` | No | No |
-| `article.result.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/article` | `ppt_article_get` | Yes | `article show` | `article_service.get_step1_result` | No | No |
-| `article.result.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/article` | `ppt_article_update` | Yes | `article update` | `article_service.update_step1_result` | No | No |
+| `article.result.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/article` | `ppt_article_get` | Yes | `article show` | `article_service.get_step1_result` | No | No |
+| `article.result.update` | 1.1 | stable | PUT | `/api/agent/v1/projects/{project_id}/article` | `ppt_article_update` | Yes | `article update` | `article_service.update_step1_result` | No | No |
 | `storyboard.templates.list` | 1.0 | stable | GET | `/api/agent/v1/storyboard/templates` | `ppt_storyboard_templates_list` | Yes | `storyboard templates` | `storyboard_service.get_storyboard_templates` | No | No |
 | `storyboard.templates.save` | 1.0 | stable | POST | `/api/agent/v1/storyboard/templates` | `ppt_storyboard_templates_save` | Yes | `storyboard template-save` | `storyboard_service.save_storyboard_template` | No | No |
 | `storyboard.templates.delete` | 1.0 | stable | DELETE | `/api/agent/v1/storyboard/templates/{template_id}` | `ppt_storyboard_templates_delete` | Yes | `storyboard template-delete` | `storyboard_service.delete_storyboard_template` | No | No |
@@ -67,35 +67,35 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `storyboard.visual.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/storyboard/visual` | `ppt_storyboard_visual_get` | Yes | `storyboard visual` | `storyboard_service.get_step2_visual_plan` | No | No |
 | `storyboard.visual.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/storyboard/visual` | `ppt_storyboard_visual_update` | Yes | `storyboard visual --set` | `storyboard_service.update_step2_visual_plan` | No | No |
 | `storyboard.visual.execute` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/storyboard/visual/execute` | `ppt_storyboard_visual_execute` | Yes | `storyboard visual-execute` | `storyboard_service.execute_step2_visual_plan` | Yes | No |
-| `storyboard.compose` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/storyboard/compose` | `ppt_storyboard_compose` | Yes | `storyboard compose` | `storyboard_service.compose_step2_visual_contract` | Yes | No |
+| `storyboard.compose` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/storyboard/compose` | `ppt_storyboard_compose` | Yes | `storyboard compose` | `storyboard_service.compose_step2_visual_contract` | Yes | No |
 | `storyboard.preview` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/storyboard/preview` | `ppt_storyboard_preview` | Yes | `storyboard preview` | `storyboard_service.get_step2_prompt_preview` | No | No |
 | `storyboard.contract.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/storyboard/contract` | `ppt_storyboard_contract_get` | Yes | `storyboard contract` | `storyboard_service.get_step2_result` | No | No |
-| `storyboard.contract.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/storyboard/contract` | `ppt_storyboard_contract_update` | Yes | `storyboard contract --set` | `storyboard_service.update_step2_result` | No | No |
+| `storyboard.contract.update` | 1.1 | stable | PUT | `/api/agent/v1/projects/{project_id}/storyboard/contract` | `ppt_storyboard_contract_update` | Yes | `storyboard contract --set` | `storyboard_service.update_step2_result` | No | No |
 | `storyboard.contract.repair` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/storyboard/contract/repair` | `ppt_storyboard_contract_repair` | Yes | `storyboard contract-repair` | `storyboard_service.repair_step2_result` | No | No |
 | `storyboard.skeleton.submit` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/storyboard/manual-skeleton` | `ppt_storyboard_skeleton_submit` | Yes | `storyboard skeleton` | `storyboard_service.submit_step2_manual_skeleton` | No | No |
 | `storyboard.execute` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/storyboard/execute` | `ppt_storyboard_execute` | Yes | `storyboard execute-legacy` | `storyboard_service.execute_step2` | Yes | No |
-| `narration.init` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/narration/init` | `ppt_narration_init` | Yes | `narration init` | `narration_service.init_step6_narration` | No | No |
-| `narration.result.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/narration` | `ppt_narration_result_get` | Yes | `narration show` | `narration_service.get_step6_result` | No | No |
-| `narration.result.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/narration` | `ppt_narration_result_update` | Yes | `narration update-result` | `narration_service.update_step6_result` | No | No |
-| `narration.repair` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/narration/repair` | `ppt_narration_repair` | Yes | `narration repair` | `narration_service.repair_step6_result` | No | No |
+| `narration.init` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/narration/init` | `ppt_narration_init` | Yes | `narration init` | `narration_service.init_step6_narration` | No | No |
+| `narration.result.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/narration` | `ppt_narration_result_get` | Yes | `narration show` | `narration_service.get_step6_result` | No | No |
+| `narration.result.update` | 2.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/narration` | `ppt_narration_result_update` | Yes | `narration update-result` | `narration_service.update_step6_result` | No | No |
+| `narration.repair` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/narration/repair` | `ppt_narration_repair` | Yes | `narration repair` | `narration_service.repair_step6_result` | No | No |
 | `narration.annotation_settings.get` | 1.0 | stable | GET | `/api/agent/v1/narration-annotation/settings` | `ppt_narration_annotation_settings_get` | Yes | `narration annotation-settings` | `narration_service.get_narration_annotation_settings` | No | No |
 | `narration.annotation_settings.update` | 1.0 | stable | PUT | `/api/agent/v1/narration-annotation/settings` | `ppt_narration_annotation_settings_update` | Yes | `narration annotation-settings --set` | `narration_service.update_narration_annotation_settings` | No | No |
-| `narration.annotate` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/narration/annotate` | `ppt_narration_annotate` | Yes | `narration annotate` | `narration_service.annotate_step6_narration` | Yes | No |
-| `tts.sync_synthesize` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/tts/sync` | `ppt_tts_sync_synthesize` | Yes | `tts synthesize-sync` | `tts_service.synthesize_tts_resumable` | Yes | No |
-| `tts.audio_status.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/tts/audio-status` | `ppt_tts_audio_status_get` | Yes | `tts audio-status` | `tts_service.get_tts_audio_status` | No | No |
-| `tts.audio.confirm` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/tts/confirm` | `ppt_tts_audio_confirm` | Yes | `tts confirm` | `tts_service.confirm_tts_audio` | No | No |
+| `narration.annotate` | 1.2 | stable | POST | `/api/agent/v1/projects/{project_id}/narration/annotate` | `ppt_narration_annotate` | Yes | `narration annotate` | `narration_service.annotate_step6_narration` | Yes | No |
+| `tts.sync_synthesize` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/tts/sync` | `ppt_tts_sync_synthesize` | Yes | `tts synthesize-sync` | `tts_service.synthesize_tts_exclusive` | Yes | No |
+| `tts.audio_status.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/tts/audio-status` | `ppt_tts_audio_status_get` | Yes | `tts audio-status` | `tts_service.get_tts_audio_status` | No | No |
+| `tts.audio.confirm` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/tts/confirm` | `ppt_tts_audio_confirm` | Yes | `tts confirm` | `tts_service.confirm_tts_exclusive` | No | No |
 | `media.background.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/media/background` | `ppt_media_background_get` | Yes | `media background` | `visual_settings_service.VisualSettingsService.get` | No | No |
 | `media.background.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/media/background` | `ppt_media_background_update` | Yes | `media background --set` | `visual_settings_service.VisualSettingsService.update_background` | No | No |
 | `media.subtitles.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/media/subtitles` | `ppt_media_subtitles_get` | Yes | `media subtitles` | `visual_settings_service.VisualSettingsService.get_subtitles` | No | No |
 | `media.subtitles.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/media/subtitles` | `ppt_media_subtitles_update` | Yes | `media subtitles --set` | `visual_settings_service.VisualSettingsService.update_subtitles` | No | No |
-| `video.list` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/videos` | `ppt_video_list` | Yes | `video list` | `video_render_service.VideoRenderService.list_videos` | No | No |
+| `video.list` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/videos` | `ppt_video_list` | Yes | `video list` | `video_render_service.VideoRenderService.list_videos` | No | No |
 | `video.download` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/videos/{filename}/content` | `ppt_video_download` | No | `video download` | `video_render_service.VideoRenderService.video_download` | No | No |
-| `video.status.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/video/status` | `ppt_video_status_get` | Yes | `video status` | `video_render_service.VideoRenderService.final_video_status` | No | No |
+| `video.status.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/video/status` | `ppt_video_status_get` | Yes | `video status` | `video_render_service.VideoRenderService.final_video_status` | No | No |
 | `video.speed` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/videos/{filename}/speed` | `ppt_video_speed` | Yes | `video speed` | `video_render_service.VideoRenderService.create_speed_adjusted_video` | Yes | No |
 | `video.delete` | 1.0 | stable | DELETE | `/api/agent/v1/projects/{project_id}/videos/{filename}` | `ppt_video_delete` | Yes | `video delete` | `video_render_service.VideoRenderService.delete_video` | No | Yes |
 | `pptx.readiness` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/pptx/readiness` | `ppt_pptx_readiness` | Yes | `pptx readiness` | `pptx_service.PptxExportService.readiness` | No | No |
 | `pptx.export.create` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/pptx/exports` | `ppt_pptx_export_create` | Yes | `pptx export` | `pptx_service.PptxExportService.create_export` | Yes | No |
-| `pptx.exports.list` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/pptx/exports` | `ppt_pptx_exports_list` | Yes | `pptx exports` | `pptx_service.PptxExportService.list_exports` | No | No |
+| `pptx.exports.list` | 2.0 | stable | GET | `/api/agent/v1/projects/{project_id}/pptx/exports` | `ppt_pptx_exports_list` | Yes | `pptx exports` | `pptx_service.PptxExportService.list_exports` | No | No |
 | `pptx.export.download` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/pptx/exports/{artifact_id}/content` | `ppt_pptx_export_download` | No | `pptx download` | `pptx_service.PptxExportService.download_export` | No | No |
 | `pptx.exports.delete` | 1.0 | stable | DELETE | `/api/agent/v1/projects/{project_id}/pptx/exports/{artifact_id}` | `ppt_pptx_exports_delete` | Yes | `pptx delete` | `pptx_service.PptxExportService.delete_export` | No | Yes |
 | `pptx.jobs.list` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/pptx/jobs` | `ppt_pptx_jobs_list` | Yes | `pptx jobs` | `pptx_service.PptxExportService.list_jobs` | No | No |
@@ -118,7 +118,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `image.candidate.apply` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/images/apply-candidate` | `ppt_image_candidate_apply` | Yes | `image apply-candidate` | `image_workflow_service.apply_slide_candidate` | No | No |
 | `image.candidate.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/images/{slide_id}/candidate` | `ppt_image_candidate_get` | No | `image candidate` | `image_workflow_service.get_slide_candidate_file` | No | No |
 | `image.download_all` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/images/download` | `ppt_image_download_all` | No | `image download-all` | `image_workflow_service.download_all_slide_images` | No | No |
-| `image.delete_all` | 1.0 | stable | DELETE | `/api/agent/v1/projects/{project_id}/images` | `ppt_image_delete_all` | Yes | `image delete-all` | `image_workflow_service.delete_all_slide_images` | No | Yes |
+| `image.delete_all` | 1.1 | stable | DELETE | `/api/agent/v1/projects/{project_id}/images` | `ppt_image_delete_all` | Yes | `image delete-all` | `image_workflow_service.delete_all_slide_images` | No | Yes |
 | `image.delete` | 1.0 | stable | DELETE | `/api/agent/v1/projects/{project_id}/images/{slide_id}` | `ppt_image_delete` | Yes | `image delete` | `image_workflow_service.delete_slide_image` | No | Yes |
 | `image.list` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/images` | `ppt_image_list` | Yes | `image list` | `image_workflow_service.get_all_images` | No | No |
 | `image.order.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/image-order` | `ppt_image_order_update` | Yes | `image order --set` | `image_workflow_service.update_step3_image_order` | No | No |
@@ -172,12 +172,12 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `ip.image.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/ip-characters/{character_id}/image` | `ppt_ip_image_get` | No | `ip image` | `ip_character_routes.get_ip_character_image` | No | No |
 | `mask.settings.get` | 1.0 | stable | GET | `/api/agent/v1/ai-mask/settings` | `ppt_mask_settings_get` | Yes | `mask settings` | `ai_mask_config.ai_mask_config_payload` | No | No |
 | `mask.settings.update` | 1.0 | stable | PUT | `/api/agent/v1/ai-mask/settings` | `ppt_mask_settings_update` | Yes | `mask settings --set` | `ai_mask_config.save_ai_mask_settings` | No | No |
-| `mask.annotate` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/annotate` | `ppt_mask_annotate` | Yes | `mask annotate` | `ai_mask_service.AiMaskTaskService.annotate_project` | Yes | No |
+| `mask.annotate` | 1.2 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/annotate` | `ppt_mask_annotate` | Yes | `mask annotate` | `ai_mask_service.AiMaskTaskService.annotate_project` | Yes | No |
 | `mask.semantic_blocks` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/semantic-blocks` | `ppt_mask_semantic_blocks` | Yes | `mask semantic-blocks` | `mask_manifest_service.semantic_blocks_project` | No | No |
-| `mask.result.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/mask` | `ppt_mask_result_get` | Yes | `mask show` | `mask_manifest_service.get_step5_result` | No | No |
-| `mask.result.repair` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/repair` | `ppt_mask_result_repair` | Yes | `mask repair` | `mask_manifest_service.repair_step5_result` | No | No |
-| `mask.draft.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/mask/draft` | `ppt_mask_draft_update` | Yes | `mask draft --set` | `mask_manifest_service.update_step5_draft` | No | No |
-| `mask.result.update` | 1.1 | stable | PUT | `/api/agent/v1/projects/{project_id}/mask` | `ppt_mask_result_update` | Yes | `mask save` | `mask_manifest_service.update_step5_result` | No | No |
+| `mask.result.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/mask` | `ppt_mask_result_get` | Yes | `mask show` | `mask_manifest_service.get_step5_result` | No | No |
+| `mask.result.repair` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/repair` | `ppt_mask_result_repair` | Yes | `mask repair` | `mask_manifest_service.repair_step5_result` | No | No |
+| `mask.draft.update` | 2.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/mask/draft` | `ppt_mask_draft_update` | Yes | `mask draft --set` | `mask_manifest_service.update_step5_draft` | No | No |
+| `mask.result.update` | 2.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/mask` | `ppt_mask_result_update` | Yes | `mask save` | `mask_manifest_service.update_step5_result` | No | No |
 | `mask.preview.build` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/previews/{slide_id}` | `ppt_mask_preview_build` | Yes | `mask preview-build` | `mask_preview_service.build_step5_mask_preview` | No | No |
 | `mask.preview.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/mask/previews/{slide_id}/content` | `ppt_mask_preview_get` | No | `mask preview` | `mask_preview_service.get_step5_mask_preview_path` | No | No |
 | `mask.smart_selection` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/slides/{slide_id}/smart-selection` | `ppt_mask_smart_selection` | Yes | `mask smart-select` | `ai_mask_segmentation_backend.run_smart_selection` | No | No |
@@ -224,7 +224,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `chapter.move` | 1.0 | stable | POST | `/api/agent/v1/chapters/{chapter_id}/move` | `ppt_chapter_move` | Yes | `chapter move` | `course_routes.move_chapter` | No | No |
 | `project.move` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/move` | `ppt_project_move` | Yes | `project move` | `course_routes.move_project` | No | No |
 | `project.reorder` | 1.0 | stable | PATCH | `/api/agent/v1/projects/reorder` | `ppt_project_reorder` | Yes | `project reorder` | `course_routes.reorder_projects` | No | No |
-| `config.list` | 1.0 | stable | GET | `/api/agent/v1/creation-configs` | `ppt_config_list` | Yes | `config list` | `creation_config_routes.list_creation_configs` | No | No |
+| `config.list` | 1.1 | stable | GET | `/api/agent/v1/creation-configs` | `ppt_config_list` | Yes | `config list` | `creation_config_routes.list_creation_configs` | No | No |
 | `config.default_payload.get` | 1.0 | stable | GET | `/api/agent/v1/creation-configs/default-payload` | `ppt_config_default_payload_get` | Yes | `config default-payload` | `creation_config_routes.get_default_creation_config_payload` | No | No |
 | `config.create` | 1.0 | stable | POST | `/api/agent/v1/creation-configs` | `ppt_config_create` | Yes | `config create` | `creation_config_routes.create_creation_config` | No | No |
 | `config.import` | 1.0 | stable | POST | `/api/agent/v1/creation-configs/import` | `ppt_config_import` | Yes | `config import` | `creation_config_routes.import_creation_config` | No | No |
@@ -236,7 +236,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `config.archive` | 1.0 | stable | PUT | `/api/agent/v1/creation-configs/{package_id}/archive` | `ppt_config_archive` | Yes | `config archive` | `creation_config_routes.archive_creation_config` | No | No |
 | `config.delete` | 1.0 | stable | DELETE | `/api/agent/v1/creation-configs/{package_id}` | `ppt_config_delete` | Yes | `config delete` | `creation_config_routes.delete_creation_config` | No | Yes |
 | `config.resolve` | 1.0 | stable | POST | `/api/agent/v1/creation-configs/{package_id}/resolve` | `ppt_config_resolve` | Yes | `config resolve` | `creation_config_routes.resolve_creation_config` | No | No |
-| `pipeline.pause` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/runs/latest/pause` | `ppt_pipeline_pause` | Yes | `run pause` | `one_click_routes.pause_one_click_route` | No | No |
+| `pipeline.pause` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/runs/latest/pause` | `ppt_pipeline_pause` | Yes | `run pause` | `one_click_routes.pause_one_click_route` | No | No |
 | `pipeline.statuses.list` | 1.0 | stable | GET | `/api/agent/v1/one-click-statuses` | `ppt_pipeline_statuses_list` | Yes | `run statuses` | `one_click_routes.batch_one_click_status_route` | No | No |
 | `media.background_config.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/storyboard-background` | `ppt_media_background_config_get` | Yes | `media background-config` | `storyboard_background.get_background` | No | No |
 | `media.background_config.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/storyboard-background` | `ppt_media_background_config_update` | Yes | `media background-config --set` | `storyboard_background.put_background` | No | No |
@@ -255,10 +255,10 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `settings.tts.test` | 1.0 | stable | POST | `/api/agent/v1/settings/test-tts` | `ppt_settings_tts_test` | Yes | `settings test-tts` | `settings_service.test_tts_connection` | No | No |
 | `settings.comfyui_workflow.get` | 1.0 | stable | GET | `/api/agent/v1/settings/comfyui-tts-workflow` | `ppt_settings_comfyui_workflow_get` | Yes | `settings comfyui-workflow` | `settings_routes.get_comfyui_tts_workflow` | No | No |
 | `settings.comfyui_workflow.upload` | 1.0 | stable | POST | `/api/agent/v1/settings/comfyui-tts-workflow` | `ppt_settings_comfyui_workflow_upload` | No | `settings comfyui-workflow-upload` | `settings_routes.upload_comfyui_tts_workflow` | No | No |
-| `credentials.list` | 1.0 | stable | GET | `/api/agent/v1/credentials` | `ppt_credentials_list` | Yes | `credentials list` | `credential_routes.list_credentials` | No | No |
+| `credentials.list` | 1.1 | stable | GET | `/api/agent/v1/credentials` | `ppt_credentials_list` | Yes | `credentials list` | `credential_routes.list_credentials` | No | No |
 | `credentials.create` | 1.0 | stable | POST | `/api/agent/v1/credentials` | `ppt_credentials_create` | Yes | `credentials create` | `credential_routes.create_credential` | No | No |
 | `credentials.update` | 1.0 | stable | PUT | `/api/agent/v1/credentials` | `ppt_credentials_update` | Yes | `credentials --set` | `credential_routes.update_credential` | No | No |
-| `connections.list` | 1.0 | stable | GET | `/api/agent/v1/model-connections` | `ppt_connections_list` | Yes | `connections list` | `model_connection_routes.list_model_connections` | No | No |
+| `connections.list` | 1.1 | stable | GET | `/api/agent/v1/model-connections` | `ppt_connections_list` | Yes | `connections list` | `model_connection_routes.list_model_connections` | No | No |
 | `connections.create` | 1.0 | stable | POST | `/api/agent/v1/model-connections` | `ppt_connections_create` | Yes | `connections create` | `model_connection_routes.create_model_connection` | No | No |
 | `connections.get` | 1.0 | stable | GET | `/api/agent/v1/model-connections/{connection_id}` | `ppt_connections_get` | Yes | `connections show` | `model_connection_routes.get_model_connection` | No | No |
 | `connections.update` | 1.0 | stable | PUT | `/api/agent/v1/model-connections/{connection_id}` | `ppt_connections_update` | Yes | `connections --set` | `model_connection_routes.update_model_connection` | No | No |
@@ -269,7 +269,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `connections.delete` | 1.0 | stable | DELETE | `/api/agent/v1/model-connections/{connection_id}` | `ppt_connections_delete` | Yes | `connections delete` | `model_connection_routes.delete_model_connection` | No | Yes |
 | `diagnostics.runtime` | 1.0 | stable | GET | `/api/agent/v1/runtime/diagnostics` | `ppt_diagnostics_runtime` | Yes | `diagnostics runtime` | `diagnostics_routes.runtime_diagnostics` | No | No |
 | `diagnostics.governor` | 1.0 | stable | GET | `/api/agent/v1/diagnostics/generation-governor` | `ppt_diagnostics_governor` | Yes | `diagnostics governor` | `diagnostics_routes.generation_governor_snapshot` | No | No |
-| `diagnostics.error_log` | 1.0 | stable | GET | `/api/agent/v1/error-log` | `ppt_diagnostics_error_log` | Yes | `diagnostics error-log` | `diagnostics_routes.get_error_log` | No | No |
+| `diagnostics.error_log` | 1.1 | stable | GET | `/api/agent/v1/error-log` | `ppt_diagnostics_error_log` | Yes | `diagnostics error-log` | `diagnostics_routes.get_error_log` | No | No |
 | `diagnostics.error_log.latest` | 1.0 | stable | GET | `/api/agent/v1/error-log/latest` | `ppt_diagnostics_error_log_latest` | No | `diagnostics latest-error` | `diagnostics_routes.get_latest_error_log` | No | No |
 | `project.impacts.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/impacts` | `ppt_project_impacts_get` | Yes | `project impacts` | `project_routes.get_project_impacts` | No | No |
 | `project.impacts.reuse_preview` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/impacts/storyboard-reuse-preview` | `ppt_project_impacts_reuse_preview` | Yes | `project reuse-preview` | `project_routes.preview_storyboard_reuse` | No | No |
@@ -278,14 +278,14 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `project.impacts.image_reuse_confirm` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/impacts/reuse-image` | `ppt_project_impacts_image_reuse_confirm` | Yes | `project image-reuse-confirm` | `project_routes.confirm_storyboard_image_reuse` | No | No |
 | `project.ai_mode.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/ai-mode` | `ppt_project_ai_mode_get` | Yes | `project ai-mode` | `project_routes.get_project_ai_mode` | No | No |
 | `project.change_preview` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/change-preview` | `ppt_project_change_preview` | Yes | `project change-preview` | `agent_workflow_service.preview_storyboard_change` | No | No |
-| `project.ai_mode.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/ai-mode` | `ppt_project_ai_mode_update` | Yes | `project ai-mode --set` | `project_routes.update_project_ai_mode` | No | No |
+| `project.ai_mode.update` | 1.1 | stable | PUT | `/api/agent/v1/projects/{project_id}/ai-mode` | `ppt_project_ai_mode_update` | Yes | `project ai-mode --set` | `project_routes.update_project_ai_mode` | No | No |
 | `accounts.list` | 1.0 | stable | GET | `/api/agent/v1/accounts` | `ppt_accounts_list` | Yes | `accounts list` | `account_routes.accounts` | No | No |
 | `accounts.current` | 1.0 | stable | GET | `/api/agent/v1/accounts/current` | `ppt_accounts_current` | Yes | `accounts current` | `account_routes.current_account` | No | No |
 | `accounts.create` | 1.0 | stable | POST | `/api/agent/v1/accounts` | `ppt_accounts_create` | Yes | `accounts create` | `account_routes.account_create` | No | No |
 | `accounts.provision` | 1.0 | stable | POST | `/api/agent/v1/accounts/provision` | `ppt_accounts_provision` | Yes | `accounts provision` | `account_routes.account_provision_from_current` | No | No |
 | `accounts.rename` | 1.0 | stable | PUT | `/api/agent/v1/accounts/{account_id}` | `ppt_accounts_rename` | Yes | `accounts rename` | `account_routes.account_rename` | No | No |
 | `accounts.delete` | 1.0 | stable | DELETE | `/api/agent/v1/accounts/{account_id}` | `ppt_accounts_delete` | Yes | `accounts delete` | `account_routes.account_delete` | No | Yes |
-| `accounts.default_config.update` | 1.0 | stable | PUT | `/api/agent/v1/accounts/{account_id}/default-config` | `ppt_accounts_default_config_update` | Yes | `accounts default-config` | `account_routes.account_default_config` | No | No |
+| `accounts.default_config.update` | 1.1 | stable | PUT | `/api/agent/v1/accounts/{account_id}/default-config` | `ppt_accounts_default_config_update` | Yes | `accounts default-config` | `account_routes.account_default_config` | No | No |
 | `accounts.agent_token.create` | 1.0 | stable | POST | `/api/agent/v1/accounts/{account_id}/agent-tokens` | `ppt_accounts_agent_token_create` | Yes | `accounts agent-token` | `account_routes.account_agent_token` | No | No |
 
 ## Pipeline Checkpoints
@@ -303,7 +303,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 
 The registry contributes **233** stable capability tools, plus the fixed search/describe/invoke discovery tools:
 
-- `ppt_project_state` — Observe eight visible steps, saved internal statuses, source-owned artifact checks, resource hashes, annotation decision, optional presenter readiness (motion/presenter/audio issues), render blocking reasons, pending impacts and authorized candidate actions. Read-only; not a render-success guarantee or a global concurrency lock. Actions marked requires_input need additional schema-valid input.
+- `ppt_project_state` — Observe eight visible steps, source-owned checks, annotation decision, optional presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.
 - `ppt_operation_get` — Read an exact durable job or pipeline run by operation_id; never substitute latest.
 - `ppt_operation_list` — List project operations across durable jobs and pipeline history, with pagination.
 - `ppt_operation_cancel` — Request exact TTS/video cancellation at a safe boundary. accepted does not imply cancelled; poll operation.get. Other producers explicitly report unsupported.
@@ -315,15 +315,15 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_project_get` — Get project details including article/contract status, slide IDs, and mask mode.
 - `ppt_project_update` — Update project name, description, AI mode, production mode, or presentation mode.
 - `ppt_source_set` — Set project source content — either direct article text or a topic for AI generation.
-- `ppt_pipeline_run` — Start or resume the automated pipeline. Supports stop_at checkpoints.
-- `ppt_pipeline_status` — Get current pipeline status including stage progress and blocking errors.
-- `ppt_pipeline_resume` — Resume a paused or failed pipeline from the last checkpoint.
-- `ppt_checkpoint_approve` — Approve or reject a pipeline checkpoint to continue or halt.
+- `ppt_pipeline_run` — Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs.
+- `ppt_pipeline_status` — Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task.
+- `ppt_pipeline_resume` — Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume.
+- `ppt_checkpoint_approve` — Approve or reject the current checkpoint using its exact operation_id and review_revision from pipeline.status. Stale requests are rejected. If the reviewed inputs change before the worker starts the next stage, the same run returns to review without running that stage. Final video approval publishes only the reviewed result.
 - `ppt_stage_get` — Get detailed data for a specific pipeline stage (storyboard, narration, etc.).
 - `ppt_image_regenerate` — Regenerate a single slide image with optional modification instruction.
-- `ppt_narration_update` — Update narration text for a specific slide.
-- `ppt_tts_synthesize` — Submit durable background TTS synthesis for the whole project. Returns operation_id for operation.get; slide_ids is not supported yet.
-- `ppt_video_render` — Start video rendering for the project. Submission is rejected when image provenance, audio confirmation or an enabled digital-human presenter (motion/presenter/audio freshness) is not ready.
+- `ppt_narration_update` — Update one slide’s spoken beat text and preserve the existing beat IDs. Multi-beat input requires one line per beat.
+- `ppt_tts_synthesize` — Submit durable TTS for an entire project or exactly one selected slide. Use force to bypass reuse. A shared ownership gate rejects overlap with one-click or synchronous synthesis without leaving a phantom operation; returns operation_id.
+- `ppt_video_render` — Start a full-length rendering job pinned to the current project inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.
 - `ppt_artifacts_list` — List registered project artifacts with exact per-artifact resource URIs, never substituting the latest output. Hashes are computed by artifact.get.
 - `ppt_artifact_get` — Get exact artifact metadata, controlled download path and current SHA-256. Hash is null when its file is unavailable; no arbitrary file paths are accepted.
 - `ppt_diagnostics` — Get system diagnostics including API version, capabilities, and health checks.
@@ -331,11 +331,11 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_digital_human_config_update` — Configure live footage with LatentSync 1.6 or direct presenter-video upload. Only supplied fields change.
 - `ppt_digital_human_health` — Check presenter worker availability and the LatentSync 1.6 runtime files.
 - `ppt_digital_human_generate` — Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.
-- `ppt_project_delete` — Delete a project and its derived artifacts with optional revision checking and account-scoped idempotent replay. Stale records can be removed when both recorded and current run directories are absent. Destructive and irreversible.
+- `ppt_project_delete` — Delete a project and derived artifacts with revision checking and account-scoped replay. Active production prevents deletion. Stale records may be removed only when both recorded and current project directories are absent.
 - `ppt_checkpoint_list` — List the pipeline checkpoints available for a project.
 - `ppt_article_settings_get` — Read the global article-generation System Content prompt.
 - `ppt_article_settings_update` — Replace the global article-generation System Content prompt; blank content is rejected.
-- `ppt_article_get` — Read the project article source (title, summary, content). success=false with message when no article is imported yet.
+- `ppt_article_get` — Read the project article source and effective article-generation prompt/scope. success=false with a message and the prompt settings when no article is imported yet.
 - `ppt_article_update` — Replace the project article content; an identical save is a no-op without downstream invalidation, a changed save invalidates Step 2+ artifacts.
 - `ppt_storyboard_templates_list` — List reusable storyboard structure templates (rules + profile YAML).
 - `ppt_storyboard_templates_save` — Create or update a storyboard template by name; built-in template names cannot be overwritten.
@@ -357,31 +357,31 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_storyboard_compose` — Compose and persist the Visual Contract from the stored script and visual plans, run contract validation, and apply downstream invalidation; stale visual plans are rejected before any write.
 - `ppt_storyboard_preview` — Compose the Step 2 LLM request preview (system/user content) from the article plus optional rule/profile overrides, without calling any model.
 - `ppt_storyboard_contract_get` — Read the normalized Visual Contract with its canonical SHA-256 CAS baseline and schema-repair hints; success=false before the first compose.
-- `ppt_storyboard_contract_update` — Save the Visual Contract under CAS: pass the previously read contract_sha256 as expected_contract_sha256; a stale baseline returns 409 with zero side effects, an identical save is a no-op. Manual edits trigger validation, reveal/narration sync and registered downstream impacts.
+- `ppt_storyboard_contract_update` — Save the Visual Contract under CAS: pass the previously read contract_sha256 as expected_contract_sha256; a stale baseline returns 409 with zero side effects, an identical save is a no-op. Set require_valid_contract to validate before publishing (invalid result: 422, previous contract unchanged). Manual draft edits still trigger validation, reveal/narration sync and registered downstream impacts.
 - `ppt_storyboard_contract_repair` — Explicitly persist schema normalization of the stored contract instead of mutating on read; reports whether anything changed.
 - `ppt_storyboard_skeleton_submit` — Manual mode: build a Visual Contract from title + narration slides only (empty visual groups, static pages), set ai_mode=manual and finish Step 2.
 - `ppt_storyboard_execute` — Legacy one-shot composite (script execute + visual execute + compose) kept in parity with the business route; Agents should prefer the two-phase storyboard.script/visual/compose flow which reports intermediate results.
 - `ppt_narration_init` — Initialize Step 6 narration beats from the current Visual Contract.
-- `ppt_narration_result_get` — Read the stored Step 6 narration result (per-slide narration beats and sources).
-- `ppt_narration_result_update` — Save the Step 6 narration result; semantic changes retain the audio confirmation record for hash revalidation, identical saves are no-ops.
+- `ppt_narration_result_get` — Read the stored narration beats, their source text, and narration_sha256 for safe editing.
+- `ppt_narration_result_update` — Save a complete narration snapshot against its exact version. Stable beat IDs survive repeated text; identical saves are no-ops.
 - `ppt_narration_repair` — Explicitly repair/normalize the stored narration result without mutating on read.
 - `ppt_narration_annotation_settings_get` — Read the global AI narration-annotation prompt settings.
 - `ppt_narration_annotation_settings_update` — Update the global AI narration-annotation prompt settings.
-- `ppt_narration_annotate` — Run the AI narration annotation LLM call synchronously; uses the configured provider and the cooperative stop signal.
-- `ppt_tts_sync_synthesize` — Legacy synchronous TTS synthesis kept in parity with the business route; Agents should prefer tts.synthesize which returns a durable operation_id.
-- `ppt_tts_audio_status_get` — Read per-slide TTS audio status including freshness and confirmation state.
-- `ppt_tts_audio_confirm` — Confirm generated slide audio; confirmation validates artifact hashes and is required before rendering.
+- `ppt_narration_annotate` — Annotate current narration delivery without rewriting authored text. Results are rejected if narration or its storyboard changes while the model works.
+- `ppt_tts_sync_synthesize` — Synchronous TTS shares the one-click and durable-job ownership gate and rejects overlap. Prefer tts.synthesize for a durable operation_id.
+- `ppt_tts_audio_status_get` — Read per-slide audio freshness, stale_reason, and confirmation; reuse requires evidence of the current narration input.
+- `ppt_tts_audio_confirm` — Confirm current generated slide audio against artifact and source hashes. Audio from a different narration or voice cannot be confirmed; confirmation cannot run against another active synthesis.
 - `ppt_media_background_get` — Read project visual settings (video_background, slide_title, layout.mode classic_ppt|open_canvas, layout.density standard|dense, 12-blueprint diagram_layouts catalog) and manifest synchronization state.
 - `ppt_media_background_update` — Update project visual settings (video_background, slide_title.enabled, layout.mode classic_ppt|open_canvas, layout.density standard|dense); downstream invalidation follows the registered impact rules.
 - `ppt_media_subtitles_get` — Read project subtitle settings (font, color, position) with preview selection.
 - `ppt_media_subtitles_update` — Update project subtitle settings; identical saves are no-ops.
-- `ppt_video_list` — List rendered videos with freshness metadata; exact artifacts are addressed via artifacts.list.
-- `ppt_video_status_get` — Read the final-video status including the current rendered artifact reference.
+- `ppt_video_list` — List published MP4s, distinguished as full renders, single-slide previews or speed variants, with input freshness.
+- `ppt_video_status_get` — Resolve the same published full-length video as the default download; single-slide previews and speed variants are excluded.
 - `ppt_video_speed` — Create a speed-adjusted MP4 variant of one rendered video; the new file is registered in the artifact registry.
 - `ppt_video_delete` — Delete one rendered MP4 together with its .render.json sidecar and artifact record. Destructive and irreversible.
 - `ppt_pptx_readiness` — Read image-only PPTX export readiness and its blockers.
-- `ppt_pptx_export_create` — Submit a persistent image-only PPTX export job; returns a job id addressable via operation.get and pptx.jobs.get.
-- `ppt_pptx_exports_list` — List completed PPTX export artifacts.
+- `ppt_pptx_export_create` — Submit an image-only or Mask-flow PPTX export with mode-specific input validation; returns an exact job ID.
+- `ppt_pptx_exports_list` — List completed PPTX artifacts with freshness based on the selected export mode and effective inputs.
 - `ppt_pptx_exports_delete` — Delete one PPTX export artifact and its registry record. Destructive and irreversible.
 - `ppt_pptx_jobs_list` — List persistent PPTX/video export jobs with an optional job-type filter.
 - `ppt_pptx_jobs_get` — Read one persistent export job by id; never substitutes the latest job.
@@ -393,12 +393,12 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_image_prompt_settings_get` — Read project Step 3 image-generation prompt settings.
 - `ppt_image_prompt_settings_update` — Update project Step 3 image-generation prompt settings.
 - `ppt_image_prompts_get` — Read the composed per-slide image-generation prompts.
-- `ppt_image_generate` — Generate one slide image synchronously through the generation governor; keeps the raw source pair and registers downstream invalidation.
+- `ppt_image_generate` — Generate one slide image synchronously through the generation governor; keeps source provenance, registers downstream invalidation, and does not automatically resubmit an unknown provider outcome.
 - `ppt_image_change_preview_get` — Read the registered downstream impact preview for replacing one slide image.
 - `ppt_image_recovery_list` — List archived image versions available for geometry reuse on one slide.
 - `ppt_image_geometry_reuse` — Reuse saved element geometry from an archived image for one slide.
-- `ppt_image_candidate_apply` — Apply a reviewed candidate, optionally within pixel regions; regional writes require matching original/candidate SHA-256 and preserve pixels outside those regions.
-- `ppt_image_delete_all` — Delete all slide images with registered downstream invalidation. Destructive and irreversible.
+- `ppt_image_candidate_apply` — Apply a reviewed candidate with its candidate SHA-256 or preview version. Regional writes additionally require matching original SHA-256 and preserve pixels outside those regions.
+- `ppt_image_delete_all` — Delete the exact set of current slide images from a versioned change preview; new/mismatched pages reject the whole operation. Recoverable originals are archived.
 - `ppt_image_delete` — Delete one slide image (query: disposition, expected_version CAS) with downstream invalidation. Destructive and irreversible.
 - `ppt_image_list` — List all slide image states including versions, candidates and confirmation state.
 - `ppt_image_order_update` — Update the slide image ordering payload.
@@ -440,30 +440,30 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_ip_delete` — Delete one project IP character. Destructive.
 - `ppt_mask_settings_get` — Read the global AI Mask settings and migrated prompts.
 - `ppt_mask_settings_update` — Update the global AI Mask settings; recognized legacy defaults migrate, genuine custom prompts are preserved.
-- `ppt_mask_annotate` — Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks); honors the generation governor and cooperative stop signals.
+- `ppt_mask_annotate` — Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. A stale supplied manifest revision is rejected before model work.
 - `ppt_mask_semantic_blocks` — Read or normalize the Step 5 semantic blocks derived from the Reveal Manifest.
-- `ppt_mask_result_get` — Read the stored Step 5 reveal manifest workspace result.
+- `ppt_mask_result_get` — Read the stored Step 5 reveal manifest and its manifest_sha256 revision.
 - `ppt_mask_result_repair` — Explicitly repair the stored Step 5 manifest (stale groups, missing groups) instead of mutating on read.
-- `ppt_mask_draft_update` — Save the Step 5 draft workspace state; a content change registers the mask impact and commits.
-- `ppt_mask_result_update` — Save the final Step 5 manifest; with build_assets=true exact reveal assets are rebuilt before any render.
+- `ppt_mask_draft_update` — Save a complete draft against its exact manifest revision. Effective changes stale the output, not audio.
+- `ppt_mask_result_update` — Save the final Step 5 manifest against its exact revision; build_assets=true rebuilds Reveal assets before rendering.
 - `ppt_mask_preview_build` — Build the exact single-slide mask preview and its report.
 - `ppt_mask_smart_selection` — Generate an exact single-object mask from positive/negative points, optional bbox, and/or concept text prompt via SAM 3.1 / SAM 2 backend; returns 503 when no segmentation backend is available.
 - `ppt_annotation_summary_get` — Read the project annotation summary: enable decision, per-slide revision and confirm state.
 - `ppt_annotation_settings_update` — Update annotation settings including the enable/skip decision; commits with one database write.
 - `ppt_annotation_slide_get` — Read one slide's annotation state and revision, including probed audio duration and slide duration when available.
-- `ppt_annotation_slide_patch` — Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Unsupported intervals are rejected.
+- `ppt_annotation_slide_patch` — Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Repositioning after an image change requires current expected_image_hash on the update operation.
 - `ppt_annotation_text_layout_get` — Read one slide's OCR text layout used for annotation anchoring.
 - `ppt_annotation_text_layout_patch` — Patch one slide's text layout; index units follow annotations_core conventions.
 - `ppt_annotation_prompts_get` — Read annotation prompts with an optional slide filter.
 - `ppt_annotation_prompts_update` — Update annotation prompts.
-- `ppt_annotation_slide_prepare` — Prepare one slide for review; explicit audio intervals are validated without silent compression or deferment.
-- `ppt_annotation_slide_confirm` — Confirm one slide's annotations against the current revision and inputs; invalid explicit audio intervals block confirmation.
-- `ppt_annotation_jobs_submit` — Submit an OCR, planning, or annotation prepare job. OCR may fall back to line-level vision localization; prepare jobs enforce explicit audio interval boundaries.
+- `ppt_annotation_slide_prepare` — Prepare one slide without modifying confirmed audio. Stale image and OCR targets return structured reasons; explicit intervals are not compressed or deferred.
+- `ppt_annotation_slide_confirm` — Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.
+- `ppt_annotation_jobs_submit` — Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Obsolete inputs are not published.
 - `ppt_annotation_jobs_get` — Read one annotation job by id; ownership is validated against the account.
 - `ppt_annotation_jobs_cancel` — Request cancellation of one annotation job at a safe boundary.
 - `ppt_annotation_preview_export` — Export a slide annotation preview using the validated timeline; returns a token for download.
 - `ppt_digital_human_slide_generate` — Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.
-- `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal; stale marks a result built from changed footage, quality or audio inputs.
+- `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal. done requires a published media file; awaiting_retry allows explicit same-key retry. stale marks a result built from changed footage, quality or audio inputs.
 - `ppt_digital_human_slide_compose` — Compose the slide video with the digital-human presenter overlay.
 - `ppt_digital_human_audio_export` — Export full narration aligned to the final video timeline by default; align_to_video=false exports legacy gap-based audio unsuitable for presenter generation.
 - `ppt_digital_human_avatars_list` — List uploaded digital-human avatars.
@@ -487,27 +487,27 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_config_import` — Import a creation configuration package; every image reference is validated before any write.
 - `ppt_config_get` — Read one creation configuration package.
 - `ppt_config_update` — Update one creation configuration package.
-- `ppt_config_version_get` — Read one stored version of a creation configuration package.
+- `ppt_config_version_get` — Read exactly one saved version of a creation configuration package; absent versions return not found.
 - `ppt_config_copy` — Copy one creation configuration package.
-- `ppt_config_version_create` — Snapshot the current package as a new version.
+- `ppt_config_version_create` — Save the current editable package payload without creating a new historical version.
 - `ppt_config_archive` — Archive or restore one creation configuration package.
 - `ppt_config_delete` — Delete one creation configuration package. Destructive.
 - `ppt_config_resolve` — Resolve the effective creation configuration for a project with package overrides.
-- `ppt_pipeline_pause` — Pause the active one-click pipeline run at the next safe boundary.
-- `ppt_pipeline_statuses_list` — List all active one-click run statuses across projects.
+- `ppt_pipeline_pause` — Request the active pipeline to pause; each branch stops before its next stage, and paused means the safe boundaries have joined.
+- `ppt_pipeline_statuses_list` — List project pipeline statuses using the same exact-render recovery rules as pipeline.status.
 - `ppt_media_background_config_get` — Read the storyboard video-background configuration (mode, color, image reference).
 - `ppt_media_background_config_update` — Update the storyboard video-background configuration; prompts, manifest and Reveal assets are synchronized.
 - `ppt_settings_get` — Read masked global settings; credentials are never returned in clear text.
 - `ppt_settings_update` — Update global settings; masked placeholders preserve stored secrets.
 - `ppt_settings_config_export` — Export the portable configuration package (secrets stripped).
 - `ppt_settings_config_export_secrets` — Export the configuration package including secrets (JSON).
-- `ppt_settings_config_import` — Import a configuration package; every image reference is validated before any write.
+- `ppt_settings_config_import` — Import a byte-limited configuration package; reports missing model credentials.
 - `ppt_settings_llm_test` — Test the LLM connection with the supplied credentials; never stores them.
 - `ppt_settings_image_test` — Test the image provider connection with the supplied credentials.
 - `ppt_settings_tts_test` — Test the TTS provider connection with the supplied credentials.
 - `ppt_settings_comfyui_workflow_get` — Read the global ComfyUI TTS workflow template.
 - `ppt_credentials_list` — List credential references (query: include_disabled); secret values stay masked.
-- `ppt_credentials_create` — Create a credential reference; the secret travels once and is stored hashed.
+- `ppt_credentials_create` — Create a write-only provider credential reference; the local service stores a recoverable value and returns only metadata.
 - `ppt_credentials_update` — Update one credential by reference; omitted secret fields are preserved.
 - `ppt_connections_list` — List saved model connections (query: kind, include_archived).
 - `ppt_connections_create` — Create a saved model connection.
@@ -518,8 +518,8 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_connections_state_update` — Archive/restore or toggle one saved model connection.
 - `ppt_connections_delete` — Delete one saved model connection. Destructive.
 - `ppt_diagnostics_runtime` — Read runtime diagnostics for the current process.
-- `ppt_diagnostics_governor` — Read the generation governor snapshot (gateway quotas and queues).
-- `ppt_diagnostics_error_log` — Read recent pipeline error log entries (query: limit).
+- `ppt_diagnostics_governor` — Read the gateway quota and queue snapshot. Waiters recompute requests against the current budget after a configuration change.
+- `ppt_diagnostics_error_log` — Read newest pipeline error events first across dates; report skipped invalid lines in scanned files.
 - `ppt_project_impacts_get` — Read registered downstream impacts for the project with their acknowledge state.
 - `ppt_project_impacts_reuse_preview` — Preview which artifacts a storyboard reuse confirmation would keep or clear.
 - `ppt_project_impacts_reuse_confirm` — Confirm storyboard reuse after a profile switch, with explicit impact acknowledgement.

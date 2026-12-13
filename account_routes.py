@@ -10,11 +10,10 @@ from sqlalchemy.orm import Session
 
 from account_service import (
     account_to_dict, create_account, create_agent_token, get_account, list_accounts,
-    delete_account, rename_account, set_default_creation_config,
+    delete_account, rename_account, validate_and_set_default_creation_config,
 )
-from account_context import account_scope, get_current_account_id
+from account_context import get_current_account_id
 from database import get_db
-import creation_config_service
 from account_provisioning_service import (
     AccountProvisioningError,
     provision_account_from_current,
@@ -127,19 +126,9 @@ def account_delete(account_id: str, db: Session = Depends(get_db)):
 
 @router.put("/{account_id}/default-config")
 def account_default_config(account_id: str, payload: AccountDefaultConfigRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
-    if payload.package_id:
-        # A default must resolve inside the target account.  This prevents a
-        # copied/stale ID from making future project creation fail at runtime.
-        try:
-            with account_scope(account_id):
-                creation_config_service.resolve_creation_config(
-                    payload.package_id,
-                    version=payload.version,
-                    overrides={},
-                )
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"默认创作配置不可用: {exc}") from exc
-    return {"account": set_default_creation_config(db, account_id, payload.package_id, payload.version)}
+    return {"account": validate_and_set_default_creation_config(
+        db, account_id, payload.package_id, payload.version,
+    )}
 
 
 @router.post("/{account_id}/agent-tokens")

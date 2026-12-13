@@ -35,6 +35,9 @@ class FakeDb:
         self.commits = 0
 
     def query(self, *_args):
+        from database import LocalJob
+        if _args and _args[0] is LocalJob.id:
+            return type("NoActiveBatch", (), {"filter": lambda self, *_: self, "first": lambda self: None})()
         return self
 
     def filter(self, *_args):
@@ -163,7 +166,11 @@ def test_bulk_delete_images_clears_all_slide_derivatives() -> None:
 
         project = FakeProject(run_dir)
         db = FakeDb(project)
-        response = image_workflow.delete_all_slide_images(project.id, db)
+        changes = [
+            {"slide_id": sid, "expected_version": image_workflow.preview_image_change(run_dir,sid)["version"], "disposition":"cleanup"}
+            for sid in ("a","b")
+        ]
+        response = image_workflow.delete_all_slide_images(project.id, db, {"changes":changes})
 
         assert response["deleted_count"] == 2
         assert response["slide_ids"] == ["a", "b"]

@@ -61,42 +61,16 @@ if exist "%PROJ%\scripts\portable_install_fonts.ps1" (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJ%\scripts\portable_install_fonts.ps1" -Quiet
 )
 
-REM ---- [2/4] venv + deps ----
-echo [2/4] Checking Python environment...
-if exist "%VENV%" goto venv_ok
-echo [setup] venv not found, creating it at "%PROJ%\.venv" ...
-py -m venv "%PROJ%\.venv"
-if errorlevel 1 goto venv_failed
-echo [setup] installing dependencies from requirements.txt ...
-"%VENV%" -m pip install -r "%PROJ%\requirements.txt"
-if errorlevel 1 goto deps_failed
-echo [setup] dependencies installed.
-goto venv_ok
-:venv_failed
-echo [error] could not create .venv. Run this shortcut as administrator, or create the venv manually.
-pause
-exit /b 1
-:deps_failed
-echo [error] dependency installation failed. See output above.
-pause
-exit /b 1
-:venv_ok
+REM ---- [2/4] shared locked environment bootstrap ----
+py -3.13 "%PROJ%\scripts\bootstrap_dev_environment.py"
+if errorlevel 1 (
+  echo [error] environment setup did not finish. Re-run this launcher to retry.
+  pause
+  exit /b 1
+)
 echo [python] %VENV%
-echo.
 
-REM ---- [3/4] pick a free port ----
-REM NOTE: relative paths + no inner quotes, because %PROJ% contains a space
-REM       and a parenthesis ("Program Files (x86)") which break for /f quoting.
-echo [3/4] Reserving a free port...
-set "PORT=8000"
-for /f "delims=" %%P in ('.venv\Scripts\python.exe pick_port.py') do set "PORT=%%P"
-set "PPT_STUDIO_PORT=%PORT%"
-echo [server] using port %PORT%
-echo.
-
-REM ---- [4/4] start ----
-echo [4/4] Starting backend FastAPI server...
-start "" cmd /c "timeout /t 4 /nobreak >nul && start http://127.0.0.1:%PORT%"
+if not defined PPT_STUDIO_PORT set "PPT_STUDIO_PORT=8000"
 
 REM ---- digital human service (separate window, default :9001) ----
 if not defined PPT_DIGITAL_HUMAN_PORT set "PPT_DIGITAL_HUMAN_PORT=9001"
@@ -111,20 +85,10 @@ if exist "%PPT_DIGITAL_HUMAN_COMFYUI_WORKFLOW%" (
   if not defined PPT_DIGITAL_HUMAN_MOCK set "PPT_DIGITAL_HUMAN_MOCK=1"
   echo [digital-human] InfiniteTalk workflow not found; fallback mode=%PPT_DIGITAL_HUMAN_MOCK%
 )
-set "DH_PORT_FREE=0"
-for /f "delims=" %%F in ('.venv\Scripts\python.exe check_port_free.py %PPT_DIGITAL_HUMAN_PORT%') do set "DH_PORT_FREE=%%F"
-if "%DH_PORT_FREE%"=="0" goto dh_busy
-start "Digital Human Service (:%PPT_DIGITAL_HUMAN_PORT%, mock=%PPT_DIGITAL_HUMAN_MOCK%)" /min "%VENV%" "%PROJ%\digital_human_service.py"
-echo [digital-human] starting on port %PPT_DIGITAL_HUMAN_PORT% (mock=%PPT_DIGITAL_HUMAN_MOCK%) ...
-goto server_start
-:dh_busy
-echo [digital-human] port %PPT_DIGITAL_HUMAN_PORT% already in use - assume running, skip.
-:server_start
-echo [server] PPT Visualization Studio starting at http://127.0.0.1:%PORT%
 echo [server] Keep this window open. Press Ctrl+C to stop the service.
 echo.
 set "PYTHONPATH=%PROJ%"
-"%VENV%" "%PROJ%\start_server.py"
+"%VENV%" "%PROJ%\start_server.py" --open-browser --with-presenter
 if not errorlevel 1 goto end_ok
 echo.
 echo [error] server exited with an error. See output above.

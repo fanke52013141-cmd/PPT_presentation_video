@@ -1030,3 +1030,99 @@ def test_audio_regeneration_requires_manual_recalibration_before_prepare(client,
     assert response.status_code == 200, response.text
     response = client.post(base+"/prepare",json={"expected_revision":response.json()["revision"]})
     assert response.status_code == 200, response.text
+
+
+def test_replaced_image_requires_explicit_retarget_before_confirmation(client, project):
+    from annotation_invalidation import invalidate_for_image_change
+
+    project_id, run_root = project
+    base, timeline_path = _prepare_confirmed_project(client, project)
+    slide_url = base + "/slides/slide_001"
+    previous = client.get(slide_url).json()
+    timeline_path.with_name("visual_draft.png").write_bytes(b"changed image")
+    # Fail closed even if another input path did not run its invalidation yet.
+    premature = client.post(slide_url + "/confirm", json={"expected_revision": previous["revision"]})
+    assert premature.status_code == 422 and premature.json()["detail"]["code"] == "spatial_review_required"
+    with SessionLocal() as db:
+        invalidate_for_image_change(db.get(Project, project_id), "slide_001")
+    after = client.get(slide_url).json()
+    assert after["items"][0]["status"]["spatial"] == "stale"
+    summary = client.get(base).json()
+    assert not summary["readiness"]["can_render"]
+    assert summary["readiness"]["blocking"][0]["reason"] == "stale_target"
+    target = after["items"][0]["target"]
+    operation = {"op": "update", "annotation_id": "ann_001", "patch": {"target": target}}
+    outdated = client.patch(slide_url, json={"expected_revision": after["revision"],
+                           "operations": [{**operation, "expected_image_hash": previous["image"]["hash"]}]})
+    assert outdated.status_code == 422
+    redrawn = client.patch(slide_url, json={"expected_revision": after["revision"],
+                         "operations": [{**operation, "expected_image_hash": after["image"]["hash"]}]})
+    assert redrawn.status_code == 200, redrawn.text
+    updated = redrawn.json()["items"][0]
+    assert updated["status"]["spatial"] == "valid" and updated["inputs"]["image_hash"] == after["image"]["hash"]
+    confirmed = client.post(slide_url + "/confirm", json={"expected_revision": redrawn.json()["revision"]})
+    assert confirmed.status_code == 200 and confirmed.json()["readiness"]["can_render"], confirmed.text
+
+
+def test_annotation_preview_does_not_change_confirmed_audio_clock(client, project, monkeypatch):
+    import mask_manifest_service
+    from annotation_runtime import _annotation_prepare_playback
+    from tts_artifacts import build_confirmation_payload, confirmation_path, confirmation_status
+
+    project_id, run_root = project
+    slide_dir = run_root / "slides" / "slide_001"
+    base = f"/api/projects/{project_id}/annotations/slides/slide_001"
+    write_json_atomic(run_root / "reveal_manifest.json", {"version": "reveal_v1"})
+    write_json_atomic(slide_dir / "audio_timeline.json", {
+        "audio_content_duration_sec": 6, "duration_sec": 6.1, "audio_start_sec": 0.1,
+        "segments": [{"id": "slide_001_beat_001", "start": 0.35, "end": 5.9}],
+    })
+    write_json_atomic(slide_dir / "animation_timeline.json", {
+        "events": [{"action": "show", "target": "layer", "duration": 0.8, "narration_beat_id": "slide_001_beat_001"}]
+    })
+    for name in ("voice.mp3", "tts_metadata.json", "subtitles.srt", "tts_text.txt"):
+        (slide_dir / name).write_text("offline fixture", encoding="utf-8")
+    audio_hash = hashlib.sha256((slide_dir / "voice.mp3").read_bytes()).hexdigest()
+    narration_hash = hashlib.sha256((slide_dir / "narration_beats.json").read_bytes()).hexdigest()
+    write_json_atomic(slide_dir / "word_alignment.json", {
+        "schema_version": 1, "time_reference": "audio", "audio_hash": audio_hash, "narration_hash": narration_hash,
+        "tokens": [{"beat_id": "slide_001_beat_001", "range": [0, 1], "precision": "character",
+                    "source": "qwen_alignment", "start": 0.05, "end": 0.22, "text": "报"}],
+    })
+    write_json_atomic(confirmation_path(run_root), build_confirmation_payload(run_root, ["slide_001"], confirmation_mode="user_reviewed"))
+    assert confirmation_status(run_root)["confirmed"]
+    before = (slide_dir / "audio_timeline.json").read_bytes()
+    builds = []
+    monkeypatch.setattr(mask_manifest_service, "build_current_reveal_assets", lambda _project, *, slide_id: builds.append(slide_id))
+    monkeypatch.setattr(get_annotation_service(), "_prepare_playback", _annotation_prepare_playback)
+    add = client.patch(base, json={"expected_revision": 0, "operations": [{"op": "add", "item": _manual_item()}]})
+    assert add.status_code == 200, add.text
+    conflict = client.post(base + "/prepare", json={"expected_revision": 0})
+    assert conflict.status_code == 409 and not builds
+    preview = client.post(base + "/prepare", json={"expected_revision": 1})
+    assert preview.status_code == 200, preview.text
+    assert builds == ["slide_001"]
+    assert (slide_dir / "audio_timeline.json").read_bytes() == before
+    assert preview.json()["audio_timeline"]["audio_start_sec"] == 0.1
+    assert confirmation_status(run_root)["confirmed"]
+
+
+def test_only_manual_annotation_keeps_confirmation_after_word_alignment_update(client, project):
+    base, timeline_path = _prepare_confirmed_project(client, project)
+    before = timeline_path.read_bytes()
+    write_json_atomic(timeline_path.with_name("word_alignment.json"), {"schema_version": 1, "tokens": []})
+    assert client.get(base).json()["readiness"]["can_render"] is True
+    assert timeline_path.read_bytes() == before
+
+
+def test_preview_of_older_ocr_target_returns_structured_reselection_error(client, project):
+    project_id, run_root = project
+    _make_audio(run_root)
+    base = f"/api/projects/{project_id}/annotations/slides/slide_001"
+    add = client.patch(base, json={"expected_revision": 0, "operations": [{"op": "add", "item": TEXT_ITEM}]})
+    assert add.status_code == 200, add.text
+    write_json_atomic(run_root / "slides" / "slide_001" / "text_layout.json", {"layout_revision": 2, "lines": []})
+    prepared = client.post(base + "/prepare", json={"expected_revision": 1})
+    assert prepared.status_code == 422, prepared.text
+    assert prepared.json()["detail"] == {"code": "annotation_prepare_failed",
+                                        "items": [{"annotation_id": "ann_001", "reason": "stale_layout"}]}

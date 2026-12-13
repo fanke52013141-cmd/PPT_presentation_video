@@ -5,6 +5,8 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
+from PIL import Image
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from annotation_service import AnnotationService, AnnotationServiceDependencies
@@ -41,10 +43,11 @@ def _service(tmp_path: Path) -> tuple[AnnotationService, _Project]:
     service._project_or_404 = lambda _db, _project_id: project
     service._run_dir = lambda _project: str(tmp_path)
     service._slide_ids_or_404 = lambda _project: ["slide_001"]
-    service._image_hash = lambda _project, _slide_id: "a" * 64
     service._narration_hash = lambda _project, _slide_id: "b" * 64
     service._read_beats = lambda _project, _slide_id: []
-    (tmp_path / "slides" / "slide_001").mkdir(parents=True)
+    directory = tmp_path / "slides" / "slide_001"
+    directory.mkdir(parents=True)
+    Image.new("RGB", (1920, 1080), "white").save(directory / "visual_draft.png")
     return service, project
 
 
@@ -120,3 +123,4 @@ def test_annotation_edit_and_confirmation_only_invalidate_output_when_changed(tm
     repeated_confirmation = service.confirm_slide(None, project.id, "slide_001", {"expected_revision": 2})
     assert repeated_confirmation["revision"] == 2
     assert len(list_impacts(tmp_path)) == 1
+    assert old_video.read_bytes() == b"previous video stays available"

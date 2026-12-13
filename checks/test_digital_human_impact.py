@@ -152,3 +152,42 @@ def test_identical_uploaded_presenter_is_noop_and_replacement_keeps_old_output(
     assert db.commits == 1
     assert project.get_step_status()["8"] == "pending_reconfirmation"
     assert old_output.read_bytes() == b"previous-output"
+
+
+def test_concurrent_presenter_upload_cannot_overwrite_newer_video(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    import pytest
+
+    project = FakeProject(tmp_path)
+    monkeypatch.setattr(routes, "_project_or_404", lambda _db, _id: project)
+    monkeypatch.setattr(routes, "probe_video_metadata", lambda *_a, **_k: {"duration_sec": 10})
+
+    async def cross():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        class DelayedUpload:
+            content_type = "video/mp4"
+            filename = "old.mp4"
+            finished = False
+            async def read(self, size):
+                assert size <= 1024 * 1024
+                if self.finished:
+                    return b""
+                self.finished = True
+                entered.set()
+                await release.wait()
+                return b"older selection"
+
+        early = asyncio.create_task(routes.upload_dh_video(project.id, DelayedUpload(), FakeSession()))
+        await entered.wait()
+        await routes.upload_dh_video(project.id, _video_upload(b"newer selection"), FakeSession())
+        release.set()
+        with pytest.raises(HTTPException) as failure:
+            await early
+        assert failure.value.status_code == 409
+
+    asyncio.run(cross())
+    source = tmp_path / "planning/digital_human/digi_upload.mp4"
+    assert source.read_bytes() == b"newer selection"
+    assert not list(source.parent.glob(".*.tmp.mp4"))

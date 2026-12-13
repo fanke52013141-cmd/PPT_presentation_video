@@ -40,7 +40,7 @@ def test_legacy_checks():
 
     # ---- 2) image_workflow_service.py ----
     assert "from ip_character_service import (" in image_workflow
-    assert "IP_PROMPT_MARKER," in image_workflow
+    assert "refresh_managed_ip_prompt," in image_workflow
     assert "render_ip_character_prompt," in image_workflow
     # compose 单页/批量都支持 ip_prompt_segment
     assert "ip_prompt_segment: str = \"\"" in image_workflow
@@ -49,9 +49,9 @@ def test_legacy_checks():
     # 预览/设置接口返回 ip_prompt_segment 字段
     assert '"ip_prompt_segment": render_ip_character_prompt(project, None)' in image_workflow
     # 每页 prompt 注入 IP 段
-    assert "ip_prompt_segment=render_ip_character_prompt(project, slide_id)" in image_workflow
+    assert "ip_prompt_segment=ip_segment" in image_workflow
     # 生图去重
-    assert "if ip_prompt_segment and IP_PROMPT_MARKER not in effective_prompt:" in image_workflow
+    assert "effective_prompt = refresh_managed_ip_prompt(" in image_workflow
 
     # ---- 3) project_style_reference_service.py ----
     assert "ip_prompt_segment: str = \"\"" in style_ref

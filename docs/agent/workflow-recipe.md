@@ -95,5 +95,13 @@ python -m cli.pptctl artifact download --project <id> --artifact <artifact_id> -
   恢复语义一律以幂等/operation 规则为准。
 - 真实供应商验收（feature-coverage 中 partial 项）仍在推进；调用这些能力
   的结果质量依赖所配置的供应商。
-- `checkpoint.approve` 的检查点在 guided/自动模式下由 `pipeline.status` 的
-  waiting_for_review 状态驱动。
+- `checkpoint.approve` 只接受 `pipeline.status` 当前返回的
+  `operation_id`、`review_checkpoint` 和 `review_revision`。先预览待审成片
+  `candidate_video`（若有），再提交决定，不能用通用恢复跳过审查。过期决定
+  返回 409；如果内容已经变化，驳回后重新生成。审批保持同一 operation；
+  最后一站通过时立即核实本次成片并结束，不重新渲染。
+
+```powershell
+python -m cli.pptctl run status --project <id>
+python -m cli.pptctl approve --project <id> --checkpoint video_review --operation-id pipeline:<run_id> --review-revision <revision>
+```

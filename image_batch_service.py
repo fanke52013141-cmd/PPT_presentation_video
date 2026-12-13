@@ -16,7 +16,7 @@ from account_context import account_scope
 from artifact_fingerprint import sha256_file
 from database import LocalJob, SessionLocal
 from image_batch_contracts import ImageBatchLatest, ImageBatchOutcome, ImageBatchRequest, ImageBatchStatus
-from image_change_preview import preview_image_change
+from pipeline_lifecycle import project_artifact_lock
 import image_workflow_service as images
 from project_path_service import project_or_404, read_current_slide_ids_or_404
 
@@ -42,10 +42,16 @@ def _latest(db: Session, project_id: str):
     )
 
 
+def has_active_image_batch(project_id: str, db: Session) -> bool:
+    return db.query(LocalJob.id).filter(
+        LocalJob.project_id == project_id, LocalJob.job_type == JOB_TYPE, LocalJob.status.in_(ACTIVE),
+    ).first() is not None
+
+
 def submit(project_id: str, payload: ImageBatchRequest, db: Session) -> ImageBatchStatus:
     project = project_or_404(db, project_id)
     job_id = f"imgbatch_{payload.request_id.hex}"
-    with _lock:
+    with _lock, project_artifact_lock(project.run_dir):
         existing = db.get(LocalJob, job_id)
         if existing:
             if (
@@ -54,7 +60,7 @@ def submit(project_id: str, payload: ImageBatchRequest, db: Session) -> ImageBat
             ):
                 raise HTTPException(409, "批量任务请求编号已被使用")
             return _status(existing)
-        if _latest(db, project_id).filter(LocalJob.status.in_(ACTIVE)).first():
+        if has_active_image_batch(project_id, db):
             raise HTTPException(409, "此项目已有批量生图任务")
         contract_path = Path(project.run_dir) / "planning" / "visual_contract.json"
         contract_hash = sha256_file(contract_path)
@@ -62,13 +68,13 @@ def submit(project_id: str, payload: ImageBatchRequest, db: Session) -> ImageBat
         requested = payload.slide_ids if payload.slide_ids is not None else current_ids
         if len(set(requested)) != len(requested) or any(sid not in current_ids for sid in requested):
             raise HTTPException(422, "批量任务包含重复或不存在的页面")
-        prompts = {item["slide_id"]: item["prompt"] for item in images.get_slide_prompts(project_id, db)["prompts"]}
-        if any(not prompts.get(slide_id) for slide_id in requested):
+        prompts = {item["slide_id"]: item for item in images.get_slide_prompts(project_id, db, include_input_versions=True)["prompts"]}
+        if any(not prompts.get(sid, {}).get("prompt") or not prompts.get(sid, {}).get("input_version") for sid in requested):
             raise HTTPException(422, "部分页面缺少生图提示词")
 
         workers, anchor = images.step3_image_batch_plan(project, requested, workers=2)
         tasks = [
-            (sid, prompts[sid], preview_image_change(project.run_dir, sid)["version"])
+            (sid, prompts[sid]["prompt"], prompts[sid]["input_version"])
             for sid in requested
         ]
         if not contract_hash or sha256_file(contract_path) != contract_hash:
@@ -134,13 +140,13 @@ def recover_interrupted() -> None:
 
 
 def _generate(project_id, account_id, task, contract_path, contract_hash):
-    slide_id, prompt, expected_version = task
+    slide_id, prompt, input_version = task
     with account_scope(account_id), SessionLocal() as db:
         if not contract_hash or sha256_file(contract_path) != contract_hash:
             return ImageBatchOutcome(slide_id=slide_id, success=False, error="分镜已变化")
         try:
             result = images.generate_slide_image(
-                project_id, slide_id, prompt, False, db, expected_version=expected_version,
+                project_id, slide_id, prompt, False, db, expected_input_version=input_version,
             )
             if result.get("success"):
                 return ImageBatchOutcome(slide_id=slide_id, success=True)

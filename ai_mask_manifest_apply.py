@@ -73,6 +73,13 @@ def _replaceable_ai_mask(group: dict[str, Any]) -> bool:
     return source.startswith("ai_auto_mask") and not has_corrections and not locked
 
 
+def _protected_group(group: dict[str, Any]) -> bool:
+    return (
+        str(group.get("review_status") or "").lower() in {"approved", "locked"}
+        or (_has_manual(group) and not _replaceable_ai_mask(group))
+    )
+
+
 def _confidence_level(value: Any) -> str:
     confidence = _float(value, 0.0, 0.0, 1.0)
     if confidence >= 0.85:
@@ -83,7 +90,12 @@ def _confidence_level(value: Any) -> str:
 
 
 def _review_issues(match_payload: dict[str, Any]) -> list[dict[str, Any]]:
-    issues: list[dict[str, Any]] = []
+    issues: list[dict[str, Any]] = [{
+        "type": "manual_title_preserved",
+        "severity": "warning",
+        "group_id": group_id,
+        "message": "已保留人工或已锁定的标题 Mask，请检查固定标题区域。",
+    } for group_id in match_payload.get("manual_static_group_ids", [])]
     for match in match_payload.get("matches", []) or []:
         if not isinstance(match, dict):
             continue
@@ -318,6 +330,21 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
     static_group_ids = {
         str(value) for value in match_payload.get("static_group_ids", []) or [] if str(value)
     }
+    # A synthetic static header must never erase locked/manual work or claim
+    # its pixels a second time. Flag legacy title overlaps for review.
+    protected_title_ids = set()
+    for group in (*groups, *semantic):
+        if not isinstance(group, dict):
+            continue
+        gid = str(group.get("id") or group.get("group_id") or group.get("visual_group_id") or "")
+        if (gid in static_group_ids or group.get("is_static_header")) and (
+            _protected_group(group) or group.get("narration_binding_mode") == "manual"
+        ):
+            protected_title_ids.add(gid)
+    if protected_title_ids:
+        match_payload["manual_static_group_ids"] = sorted(protected_title_ids)
+        static_element_ids = []
+
     # Remove legacy static title paint. Narrated title/subtitle groups are
     # rebuilt below with the same exact RLE masks as body groups.
     for collection in (groups, semantic):
@@ -325,6 +352,7 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
             group for group in collection
             if not (
                 isinstance(group, dict)
+                and str(group.get("id") or group.get("group_id") or group.get("visual_group_id") or "") not in protected_title_ids
                 and (
                     str(group.get("id") or group.get("group_id") or group.get("visual_group_id") or "") in static_group_ids
                     or bool(group.get("is_static_header"))
@@ -450,7 +478,7 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
             )
             group["review_status"] = "ai_review_required" if needs_review else "ai_matched"
             group["source"] = "ai_auto_mask"
-            if match.get("narration_beat_id"):
+            if group.get("narration_binding_mode") != "manual" and match.get("narration_beat_id"):
                 group["narration_beat_id"] = match["narration_beat_id"]
             group["auto_mask"] = {
                 "version": "auto_mask_v3_exact_rle",

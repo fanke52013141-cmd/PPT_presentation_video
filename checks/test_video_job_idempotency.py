@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from artifact_fingerprint import sha256_file
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -137,35 +138,38 @@ def test_reuses_active_submission_without_creating_or_starting_worker(
     store = _SubmissionStore(_job("active-001", "queued", {}))
     service, project = _service(tmp_path, store)
 
+    store.latest.payload_json = json.dumps({"submission_key": service._submission_key(project)})
     response = service.start_render(_CallerDb(), project.id)
 
     assert response["task_id"] == "active-001"
-    assert response["status"] == "rendering"
+    assert response["status"] == "queued"
     assert store.created == []
 
 
-def test_reuses_succeeded_submission_only_when_output_still_exists(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
+def test_reuses_succeeded_submission_only_when_registered_bytes_match(tmp_path, monkeypatch):
     _prepare_start(monkeypatch)
     output = tmp_path / "render.mp4"
     output.write_bytes(b"video")
-    store = _SubmissionStore(
-        _job(
-            "success-001",
-            "succeeded",
-            {"output_filename": output.name},
-        )
-    )
+    store = _SubmissionStore()
     service, project = _service(tmp_path, store)
-    service.project_video_file = lambda _project, _filename: output
+    submission_key = service._submission_key(project)
+    metadata = {"submission_key": submission_key, "kind": "full", "output_sha256": sha256_file(output)}
+    store.latest = _job(
+        "success-001", "succeeded",
+        {"output_filename": output.name, "submission_key": submission_key, "kind": "full"},
+    )
+    store.latest.result_artifact_id = "committed-artifact"
+    service.artifacts.published_video = lambda db, project, filename, artifact_id: SimpleNamespace(
+        path=output, metadata=metadata, record=SimpleNamespace(get_metadata=lambda: metadata),
+    )
 
     response = service.start_render(_CallerDb(), project.id)
-
     assert response["task_id"] == "success-001"
     assert response["status"] == "success"
     assert store.created == []
+
+    output.write_bytes(b"edits")
+    assert service.start_render(_CallerDb(), project.id)["task_id"] != "success-001"
 
 
 def test_failed_submission_creates_linked_new_attempt(

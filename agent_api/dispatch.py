@@ -279,7 +279,7 @@ def invoke_capability(capability_id: str, revision: str, arguments: dict[str, An
         raise AgentAPIError("UNSUPPORTED_TRANSPORT", "Use the declared resource transport", 422,
                             details={"method": cap.agent_api_method, "path": cap.agent_api_path})
     scopes = getattr(request.state, "agent_scopes", set())
-    if getattr(request.state, "agent_authenticated", False) and scopes and required_scope(cap) not in scopes:
+    if getattr(request.state, "agent_scope_restricted", bool(scopes)) and required_scope(cap) not in scopes:
         raise AgentAPIError("FORBIDDEN", f"Missing scope: {required_scope(cap)}", 403)
     if revision != detail["contract_revision"]:
         raise AgentAPIError("CONTRACT_CHANGED", "Refresh the capability before calling it", 409,
@@ -309,8 +309,6 @@ def invoke_capability(capability_id: str, revision: str, arguments: dict[str, An
             kwargs[name] = cap.request_model.model_validate({
                 key: value for key, value in arguments.items() if key in cap.request_model.model_fields
             })
-        elif name == "status_filter":
-            kwargs[name] = values.get("status_filter")
         elif name in values:
             kwargs[name] = values[name]
         elif parameter.default is inspect.Parameter.empty:

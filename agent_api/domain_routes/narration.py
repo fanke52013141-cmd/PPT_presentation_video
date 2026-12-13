@@ -14,7 +14,6 @@ from agent_contract.models import (
 from agent_contract.operations import normalize_status
 from agent_api.errors import (
     AgentAPIError,
-    ValidationFailedError,
     ConflictError,
     OperationFailedError,
 )
@@ -65,60 +64,30 @@ def agent_update_narration(
         return replay
 
     try:
-        AgentIdempotencyService.check_revision(project, payload.expected_revision)
-    except IdempotencyConflictError as e:
-        idempotency.finalize(claim.record_pk, False, None, retryable=True)
-        raise ConflictError(str(e), details=e.details)
+        from narration_service import build_slide_narration_update, update_step6_result
+        from pipeline_lifecycle import project_artifact_lock
 
-    try:
-        from pipeline_services import get_project_pipeline_services
+        with project_artifact_lock(project.run_dir):
+            AgentIdempotencyService.check_revision(project, payload.expected_revision)
+            beats, changed = build_slide_narration_update(project, slide_id, payload.narration_text)
+            expected = payload.expected_narration_sha256
+            digest = beats["expected_narration_sha256"]
+            if expected is not None and expected != digest:
+                raise ConflictError("旁白已更新，请读取最新版本后重试。", details={"narration_sha256": digest})
+            if changed:
+                AgentIdempotencyService.bump_revision(db, project)
+                result = update_step6_result(project_id, beats, db)
+                digest = result["narration_sha256"]
+                db.commit()
 
-        AgentIdempotencyService.bump_revision(db, project)
-        services = get_project_pipeline_services(db, project_id)
-        current = services.narration()
-        beats = current.get("beats") if isinstance(current, dict) else None
-        if not isinstance(beats, dict) or not isinstance(beats.get("slides"), list):
-            raise ValidationFailedError(
-                "Narration beats do not exist; initialize narration first"
-            )
-
-        updated = False
-        for slide in beats["slides"]:
-            if isinstance(slide, dict) and str(slide.get("slide_id") or "") == slide_id:
-                if slide.get("tts_text") == payload.narration_text:
-                    db.rollback()  # Release CAS without changing the version.
-                    response = {
-                        "project_id": project_id,
-                        "slide_id": slide_id,
-                        "updated": False,
-                        "narration_text": payload.narration_text,
-                        "revision": project.revision,
-                    }
-                    idempotency.finalize(claim.record_pk, True, response)
-                    return response
-                # tts_text is the canonical speech text consumed by the TTS
-                # service.  Preserve all other beat metadata verbatim.
-                slide["tts_text"] = payload.narration_text
-                updated = True
-                break
-        if not updated:
-            raise ValidationFailedError(
-                f"Slide '{slide_id}' does not exist in narration beats"
-            )
-
-        # The source-owned service persists the payload and invalidates stale
-        # audio/video state through the existing step-navigation lifecycle.
-        services.save_narration(beats)
-
-        db.commit()
-
-        response = {
-            "project_id": project_id,
-            "slide_id": slide_id,
-            "updated": True,
-            "narration_text": payload.narration_text,
-            "revision": project.revision,
-        }
+            response = {
+                "project_id": project_id,
+                "slide_id": slide_id,
+                "updated": changed,
+                "narration_text": payload.narration_text,
+                "revision": project.revision,
+                "narration_sha256": digest,
+            }
         idempotency.finalize(claim.record_pk, True, response)
         return response
     except IdempotencyConflictError as e:
@@ -129,6 +98,12 @@ def agent_update_narration(
         db.rollback()
         finalize_claim_failure(claim, exc)
         raise
+    except HTTPException as exc:
+        from agent_api.domain_routes.common import raise_typed_http_error
+
+        db.rollback()
+        finalize_claim_failure(claim, exc)
+        raise_typed_http_error(exc)
     except Exception as e:
         db.rollback()
         finalize_claim_failure(claim, e)
@@ -143,11 +118,6 @@ def agent_tts_synthesize(
 ) -> dict[str, Any]:
     """Start TTS audio synthesis."""
     _resolve_project(db, project_id)
-
-    if payload.slide_ids:
-        raise ValidationFailedError(
-            "Partial TTS synthesis is not supported by the production service; omit slide_ids to synthesize the current project"
-        )
 
     idempotency = get_idempotency_service()
     try:
@@ -168,7 +138,10 @@ def agent_tts_synthesize(
     try:
         from tts_service import get_tts_async_service
 
-        result = get_tts_async_service().create_job(db, project_id, {})
+        options = {"force": payload.force}
+        if payload.slide_ids is not None:
+            options["slide_id"] = payload.slide_ids[0]
+        result = get_tts_async_service().create_job(db, project_id, options)
     except HTTPException as exc:
         finalize_claim_failure(claim, exc)
         from agent_api.domain_routes.common import raise_typed_http_error

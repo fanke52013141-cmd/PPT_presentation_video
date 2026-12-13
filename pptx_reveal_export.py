@@ -29,8 +29,10 @@ from ai_mask_contracts import (
     resolve_mask_source_master,
 )
 from pipeline_lifecycle import write_json_atomic
+from pptx_inputs import presentation_title, read_presentation_notes, reveal_background, reveal_master_path
 from visual_provenance import visual_provenance_status
 from project_storage import (
+    UnsafeProjectPath,
     presentation_file,
     presentation_sidecar,
     presentations_dir,
@@ -170,16 +172,6 @@ def _pixels_to_inches(px: float, reference_px: int, reference_in: float) -> floa
     return px * reference_in / reference_px
 
 
-def _read_slide_notes(run_dir: Path, slide_id: str) -> str:
-    notes_path = slide_dir(run_dir, slide_id) / "narration.txt"
-    if notes_path.exists():
-        try:
-            return notes_path.read_text(encoding="utf-8")
-        except Exception:
-            return ""
-    return ""
-
-
 def inspect_reveal_pptx_readiness(run_dir: str | Path) -> dict[str, Any]:
     """Check whether a project is ready for reveal-style PPT export."""
     root = Path(run_dir)
@@ -219,8 +211,12 @@ def inspect_reveal_pptx_readiness(run_dir: str | Path) -> dict[str, Any]:
                     "slide_id": slide_id,
                 })
                 continue
-            master_path = slide_dir(root, slide_id) / (slide_manifest.get("master") or "visual_draft.png")
-            if not master_path.exists():
+            try:
+                master_path = reveal_master_path(root, slide_id, slide_manifest)
+            except UnsafeProjectPath:
+                issues.append({"code": "invalid_master", "message": f"{slide_id} 底图文件名不合法", "slide_id": slide_id})
+                continue
+            if not master_path.is_file():
                 issues.append({
                     "code": "master_missing",
                     "message": f"{slide_id} 缺少底图 {master_path.name}",
@@ -266,6 +262,7 @@ def build_reveal_pptx(
     filename: str,
     *,
     title: str = "",
+    background_override: str | None = None,
     progress: Callable[[int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Build a reveal-style .pptx where each slide is expanded into N+1 stacked pages.
@@ -278,6 +275,7 @@ def build_reveal_pptx(
         messages = "; ".join(issue["message"] for issue in readiness["issues"]) or "未就绪"
         raise PptxRevealExportError(messages, status_code=409)
 
+    source_fp = presentation_input_fingerprint(root, mode="reveal", title=title, background_override=background_override)
     manifest = _load_reveal_manifest(root)
     canvas = manifest.get("canvas") or {}
     canvas_width = int(canvas.get("width") or DEFAULT_CANVAS["width"])
@@ -290,7 +288,7 @@ def build_reveal_pptx(
         slide_width_inches = SLIDE_WIDTH_INCHES
         slide_height_inches = SLIDE_HEIGHT_INCHES
         aspect_label = "16:9"
-    background_hex = str(canvas.get("background") or DEFAULT_BACKGROUND_HEX)
+    background_hex = reveal_background(manifest, background_override)
     background_rgb = hex_to_rgb(background_hex)
     slide_ids: list[str] = readiness["slide_ids"]
 
@@ -306,6 +304,7 @@ def build_reveal_pptx(
     presentation = Presentation()
     presentation.slide_width = Inches(slide_width_inches)
     presentation.slide_height = Inches(slide_height_inches)
+    presentation.core_properties.title = presentation_title(title, "reveal")
     blank_layout = presentation.slide_layouts[6]
 
     slide_step = max(1, len(slide_ids))
@@ -320,7 +319,7 @@ def build_reveal_pptx(
                 status_code=409,
             )
 
-        master_path = slide_dir(root, slide_id) / (slide_manifest.get("master") or "visual_draft.png")
+        master_path = reveal_master_path(root, slide_id, slide_manifest)
         if not master_path.exists():
             raise PptxRevealExportError(
                 f"{slide_id} 缺少底图 {master_path.name}",
@@ -418,7 +417,7 @@ def build_reveal_pptx(
                 ) from exc
             crop_paths.append(crop_path)
 
-        notes_text = _read_slide_notes(root, slide_id)
+        notes_text = read_presentation_notes(root, slide_id)
         if notes_text:
             notes_for_slides[slide_id] = notes_text
 
@@ -493,6 +492,10 @@ def build_reveal_pptx(
             status_code=500,
         )
 
+    current_fp = presentation_input_fingerprint(root, mode="reveal", title=title, background_override=background_override)
+    if current_fp["digest"] != source_fp["digest"]:
+        part_path.unlink(missing_ok=True)
+        raise PptxRevealExportError("生成过程中 PPTX 输入发生变化，请重新生成", status_code=409)
     os.replace(part_path, target)
 
     if progress:
@@ -500,7 +503,6 @@ def build_reveal_pptx(
 
     size_bytes = target.stat().st_size
     output_sha = sha256_file(target)
-    source_fp = presentation_input_fingerprint(root)
     metadata = {
         "schema_version": 1,
         "export_version": PPTX_REVEAL_EXPORT_VERSION,

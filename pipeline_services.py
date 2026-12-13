@@ -112,7 +112,7 @@ class ProjectPipelineServices:
         return self.operations.storyboard.compose_contract(self.project_id, self.db)
 
     def image_prompts(self) -> dict[str, Any]:
-        return self.operations.images.slide_prompts(self.project_id, self.db)
+        return self.operations.images.slide_prompts(self.project_id, self.db, include_input_versions=True)
 
     def generate_image(
         self,
@@ -120,6 +120,7 @@ class ProjectPipelineServices:
         prompt: str,
         *,
         defer_invalidation: bool = False,
+        expected_input_version: str | None = None,
     ) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "slide_id": slide_id,
@@ -127,6 +128,8 @@ class ProjectPipelineServices:
             "preview": False,
             "db": self.db,
         }
+        if expected_input_version is not None:
+            kwargs["expected_input_version"] = expected_input_version
         if defer_invalidation:
             kwargs["defer_invalidation"] = True
         return self.operations.images.generate_slide_image(
@@ -149,18 +152,20 @@ class ProjectPipelineServices:
         project = self._project()
         settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
         slide_ids = payload.get("slide_ids") if isinstance(payload.get("slide_ids"), list) else None
-        return get_ai_mask_task_service().annotate_project(project, settings, slide_ids)
+        return get_ai_mask_task_service().annotate_project(project, settings, slide_ids, db=self.db)
 
     def mask_manifest(self) -> dict[str, Any]:
         return self.operations.mask.get_result(self._project())
 
     def repair_mask_manifest(self) -> dict[str, Any]:
-        return self.operations.mask.repair_result(self._project())
+        return self.operations.mask.repair_result(self._project(), db=self.db)
 
     def build_mask_assets(self, manifest: dict[str, Any]) -> dict[str, Any]:
+        from mask_manifest_service import mask_manifest_digest
+
         return self.operations.mask.update_result(
             self._project(),
-            manifest,
+            {**manifest, "expected_manifest_sha256": mask_manifest_digest(manifest)},
             build_assets=True,
             db=self.db,
         )
@@ -188,14 +193,18 @@ class ProjectPipelineServices:
             self.db,
         )
 
-    def synthesize_audio(self) -> dict[str, Any]:
-        return self.operations.media.synthesize_audio(self.project_id, self.db)
+    def synthesize_audio(self, *, bind_timeline: bool = True, operation_id: str | None = None) -> dict[str, Any]:
+        options: dict[str, Any] = {}
+        if not bind_timeline:
+            options["bind_timeline"] = False
+        if operation_id is not None:
+            options["operation_id"] = operation_id
+        return self.operations.media.synthesize_audio(self.project_id, self.db, **options)
 
-    def confirm_audio(self) -> dict[str, Any]:
+    def confirm_audio(self, *, operation_id: str | None = None) -> dict[str, Any]:
+        options = {"operation_id": operation_id} if operation_id is not None else {}
         return self.operations.media.confirm_audio(
-            self.project_id,
-            self.db,
-            {"confirmation_mode": "automatic_technical"},
+            self.project_id, self.db, {"confirmation_mode": "automatic_technical"}, **options,
         )
 
     def render_video(self) -> dict[str, Any]:

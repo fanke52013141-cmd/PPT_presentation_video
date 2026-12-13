@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from local_configuration_lock import synchronized_configuration
+
 from datetime import datetime
 import base64
 import binascii
@@ -386,6 +388,7 @@ def template_detail(context: Any, template_id: str) -> dict[str, Any]:
     }
 
 
+@synchronized_configuration
 def save_named_template(
     context: Any,
     project: Any,
@@ -460,6 +463,7 @@ def save_named_template(
     return {"template": item, "templates": items}
 
 
+@synchronized_configuration
 def create_account_template(
     context: Any,
     name: str,
@@ -633,6 +637,7 @@ def apply_named_template(
     return {"style": style, "manifest": manifest if isinstance(manifest, dict) else {}}
 
 
+@synchronized_configuration
 def delete_named_template(context: Any, template_id: str) -> list[dict[str, Any]]:
     if is_builtin_template(template_id):
         raise context.http_exception(
@@ -808,6 +813,7 @@ def validate_portable_templates(context: Any, value: Any) -> None:
     normalize_portable_templates(context, value)
 
 
+@synchronized_configuration
 def import_portable_templates(context: Any, value: Any) -> list[dict[str, Any]]:
     """Merge portable styles into the current account library, preserving IDs."""
     normalized = normalize_portable_templates(context, value)

@@ -191,10 +191,10 @@ def beat_times_from_alignment(
     alignment_payload: Optional[Dict[str, Any]],
     timeline_payload: Optional[Dict[str, Any]],
 ) -> Tuple[Dict[str, Tuple[float, float]], str]:
-    """为时间轴构建器提供 beat 区间与诚实的时间来源标记。
+    """Return sentence-level fallback spans; precise word timing is resolved separately.
 
-    优先读已落盘的 word_alignment;缺文件时直接用句级时间轴。
-    返回 (beat_times, temporal_status):sentence → sentence_fallback。
+    alignment_payload remains in the legacy public signature, not a source
+    of timing. Production word anchors are handled by resolve_anchor_times.
     """
     spans, _duration = read_beat_spans(timeline_payload or {})
     beat_times = {}
@@ -359,9 +359,8 @@ def verified_word_alignment_for_slide(slide_dir: Path | str) -> Optional[Dict[st
         return None
     audio_hash = _file_sha256_or_none(directory / "voice.mp3")
     narration_hash = _file_sha256_or_none(directory / "narration_beats.json")
-    if audio_hash and payload.get("audio_hash") and payload.get("audio_hash") != audio_hash:
-        return None
-    if narration_hash and payload.get("narration_hash") and payload.get("narration_hash") != narration_hash:
+    if (not audio_hash or not narration_hash or payload.get("audio_hash") != audio_hash
+            or payload.get("narration_hash") != narration_hash):
         return None
     return payload
 

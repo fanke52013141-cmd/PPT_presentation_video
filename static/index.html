@@ -12,15 +12,15 @@
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
   <link rel="stylesheet" href="style.css?v=20261213.29">
   <!-- Stitch screen contract: the supplied page code is the visual source of truth. -->
-  <link rel="stylesheet" href="stitch.css?v=20261213.29">
+  <link rel="stylesheet" href="stitch.css?v=20261213.41">
   <!-- 勾画标注工作区(可选步骤 10)作用域样式,置于既有层之后,仅覆盖新面板。 -->
   <link rel="stylesheet" href="annotations.css?v=20261213.40">
   <link rel="stylesheet" href="workspace_content.css?v=20261212.1">
-  <link rel="stylesheet" href="sunny_butter.css?v=20261213.31">
+  <link rel="stylesheet" href="sunny_butter.css?v=20261213.41">
   <link rel="stylesheet" href="ui_polish_home.css?v=20261213.1">
   <link rel="stylesheet" href="ui_polish_workspace.css?v=20261213.1">
   <link rel="stylesheet" href="annotation_timeline.css?v=20261213.40">
-  <link rel="stylesheet" href="ui_home_repair.css?v=20261213.40">
+  <link rel="stylesheet" href="ui_home_repair.css?v=20261213.41">
   <link rel="stylesheet" href="ui_early_repair.css?v=20261213.40">
   <link rel="stylesheet" href="ui_midlate_repair.css?v=20261213.40">
   <link rel="stylesheet" href="ui_component_contract.css?v=20261213.40">
@@ -146,7 +146,7 @@
             <div class="step-label">勾画标注</div>
             <span class="step-complete" aria-hidden="true">✓</span>
           </li>
-          <li class="step-item" data-step="9">
+          <li class="step-item" data-step="9" data-portable-remove="presenter-rail">
             <div class="step-num">7</div>
             <div class="step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"></circle><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"></path></svg></div>
             <div class="step-label">数字人讲解</div>
@@ -464,7 +464,7 @@
                 同步旁白
               </button>
               <button id="step6-btn-ai-annotate" class="secondary compact-action-btn" title="添加朗读停顿和轻量语气标签，保留原文正文">添加停顿与语气</button>
-              <button id="step6-btn-export-audio" class="secondary compact-action-btn" type="button" title="导出整段语音：拼接全部页面旁白为一整段 mp3，供离线生成数字人视频">导出整段语音</button>
+              <button id="step6-btn-export-audio" data-portable-remove="presenter-audio" class="secondary compact-action-btn" type="button" title="导出整段语音：拼接全部页面旁白为一整段 mp3，供离线生成数字人视频">导出整段语音</button>
               <button id="step7-btn-force-all" class="secondary compact-action-btn" type="button" title="强制重生成全部：忽略缓存，重新生成所有页面音频">强制重生成</button>
               <button id="step7-btn-synthesize" class="secondary compact-action-btn" title="检查并补齐音频：检查所有页面，只补生成旁白或语音配置发生变化的音频">
                 补齐音频
@@ -497,7 +497,7 @@
                   <span class="annotation-switch-slider" aria-hidden="true"></span>
                   <span>视频中启用勾画</span>
                 </label>
-                <button id="step10-btn-next" class="secondary compact-action-btn" type="button">进入数字人讲解</button>
+                <button id="step10-btn-next" data-portable-text="after-annotation" class="secondary compact-action-btn" type="button">进入数字人讲解</button>
                 <button id="annotation-btn-confirm-page" class="success compact-action-btn ws-primary" type="button" disabled>应用本页批注</button>
               </div>
             </div>
@@ -657,7 +657,7 @@
         </div>
 
         <!-- ==================== 步骤 9: 数字人讲解（可选） ==================== -->
-        <div id="step-panel-9" class="step-panel" style="display: none;">
+        <div id="step-panel-9" data-portable-remove="presenter-panel" class="step-panel" style="display: none;">
           <div class="step9-header workflow-header workflow-header--titlebar">
             <h2 class="highlight-title workflow-title">数字人讲解</h2>
             <div class="step9-header-actions workflow-toolbar">
@@ -767,8 +767,8 @@
                     </div>
                     <div class="dh-slider-row">
                       <span class="dh-slider-label">视频缩放</span>
-                      <input type="range" id="dh-slider-zoom" min="0.5" max="4" step="0.05" value="0.65">
-                      <input class="dh-slider-value" id="dh-val-zoom" type="number" aria-label="视频缩放百分比" value="65">
+                      <input type="range" id="dh-slider-zoom" min="1" max="4" step="0.05" value="1">
+                      <input class="dh-slider-value" id="dh-val-zoom" type="number" aria-label="视频缩放百分比" value="100">
                     </div>
                     <div class="dh-slider-row">
                       <span class="dh-slider-label">视频偏移 X</span>
@@ -818,7 +818,7 @@
             <span id="step8-loading-text">视频渲染中...</span>
           </div>
 
-          <div id="step8-digital-human-status" class="card soft-outline" aria-live="polite">
+          <div id="step8-digital-human-status" data-portable-remove="presenter-readiness" class="card soft-outline" aria-live="polite">
             <div class="step8-digital-human-copy">
               <strong>数字人讲解</strong>
               <p id="step8-digital-human-message" class="config-editor-note">正在读取数字人状态...</p>
@@ -1059,10 +1059,10 @@
               <option value="aliyun_cosyvoice">阿里 CosyVoice / DashScope</option>
               <option value="tencent_tts">腾讯云 TTS</option>
               <option value="volcengine_seed">火山/豆包 Seed Speech</option>
-              <option value="comfyui_tts">ComfyUI IndexTTS 2（本地）</option>
+              <option value="comfyui_tts" data-portable-remove="local-tts-setting-option">ComfyUI IndexTTS 2（本地）</option>
             </select>
           </div>
-          <div id="tts-comfyui-section" style="display: none; margin-bottom: 0.8rem;">
+          <div id="tts-comfyui-section" data-portable-remove="local-tts-setting-fields" style="display: none; margin-bottom: 0.8rem;">
             <label style="font-weight: bold; display: block; margin-bottom: 0.3rem;">ComfyUI 工作流（IndexTTS2，API 格式）:</label>
             <div style="display: flex; align-items: center; gap: 0.6rem;">
               <button type="button" class="secondary" id="btn-tts-comfyui-workflow" style="padding: 0.4rem 1rem; font-size: 0.85rem;">导入工作流 JSON</button>
@@ -1253,7 +1253,7 @@
                 <div class="creation-config-mode-selector" role="radiogroup" aria-label="生成模式">
                   <h6>生成模式</h6>
                   <label class="creation-config-mode-card"><input type="radio" name="creation-config-automation-mode" value="auto" checked><span><strong>自动模式</strong><small>创建后连续推进流水线；实施中可以暂停，并在当前环节完成后停下。</small></span></label>
-                  <label class="creation-config-mode-card"><input type="radio" name="creation-config-automation-mode" value="manual"><span><strong>手动模式</strong><small>创建后进入第 1 步；图片、AI Mask、旁白与数字人等环节由你逐项完成。</small></span></label>
+                  <label class="creation-config-mode-card"><input type="radio" name="creation-config-automation-mode" value="manual"><span><strong>手动模式</strong><small data-portable-text="manual-mode-copy">创建后进入第 1 步；图片、AI Mask、旁白与数字人等环节由你逐项完成。</small></span></label>
                 </div>
               </section>
               <section id="creation-config-panel-output" class="creation-config-section creation-config-section--options" role="tabpanel" aria-labelledby="creation-config-tab-output" data-creation-config-panel="output">
@@ -1337,7 +1337,7 @@
                         <label class="creation-config-pause-item"><input type="radio" name="creation-config-pause-point" data-creation-config-pause="narration"><span>旁白与音频</span></label>
                         <label class="creation-config-pause-item"><input type="radio" name="creation-config-pause-point" data-creation-config-pause="tts"><span>语音合成</span></label>
                         <label class="creation-config-pause-item"><input type="radio" name="creation-config-pause-point" data-creation-config-pause="annotation"><span>勾画标注</span></label>
-                        <label class="creation-config-pause-item"><input type="radio" name="creation-config-pause-point" data-creation-config-pause="digital_human"><span>数字人讲解</span></label>
+                        <label class="creation-config-pause-item" data-portable-remove="presenter-pause"><input type="radio" name="creation-config-pause-point" data-creation-config-pause="digital_human"><span>数字人讲解</span></label>
                         <label class="creation-config-pause-item"><input type="radio" name="creation-config-pause-point" data-creation-config-pause="render"><span>作品输出</span></label>
                       </div>
                     </div>
@@ -1519,7 +1519,7 @@
               <select id="model-form-toapis-quality"><option value="low">低（预览）</option><option value="medium">中（平衡）</option><option value="high" selected>高（正式出图）</option></select>
             </label>
             <label id="model-form-tts-provider-row" hidden>语音方式
-              <select id="model-form-tts-provider"><option value="minimax">MiniMax 云端语音</option><option value="volcengine_seed_audio">豆包音频生成 1.0（参考音频）</option><option value="comfyui_tts">ComfyUI / IndexTTS（本地）</option></select>
+              <select id="model-form-tts-provider"><option value="minimax">MiniMax 云端语音</option><option value="volcengine_seed_audio">豆包音频生成 1.0（参考音频）</option><option value="comfyui_tts" data-portable-remove="local-tts-model-option">ComfyUI / IndexTTS（本地）</option></select>
             </label>
           </div>
           <div id="model-form-minimax" class="model-provider-panel" hidden>
@@ -1533,7 +1533,7 @@
               <label>音调<input id="model-form-minimax-pitch" type="number" min="-12" max="12" step="1" value="0"></label></div>
             </div>
           </div>
-          <div id="model-form-comfyui" class="model-provider-panel" hidden>
+          <div id="model-form-comfyui" data-portable-remove="local-tts-model-fields" class="model-provider-panel" hidden>
             <label>ComfyUI 服务地址<input id="model-form-comfyui-endpoint" type="url" maxlength="1000" value="http://127.0.0.1:8188"></label>
             <label>参考音频<input id="model-form-comfyui-reference" type="file" accept="audio/wav,audio/mpeg,audio/mp3,audio/ogg,.wav,.mp3,.pcm,.ogg"></label>
             <div class="model-workflow-row">
@@ -1602,7 +1602,7 @@
           <textarea id="step3-prompt-input" rows="7"></textarea>
           <button id="step3-btn-generate" class="success step3-ai-generate" type="button">
             <svg class="icon" viewBox="0 0 24 24"><path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 14.7255 3.09032 17.1962 4.85857 19C5.01445 19.1559 5.09238 19.3789 5.06456 19.5977C5.01915 19.9549 5 20.3197 5 20.69C5 21.4135 5.58654 22 6.31 22H12Z"></path><circle cx="7.5" cy="10.5" r="1.5" fill="currentColor"></circle><circle cx="11.5" cy="7.5" r="1.5" fill="currentColor"></circle><circle cx="16.5" cy="9.5" r="1.5" fill="currentColor"></circle><circle cx="15.5" cy="14.5" r="1.5" fill="currentColor"></circle></svg>
-            立即 AI 生成
+            <span id="step3-generate-label">立即 AI 生成</span>
           </button>
           <div id="step3-loading" class="step3-ai-loading" style="display: none;">
             <div class="loading-spinner"></div>
@@ -2047,8 +2047,7 @@
   <script src="project_profile_extension.js?v=20261213.40"></script>
   <script src="storyboard_background_extension.js?v=20261213.40"></script>
   <script src="style_reference_manager_extension.js?v=20261213.40"></script>
-  <script src="ai_mask_auto_state.js?v=20260809.1"></script>
-  <script src="digital_human_panel.js?v=20261213.40"></script>
+  <script data-portable-remove="presenter-script" src="digital_human_panel.js?v=20261213.40"></script>
   <script src="ai_mask_extension.js?v=20261213.8"></script>
   <script src="one_click_extension.js?v=20261213.24"></script>
 </body>

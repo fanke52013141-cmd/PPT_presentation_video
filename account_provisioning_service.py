@@ -7,6 +7,8 @@ are never copied or returned by this service.
 
 from __future__ import annotations
 
+from local_configuration_lock import synchronized_configuration
+
 from copy import deepcopy
 from typing import Any
 
@@ -16,7 +18,8 @@ from account_context import account_scope, get_current_account_id
 from account_service import create_account, set_default_creation_config
 from database import Account
 from creation_config_service import (
-    create_creation_config,
+    CreationConfigError, create_creation_config, discard_uncommitted_creation_config,
+    validate_creation_config_fields,
     get_creation_config_version,
 )
 from model_connection_service import (
@@ -76,6 +79,7 @@ def _set_style_and_persona(
     storyboard["system_content"] = storyboard_system_content
 
 
+@synchronized_configuration
 def provision_account_from_current(
     db: Session,
     *,
@@ -122,32 +126,42 @@ def provision_account_from_current(
                     f"来源模型连接不可用: {connection_id}"
                 ) from exc
 
-    account = create_account(
-        db,
-        name=normalized_name,
-        description=str(description or "").strip(),
+    target_payload = deepcopy(source_payload)
+    _set_style_and_persona(
+        target_payload,
+        image_style_template_id=str(image_style_template_id or "").strip(),
+        voice_id=str(voice_id).strip(),
+        storyboard_system_content=str(storyboard_system_content).strip(),
     )
-    target_account_id = str(account["id"])
-    with account_scope(target_account_id):
-        target_payload = deepcopy(source_payload)
-        _set_style_and_persona(
-            target_payload,
-            image_style_template_id=str(image_style_template_id or "").strip(),
-            voice_id=str(voice_id).strip(),
-            storyboard_system_content=str(storyboard_system_content).strip(),
+    fields = {
+        "name": package_name, "description": package_description,
+        "tags": tags, "payload": target_payload,
+    }
+    try:
+        validate_creation_config_fields(**fields)
+    except CreationConfigError as exc:
+        raise AccountProvisioningError(str(exc)) from exc
+
+    target_account_id = None
+    package = None
+    try:
+        account = create_account(
+            db, name=normalized_name, description=str(description or "").strip(),
+            commit=False,
         )
-        package = create_creation_config(
-            name=package_name,
-            description=package_description,
-            tags=tags,
-            payload=target_payload,
+        target_account_id = str(account["id"])
+        with account_scope(target_account_id):
+            package = create_creation_config(**fields)
+        account = set_default_creation_config(
+            db, target_account_id, package["id"], package["latest_version"], commit=False,
         )
-    account = set_default_creation_config(
-        db,
-        target_account_id,
-        package["id"],
-        package["latest_version"],
-    )
+        db.commit()
+    except Exception:
+        db.rollback()
+        if target_account_id is not None and package is not None and db.get(Account, target_account_id) is None:
+            with account_scope(target_account_id):
+                discard_uncommitted_creation_config(package["id"])
+        raise
 
     return {
         "account": account,

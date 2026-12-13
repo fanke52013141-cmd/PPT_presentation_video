@@ -46,7 +46,7 @@ def list_capabilities(
     limit: int = Query(50, ge=1, le=200),
 ):
     scopes = getattr(request.state, "agent_scopes", set())
-    authenticated = getattr(request.state, "agent_authenticated", False)
+    restricted = getattr(request.state, "agent_scope_restricted", bool(scopes))
     items = []
     for cap in CAPABILITIES:
         if cap.status.value == "removed":
@@ -56,7 +56,7 @@ def list_capabilities(
             continue
         if q and q.casefold() not in (cap.id + " " + cap.description).casefold():
             continue
-        detail["authorized"] = not authenticated or not scopes or set(detail["required_scopes"]).issubset(scopes)
+        detail["authorized"] = not restricted or set(detail["required_scopes"]).issubset(scopes)
         # Summary only: describe retrieves the full schema.
         items.append({key: detail[key] for key in (
             "id", "domain", "description", "contract_revision", "response_kind", "invocable", "authorized",

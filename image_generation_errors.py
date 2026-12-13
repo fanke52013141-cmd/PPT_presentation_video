@@ -248,6 +248,25 @@ def is_parameter_incompatibility(error: BaseException) -> bool:
     return any(marker in text for marker in markers)
 
 
+
+def reference_edit_not_supported(error: BaseException) -> bool:
+    """Only a known unsupported endpoint/capability justifies a text-only fallback."""
+    status = _status_code_of(error)
+    detail = str(error).lower()
+    if status in {405, 501}:
+        return True
+    if status == 404:
+        return any(marker in detail for marker in ("endpoint", "route not found", "/images/edits"))
+    if status not in {400, 422}:
+        return False
+    return any(marker in detail for marker in (
+        "does not support image edit", "image editing is not supported",
+        "image edits are not supported", "reference images are not supported",
+        "does not support reference image", "unsupported /images/edits",
+        "multipart/form-data is not supported", "unknown endpoint /images/edits",
+    ))
+
+
 def _info(
     code: str,
     phase: str,
@@ -315,6 +334,18 @@ def classify_image_error(
             message=str(error),
         )
 
+    if "remoteprotocol" in name or "incomplete" in name or "reset" in name or name in {"readerror", "writeerror"}:
+        return _info(
+            CODE_CONNECTION_RESET,
+            phase,
+            retryable=True,
+            scope=(RETRY_SCOPE_RESUME_TASK if phase == PHASE_POLL and upstream_task_id else
+                   RETRY_SCOPE_REDOWNLOAD if phase == PHASE_DOWNLOAD else RETRY_SCOPE_REQUEST),
+            status=status,
+            outcome_unknown=phase in (PHASE_SUBMIT, PHASE_POLL),
+            message=str(error),
+            task_id=upstream_task_id,
+        )
     if "connect" in name or isinstance(error, ConnectionError):
         return _info(
             CODE_CONNECTION_FAILED,
@@ -322,16 +353,6 @@ def classify_image_error(
             retryable=True,
             scope=RETRY_SCOPE_REQUEST,
             status=status,
-            message=str(error),
-        )
-    if "remoteprotocol" in name or "incomplete" in name or "reset" in name:
-        return _info(
-            CODE_CONNECTION_RESET,
-            phase,
-            retryable=True,
-            scope=RETRY_SCOPE_REQUEST if phase == PHASE_SUBMIT else RETRY_SCOPE_REDOWNLOAD,
-            status=status,
-            outcome_unknown=phase in (PHASE_SUBMIT, PHASE_POLL),
             message=str(error),
         )
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from local_configuration_lock import synchronized_configuration
+
 import hashlib
 import secrets
 import threading
@@ -106,6 +108,7 @@ def create_account(
     description: str = "",
     default_package_id: str | None = None,
     default_package_version: int | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
     normalized = name.strip()
     if not normalized:
@@ -120,8 +123,11 @@ def create_account(
         updated_at=utc_now_naive(),
     )
     db.add(account)
-    db.commit()
-    db.refresh(account)
+    if commit:
+        db.commit()
+        db.refresh(account)
+    else:
+        db.flush()
     return account_to_dict(account)
 
 
@@ -148,6 +154,7 @@ def set_default_creation_config(
     account_id: str,
     package_id: str | None,
     version: int | None,
+    *, commit: bool = True,
 ) -> dict[str, Any]:
     account = get_account(db, account_id)
     if package_id is None and version is not None:
@@ -155,9 +162,32 @@ def set_default_creation_config(
     account.default_creation_config_package_id = package_id.strip() if package_id else None
     account.default_creation_config_version = version
     account.updated_at = utc_now_naive()
-    db.commit()
-    db.refresh(account)
+    if commit:
+        db.commit()
+        db.refresh(account)
+    else:
+        db.flush()
     return account_to_dict(account)
+
+
+@synchronized_configuration
+def validate_and_set_default_creation_config(
+    db: Session, account_id: str, package_id: str | None, version: int | None,
+) -> dict[str, Any]:
+    """Set a future-project default only after resolving it inside the target account."""
+    if package_id is not None:
+        from account_context import account_scope
+        from creation_config_service import CreationConfigError, resolve_creation_config
+
+        package_id = package_id.strip()
+        if not package_id:
+            raise HTTPException(status_code=422, detail="创作配置包不能为空")
+        try:
+            with account_scope(account_id):
+                resolve_creation_config(package_id, version=version)
+        except CreationConfigError as exc:
+            raise HTTPException(status_code=422, detail=f"默认创作配置不可用: {exc}") from exc
+    return set_default_creation_config(db, account_id, package_id, version)
 
 
 def get_default_creation_config(account_id: str, db: Session) -> dict[str, Any] | None:
@@ -239,6 +269,24 @@ def list_accounts_across_sessions() -> list[dict[str, Any]]:
         db.close()
 
 
+def stage_imported_account(
+    db: Session, *, account_id: str, name: str, description: str = "",
+    status: str = "active", default_package_id: str | None = None,
+    default_package_version: int | None = None,
+) -> None:
+    """Merge an imported account row in the caller's transaction."""
+    account = db.get(Account, account_id)
+    if account is None:
+        account = Account(id=account_id, created_at=utc_now_naive())
+        db.add(account)
+    account.name = name or account_id
+    account.description = description
+    account.status = status or "active"
+    account.default_creation_config_package_id = default_package_id or None
+    account.default_creation_config_version = default_package_version
+    account.updated_at = utc_now_naive()
+
+
 def upsert_account_with_explicit_id(
     *,
     account_id: str,
@@ -255,32 +303,10 @@ def upsert_account_with_explicit_id(
     referenced by a portable bundle keep their ownership on this machine.
     Account metadata is restored verbatim from the bundle.
     """
-    db = SessionLocal()
-    try:
-        account = db.query(Account).filter(Account.id == account_id).first()
-        if account is None:
-            account = Account(
-                id=account_id,
-                name=name or account_id,
-                description=description,
-                status=status or "active",
-                default_creation_config_package_id=default_package_id,
-                default_creation_config_version=default_package_version,
-                created_at=utc_now_naive(),
-                updated_at=utc_now_naive(),
-            )
-            db.add(account)
-        else:
-            account.name = name or account_id
-            account.description = description
-            account.status = status or account.status
-            account.default_creation_config_package_id = (
-                default_package_id or None
-            )
-            account.default_creation_config_version = default_package_version
-            account.updated_at = utc_now_naive()
+    with SessionLocal() as db:
+        stage_imported_account(
+            db, account_id=account_id, name=name, description=description,
+            status=status, default_package_id=default_package_id, default_package_version=default_package_version,
+        )
         db.commit()
-        db.refresh(account)
-        return account_to_dict(account)
-    finally:
-        db.close()
+        return account_to_dict(db.get(Account, account_id))

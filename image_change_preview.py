@@ -59,9 +59,14 @@ def preview_image_change(run_dir: str | Path, slide_id: str) -> dict[str, Any]:
             output.extend(_relative(root, path) for path in sorted(directory.glob(f"*{suffix}")) if path.is_file())
 
     version_inputs = {
+        "project_storage": str(root),
         "slide_id": slide_id,
         "source": {name: sha256_file(slide / name) for name in source_names},
         "candidate": sha256_file(candidate),
+        "candidate_source": {
+            name: sha256_file(slide / name)
+            for name in ("visual_candidate.raw.png", "visual_candidate.raw.sha256", "visual_candidate.provenance.json")
+        },
         "geometry": {name: sha256_file(slide / name) for name in geometry_names},
         "mask_slide": next((entry for entry in (manifest.get("slides", []) if isinstance(manifest, dict) else [])
                             if isinstance(entry, dict) and str(entry.get("slide_id") or "") == slide_id), None),
@@ -70,6 +75,8 @@ def preview_image_change(run_dir: str | Path, slide_id: str) -> dict[str, Any]:
         "slide_id": slide_id,
         "version": sha256_json(version_inputs),
         "has_image": image.is_file(),
+        "image_sha256": version_inputs["source"]["visual_draft.png"],
+        "candidate_sha256": version_inputs["candidate"],
         "mask_groups": mask_groups,
         "archive": source,
         "review": geometry,

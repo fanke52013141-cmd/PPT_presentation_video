@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -32,6 +34,11 @@ from database import LocalJob, Project
 from project_path_service import project_or_404
 from reference_audio_paths import resolve_reference_audio_path
 from artifact_fingerprint import sha256_file, sha256_json
+from runtime_credential_values import (
+    connection_value as _connection_value,
+    credential_value as _credential_value,
+    redact_runtime_secrets as _redact_runtime_secrets,
+)
 import invalidation_service
 from artifact_registry import record_artifact
 from pipeline_lifecycle import project_artifact_lock, write_json_atomic
@@ -200,35 +207,6 @@ def configure_tts_dependencies(
     # live resolver so a later voice/model/speed change invalidates the stored
     # confirmation everywhere it is read (render gate, status, one-click).
     set_confirmation_runtime_resolver(_confirmation_runtime_for_run_dir)
-
-
-def _connection_value(connection: Any, name: str, default: Any = None) -> Any:
-    if isinstance(connection, dict):
-        return connection.get(name, default)
-    return getattr(connection, name, default)
-
-
-def _credential_value(values: Any, *names: str) -> str:
-    if not isinstance(values, dict):
-        return ""
-    normalized = {
-        str(key).replace("-", "_").lower(): value
-        for key, value in values.items()
-    }
-    for name in names:
-        value = normalized.get(name.replace("-", "_").lower())
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
-
-
-def _redact_runtime_secrets(value: Any, secrets: Any) -> str:
-    text = str(value)
-    if isinstance(secrets, dict):
-        for secret in secrets.values():
-            if isinstance(secret, str) and secret:
-                text = text.replace(secret, "[REDACTED]")
-    return text
 
 
 def _normalize_tts_number(value: Any) -> str:
@@ -456,7 +434,7 @@ def _load_beats_by_slide(
     return beats_by_slide
 
 
-def _run_bind_reveal_timeline(project: Any) -> Any:
+def _run_bind_reveal_timeline(project: Any, *, only_slide_id: Optional[str] = None) -> Any:
     """有界运行 bind_reveal_timeline 子进程（审查 M-09 去重）。"""
     bind_script = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "scripts", "bind_reveal_timeline.py")
@@ -465,8 +443,12 @@ def _run_bind_reveal_timeline(project: Any) -> Any:
     # 与 TTS 子进程同理：强制 Python 子进程按 UTF-8 写管道，避免中文
     # 错误被父进程按 UTF-8 解码成乱码。
     bind_env["PYTHONIOENCODING"] = "utf-8"
+    command = [sys.executable, bind_script, "--run-dir", project.run_dir,
+               "--lead-sec", str(REVEAL_VISUAL_LEAD_SEC)]
+    if only_slide_id:
+        command.extend(("--slide-id", only_slide_id))
     return run_subprocess_bounded(
-        [sys.executable, bind_script, "--run-dir", project.run_dir, "--lead-sec", str(REVEAL_VISUAL_LEAD_SEC)],
+        command,
         timeout_sec=STEP7_BIND_TIMEOUT_SEC,
         capture_output=True,
         text=True,
@@ -808,12 +790,122 @@ def _require_seed_audio_reference(clone_voice_id: Any) -> None:
         )
 
 
+def _prepare_tts_page_jobs(
+    project: Project, slide_ids: list[str], contract: dict[str, Any],
+    profile: dict[str, Any], beats_by_slide: dict[str, Any], *,
+    force: bool, stage_dirs: list[Path], skipped_slides: list[str],
+) -> list[dict[str, Any]]:
+    """Reuse current pages and stage immutable inputs; the caller owns cleanup."""
+    pending_jobs: list[dict[str, Any]] = []
+    for slide_id in slide_ids:
+        final_paths = slide_tts_artifact_paths(project, slide_id)
+        text_file = ensure_slide_tts_text_file(project, slide_id, contract)
+        artifact_status = slide_tts_artifact_status(project, slide_id)
+
+        if (
+            not force
+            and artifact_status["complete"]
+            and _tts_artifact_matches_runtime(final_paths, profile["cache_key"])
+        ):
+            logger.info("Skipping TTS for %s because audio artifacts are already complete and fresh", slide_id)
+            rewrite_audio_timeline_by_beats(final_paths["timeline"], slide_id, beats_by_slide.get(slide_id, []))
+            skipped_slides.append(slide_id)
+            continue
+
+        if artifact_status["complete"]:
+            logger.info(
+                "Regenerating TTS for %s because it was forced or its voice settings changed",
+                slide_id,
+            )
+
+        logger.info("Preparing TTS audio for slide %s via %s", slide_id, profile['provider'])
+        # A running provider process must never replace a previously confirmed
+        # MP3.  Promote the complete page only after its input snapshot still
+        # matches the current narration and voice configuration.
+        stage_dir = Path(tempfile.mkdtemp(prefix="tts-stage-"))
+        stage_dirs.append(stage_dir)
+        stage_paths = {
+            key: str(stage_dir / Path(final_paths[key]).name)
+            for key in ("text", "audio", "metadata", "srt", "timeline")
+        }
+        shutil.copy2(text_file, stage_paths["text"])
+        tts_args = provider_tts_command(
+            provider=profile['provider'],
+            text_file=stage_paths["text"],
+            out_audio=stage_paths["audio"],
+            out_meta=stage_paths["metadata"],
+            out_srt=stage_paths["srt"],
+            out_timeline=stage_paths["timeline"],
+            slide_id=slide_id,
+            endpoint=profile["endpoint"],
+            region=profile["region"],
+            model=profile["model"],
+            voice_id=profile["voice_id"],
+            clone_voice_id=profile["clone_voice_id"],
+            provider_extra=profile["provider_extra"],
+            speed=profile["speed"],
+            volume=profile["volume"],
+            pitch=profile["pitch"],
+        )
+
+        pending_jobs.append(
+            {
+                "slide_id": slide_id,
+                "paths": final_paths,
+                "stage_paths": stage_paths,
+                "stage_dir": str(stage_dir),
+                "input_version": _tts_job_input_version(
+                    slide_id, stage_paths["text"], beats_by_slide.get(slide_id, []), profile["cache_key"],
+                ),
+                "args": tts_args,
+            }
+        )
+    return pending_jobs
+
+
+def _finish_staged_tts_page(job: dict[str, Any], slide_id: str, beats: list[dict[str, Any]]) -> None:
+    """Finalize privately staged audio before attempting to publish the page."""
+    rewrite_audio_timeline_by_beats(
+        job["stage_paths"]["timeline"],
+        slide_id,
+        beats,
+    )
+    compression = compress_staged_tts_silence(
+        job["stage_paths"], repo_root=Path(__file__).resolve().parent,
+    )
+    logger.info("TTS silence compression for %s removed %.3fs",
+                slide_id, compression["removed_sec"])
+    try:
+        from tts_silence_service import normalize_staged_tts_loudness
+
+        norm_res = normalize_staged_tts_loudness(
+            job["stage_paths"], repo_root=Path(__file__).resolve().parent,
+        )
+        if norm_res.get("normalized"):
+            logger.info("TTS loudness normalized for %s (target=%s LUFS)", slide_id, norm_res.get("target_i_lufs"))
+    except Exception:
+        logger.debug("TTS loudness normalization skipped for %s", slide_id, exc_info=True)
+    staged = job["stage_paths"]
+    timeline = json.loads(Path(staged["timeline"]).read_text(encoding="utf-8-sig"))
+    metadata = json.loads(Path(staged["metadata"]).read_text(encoding="utf-8-sig"))
+    if not isinstance(timeline, dict) or not isinstance(metadata, dict):
+        raise ValueError("合成时间轴或语音元数据格式无效")
+    input_digest = sha256_file(staged["text"])
+    if not input_digest:
+        raise ValueError("缺少当前合成输入摘要")
+    metadata["synthesis_input_sha256"] = input_digest
+    timeline["generated_srt_sha256"] = sha256_file(Path(staged["srt"]))
+    write_json_atomic(staged["metadata"], metadata)
+    write_json_atomic(staged["timeline"], timeline)
+
+
 def synthesize_tts_resumable(
     project_id: str,
     db: Session,
     *,
     only_slide_id: Optional[str] = None,
     force: bool = False,
+    bind_timeline: bool = True,
 ):
     project = project_or_404(db, project_id)
 
@@ -825,17 +917,9 @@ def synthesize_tts_resumable(
     tts_secret_key = profile["tts_secret_key"]
     runtime_secrets: Dict[str, Any] = profile["runtime_secrets"]
     tts_endpoint = profile["endpoint"]
-    tts_model = profile["model"]
-    tts_voice_id = profile["voice_id"]
     tts_clone_voice_id = profile["clone_voice_id"]
-    tts_region = profile["region"]
-    tts_provider_extra = profile["provider_extra"]
-    tts_speed = profile["speed"]
-    tts_volume = profile["volume"]
-    tts_pitch = profile["pitch"]
     tts_concurrency = profile["concurrency"]
     tts_requests_per_minute = profile["requests_per_minute"]
-    tts_cache_key = profile["cache_key"]
 
     contract_path = os.path.join(project.run_dir, "planning", "visual_contract.json")
     if not os.path.exists(contract_path):
@@ -868,80 +952,15 @@ def synthesize_tts_resumable(
 
     stage_dirs: list[Path] = []
     try:
-        pending_jobs: list[dict[str, Any]] = []
-        for slide_id in slide_ids:
-            final_paths = slide_tts_artifact_paths(project, slide_id)
-            text_file = ensure_slide_tts_text_file(project, slide_id, contract)
-            artifact_status = slide_tts_artifact_status(project, slide_id)
-
-            if (
-                not force
-                and artifact_status["complete"]
-                and _tts_artifact_matches_runtime(final_paths, tts_cache_key)
-            ):
-                logger.info("Skipping TTS for %s because audio artifacts are already complete and fresh", slide_id)
-                rewrite_audio_timeline_by_beats(final_paths["timeline"], slide_id, beats_by_slide.get(slide_id, []))
-                skipped_slides.append(slide_id)
-                continue
-
-            if artifact_status["complete"]:
-                logger.info(
-                    "Regenerating TTS for %s because it was forced or its voice settings changed",
-                    slide_id,
-                )
-
-            logger.info("Preparing TTS audio for slide %s via %s", slide_id, provider)
-            # A running provider process must never replace a previously confirmed
-            # MP3.  Promote the complete page only after its input snapshot still
-            # matches the current narration and voice configuration.
-            stage_dir = Path(tempfile.mkdtemp(prefix="tts-stage-"))
-            stage_dirs.append(stage_dir)
-            stage_paths = {
-                key: str(stage_dir / Path(final_paths[key]).name)
-                for key in ("text", "audio", "metadata", "srt", "timeline")
-            }
-            shutil.copy2(text_file, stage_paths["text"])
-            tts_args = provider_tts_command(
-                provider=provider,
-                text_file=stage_paths["text"],
-                out_audio=stage_paths["audio"],
-                out_meta=stage_paths["metadata"],
-                out_srt=stage_paths["srt"],
-                out_timeline=stage_paths["timeline"],
-                slide_id=slide_id,
-                endpoint=tts_endpoint,
-                region=tts_region,
-                model=tts_model,
-                voice_id=tts_voice_id,
-                clone_voice_id=tts_clone_voice_id,
-                provider_extra=tts_provider_extra,
-                speed=tts_speed,
-                volume=tts_volume,
-                pitch=tts_pitch,
-            )
-
-            pending_jobs.append(
-                {
-                    "slide_id": slide_id,
-                    "paths": final_paths,
-                    "stage_paths": stage_paths,
-                    "stage_dir": str(stage_dir),
-                    "input_version": _tts_job_input_version(
-                        slide_id, text_file, beats_by_slide.get(slide_id, []), tts_cache_key,
-                    ),
-                    "args": tts_args,
-                }
-            )
+        pending_jobs = _prepare_tts_page_jobs(
+            project, slide_ids, contract, profile, beats_by_slide, force=force,
+            stage_dirs=stage_dirs, skipped_slides=skipped_slides,
+        )
 
         if pending_jobs and provider == "volcengine_seed_audio":
             # Seed Audio 必须有参考音频；缺失时快速失败，而不是每页空跑满
             # 额定重试次数后才在日志里留下报错。
-            try:
-                _require_seed_audio_reference(tts_clone_voice_id)
-            except Exception:
-                for job in pending_jobs:
-                    shutil.rmtree(job["stage_dir"], ignore_errors=True)
-                raise
+            _require_seed_audio_reference(tts_clone_voice_id)
 
         if pending_jobs:
             worker_count = min(tts_concurrency, len(pending_jobs))
@@ -1182,30 +1201,7 @@ def synthesize_tts_resumable(
             for job in successful_jobs:
                 slide_id = job["slide_id"]
                 try:
-                    rewrite_audio_timeline_by_beats(
-                        job["stage_paths"]["timeline"],
-                        slide_id,
-                        beats_by_slide.get(slide_id, []),
-                    )
-                    compression = compress_staged_tts_silence(
-                        job["stage_paths"], repo_root=Path(__file__).resolve().parent,
-                    )
-                    logger.info("TTS silence compression for %s removed %.3fs",
-                                slide_id, compression["removed_sec"])
-                    try:
-                        from tts_silence_service import normalize_staged_tts_loudness
-
-                        norm_res = normalize_staged_tts_loudness(
-                            job["stage_paths"], repo_root=Path(__file__).resolve().parent,
-                        )
-                        if norm_res.get("normalized"):
-                            logger.info("TTS loudness normalized for %s (target=%s LUFS)", slide_id, norm_res.get("target_i_lufs"))
-                    except Exception:
-                        logger.debug("TTS loudness normalization skipped for %s", slide_id, exc_info=True)
-                    staged = job["stage_paths"]
-                    timeline = json.loads(Path(staged["timeline"]).read_text(encoding="utf-8-sig"))
-                    timeline["generated_srt_sha256"] = sha256_file(Path(staged["srt"]))
-                    write_json_atomic(staged["timeline"], timeline)
+                    _finish_staged_tts_page(job, slide_id, beats_by_slide.get(slide_id, []))
                     if not _promote_staged_tts_outputs(job, project, db):
                         failed_slides.append({
                             "slide_id": slide_id,
@@ -1259,9 +1255,13 @@ def synthesize_tts_resumable(
             "audio_confirmed": False,
         }
 
-    bind_res = _run_bind_reveal_timeline(project)
+    bind_res = (
+        _run_bind_reveal_timeline(project, only_slide_id=slide_ids[0])
+        if bind_timeline and only_slide_id
+        else _run_bind_reveal_timeline(project) if bind_timeline else None
+    )
 
-    if bind_res.returncode != 0:
+    if bind_res is not None and bind_res.returncode != 0:
         logger.error("Timeline binding failed: %s", bind_res.stderr)
         write_project_log(
             project,
@@ -1290,6 +1290,39 @@ def synthesize_tts_resumable(
         "audio_status": [slide_tts_artifact_status(project, sid) for sid in slide_ids],
         "audio_confirmed": False,
     }
+
+@contextmanager
+def _tts_operation_owner(project_id: str, operation_id: str | None):
+    """Synchronous calls and the one-click workflow share the persistent job's gate."""
+    try:
+        if operation_id is None:
+            with generation_control.operation(project_id, "tts"):
+                yield
+            return
+        control = generation_control.status(project_id, "tts")
+        if control["operation_id"] != operation_id:
+            raise generation_control.GenerationAlreadyRunning("音频操作已变化，请刷新状态后重试")
+        generation_control.checkpoint(project_id, "tts")
+        yield
+    except generation_control.GenerationAlreadyRunning as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def synthesize_tts_exclusive(
+    project_id: str, db: Session, *, bind_timeline: bool = True, operation_id: str | None = None,
+):
+    with _tts_operation_owner(project_id, operation_id):
+        if bind_timeline:
+            return synthesize_tts_resumable(project_id, db)
+        return synthesize_tts_resumable(project_id, db, bind_timeline=False)
+
+
+def confirm_tts_exclusive(
+    project_id: str, db: Session, payload: dict[str, Any] | None = None, *, operation_id: str | None = None,
+):
+    with _tts_operation_owner(project_id, operation_id):
+        return confirm_tts_audio(project_id, db=db, payload=payload)
+
 
 def get_tts_audio_status(project_id: str, db: Session):
     project = project_or_404(db, project_id)
@@ -1338,16 +1371,22 @@ def get_slide_audio_file(project_id: str, slide_id: str, db: Session):
 
 def confirm_tts_audio(project_id: str, db: Session, payload: Optional[Dict[str, Any]] = None):
     project = project_or_404(db, project_id)
+    with project_artifact_lock(project.run_dir):
+        return _confirm_tts_audio(project, db, payload)
+
+
+def _confirm_tts_audio(project: Any, db: Session, payload: Optional[Dict[str, Any]]):
     from project_impact_service import resolve_impacts, snapshot_impacts
 
     impact_snapshot = snapshot_impacts(
         project.run_dir, affected=("audio", "audio confirmation"),
     )
     slide_ids = read_current_slide_ids_or_404(project)
-    missing = [
-        slide_id for slide_id in slide_ids
-        if not slide_tts_artifact_status(project, slide_id)["complete"]
-    ]
+    present = [slide_tts_artifact_status(project, slide_id) for slide_id in slide_ids]
+    stale_inputs = [sid for sid, entry in zip(slide_ids, present) if entry.get("stale")]
+    if stale_inputs:
+        raise HTTPException(status_code=409, detail=f"以下页面的音频无法核对当前旁白，请重新生成: {', '.join(stale_inputs)}")
+    missing = [sid for sid, entry in zip(slide_ids, present) if not entry["complete"]]
     if missing:
         raise HTTPException(status_code=400, detail=f"以下页面尚未生成音频: {', '.join(missing)}")
     live_runtime = current_tts_cache_key(project)
@@ -1504,6 +1543,8 @@ class TtsAsyncService:
         project = project_or_404(db, project_id)
         request_payload = request_payload if isinstance(request_payload, dict) else {}
         requested_slide_id = str(request_payload.get("slide_id") or "").strip()
+        if requested_slide_id and requested_slide_id not in read_current_slide_ids_or_404(project):
+            raise HTTPException(status_code=404, detail="指定的 Slide 不存在于当前分镜中。")
         force = request_payload.get("force") is True
         with self._create_lock:
             active = self._active_job(db, project.id)
@@ -1537,12 +1578,21 @@ class TtsAsyncService:
                     ensure_ascii=False,
                 ),
             )
-            db.add(job)
-            db.commit()
-            db.refresh(job)
-        control_project_id, control_job_id = project.id, job.id
+            control_project_id, control_job_id = project.id, job.id
+            # Claim before persisting. A refused overlap leaves neither a
+            # second provider request nor a phantom interrupted job behind.
+            try:
+                generation_control.reserve(control_project_id, "tts", control_job_id)
+            except generation_control.GenerationAlreadyRunning as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            try:
+                db.add(job)
+                db.commit()
+                db.refresh(job)
+            except BaseException:
+                generation_control.finish(control_project_id, "tts", control_job_id)
+                raise
         try:
-            generation_control.reserve(project.id, 'tts', job.id)
             future = self.submit(job.id)
             if future is not None:
                 def stop_queued():
@@ -1666,9 +1716,12 @@ class TtsAsyncService:
             if job.status != 'queued':
                 return
             control_project_id = job.project_id
-            if not generation_control.status(job.project_id, 'tts')['active']:
-                generation_control.reserve(job.project_id, 'tts', job_id)
-            generation_control.checkpoint(job.project_id, 'tts')
+            control = generation_control.status(job.project_id, "tts")
+            if not control["active"]:
+                generation_control.reserve(job.project_id, "tts", job_id)
+            elif control["operation_id"] != job_id:
+                raise generation_control.GenerationAlreadyRunning("音频任务无法取得自己的执行占用")
+            generation_control.checkpoint(job.project_id, "tts")
             payload = job.get_payload() or {}
             account_context_token = set_current_account_id(
                 str(payload.get("account_id") or "default")
@@ -1743,7 +1796,6 @@ class TtsAsyncService:
                 job.stage = "failed"
                 job.error = summary["message"] or "音频生成未完成，请重试。"
             job.finished_at = datetime.now()
-            generation_control.finish(job.project_id, 'tts', job_id)
             db.commit()
         except generation_control.GenerationStopped:
             db.rollback()

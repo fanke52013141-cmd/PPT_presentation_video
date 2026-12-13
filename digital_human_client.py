@@ -30,6 +30,14 @@ class DigitalHumanUnavailable(RuntimeError):
     """数字人服务不可用（未启动 / 模型未部署）。"""
 
 
+class DigitalHumanSubmissionRejected(RuntimeError):
+    """An explicit upstream 4xx response; the job was not accepted."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+
+
 class DigitalHumanClient:
     def __init__(self, base_url: str | None = None, timeout: float = 15.0):
         self.base_url = (base_url or DEFAULT_SERVICE_URL).rstrip("/")
@@ -100,21 +108,16 @@ class DigitalHumanClient:
             json=body,
             timeout=self._timeout,
         )
-        if resp.status_code == 503:
-            try:
-                resp_json = resp.json()
-            except Exception:
-                resp_json = {}
-            raise DigitalHumanUnavailable(str(resp_json.get("detail", "模型未部署")))
         if resp.status_code >= 400:
             try:
-                resp_json = resp.json()
-            except Exception:
-                resp_json = {}
-            detail = resp_json.get("detail", "") if isinstance(resp_json, dict) else str(resp_json)
-            raise DigitalHumanUnavailable(
-                f"数字人服务返回 {resp.status_code}: {detail or resp.text[:200]}"
-            )
+                payload = resp.json()
+            except ValueError:
+                payload = {}
+            detail = payload.get("detail") if isinstance(payload, dict) else None
+            message = str(detail or f"数字人服务返回 HTTP {resp.status_code}")
+            if 400 <= resp.status_code < 500:
+                raise DigitalHumanSubmissionRejected(resp.status_code, message)
+            raise DigitalHumanUnavailable(message)
         resp.raise_for_status()
         return resp.json()
 
@@ -124,11 +127,13 @@ class DigitalHumanClient:
         return resp.json()
 
     def download_result(self, job_id: str, dest: str | Path) -> Path:
-        resp = self._client.get(self._url(f"/jobs/{job_id}/result"), timeout=300.0)
-        resp.raise_for_status()
         dest = Path(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(resp.content)
+        with self._client.stream("GET", self._url(f"/jobs/{job_id}/result"), timeout=300.0) as resp:
+            resp.raise_for_status()
+            with dest.open("wb") as target:
+                for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
+                    target.write(chunk)
         return dest
 
     def composite(

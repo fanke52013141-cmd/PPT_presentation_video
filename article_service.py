@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import re
+import tempfile
 from typing import Any, Callable, Dict, Optional
 
 from fastapi import HTTPException
+
+from pipeline_lifecycle import project_artifact_lock, write_json_atomic
 
 from project_config_runtime import (
     ProjectConfigBindingError,
@@ -138,6 +143,21 @@ def article_source_path(project: Any) -> str:
     return str(Path(project.run_dir) / "inputs" / "article.md")
 
 
+
+def _write_article_atomic(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", prefix=".article-", dir=path.parent, delete=False) as writer:
+            temporary = writer.name
+            writer.write(content.encode("utf-8"))
+            writer.flush()
+            os.fsync(writer.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary:
+            Path(temporary).unlink(missing_ok=True)
+
 def _read_text(path: Path) -> str:
     if not path.exists():
         return ""
@@ -162,21 +182,17 @@ def read_project_article_source(
 ) -> Dict[str, str]:
     """Read article.md, with a one-time compatibility migration for legacy runs."""
     article_path = Path(article_source_path(project))
-    content = _read_text(article_path)
-    if not content.strip():
-        legacy_brief_path = (
-            Path(project.run_dir) / "planning" / "article_brief.json"
-        )
-        legacy_brief = _read_json(legacy_brief_path)
-        legacy_content = str(legacy_brief.get("content") or "")
-        if legacy_content.strip():
-            article_path.parent.mkdir(parents=True, exist_ok=True)
-            article_path.write_text(legacy_content, encoding="utf-8")
-            content = legacy_content
-            logger.info(
-                "Migrated legacy article_brief.json content to %s",
-                article_path,
-            )
+    with project_artifact_lock(project.run_dir):
+        content = _read_text(article_path)
+        # Migrate once, only if the canonical file is absent. An intentionally
+        # empty canonical source must never resurrect archived legacy input.
+        if not article_path.exists():
+            legacy_brief = _read_json(Path(project.run_dir) / "planning/article_brief.json")
+            legacy_content = str(legacy_brief.get("content") or "")
+            if legacy_content.strip():
+                _write_article_atomic(article_path, legacy_content)
+                content = legacy_content
+                logger.info("Migrated legacy article_brief.json content to %s", article_path)
     if not content.strip() and required:
         raise HTTPException(
             status_code=400,
@@ -204,15 +220,16 @@ def read_article_generation_system_content() -> str:
     return value
 
 
+def article_generation_prompt_info(project: Any) -> Dict[str, Any]:
+    configured = get_config_value(project, "prompts.article_generation.system_content")
+    if isinstance(configured, str) and configured.strip():
+        return {"source": "project_snapshot", "system_content": configured.strip(), "editable": False}
+    return {"source": "global_default", "system_content": read_article_generation_system_content(), "editable": True}
+
+
 def read_project_article_generation_system_content(project: Any) -> str:
     """Use an immutable project Prompt when present, else the global default."""
-    configured = get_config_value(
-        project,
-        "prompts.article_generation.system_content",
-    )
-    if isinstance(configured, str) and configured.strip():
-        return configured.strip()
-    return read_article_generation_system_content()
+    return article_generation_prompt_info(project)["system_content"]
 
 
 def configured_article_llm(project: Any) -> tuple[str, Optional[str], str]:
@@ -379,42 +396,48 @@ def generate_article_from_topic(
     }
 
 
-def import_article(
-    project: Any,
-    content: Optional[str],
-    db: Any,
-) -> Dict[str, Any]:
+def _commit_article_content(project: Any, content: str, db: Any, *, import_flow: bool) -> None:
+    path = Path(article_source_path(project))
+    pending = path.with_name("article.pending.json")
+    fingerprint = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    transition = "import" if import_flow else "edit"
+    with project_artifact_lock(project.run_dir):
+        current = _read_text(path)
+        state = _read_json(pending)
+        outstanding = state.get("sha256") == fingerprint
+        if path.is_file() and current == content and not outstanding:
+            return
+        if outstanding:
+            transition = state.get("transition") or transition
+        else:
+            # Intent comes first. Neither a filesystem failure nor a failed
+            # database commit should turn the next identical request into a no-op.
+            write_json_atomic(pending, {"sha256": fingerprint, "transition": transition})
+        if current != content or not path.is_file():
+            _write_article_atomic(path, content)
+        if transition == "import":
+            _deps().begin_storyboard_after_article_import(project, db)
+        else:
+            _deps().invalidate_after_upstream_edit(project, 1, db)
+        pending.unlink(missing_ok=True)
+
+
+def import_article(project: Any, content: Optional[str], db: Any) -> Dict[str, Any]:
     if not content or not content.strip():
-        raise HTTPException(
-            status_code=400,
-            detail="请输入有效的文章内容",
-        )
-    article_path = Path(article_source_path(project))
-    if article_path.is_file() and _read_text(article_path) == content:
-        return {"success": True, "brief": read_project_article_source(project)}
-    article_path.parent.mkdir(parents=True, exist_ok=True)
-    article_path.write_text(content, encoding="utf-8")
-    _deps().begin_storyboard_after_article_import(project, db)
-    return {
-        "success": True,
-        "brief": read_project_article_source(project),
-    }
+        raise HTTPException(400, detail="请输入有效的文章内容")
+    _commit_article_content(project, content, db, import_flow=True)
+    return {"success": True, "brief": read_project_article_source(project)}
 
 
 def get_step1_result(project: Any) -> Dict[str, Any]:
-    article_source = read_project_article_source(
-        project,
-        required=False,
-    )
-    if not article_source["content"].strip():
-        return {
-            "success": False,
-            "message": "尚未导入文章",
-        }
-    return {
-        "success": True,
-        "brief": article_source,
+    article_source = read_project_article_source(project, required=False)
+    result = {
+        "article_generation": article_generation_prompt_info(project),
+        "commit_pending": Path(article_source_path(project)).with_name("article.pending.json").is_file(),
     }
+    if not article_source["content"].strip():
+        return {"success": False, "message": "尚未导入文章", **result}
+    return {"success": True, "brief": article_source, **result}
 
 
 def update_step1_result(
@@ -422,25 +445,9 @@ def update_step1_result(
     payload: Dict[str, Any],
     db: Any,
 ) -> Dict[str, Any]:
-    current_source = read_project_article_source(
-        project,
-        required=False,
-    )
-    next_content = str(
-        payload.get("content") or ""
-        if "content" in payload
-        else current_source["content"]
-    )
-    article_path = Path(article_source_path(project))
-    article_changed = _read_text(article_path) != next_content
-    if article_changed:
-        article_path.parent.mkdir(parents=True, exist_ok=True)
-        article_path.write_text(next_content, encoding="utf-8")
-        _deps().invalidate_after_upstream_edit(project, 1, db)
-    return {
-        "success": True,
-        "brief": read_project_article_source(
-            project,
-            required=False,
-        ),
-    }
+    if "content" in payload:
+        next_content = str(payload.get("content") or "")
+        if not next_content.strip():
+            raise HTTPException(400, detail="文章内容不能为空")
+        _commit_article_content(project, next_content, db, import_flow=False)
+    return {"success": True, "brief": read_project_article_source(project, required=False)}

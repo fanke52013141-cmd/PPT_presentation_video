@@ -174,3 +174,97 @@ def test_both_tokens_satisfy_guard(monkeypatch):
     monkeypatch.setenv("PPT_STUDIO_ACCESS_TOKEN", "web-token")
     monkeypatch.setenv("PPT_AGENT_API_KEY", "agent-key")
     validate_network_security("192.168.1.10")
+
+
+def test_invalid_presented_credentials_do_not_select_a_local_account(accounts_db, monkeypatch):
+    monkeypatch.delenv(AGENT_API_KEY_ENV, raising=False)
+    client = TestClient(_scoped_app_with_accounts_route())
+    assert client.get("/api/agent/v1/accounts/current").status_code == 200
+    assert client.get("/api/agent/v1/accounts/current", headers={"X-Agent-Token": "unused-test-token"}).status_code == 401
+
+    def unavailable():
+        raise OSError("synthetic token storage error")
+
+    monkeypatch.setattr(database, "SessionLocal", unavailable)
+    denied = client.get("/api/agent/v1/accounts/current", headers={"X-Agent-Token": "unavailable-test-token"})
+    assert denied.status_code == 503 and denied.json()["error"]["code"] == "AGENT_AUTH_UNAVAILABLE"
+
+
+def test_project_scoped_health_keeps_identity_and_global_config_requires_management(accounts_db, monkeypatch):
+    from account_context import get_current_account_id
+    from account_service import create_agent_token
+    from agent_contract.capabilities import get_capability
+    from agent_contract.discovery import direct_required_scope, required_scope
+
+    monkeypatch.delenv(AGENT_API_KEY_ENV, raising=False)
+    with accounts_db() as db:
+        db.add(Account(id="acct_fixture", name="Separate account"))
+        db.commit()
+        key = create_agent_token(db, "acct_fixture", scopes=["project:read", "project:write"])["token"]
+    path = "/api/agent/v1/projects/fixture/digital-human/health"
+    global_settings = "/api/agent/v1/settings"
+
+    app = FastAPI()
+    app.add_middleware(AgentAuthMiddleware)
+
+    @app.get(path)
+    def probe():
+        return {"account": get_current_account_id()}
+
+    @app.put(global_settings)
+    def check_global_scope():
+        raise AssertionError("An unauthorized write must not reach this handler")
+
+    client = TestClient(app)
+    headers = {"X-Agent-Token": key}
+    found = client.get(path, headers=headers)
+    assert found.status_code == 200 and found.json()["account"] == "acct_fixture"
+    assert client.put(global_settings, headers=headers, json={}).status_code == 403
+    assert direct_required_scope("PUT", global_settings) == required_scope(get_capability("settings.update"))
+    assert direct_required_scope("GET", path) == required_scope(get_capability("digital_human.health"))
+
+
+def test_sdk_can_send_independent_application_and_agent_tokens(accounts_db, monkeypatch):
+    import io
+
+    from account_service import create_agent_token
+    from app_security import install_access_control
+    from agent_client import client as sdk
+
+    monkeypatch.setenv("PPT_STUDIO_ACCESS_TOKEN", "fixture-app-only")
+    monkeypatch.delenv(AGENT_API_KEY_ENV, raising=False)
+    with accounts_db() as db:
+        token = create_agent_token(db, "default", scopes=["project:read"])["token"]
+    app = FastAPI()
+    install_access_control(app)
+    app.add_middleware(AgentAuthMiddleware)
+
+    @app.get("/api/agent/v1/projects")
+    def projects():
+        return {"projects": []}
+
+    test = TestClient(app)
+
+    class Response(io.BytesIO):
+        headers = {}
+        status = 200
+
+    def in_process(request, *, timeout):
+        from urllib.error import HTTPError
+        from urllib.parse import urlsplit
+
+        headers = {k: v for k, v in request.header_items()}
+        response = test.get(urlsplit(request.full_url).path, headers=headers)
+        if response.status_code != 200:
+            raise HTTPError(request.full_url, response.status_code, "fixture", response.headers,
+                            io.BytesIO(response.content))
+        return Response(response.content)
+
+    monkeypatch.setattr(sdk, "urlopen", in_process)
+    assert sdk.AgentClient(base_url="http://testserver", app_token="fixture-app-only", agent_token=token).list_projects() == {
+        "projects": [],
+    }
+    for app_key, agent_key in (("wrong", token), ("fixture-app-only", "wrong")):
+        with pytest.raises(sdk.AgentClientError) as exc:
+            sdk.AgentClient(base_url="http://testserver", app_token=app_key, agent_token=agent_key).list_projects()
+        assert exc.value.status_code == 401

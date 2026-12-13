@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 import yaml
 
+from artifact_fingerprint import sha256_file
 from canvas_profile_service import (
     canvas_prompt_context,
     normalize_canvas_profile,
@@ -31,9 +32,10 @@ import invalidation_service
 from pipeline_lifecycle import project_artifact_lock, write_json_atomic
 import generation_control
 import storyboard_plan_store as plan_store
+from storyboard_plan_store import step2_input_revision as _step2_input_revision
 import storyboard_template_store as template_store
 from storyboard_template_store import storyboard_template_payload  # noqa: F401 - compatibility export
-from storyboard_planning import _step2_script_plan_fingerprint
+from storyboard_planning import _step2_script_plan_fingerprint, stamp_step2_contract_topic
 from visual_contract_service import contract_canonical_sha256, reject_blank_slide_ids
 from project_config_runtime import get_config_value
 from storyboard_project_config import read_step2_prompts_for_project, resolve_step2_llm
@@ -52,6 +54,8 @@ from scripts.pipeline_profiles import (
     storyboard_requirements,
 )
 from storyboard_contract_validation import (
+    planning_http_error as _planning_http_error,
+    read_plan_json, validate_staged_contract, validation_has_repairable_atomicity_failure,
     validate_visual_contract_file as run_visual_contract_validation,
     visual_contract_validation_path,
 )
@@ -323,34 +327,8 @@ def _apply_project_reveal_mode(plan: Dict[str, Any], project: Project) -> Dict[s
     return plan
 
 
-def _planning_http_error(exc: PlanningError, fallback_status: int) -> HTTPException:
-    """把纯层 PlanningError 映射为 HTTP 语义（审查 M-08）。
-
-    手动编辑路径 fallback 400；LLM 输出路径 fallback 502；
-    PlanningError 自带 status_code=400 的结构错误保持 400。
-    """
-    return HTTPException(
-        status_code=exc.status_code or fallback_status,
-        detail=exc.detail,
-    )
-
-
-def read_plan_json(path: str, missing_message: str) -> Dict[str, Any]:
-    if not os.path.exists(path):
-        raise HTTPException(status_code=404, detail=missing_message)
-    with open(path, "r", encoding="utf-8-sig") as f:
-        value = json.load(f)
-    if not isinstance(value, dict):
-        raise HTTPException(status_code=400, detail="规划文件格式无效")
-    return value
-
-
 def _step2_visual_plan_status(project, script_plan):
     return plan_store._step2_visual_plan_status(project, script_plan, visual_path=step2_visual_plan_path(project))
-
-
-def _mark_step2_visual_plan_stale(project, previous_plan, current_plan):
-    return plan_store._mark_step2_visual_plan_stale(project, previous_plan, current_plan, visual_path=step2_visual_plan_path(project))
 
 
 def _sync_visual_plan_for_script_reorder(project, previous_plan, current_plan):
@@ -643,6 +621,11 @@ def update_step2_prompts(project_id: str, payload: Dict[str, Any], db: Session):
     return step2_prompt_response(project)
 
 
+
+def _assert_step2_inputs_current(project: Project, expected: tuple[str | None, ...]) -> None:
+    if _step2_input_revision(project) != expected:
+        raise HTTPException(409, detail="生成期间文章或分镜已修改；旧结果未应用，请基于当前内容重新生成")
+
 @generation_control.controlled('storyboard_script')
 def execute_step2_script_plan(
     project_id: str,
@@ -650,7 +633,9 @@ def execute_step2_script_plan(
     payload: Optional[Dict[str, Any]] = None,
 ):
     project = project_or_404(db, project_id)
-    article_source = read_project_article_source(project)
+    with project_artifact_lock(project.run_dir):
+        article_source = read_project_article_source(project)
+        expected = _step2_input_revision(project)
     project_title = article_source["title"]
     article_content = article_source["content"]
     generation_requirement = str((payload or {}).get("requirement") or "").strip()
@@ -744,17 +729,13 @@ def execute_step2_script_plan(
             )
 
     generation_control.checkpoint(project_id, 'storyboard_script')
-    script_path = step2_script_plan_path(project)
-    previous_plan: Dict[str, Any] = {}
-    if os.path.isfile(script_path):
-        try:
-            with open(script_path, "r", encoding="utf-8-sig") as file:
-                previous_plan = json.load(file)
-        except (OSError, json.JSONDecodeError):
-            previous_plan = {}
-    visual_exists, visual_stale, workflow_changed, workflow_pending = _persist_step2_script_plan(
-        project, plan, previous_plan
-    )
+    plan["article_source"] = {"sha256": expected[0], "origin": "auto"}
+    with project_artifact_lock(project.run_dir):
+        _assert_step2_inputs_current(project, expected)
+        previous_plan = read_json_file(step2_script_plan_path(project), {})
+        visual_exists, visual_stale, workflow_changed, workflow_pending = _persist_step2_script_plan(
+            project, plan, previous_plan
+        )
     write_project_log(project, "step2_script_plan_written", trace_id=trace_id, slide_count=len(plan.get("slides", [])))
     return {
         "success": True,
@@ -779,29 +760,30 @@ def get_step2_script_plan(project_id: str, db: Session):
 
 def update_step2_script_plan(project_id: str, payload: Dict[str, Any], db: Session):
     project = project_or_404(db, project_id)
-    article_source = read_project_article_source(project)
-    project_title = article_source["title"]
-    try:
-        plan = normalize_slide_script_plan(payload, project_title, allow_empty=True)
-    except PlanningError as exc:
-        raise _planning_http_error(exc, 400)
-    script_path = step2_script_plan_path(project)
-    previous_plan: Dict[str, Any] = {}
-    if os.path.isfile(script_path):
+    with project_artifact_lock(project.run_dir):
+        article_source = read_project_article_source(project)
         try:
-            with open(script_path, "r", encoding="utf-8-sig") as file:
-                previous_plan = json.load(file)
-        except (OSError, json.JSONDecodeError):
-            previous_plan = {}
-    if not plan.get("slides"):
-        # 用户把演讲稿全部删除：清空分镜链路而不是报错拦截。
-        visual_exists, visual_stale, workflow_changed, workflow_pending = (
-            _clear_step2_for_empty_script(project, plan, previous_plan, db)
-        )
-    else:
-        visual_exists, visual_stale, workflow_changed, workflow_pending = _persist_step2_script_plan(
-            project, plan, previous_plan
-        )
+            plan = normalize_slide_script_plan(payload, article_source["title"], allow_empty=True)
+        except PlanningError as exc:
+            raise _planning_http_error(exc, 400)
+        previous_plan = read_json_file(step2_script_plan_path(project), {})
+        # No-op saves must neither relabel an auto script nor bless a draft from an old article.
+        content_changed = _step2_script_plan_fingerprint(plan) != _step2_script_plan_fingerprint(previous_plan)
+        if content_changed:
+            plan["article_source"] = {
+                "sha256": sha256_file(Path(project.run_dir) / "inputs/article.md"),
+                "origin": "manual",
+            }
+        elif "article_source" in previous_plan:
+            plan["article_source"] = previous_plan["article_source"]
+        if not plan.get("slides"):
+            visual_exists, visual_stale, workflow_changed, workflow_pending = (
+                _clear_step2_for_empty_script(project, plan, previous_plan, db)
+            )
+        else:
+            visual_exists, visual_stale, workflow_changed, workflow_pending = _persist_step2_script_plan(
+                project, plan, previous_plan,
+            )
     return {
         "success": True,
         "script_plan": plan,
@@ -833,8 +815,17 @@ def _execute_step2_visual_plan(project, script_plan, **options):
 @generation_control.controlled('storyboard_visual')
 def execute_step2_visual_plan(project_id: str, db: Session):
     project = project_or_404(db, project_id)
-    script_plan = read_plan_json(step2_script_plan_path(project), "请先生成演讲稿规划")
-    return _execute_step2_visual_plan(project, script_plan)
+    with project_artifact_lock(project.run_dir):
+        script_plan = read_plan_json(step2_script_plan_path(project), "请先生成演讲稿规划")
+        expected = _step2_input_revision(project)
+    result = _execute_step2_visual_plan(project, script_plan, _persist=False)
+    if result.get("success"):
+        with project_artifact_lock(project.run_dir):
+            _assert_step2_inputs_current(project, expected)
+            write_json_atomic(step2_visual_plan_path(project), result["visual_plan"])
+            write_project_log(project, "step2_visual_plan_written",
+                              slide_count=len(result["visual_plan"].get("slides", [])), source="checked_generation")
+    return result
 
 
 def get_step2_visual_plan(project_id: str, db: Session):
@@ -853,23 +844,24 @@ def update_step2_visual_plan(project_id: str, payload: Dict[str, Any], db: Sessi
     from project_config_runtime import project_layout_mode, project_slide_title_enabled
 
     project = project_or_404(db, project_id)
-    script_plan = read_plan_json(step2_script_plan_path(project), "请先生成演讲稿规划")
-    title_enabled = project_slide_title_enabled(project)
-    layout_mode = project_layout_mode(project)
-    try:
-        plan = _apply_project_reveal_mode(
-            normalize_slide_visual_plan(
-                payload,
-                script_plan,
-                require_title=title_enabled,
-                layout_mode=layout_mode,
-            ),
-            project,
-        )
-    except PlanningError as exc:
-        raise _planning_http_error(exc, 400)
-    plan["source_script_hash"] = _step2_script_plan_fingerprint(script_plan)
-    write_json_atomic(step2_visual_plan_path(project), plan)
+    with project_artifact_lock(project.run_dir):
+        script_plan = read_plan_json(step2_script_plan_path(project), "请先生成演讲稿规划")
+        title_enabled = project_slide_title_enabled(project)
+        layout_mode = project_layout_mode(project)
+        try:
+            plan = _apply_project_reveal_mode(
+                normalize_slide_visual_plan(
+                    payload,
+                    script_plan,
+                    require_title=title_enabled,
+                    layout_mode=layout_mode,
+                ),
+                project,
+            )
+        except PlanningError as exc:
+            raise _planning_http_error(exc, 400)
+        plan["source_script_hash"] = _step2_script_plan_fingerprint(script_plan)
+        write_json_atomic(step2_visual_plan_path(project), plan)
     return {"success": True, "visual_plan": plan}
 
 
@@ -877,15 +869,21 @@ def compose_step2_visual_contract(project_id: str, db: Session):
     from project_config_runtime import project_layout_density, project_layout_mode, project_slide_title_enabled
 
     project = project_or_404(db, project_id)
-    title_enabled = project_slide_title_enabled(project)
-    layout_mode = project_layout_mode(project)
-    layout_density = project_layout_density(project)
-    article_source = read_project_article_source(project)
+    from project_impact_service import snapshot_impacts
+
+    with project_artifact_lock(project.run_dir):
+        title_enabled = project_slide_title_enabled(project)
+        layout_mode = project_layout_mode(project)
+        layout_density = project_layout_density(project)
+        article_source = read_project_article_source(project)
+        script_plan = read_plan_json(step2_script_plan_path(project), "请先生成演讲稿规划")
+        stored_visual_plan = read_plan_json(step2_visual_plan_path(project), "请先生成视觉规划")
+        expected = _step2_input_revision(project)
+        impact_snapshot = snapshot_impacts(project.run_dir, affected=("storyboard",))
     project_title = article_source["title"]
     article_summary = article_source["summary"]
-    script_plan = read_plan_json(step2_script_plan_path(project), "请先生成演讲稿规划")
+    repaired_visual_plan = None
     try:
-        stored_visual_plan = read_plan_json(step2_visual_plan_path(project), "请先生成视觉规划")
         stored_script_hash = str(stored_visual_plan.get("source_script_hash") or "")
         if stored_script_hash and stored_script_hash != _step2_script_plan_fingerprint(script_plan):
             raise HTTPException(status_code=409, detail="演讲稿已修改，可视化映射已过期，请重新生成可视化。")
@@ -912,7 +910,7 @@ def compose_step2_visual_contract(project_id: str, db: Session):
     trace_id = uuid.uuid4().hex[:8]
     completion_trace_id = trace_id
     completion_source = "narration_first_compose"
-    contract, validation = persist_and_validate_step2_contract(
+    contract, validation = _prepare_step2_contract(
         project=project,
         project_id=project_id,
         contract=contract,
@@ -936,6 +934,7 @@ def compose_step2_visual_contract(project_id: str, db: Session):
             script_plan,
             repair_validation_error=validation["stderr"],
             previous_visual_plan=visual_plan,
+            _persist=False,
         )
         repaired_visual_plan = _apply_project_reveal_mode(repaired["visual_plan"], project)
         try:
@@ -951,7 +950,7 @@ def compose_step2_visual_contract(project_id: str, db: Session):
         except PlanningError as exc:
             raise _planning_http_error(exc, 502)
         repair_trace_id = uuid.uuid4().hex[:8]
-        contract, validation = persist_and_validate_step2_contract(
+        contract, validation = _prepare_step2_contract(
             project=project,
             project_id=project_id,
             contract=contract,
@@ -976,10 +975,14 @@ def compose_step2_visual_contract(project_id: str, db: Session):
         validation=validation,
         trace_id=completion_trace_id,
         source=completion_source,
+        expected=expected,
+        impact_snapshot=impact_snapshot,
+        visual_plan=repaired_visual_plan,
     )
     return {
         "success": True,
         "contract": contract,
+        "contract_sha256": contract_canonical_sha256(contract),
         "target_duration": target_duration_response(project.target_duration_sec, script_plan),
     }
 
@@ -1028,21 +1031,23 @@ def get_step2_prompt_preview(
     }
 
 
-def validate_visual_contract_file(project, contract_path, *, source, trace_id=""):
+def validate_visual_contract_file(project, contract_path, *, source, trace_id="", persist_report=True):
     return run_visual_contract_validation(
         project, contract_path, source=source, trace_id=trace_id, write_json=write_json_atomic,
+        persist_report=persist_report,
     )
+
+
+
+def _validate_staged_contract(project, contract, *, source, trace_id=""):
+    return validate_staged_contract(project, contract, source=source, trace_id=trace_id,
+                                    validate=validate_visual_contract_file, write_json=write_json_atomic)
 
 
 def storyboard_validation_gate_enabled(project: Project) -> bool:
     profile = read_project_pipeline_profile(project)
     gates = profile.get("quality_gates") if isinstance(profile.get("quality_gates"), dict) else {}
     return bool(gates.get("pause_on_storyboard_validation_error", True))
-
-
-def validation_has_repairable_atomicity_failure(validation: Dict[str, Any]) -> bool:
-    """True only for the quality-gate conflict that has a safe LLM repair path."""
-    return "describes multiple independent visual islands" in str(validation.get("stderr") or "")
 
 
 def apply_storyboard_contract_impact(
@@ -1070,7 +1075,7 @@ def apply_storyboard_contract_impact(
     return impact
 
 
-def persist_and_validate_step2_contract(
+def _prepare_step2_contract(
     *,
     project: Project,
     project_id: str,
@@ -1080,61 +1085,15 @@ def persist_and_validate_step2_contract(
     trace_id: str,
     source: str,
 ) -> tuple[Dict[str, Any], Dict[str, Any]]:
-    """Persist a candidate contract and return its validation result without changing workflow state."""
-    contract["version"] = "visual_contract_v1"
-    if "topic" not in contract or not isinstance(contract.get("topic"), dict):
-        contract["topic"] = {
-            "topic_id": "topic_" + project_id,
-            "topic_name": project_title,
-            "topic_summary": article_summary,
-        }
+    """Normalize and validate a private candidate without touching approved artifacts."""
+    contract = stamp_step2_contract_topic(contract, project_id, project_title, article_summary)
     contract = normalize_visual_contract(contract, read_project_pipeline_profile(project))
-    contract_path = os.path.join(project.run_dir, "planning", "visual_contract.json")
-    os.makedirs(os.path.dirname(contract_path), exist_ok=True)
-    contract["version"] = "visual_contract_v1"
-    contract["topic"] = {
-        "topic_id": "topic_" + project_id,
-        "topic_name": project_title,
-        "topic_summary": article_summary,
-    }
-    previous_contract = normalize_visual_contract(
-        deepcopy(read_json_file(contract_path, {})),
-        read_project_pipeline_profile(project),
-    )
-    write_json_atomic(contract_path, contract)
-    apply_storyboard_contract_impact(project, previous_contract, contract)
+    validation = _validate_staged_contract(project, contract, source=source, trace_id=trace_id)
     write_project_log(
         project,
-        "step2_contract_written",
-        trace_id=trace_id,
-        contract_path=contract_path,
-        slide_count=len(contract.get("slides", [])) if isinstance(contract.get("slides"), list) else 0,
-        source=source,
+        "step2_contract_validation_success" if validation["valid"] else "step2_contract_validation_warning",
+        trace_id=trace_id, source=source, stdout=validation.get("stdout", ""), stderr=validation.get("stderr", ""),
     )
-    validation = validate_visual_contract_file(
-        project,
-        contract_path,
-        source=source,
-        trace_id=trace_id,
-    )
-    if validation["valid"]:
-        write_project_log(
-            project,
-            "step2_contract_validation_success",
-            trace_id=trace_id,
-            stdout=validation["stdout"],
-            source=source,
-        )
-    else:
-        logger.warning("Visual contract validation warning:\n%s", validation["stderr"])
-        write_project_log(
-            project,
-            "step2_contract_validation_warning",
-            trace_id=trace_id,
-            returncode=validation["returncode"],
-            stderr=validation["stderr"],
-            source=source,
-        )
     return contract, validation
 
 
@@ -1146,19 +1105,44 @@ def finish_step2_contract_validation(
     validation: Dict[str, Any],
     trace_id: str,
     source: str,
+    expected: tuple[str | None, ...],
+    impact_snapshot: list[dict[str, Any]],
+    visual_plan: Optional[Dict[str, Any]] = None,
+    select_manual_mode: bool = False,
 ) -> Dict[str, Any]:
-    """Apply the quality gate only after any bounded targeted repair has run."""
-    from project_impact_service import resolve_impacts, snapshot_impacts
+    """Check the original inputs and publish the contract/validation under one project lock."""
+    with project_artifact_lock(project.run_dir):
+        _assert_step2_inputs_current(project, expected)
+        if not validation["valid"] and storyboard_validation_gate_enabled(project):
+            mark_step_retry_needed(project, 2, db)
+            raise HTTPException(
+                status_code=422,
+                detail="分镜合同校验失败，质量门已暂停流程；原分镜未修改：" + (validation.get("stderr") or "请检查分镜结构"),
+            )
+        if select_manual_mode and project.ai_mode != "manual":
+            from agent_idempotency_service import AgentIdempotencyService, IdempotencyConflictError
 
-    impact_snapshot = snapshot_impacts(project.run_dir, affected=("storyboard",))
-    if not validation["valid"] and storyboard_validation_gate_enabled(project):
-        mark_step_retry_needed(project, 2, db)
-        raise HTTPException(
-            status_code=422,
-            detail="分镜合同校验失败，质量门已暂停流程：" + (validation["stderr"] or "请检查分镜结构"),
+            # Claim the revision before publishing files. The existing
+            # handle_step_navigation() commit persists mode and contract
+            # progress together; invalid/stale requests do neither.
+            try:
+                AgentIdempotencyService.bump_revision(db, project)
+            except IdempotencyConflictError as exc:
+                raise HTTPException(409, detail={**exc.details, "message": str(exc)}) from exc
+            project.ai_mode = "manual"
+        contract_path = Path(project.run_dir) / "planning/visual_contract.json"
+        previous = normalize_visual_contract(
+            deepcopy(read_json_file(contract_path, {})),
+            read_project_pipeline_profile(project),
         )
-    handle_step_navigation(project, 2, db)
-    resolve_impacts(project.run_dir, affected=("storyboard",), snapshot=impact_snapshot)
+        if visual_plan is not None:
+            write_json_atomic(step2_visual_plan_path(project), visual_plan)
+        write_json_atomic(contract_path, contract)
+        write_json_atomic(visual_contract_validation_path(project), {
+            **validation, "source_article_sha256": expected[0], "source_script_sha256": expected[1],
+        })
+        apply_storyboard_contract_impact(project, previous, contract)
+        handle_step_navigation(project, 2, db, impact_snapshot=impact_snapshot)
     write_project_log(project, "step2_execute_completed", trace_id=trace_id, source=source)
     return contract
 
@@ -1173,8 +1157,14 @@ def finalize_step2_contract(
     article_summary: str,
     trace_id: str,
     source: str,
+    select_manual_mode: bool = False,
 ) -> Dict[str, Any]:
-    contract, validation = persist_and_validate_step2_contract(
+    from project_impact_service import snapshot_impacts
+
+    with project_artifact_lock(project.run_dir):
+        current = _step2_input_revision(project)
+        impact_snapshot = snapshot_impacts(project.run_dir, affected=("storyboard",))
+    contract, validation = _prepare_step2_contract(
         project=project,
         project_id=project_id,
         contract=contract,
@@ -1190,6 +1180,9 @@ def finalize_step2_contract(
         validation=validation,
         trace_id=trace_id,
         source=source,
+        expected=current,
+        impact_snapshot=impact_snapshot,
+        select_manual_mode=select_manual_mode,
     )
 
 
@@ -1224,7 +1217,12 @@ def get_step2_result(project_id: str, db: Session):
 
     contract_path = os.path.join(project.run_dir, "planning", "visual_contract.json")
     if not os.path.exists(contract_path):
-        return {"success": False, "message": "尚未生成分镜规划"}
+        return {
+            "success": False, "message": "尚未生成分镜规划",
+            "contract_sha256": contract_canonical_sha256(
+                normalize_visual_contract({}, read_project_pipeline_profile(project)),
+            ),
+        }
 
     with open(contract_path, "r", encoding="utf-8") as f:
         stored_contract = json.load(f)
@@ -1277,9 +1275,10 @@ def update_step2_result(project_id: str, payload: Dict[str, Any], db: Session):
     # Step 2 CAS:锁内比较基线摘要,过期浏览器快照 409 且零副作用(R4/Step2 并发);
     # 手写保存入口拒绝空白 slide_id,空白页在产物寻址中会被静默丢弃(R1-002)。
     expected_sha = str(payload.get("expected_contract_sha256") or "").strip()
+    require_valid = payload.get("require_valid_contract") is True
     reject_blank_slide_ids(payload.get("slides"))
     # CAS 键只用于基线比较：写入合约会破坏"相同保存为 no-op"保证。
-    payload = {key: value for key, value in payload.items() if key != "expected_contract_sha256"}
+    payload = {key: value for key, value in payload.items() if key not in {"expected_contract_sha256", "require_valid_contract"}}
     contract_path = os.path.join(project.run_dir, "planning", "visual_contract.json")
     with project_artifact_lock(project.run_dir):
         stored_contract = read_json_file(contract_path, {})
@@ -1291,26 +1290,38 @@ def update_step2_result(project_id: str, payload: Dict[str, Any], db: Session):
             })
         payload = normalize_visual_contract(payload, read_project_pipeline_profile(project))
         previous_slide_ids = contract_slide_ids_from_payload(existing_contract)
-        if contract_canonical_sha256(stored_contract) == contract_canonical_sha256(payload):
+        unchanged = contract_canonical_sha256(stored_contract) == contract_canonical_sha256(payload)
+        validation = None
+        if require_valid:
+            validation = _validate_staged_contract(project, payload, source="manual_validated_import")
+            if not validation.get("valid"):
+                raise HTTPException(422, detail={
+                    "code": "storyboard_import_invalid",
+                    "message": validation.get("stderr") or "导入的分镜未通过校验，原分镜未修改",
+                })
+        if unchanged:
             return {
                 "success": True,
                 "contract": payload,
                 "contract_sha256": contract_canonical_sha256(payload),
-                "validation": read_json_file(visual_contract_validation_path(project), {}),
+                "validation": validation or read_json_file(visual_contract_validation_path(project), {}),
                 "changed": False,
             }
-        _persist_step2_result_locked(project, payload, existing_contract, previous_slide_ids, contract_path, db)
-    refreshed = normalize_visual_contract(deepcopy(read_json_file(contract_path, {})), read_project_pipeline_profile(project))
-    return {
-        "success": True,
-        "changed": True,
-        "contract": refreshed,
-        "contract_sha256": contract_canonical_sha256(refreshed),
-        "validation": read_json_file(visual_contract_validation_path(project), {}),
-    }
+        _persist_step2_result_locked(
+            project, payload, existing_contract, previous_slide_ids, contract_path, db, validation=validation,
+        )
+        # Return this write's response from inside the same lock; never attach a later writer's SHA.
+        refreshed = normalize_visual_contract(deepcopy(read_json_file(contract_path, {})), read_project_pipeline_profile(project))
+        return {
+            "success": True,
+            "changed": True,
+            "contract": refreshed,
+            "contract_sha256": contract_canonical_sha256(refreshed),
+            "validation": read_json_file(visual_contract_validation_path(project), {}),
+        }
 
 
-def _persist_step2_result_locked(project, payload, existing_contract, previous_slide_ids, contract_path, db) -> None:
+def _persist_step2_result_locked(project, payload, existing_contract, previous_slide_ids, contract_path, db, *, validation=None) -> None:
     """锁内的落盘/归档/同步/影响登记;调用方持有 project_artifact_lock。"""
     contract_impact = diff_storyboard_contracts(existing_contract, payload)
     write_json_atomic(contract_path, payload)
@@ -1351,7 +1362,10 @@ def _persist_step2_result_locked(project, payload, existing_contract, previous_s
         payload = read_json_file(contract_path, payload)
         return {"success": True, "contract": payload, "validation": validation, "changed": True}
 
-    validation = validate_visual_contract_file(project, contract_path, source="manual_autosave")
+    if validation is None:
+        validation = validate_visual_contract_file(project, contract_path, source="manual_autosave")
+    else:
+        write_json_atomic(visual_contract_validation_path(project), validation)
     if validation.get("valid"):
         sync_reveal_manifest_to_contract(project, current_slide_ids)
         sync_narration_beats_to_contract(project, current_slide_ids)
@@ -1451,24 +1465,26 @@ def submit_step2_manual_skeleton(
         "slides": contract_slides,
     }
 
-    trace_id = uuid.uuid4().hex[:8]
-    contract = finalize_step2_contract(
-        project=project,
-        project_id=project_id,
-        db=db,
-        contract=contract,
-        project_title=project_title,
-        article_summary=article_summary,
-        trace_id=trace_id,
-        source="manual_skeleton_submit",
-    )
-    sync_narration_sources_from_contract(project, previous_contract, contract)
-    # Ensure the project reflects manual mode so the frontend can render the
-    # correct UI affordances (e.g., hide auto-trigger AI Mask).
-    if project.ai_mode != "manual":
-        project.ai_mode = "manual"
-        db.commit()
+    from project_execution_guard import project_execution_guard
+
+    # Match the one-click start/delete lock order: project lifecycle first,
+    # artifact lock in finalize second, then the SQLite revision writer.
+    with project_execution_guard(project_id):
         db.refresh(project)
+        trace_id = uuid.uuid4().hex[:8]
+        contract = finalize_step2_contract(
+            project=project,
+            project_id=project_id,
+            db=db,
+            contract=contract,
+            project_title=project_title,
+            article_summary=article_summary,
+            trace_id=trace_id,
+            source="manual_skeleton_submit",
+            select_manual_mode=True,
+        )
+        sync_narration_sources_from_contract(project, previous_contract, contract)
+
     return {"success": True, "contract": contract, "ai_mode": project.ai_mode}
 
 # ==================== 步骤 3-4: 图片生成与管理 ====================

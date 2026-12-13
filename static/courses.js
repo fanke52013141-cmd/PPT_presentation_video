@@ -636,10 +636,13 @@ const CourseTree = (() => {
 
   function projectProgress(project) {
     // The library receives course-tree briefs, not full workspace projects.
-    // A registered successful output is authoritative even for legacy briefs.
-    if (project.latest_output_at && ['video', 'pptx'].includes(project.latest_output_type)) return 100;
+    // An older export is evidence that a legacy project had output, not
+    // proof that the current edited inputs have been rendered.
+    const steps = project.step_status || {};
+    const hasCurrentStatus = Object.hasOwn(steps, '8') || Object.values(steps).includes('pending_reconfirmation');
+    if (!hasCurrentStatus && project.latest_output_at && ['video', 'pptx'].includes(project.latest_output_type)) return 100;
     try {
-      const completedProgress = calculateVisibleProgress(project.step_status || {}, projectFlowContext(project));
+      const completedProgress = calculateVisibleProgress(steps, projectFlowContext(project));
       return Math.max(0, Math.min(100, Number(completedProgress) || 0));
     } catch (_) {
       return 0;

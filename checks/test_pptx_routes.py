@@ -207,3 +207,74 @@ def test_pptx_service_source_has_no_application_module_dependency() -> None:
         assert "sys.modules" not in source
         assert "_SERVER" not in source
     assert "register_pptx_routes" not in route_source
+
+
+def test_first_reveal_export_uses_project_background_without_mutating_manifest(tmp_path, monkeypatch):
+    """Use the actual job submission, worker, OOXML output, and listing routes."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from io import BytesIO
+    from pptx import Presentation
+    import uuid
+
+    from checks.test_pptx_export import _reveal_manifest_run
+    from database import SessionLocal
+    from pipeline_lifecycle import project_artifact_lock, write_json_atomic
+    from pptx_service import get_pptx_export_service
+    import visual_settings_service as visual
+
+    pid = "pptx-" + uuid.uuid4().hex
+    run_dir = _reveal_manifest_run(tmp_path / pid)
+    manifest = run_dir / "reveal_manifest.json"
+    before = manifest.read_bytes()
+    notes = run_dir / "slides" / "slide_001" / "tts_text.txt"
+    notes.write_text("原始讲稿", encoding="utf-8")
+    visual_config = visual.VisualSettingsService(visual.VisualSettingsDependencies(
+        read_contract_slide_ids=lambda _: ["slide_001", "slide_002"],
+        reveal_lock_for=lambda project: project_artifact_lock(project.run_dir),
+        write_json_atomic=write_json_atomic,
+        style_reference_dir=tmp_path, style_reference_template="",
+    ))
+    with SessionLocal() as db:
+        project = Project(id=pid, name="真实导出演示", run_dir=str(run_dir))
+        db.add(project)
+        db.commit()
+        Path(visual.project_visual_settings_path(project)).write_text(
+            json.dumps({"video_background": "#ACDEFF"}), encoding="utf-8",
+        )
+    monkeypatch.setattr(visual, "_SERVICE", visual_config)
+
+    class Executor:
+        def submit(self, call, *args):
+            self.queued = lambda: call(*args)
+
+    executor = Executor()
+    service = PptxExportService(PptxServiceDependencies(SessionLocal, tmp_path, executor))
+    app = FastAPI()
+    app.include_router(pptx_routes.router)
+    app.dependency_overrides[get_pptx_export_service] = lambda: service
+    api = f"/api/projects/{pid}"
+
+    with TestClient(app) as client:
+        assert client.get(api + "/exports/pptx/readiness").json()["export_mode"] == "reveal"
+        job_id = client.post(api + "/exports/pptx").json()["job"]["id"]
+        executor.queued()
+        result = client.get(api + "/jobs/" + job_id).json()["job"]
+        assert result["status"] == "succeeded", result
+        assert manifest.read_bytes() == before, "PPTX job mutated its manifest while rendering"
+        artifact = client.get(api + "/exports").json()["artifacts"][0]
+        assert artifact["is_current"]
+        binary = client.get(artifact["download_url"])
+        deck = Presentation(BytesIO(binary.content))
+        assert deck.core_properties.title == "真实导出演示"
+        assert "原始讲稿" in deck.slides[0].notes_slide.notes_text_frame.text
+        sidecar = run_dir / "presentations" / (artifact["filename"] + ".export.json")
+        assert json.loads(sidecar.read_text())["canvas"]["background"] == "#ACDEFF"
+
+        job_id = client.post(api + "/exports/pptx").json()["job"]["id"]
+        notes.write_text("排队时重新改写", encoding="utf-8")
+        executor.queued()
+        assert "排队期间" in client.get(api + "/jobs/" + job_id).json()["job"]["error"]
+        listed = client.get(api + "/exports").json()["artifacts"]
+        assert len(listed) == 1 and listed[0]["is_stale"]
+        assert len(list((run_dir / "presentations").glob("*.pptx"))) == 1

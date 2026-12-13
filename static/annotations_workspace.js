@@ -664,6 +664,11 @@ async function confirmAnnotationPage() {
     return;
   }
   const active = (ANNOTATIONS_WS.page.items || []).filter(item => item.status?.content !== 'disabled');
+  if (active.some(item => item.status?.spatial === 'stale'
+    || (item.inputs?.image_hash && item.inputs.image_hash !== ANNOTATIONS_WS.page.image?.hash))) {
+    showToast('画面已变化，请用「重新框选范围」或「重画笔迹」更新旧批注。');
+    return;
+  }
   if (annotationTriggerNeedsSelection(active)) return;
   if (!active.length) {
     showToast('当前页没有可确认的标注。');
@@ -1250,7 +1255,6 @@ async function submitAnnotationJob(operation, options = {}) {
     slide_ids: options.slideIds || (slideId ? [slideId] : undefined),
     request_key: requestKey,
   };
-  if (operation === 'plan') ANNOTATIONS_WS.activePlanSlideIds = options.slideIds;
   renderAnnotationJobProgress(operation, '', 'queued', 0);
   let res;
   try {
@@ -1272,10 +1276,12 @@ async function submitAnnotationJob(operation, options = {}) {
 // 有 failed 页就必须告诉用户,否则"已生成"提示掩盖了空结果。
 function annotationJobSlideFailure(job) {
   const slides = Array.isArray(job?.result?.slides) ? job.result.slides : [];
-  const failed = slides.filter(entry => entry?.status === 'failed');
+  const failed = slides.filter(entry => ['failed', 'stale_input', 'skipped'].includes(entry?.status));
   if (!failed.length) return '';
-  const error = String(failed[0]?.error || '未知错误');
-  return failed.length === slides.length ? error : `${failed.length}/${slides.length} 页失败:${error}`;
+  const first = failed[0];
+  const error = first.status === 'stale_input' ? '输入已更新，请重试'
+    : first.status === 'skipped' ? '页面缺少当前任务所需素材' : String(first.error || '未知错误');
+  return failed.length === slides.length ? error : `${failed.length}/${slides.length} 页未完成：${error}`;
 }
 
 function pollAnnotationJob(jobId, operation, projectId, slideId) {
@@ -1311,26 +1317,34 @@ function pollAnnotationJob(jobId, operation, projectId, slideId) {
       const slideFailure = annotationJobSlideFailure(job);
       if (operation === 'detect_text') {
         await loadAnnotationCandidates();
-        if (ANNOTATIONS_WS.projectId === projectId) {
-          showToast(slideFailure ? `文字识别完成,但有页面失败:${slideFailure}` : '文字识别完成;可点选候选生成文字标注。');
-        }
+        if (!current()) return;
+        showToast(slideFailure ? `部分文字识别未完成：${slideFailure}` : '文字识别完成，可点选候选生成文字标注。');
         const next = annotationAutoPlanRequest;
         annotationAutoPlanRequest = null;
-        if (!cancelRequested && !slideFailure && (job.result?.slides || []).every(entry => entry.status !== 'skipped') && next?.projectId === projectId && next?.slideId === ANNOTATIONS_WS.page.slide_id) {
-          await submitAnnotationJob('plan', {slideIds: next.slideIds});
+        if (!cancelRequested && next?.projectId === projectId && next?.slideId === ANNOTATIONS_WS.page.slide_id) {
+          const ready = new Set((job.result?.slides || [])
+            .filter(entry => ['detected', 'cached'].includes(entry?.status))
+            .map(entry => entry.slide_id));
+          const requested = next.slideIds || [slideId];
+          const planned = requested.filter(id => ready.has(id));
+          if (planned.length) await submitAnnotationJob('plan', {slideIds: planned});
         }
       } else if (operation === 'align') {
         showToast(slideFailure ? `音频定位失败：${slideFailure}。可人工试听校准。`
           : '音频文字定位完成，请同步预览；无法可靠定位的文字可人工试听校准。');
       } else if (operation === 'plan') {
-        const added = (job.result?.slides || []).some(entry => Number(entry.added) > 0);
+        const withNewItems = (job.result?.slides || [])
+          .filter(entry => entry.status === 'planned' && Number(entry.added) > 0).map(entry => entry.slide_id);
+        const added = withNewItems.length > 0;
         // 仅当用户仍停留在发起页才重载,避免把 AI 条目刷进别的页面(R4-005)
         if (ANNOTATIONS_WS.page.slide_id === slideId) {
           await selectAnnotationPage(ANNOTATIONS_WS.activeIndex);
         }
-        if (ANNOTATIONS_WS.projectId === projectId) {
-          showToast(slideFailure ? `AI 重点未能生成:${slideFailure}` : added ? 'AI 重点已生成，开始定位音频文字。' : '本次没有新增勾画，已保留现有编辑。');
-          if (!cancelRequested && added && !slideFailure && ANNOTATIONS_WS.page.slide_id === slideId) await submitAnnotationJob('align', {slideIds: ANNOTATIONS_WS.activePlanSlideIds});
+        if (current()) {
+          showToast(slideFailure ? `部分 AI 重点未生成：${slideFailure}` : added ? 'AI 重点已生成，开始定位音频文字。' : '本次没有新增勾画，已保留现有编辑。');
+          if (!cancelRequested && added && ANNOTATIONS_WS.page.slide_id === slideId) {
+            await submitAnnotationJob('align', {slideIds: withNewItems});
+          }
         }
       }
       return;
@@ -1339,6 +1353,7 @@ function pollAnnotationJob(jobId, operation, projectId, slideId) {
       ANNOTATIONS_WS.jobTimer = setTimeout(tick, 1200);
     } else {
       ANNOTATIONS_WS.activeJob = null;
+      if (operation === 'detect_text') annotationAutoPlanRequest = null;
     }
   };
   ANNOTATIONS_WS.jobTimer = setTimeout(tick, 800);

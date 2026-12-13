@@ -106,3 +106,29 @@ def test_presenter_audio_follows_render_timing_and_becomes_stale_on_edit(tmp_pat
     assert service.full_audio_current(tmp_path, require_timeline=True)
     (tmp_path / "slides" / ids[1] / "audio_timeline.json").write_text(json.dumps({"audio_start_sec": .8, "duration_sec": 1.8, "segments": []}))
     assert not service.full_audio_current(tmp_path, require_timeline=True)
+
+
+def test_fractional_page_budget_matches_presenter_source_seek_and_srt(tmp_path):
+    from digital_human_source_service import footage_offset
+    from render_frame_plan import frame_windows
+    from subtitle_export_service import build_subtitle_export
+
+    ids = [f"s{i:02}" for i in range(20)]
+    (tmp_path / "planning").mkdir()
+    (tmp_path / "planning/visual_contract.json").write_text(json.dumps({"slides": [{"slide_id": sid} for sid in ids]}))
+    for sid in ids:
+        folder = tmp_path / "slides" / sid
+        folder.mkdir(parents=True)
+        (folder / "audio_timeline.json").write_text('{"audio_start_sec":0.05,"duration_sec":4.61,"segments":[]}')
+        (folder / "animation_timeline.json").write_text('{"events":[]}')
+        (folder / "subtitles.srt").write_text('1\n00:00:00,000 --> 00:00:01,000\nCaption\n')
+    pages = [{"start_sec": round(i * 5.01, 3), "duration_sec": 5.01} for i in range(20)]
+    plan = frame_windows(pages, 30, 100.2)
+    timeline = service.presenter_timeline(tmp_path, ids)
+    assert [(item["start_frame"], item["end_frame"]) for item in timeline] == plan
+    assert timeline[-1]["end_frame"] == 3006
+    assert footage_offset(tmp_path, ids[-1]) == plan[-1][0] / 30
+    seconds = (plan[-1][0] + 2) / 30
+    millis = round((seconds % 60) * 1000)
+    timestamp = f"00:{int(seconds // 60):02}:{millis // 1000:02},{millis % 1000:03}"
+    assert f"{timestamp} --> " in build_subtitle_export(tmp_path, ids).content

@@ -7,7 +7,11 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from agent_contract.registry import AgentCapability, CapabilityStatus
-from agent_contract.domains.freeform import FreeFormRequest, OptionalFreeFormRequest
+from agent_contract.domains.freeform import FreeFormRequest
+
+
+class ConfigListRequest(BaseModel):
+    include_archived: bool = False
 
 
 def _cap(**kwargs) -> AgentCapability:
@@ -126,7 +130,7 @@ CAPABILITIES = [
         service_ref="course_routes.move_project",
     ),
     _cap(
-        id="project.reorder",
+        id="project.reorder", behavior_version="2",
         description="Reorder projects within one chapter.",
         request_model=FreeFormRequest,
         agent_api_method="PATCH", agent_api_path="/api/agent/v1/projects/reorder",
@@ -135,9 +139,9 @@ CAPABILITIES = [
     ),
     # ---- 创作配置包 ----
     _cap(
-        id="config.list",
+        id="config.list", version="1.1", behavior_version="2",
         description="List creation configuration packages (query: include_archived).",
-        request_model=BaseModel,
+        request_model=ConfigListRequest,
         agent_api_method="GET", agent_api_path="/api/agent/v1/creation-configs",
         cli_command="config list",
         service_ref="creation_config_routes.list_creation_configs",
@@ -181,8 +185,8 @@ CAPABILITIES = [
         service_ref="creation_config_routes.update_creation_config",
     ),
     _cap(
-        id="config.version.get", version="1.1", behavior_version="2",
-        description="Read one stored version of a creation configuration package.",
+        id="config.version.get", version="1.1", behavior_version="3",
+        description="Read exactly one saved version of a creation configuration package; absent versions return not found.",
         agent_api_method="GET", agent_api_path="/api/agent/v1/creation-configs/{package_id}/versions/{version}",
         cli_command="config version",
         service_ref="creation_config_routes.get_creation_config_version",
@@ -196,15 +200,15 @@ CAPABILITIES = [
         service_ref="creation_config_routes.copy_creation_config",
     ),
     _cap(
-        id="config.version.create",
-        description="Snapshot the current package as a new version.",
+        id="config.version.create", behavior_version="2",
+        description="Save the current editable package payload without creating a new historical version.",
         request_model=FreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/creation-configs/{package_id}/versions",
         cli_command="config version-create",
         service_ref="creation_config_routes.create_creation_config_version",
     ),
     _cap(
-        id="config.archive",
+        id="config.archive", behavior_version="2",
         description="Archive or restore one creation configuration package.",
         request_model=FreeFormRequest,
         agent_api_method="PUT", agent_api_path="/api/agent/v1/creation-configs/{package_id}/archive",
@@ -212,7 +216,7 @@ CAPABILITIES = [
         service_ref="creation_config_routes.archive_creation_config",
     ),
     _cap(
-        id="config.delete",
+        id="config.delete", behavior_version="2",
         description="Delete one creation configuration package. Destructive.",
         destructive=True,
         agent_api_method="DELETE", agent_api_path="/api/agent/v1/creation-configs/{package_id}",
@@ -229,16 +233,16 @@ CAPABILITIES = [
     ),
     # ---- 一键控制补充 ----
     _cap(
-        id="pipeline.pause",
-        description="Pause the active one-click pipeline run at the next safe boundary.",
-        request_model=OptionalFreeFormRequest,
+        id="pipeline.pause", version="1.1", behavior_version="3",
+        description="Request the active pipeline to pause; each branch stops before its next stage, and paused means the safe boundaries have joined.",
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/runs/latest/pause",
         cli_command="run pause",
         service_ref="one_click_routes.pause_one_click_route",
     ),
     _cap(
         id="pipeline.statuses.list",
-        description="List all active one-click run statuses across projects.",
+        behavior_version="2",
+        description="List project pipeline statuses using the same exact-render recovery rules as pipeline.status.",
         agent_api_method="GET", agent_api_path="/api/agent/v1/one-click-statuses",
         cli_command="run statuses",
         service_ref="one_click_routes.batch_one_click_status_route",

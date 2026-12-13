@@ -24,3 +24,7 @@ class ArticleSourceResult(BaseModel):
     success: bool
     message: Optional[str] = None
     brief: Optional[Dict[str, Any]] = None
+    commit_pending: bool = False
+    article_generation: Optional[Dict[str, Any]] = Field(
+        None, description="生效的文章提示词、来源 project_snapshot/global_default 及是否可编辑"
+    )

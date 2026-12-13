@@ -15,6 +15,9 @@ from typing import Any, Callable, Dict, List, Optional
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from artifact_fingerprint import sha256_file, sha256_json
+from pipeline_lifecycle import project_artifact_lock
+
 from config_store import get_setting, update_settings
 import invalidation_service
 from llm_concurrency import governed_llm_request, is_llm_format_incompatibility
@@ -141,8 +144,28 @@ def _read_narration_json(path: str, label: str) -> dict[str, Any]:
     return value
 
 
+def _narration_digest(value: Any) -> str | None:
+    return sha256_json(value) if isinstance(value, dict) and "slides" in value else None
+
+
+def _narration_conflict(current: str | None) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "narration_revision_conflict",
+            "message": "旁白已更新，本次结果未写入。请保留当前编辑并重新核对旁白版本。",
+            "narration_sha256": current,
+        },
+    )
+
+
 def init_step6_narration(project_id: str, db: Session):
     project = project_or_404(db, project_id)
+    with project_artifact_lock(project.run_dir):
+        return _init_narration(project)
+
+
+def _init_narration(project):
         
     # 如果不存在 narration，从 visual contract 自动导出初版
     contract_path = os.path.join(project.run_dir, "planning", "visual_contract.json")
@@ -152,7 +175,8 @@ def init_step6_narration(project_id: str, db: Session):
     beats_path = os.path.join(project.run_dir, "planning", "narration_beats.json")
     existing_beats = read_json_file(beats_path, {})
     if isinstance(existing_beats.get("slides"), list):
-        return {"success": True, "beats": existing_beats, "reused": True}
+        return {"success": True, "beats": existing_beats, "reused": True,
+                "narration_sha256": _narration_digest(existing_beats)}
         
     write_narration_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "scripts", "write_narration_from_visual_contract.py"))
     try:
@@ -215,14 +239,14 @@ def init_step6_narration(project_id: str, db: Session):
             })
             
     global_beats = persist_narration_beats(project, {"slides": global_slides})
-    return {"success": True, "beats": global_beats}
+    return {"success": True, "beats": global_beats, "narration_sha256": _narration_digest(global_beats)}
 
 def get_step6_result(project_id: str, db: Session):
     project = project_or_404(db, project_id)
         
     beats_path = os.path.join(project.run_dir, "planning", "narration_beats.json")
     if not os.path.exists(beats_path):
-        return {"success": False, "message": "演讲稿尚未生成"}
+        return {"success": False, "message": "演讲稿尚未生成", "narration_sha256": None}
 
     with open(beats_path, "r", encoding="utf-8") as f:
         beats = json.load(f)
@@ -242,6 +266,7 @@ def get_step6_result(project_id: str, db: Session):
     return {
         "success": True,
         "beats": beats,
+        "narration_sha256": _narration_digest(beats),
         "repair": {
             "required": bool(reasons),
             "reasons": reasons,
@@ -264,7 +289,8 @@ def repair_step6_result(project_id: str, db: Session):
         invalidation_service.narration_content_changed(project)
         handle_step_navigation(project, 6, db)
     beats = read_json_file(beats_path, {})
-    return {"success": True, "changed": changed, "beats": beats}
+    return {"success": True, "changed": changed, "beats": beats,
+            "narration_sha256": _narration_digest(beats)}
 
 
 NARRATION_ANNOTATION_SYSTEM_CONTENT_KEY = "narration_annotation_system_content"
@@ -500,16 +526,21 @@ def annotate_step6_narration(project_id: str, db: Session, payload: Optional[Dic
     if not llm_api_key:
         raise HTTPException(status_code=400, detail="Please configure the LLM API key before AI narration annotation.")
 
-    incoming = payload if isinstance(payload, dict) and isinstance(payload.get("slides"), list) else None
-    if incoming is None:
-        beats_path = os.path.join(project.run_dir, "planning", "narration_beats.json")
-        if not os.path.exists(beats_path):
-            raise HTTPException(status_code=400, detail="Narration beats do not exist. Initialize step 6 first.")
-        sync_narration_beats_to_contract(project)
-        with open(beats_path, "r", encoding="utf-8") as f:
-            incoming = json.load(f)
-
-    incoming = prepare_narration_payload(project, incoming)
+    body = payload if isinstance(payload, dict) else {}
+    incoming = body if isinstance(body.get("slides"), list) else None
+    beats_path = os.path.join(project.run_dir, "planning", "narration_beats.json")
+    contract_path = os.path.join(project.run_dir, "planning", "visual_contract.json")
+    with project_artifact_lock(project.run_dir):
+        if incoming is None:
+            if not os.path.exists(beats_path):
+                raise HTTPException(status_code=400, detail="Narration beats do not exist. Initialize step 6 first.")
+            sync_narration_beats_to_contract(project)
+        saved = read_json_file(beats_path, {})
+        baseline = _narration_digest(saved)
+        if "expected_narration_sha256" in body and body["expected_narration_sha256"] != baseline:
+            raise _narration_conflict(baseline)
+        contract_baseline = sha256_file(contract_path)
+        incoming = prepare_narration_payload(project, incoming if incoming is not None else saved)
     if not incoming.get("slides"):
         raise HTTPException(status_code=400, detail="No narration beats available for annotation.")
 
@@ -616,20 +647,70 @@ def annotate_step6_narration(project_id: str, db: Session, payload: Optional[Dic
     if changed == 0:
         raise HTTPException(status_code=500, detail="AI returned no usable narration annotations.")
 
-    incoming = persist_narration_beats(project, incoming)
-    invalidation_service.narration_content_changed(project)
-    handle_step_navigation(project, 6, db)
-    return {"success": True, "beats": incoming, "annotated_count": changed}
+    with project_artifact_lock(project.run_dir):
+        current = read_json_file(beats_path, {})
+        digest = _narration_digest(current)
+        if digest != baseline or sha256_file(contract_path) != contract_baseline:
+            raise _narration_conflict(digest)
+        if incoming != current:
+            incoming = persist_narration_beats(project, incoming)
+            invalidation_service.narration_content_changed(project)
+            handle_step_navigation(project, 6, db)
+    return {"success": True, "beats": incoming, "annotated_count": changed,
+            "narration_sha256": _narration_digest(incoming)}
+
+
+def build_slide_narration_update(project: Any, slide_id: str, narration_text: str) -> tuple[Dict[str, Any], bool]:
+    """Return a revision-checked replacement for a single slide's authored beats.
+
+    Caller holds project_artifact_lock. A multi-beat slide requires one line
+    per existing beat so reveal and annotation IDs remain unchanged.
+    """
+    beats_path = os.path.join(project.run_dir, "planning", "narration_beats.json")
+    if not os.path.isfile(beats_path):
+        raise HTTPException(status_code=422, detail="请先同步旁白，再编辑这一页。")
+    current = _read_narration_json(beats_path, "演讲稿")
+    baseline = _narration_digest(current)
+    selected = next((row for row in current.get("slides", [])
+                     if isinstance(row, dict) and str(row.get("slide_id") or "") == slide_id), None)
+    if selected is None:
+        raise HTTPException(status_code=404, detail="找不到当前旁白页面")
+    beats = selected.get("beats")
+    if not isinstance(beats, list) or not beats or not all(isinstance(beat, dict) for beat in beats):
+        raise HTTPException(status_code=422, detail="当前页面没有可编辑的旁白句段")
+    text = narration_text.strip()
+    lines = [text] if len(beats) == 1 else [line.strip() for line in text.splitlines()]
+    if len(lines) != len(beats) or not all(clean_tts_text(line).strip() for line in lines):
+        raise HTTPException(status_code=422, detail=f"请提交 {len(beats)} 段旁白，每行对应一个现有句段。")
+    changed = False
+    for beat, line in zip(beats, lines):
+        if beat_tts_text(beat) == line:
+            continue
+        changed = True
+        plain = clean_tts_text(line)
+        beat.update(source_text=plain, spoken_text=plain, tts_text=line)
+    selected.pop("tts_text", None)  # obsolete slide-level field was never spoken
+    current["expected_narration_sha256"] = baseline
+    return current, changed
+
 
 def update_step6_result(project_id: str, payload: Dict[str, Any], db: Session):
     project = project_or_404(db, project_id)
     beats_path = os.path.join(project.run_dir, "planning", "narration_beats.json")
-    prepared = prepare_narration_payload(project, payload)
-    if read_json_file(beats_path, {}) == prepared:
-        return {"success": True, "changed": False}
+    with project_artifact_lock(project.run_dir):
+        prepared = prepare_narration_payload(project, payload)
+        current = read_json_file(beats_path, {})
+        current_digest = _narration_digest(current)
+        if current == prepared:
+            # Identical retry after a lost response is safe even if that
+            # successful write advanced the version.
+            return {"success": True, "changed": False, "narration_sha256": current_digest}
+        if "expected_narration_sha256" in payload and payload["expected_narration_sha256"] != current_digest:
+            raise _narration_conflict(current_digest)
+        saved = persist_narration_beats(project, prepared)
+        invalidation_service.narration_content_changed(project)
+        handle_step_navigation(project, 6, db)
 
-    persist_narration_beats(project, prepared)
-        
     # 运行校验，确保 narration 符合规范
     validate_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "scripts", "validate_narration_grounding.py"))
     try:
@@ -641,9 +722,7 @@ def update_step6_result(project_id: str, payload: Dict[str, Any], db: Session):
     except subprocess.TimeoutExpired:
         logger.warning("Narration grounding validation timed out")
         
-    invalidation_service.narration_content_changed(project)
-    handle_step_navigation(project, 6, db)
-    return {"success": True, "changed": True}
+    return {"success": True, "changed": True, "narration_sha256": _narration_digest(saved)}
 
 # ==================== 步骤 7: 语音合成 ====================
 

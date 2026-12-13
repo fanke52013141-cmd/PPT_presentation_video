@@ -24,11 +24,12 @@ from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
-from artifact_fingerprint import sha256_json
+from artifact_fingerprint import sha256_file, sha256_json
 from database import LocalJob, Project, utc_now_naive
 import invalidation_service
-from pipeline_lifecycle import read_json_file
+from pipeline_lifecycle import project_artifact_lock
 from remotion_runner import RemotionRunner
+from render_frame_plan import RENDER_FPS
 from scripts.media_tools import resolve_media_tool
 from tts_artifacts import confirmation_status as tts_confirmation_status
 from video_artifact_service import VideoArtifactService
@@ -68,8 +69,8 @@ RENDER_STAGE_PROGRESS = {
     "finalizing": 96,
 }
 
-RENDER_SUBMISSION_SCHEMA_VERSION = 1
-RENDER_OUTPUT_FPS = 30
+RENDER_SUBMISSION_SCHEMA_VERSION = 2
+RENDER_OUTPUT_FPS = RENDER_FPS
 RENDER_OUTPUT_CODEC = "h264"
 
 
@@ -98,6 +99,7 @@ class VideoRenderService:
         self.job_store = VideoJobStore(dependencies.session_factory)
         self._tasks: dict[str, dict[str, Any]] = {}
         self._tasks_lock = threading.Lock()
+        self._terminal_backlog: dict[str, tuple[str, str, dict[str, Any]]] = {}
         self._project_locks: dict[str, threading.Lock] = {}
         self._project_locks_guard = threading.Lock()
         # Bounded global worker pool: the project lock keeps one task per
@@ -167,13 +169,10 @@ class VideoRenderService:
             current_fingerprint,
         )
 
-    def list_video_items(
-        self,
-        project: Project,
-    ) -> list[dict[str, Any]]:
-        return self.artifacts.list_video_items(project)
+    def list_video_items(self, project: Project, db: Session | None = None) -> list[dict[str, Any]]:
+        return self.artifacts.list_video_items(project, db)
 
-    def validate_submission(self, project: Project) -> None:
+    def validate_submission(self, project: Project, *, preview: bool = False) -> None:
         """Read-only preconditions shared by submission and workflow inspection."""
         slide_ids = self._read_contract_slide_ids(project.run_dir)
         provenance_errors = validate_visual_provenance_set(
@@ -208,21 +207,8 @@ class VideoRenderService:
                 400,
                 "请先在“旁白与音频”步骤试听并确认音频，再开始视频渲染。",
             )
-        self._validate_presenter_readiness(project)
-
-    @staticmethod
-    def _presenter_blocking_message(readiness: dict[str, Any]) -> str:
-        """Map machine-readable presenter issues to one actionable message."""
-        messages = {
-            "motion_missing": "照片动作迁移缺少动作视频：请在第 7 步上传自定义动作视频，或安装平台默认动作模板。",
-            "upload_video_missing": "已启用数字人讲解，但未找到上传的成品视频；请返回第 7 步重新上传后再生成。",
-            "presenter_video_missing": "已启用数字人讲解，但讲师视频尚未生成；请先在第 7 步生成讲师视频后再渲染。",
-            "footage_missing": "请返回第 7 步上传并选择真人实拍底片。",
-            "presenter_source_stale": "实拍底片或口型档位已变化，请返回第 7 步重新生成讲师视频后再渲染。",
-            "presenter_audio_stale": "课程旁白音频已变化，请返回第 7 步重新生成讲师视频后再渲染。",
-        }
-        issues = list(readiness.get("issues") or [])
-        return messages.get(issues[0], "数字人讲师素材未就绪，请返回第 7 步检查后再渲染。")
+        if not preview:
+            self._validate_presenter_readiness(project)
 
     def _validate_presenter_readiness(self, project: Project) -> None:
         """Reject an enabled-but-stale presenter before Remotion runs.
@@ -233,13 +219,13 @@ class VideoRenderService:
         and Agent submission paths fail early with a recoverable message instead
         of losing the rendered base video afterwards.
         """
-        from digital_human_source_service import presenter_readiness
+        from digital_human_source_service import presenter_blocking_message, presenter_readiness
 
         readiness = presenter_readiness(project.run_dir)
         if readiness.get("enabled") and not readiness.get("ready"):
             raise VideoRenderError(
                 409,
-                self._presenter_blocking_message(readiness),
+                presenter_blocking_message(readiness),
                 repair_actions=[
                     {"action": "inspect_presenter_readiness", "capability_id": "digital_human.config.get"},
                     {"action": "regenerate_presenter", "capability_id": "digital_human.generate"},
@@ -262,156 +248,108 @@ class VideoRenderService:
     ) -> dict[str, Any]:
         project = self.get_project(db, project_id)
         normalized_slide_id = str(slide_id or "").strip() or None
-        if normalized_slide_id:
-            valid_ids = self._read_contract_slide_ids(project.run_dir)
-            if valid_ids and normalized_slide_id not in valid_ids:
+        with project_artifact_lock(project.run_dir):
+            if normalized_slide_id and normalized_slide_id not in self._read_contract_slide_ids(project.run_dir):
                 raise VideoRenderError(404, f"找不到要预览的页面：{normalized_slide_id}")
-        self.validate_submission(project)
-        submission_key = self._submission_key(project, slide_id=normalized_slide_id)
+            if normalized_slide_id:
+                self.validate_submission(project, preview=True)
+            else:
+                self.validate_submission(project)
+            submission_key = self._submission_key(project, slide_id=normalized_slide_id)
+        kind = "preview" if normalized_slide_id else "full"
 
         project_lock = self._project_lock(project_id)
         if not project_lock.acquire(blocking=False):
+            return self._reuse_active_or_busy(self._active_task(project_id), submission_key)
+
+        handed_to_worker = False
+        task_id: str | None = None
+        try:
+            self._reconcile_terminal_write(project_id)
+            prior_submission = self._latest_submission(project_id, submission_key)
+            if prior_submission and self._can_reuse_submission(db, project, prior_submission, submission_key):
+                return self._submission_reuse_response(prior_submission)
+
             active = self._active_task(project_id)
             if active:
-                return self._active_task_response(active)
-            raise VideoRenderError(
-                409,
-                "该项目已有渲染任务进行中，请等待完成或刷新页面查看状态。",
-            )
+                return self._reuse_active_or_busy(active, submission_key)
 
-        prior_submission = self._latest_submission(
-            project_id,
-            submission_key,
-        )
-        if prior_submission and self._can_reuse_submission(
-            project,
-            prior_submission,
-        ):
-            project_lock.release()
-            return self._submission_reuse_response(prior_submission)
-
-        active = self._active_task(project_id)
-        if active:
-            project_lock.release()
-            return self._active_task_response(active)
-
-        try:
-            self._complete_caller_transaction_before_job_create(
-                db,
-                project_id,
-            )
-        except Exception:
-            # No worker owns the project lock until the persistent job has
-            # been created.  Transaction-boundary failures must therefore
-            # release it in this request path.
-            project_lock.release()
-            raise
-        task_id = uuid.uuid4().hex
-        submission_attempt = self._next_submission_attempt(
-            prior_submission,
-        )
-        payload = {
-            "requested_at": datetime.now().isoformat(timespec="seconds"),
-            "submission_key": submission_key,
-            "submission_attempt": submission_attempt,
-            "account_id": getattr(project, "account_id", None) or get_current_account_id(),
-        }
-        if prior_submission:
-            # The prior id is a local opaque identifier.  Do not include
-            # database paths, request payloads, or any provider credentials.
-            payload["prior_job_id"] = prior_submission.id
-        try:
-            self.job_store.create(
-                project_id,
-                job_id=task_id,
-                stage="validating",
-                payload=payload,
-                submission_key=submission_key,
-                submission_attempt=submission_attempt,
-            )
-        except VideoJobPersistenceError as exc:
-            project_lock.release()
-            logger.error(
-                "Video render job persistence failed project_id=%s "
-                "category=%s exception_type=%s attempts=%s retryable=%s",
-                project_id,
-                exc.category,
-                exc.exception_type,
-                exc.attempt_count,
-                exc.retryable,
-            )
-            raise VideoRenderError(
-                500,
-                exc.public_message,
-            ) from exc
-        except Exception as exc:
-            project_lock.release()
-            logger.error(
-                "Video render job persistence failed project_id=%s "
-                "category=%s exception_type=%s attempts=%s retryable=%s",
-                project_id,
-                "unclassified_persistence_failure",
-                type(exc).__name__,
-                1,
-                False,
-            )
-            raise VideoRenderError(
-                500,
-                "无法创建持久化视频任务，请重试。",
-            ) from exc
-
-        with self._tasks_lock:
-            self._tasks[task_id] = {
-                "task_id": task_id,
-                "project_id": project_id,
-                # The task stays "queued" in memory until a render worker
-                # actually picks it up from the bounded pool; polling then
-                # shows a truthful queue position instead of fake progress.
-                "status": "queued",
-                "stage": "validating",
-                "stage_label": RENDER_STAGE_LABELS["validating"],
-                "started_at": time.time(),
-                "finished_at": None,
-                "elapsed_sec": 0.0,
-                "error": None,
-                "video": None,
-                "videos": None,
-                "output_filename": None,
+            self._complete_caller_transaction_before_job_create(db, project_id)
+            task_id = uuid.uuid4().hex
+            submission_attempt = self._next_submission_attempt(prior_submission)
+            account_id = getattr(project, "account_id", None) or get_current_account_id()
+            payload = {
+                "requested_at": datetime.now().isoformat(timespec="seconds"),
+                "submission_key": submission_key,
+                "submission_attempt": submission_attempt,
+                "account_id": account_id,
+                "kind": kind,
+                "preview_slide_id": normalized_slide_id,
             }
+            if prior_submission:
+                payload["prior_job_id"] = prior_submission.id
+            try:
+                self._persist_render_job(project_id, task_id, payload)
+            except VideoRenderError:
+                # A driver can report an error after the INSERT committed
+                # (e.g. refreshing the row). Retire only this exact task id.
+                self._write_terminal_safely(project_id, task_id, "interrupted", error="无法启动持久化视频任务")
+                raise
 
-        generation_control.reserve(project_id, 'video', task_id)
-        try:
-            future = self._render_executor.submit(
-                self.run_render_job,
-                project_id,
-                task_id,
-                project_lock,
-                getattr(project, "account_id", None) or get_current_account_id(),
-                normalized_slide_id,
-            )
+            with self._tasks_lock:
+                self._tasks[task_id] = {
+                    "task_id": task_id,
+                    "project_id": project_id,
+                    "status": "queued",
+                    "stage": "validating",
+                    "stage_label": RENDER_STAGE_LABELS["validating"],
+                    "started_at": time.time(),
+                    "finished_at": None,
+                    "elapsed_sec": 0.0,
+                    "error": None,
+                    "output_filename": None,
+                    "submission_key": submission_key,
+                    "kind": kind,
+                    "preview_slide_id": normalized_slide_id,
+                }
+
+            try:
+                generation_control.reserve(project_id, 'video', task_id)
+                future = self._render_executor.submit(
+                    self.run_render_job, project_id, task_id, project_lock,
+                    account_id, normalized_slide_id, submission_key,
+                )
+            except Exception as exc:
+                self._write_terminal_safely(
+                    project_id, task_id, "interrupted", error="视频任务启动失败，请重试",
+                )
+                logger.exception("Failed to enqueue video render task for %s", project_id)
+                raise VideoRenderError(500, "视频任务启动失败，请重试") from exc
+
+            handed_to_worker = True
             if future is not None:
-                def stop_queued():
-                    if future.cancel():
-                        self._set_task_status(task_id, 'cancelled')
-                        generation_control.finish(project_id, 'video', task_id)
-                        project_lock.release()
-                generation_control.bind_stop_handler(project_id, 'video', task_id, stop_queued)
-        except Exception as exc:
-            generation_control.finish(project_id, 'video', task_id)
-            self._set_task_status(
-                task_id,
-                "interrupted",
-                error="视频任务启动失败，请重试",
-            )
-            project_lock.release()
-            logger.exception(
-                "Failed to enqueue video render task for %s",
-                project_id,
-            )
-            raise VideoRenderError(
-                500,
-                "视频任务启动失败，请重试",
-            ) from exc
+                # A future cancelled before it starts never enters the worker,
+                # so only its cancellation callback can release this lease.
+                def finish_cancelled(completed):
+                    if completed.cancelled():
+                        try:
+                            self._write_terminal_safely(project_id, task_id, "cancelled")
+                        finally:
+                            self._release_render_lease(project_id, task_id, project_lock)
+
+                future.add_done_callback(finish_cancelled)
+                try:
+                    generation_control.bind_stop_handler(project_id, 'video', task_id, future.cancel)
+                except Exception:
+                    # The worker already owns the lease. Do not release it or
+                    # turn a known successful submission into a failed client request.
+                    logger.exception("Could not bind render stop handler for %s", task_id)
+        finally:
+            if not handed_to_worker:
+                if task_id is None:
+                    project_lock.release()
+                else:
+                    self._release_render_lease(project_id, task_id, project_lock)
         return {
             "success": True,
             "task_id": task_id,
@@ -419,14 +357,76 @@ class VideoRenderService:
             "stage": "validating",
             "stage_label": RENDER_STAGE_LABELS["validating"],
             "elapsed_sec": 0.0,
+            "kind": kind,
+            "preview_slide_id": normalized_slide_id,
             "message": "渲染已启动，请轮询 render-status 接口",
         }
+
+    def _reuse_active_or_busy(self, active: dict[str, Any] | None, submission_key: str) -> dict[str, Any]:
+        if active and active.get("submission_key") == submission_key:
+            return self._active_task_response(active)
+        raise VideoRenderError(409, "该项目已有不同范围或不同输入的渲染任务，请等当前任务结束后再提交。")
+
+    def _persist_render_job(self, project_id: str, task_id: str, payload: dict[str, Any]) -> None:
+        try:
+            self.job_store.create(
+                project_id, job_id=task_id, stage="validating", payload=payload,
+                submission_key=payload["submission_key"],
+                submission_attempt=payload["submission_attempt"],
+            )
+        except VideoJobPersistenceError as exc:
+            logger.error(
+                "Video render job persistence failed project_id=%s "
+                "category=%s exception_type=%s attempts=%s retryable=%s",
+                project_id, exc.category, exc.exception_type, exc.attempt_count, exc.retryable,
+            )
+            raise VideoRenderError(500, exc.public_message) from exc
+        except Exception as exc:
+            logger.error(
+                "Video render job persistence failed project_id=%s "
+                "category=unclassified_persistence_failure exception_type=%s attempts=1 retryable=False",
+                project_id, type(exc).__name__,
+            )
+            raise VideoRenderError(500, "无法创建持久化视频任务，请重试。") from exc
+
+    @staticmethod
+    def _release_render_lease(project_id: str, task_id: str, lock: threading.Lock | None) -> None:
+        try:
+            generation_control.finish(project_id, 'video', task_id)
+        except Exception:
+            logger.exception("Render generation-control cleanup failed for %s", task_id)
+        finally:
+            if lock is not None:
+                lock.release()
+
+    def _write_terminal_safely(self, project_id: str, task_id: str, status: str, **fields: Any) -> None:
+        try:
+            self._set_task_status(task_id, status, **fields)
+        except Exception:
+            # The in-memory task is terminal already. Keep the exact deferred
+            # write so a later submit will not reuse an orphaned durable row.
+            logger.exception("Could not store terminal render status for %s", task_id)
+            with self._tasks_lock:
+                self._terminal_backlog[project_id] = (task_id, status, fields)
+
+    def _reconcile_terminal_write(self, project_id: str) -> None:
+        with self._tasks_lock:
+            pending = self._terminal_backlog.get(project_id)
+        if pending is None:
+            return
+        task_id, status, fields = pending
+        try:
+            self._set_task_status(task_id, status, **fields)
+        except Exception as exc:
+            raise VideoRenderError(503, "上一任务的结束状态尚未写入本地数据库，请稍后重试。") from exc
+        with self._tasks_lock:
+            self._terminal_backlog.pop(project_id, None)
 
     def _submission_key(self, project: Project, *, slide_id: str | None = None) -> str:
         """Hash the complete render input without persisting sensitive data.
 
         The artifact fingerprint already covers the ordered Slide assets,
-        confirmed audio, visual settings, Remotion props, and pipeline version.
+        confirmed audio, visual settings, effective masks, and pipeline version.
         Only its digest is used here.  The small explicit render config section
         covers service-level output-affecting values that are not files.
         """
@@ -445,14 +445,6 @@ class VideoRenderService:
                 and not str(path).endswith("/scene.json")
                 and not str(path).endswith("/animation_timeline.json")
             }
-            # The reveal builder rewrites this derived background metadata on
-            # first render. The effective color remains in visual_settings.
-            manifest_path = Path(project.run_dir) / "reveal_manifest.json"
-            manifest = read_json_file(manifest_path)
-            if isinstance(manifest, dict):
-                manifest.pop("background_settings", None)
-                manifest.pop("background_detection", None)
-                stable_components["reveal_manifest.json"] = sha256_json(manifest)
             fingerprint_digest = sha256_json(
                 {
                     "schema_version": fingerprint.get("schema_version"),
@@ -498,23 +490,32 @@ class VideoRenderService:
         return lookup(project_id, submission_key) if callable(lookup) else None
 
     def _can_reuse_submission(
-        self,
-        project: Project,
-        job: LocalJob,
+        self, db: Session, project: Project, job: LocalJob, submission_key: str,
     ) -> bool:
+        payload = job.get_payload()
+        if payload.get("submission_key") != submission_key:
+            return False
         if job.status in ACTIVE_JOB_STATUSES:
             return True
-        if job.status != "succeeded":
+        if job.status != "succeeded" or not job.result_artifact_id:
             return False
-        payload = job.get_payload()
-        output_filename = str(payload.get("output_filename") or "").strip()
-        if not output_filename:
+        filename = str(payload.get("output_filename") or "").strip()
+        if not filename:
             return False
         try:
-            return self.project_video_file(
-                project,
-                output_filename,
-            ).is_file()
+            candidate = self.artifacts.published_video(db, project, filename, artifact_id=job.result_artifact_id)
+            if candidate is None:
+                return False
+            metadata = candidate.metadata
+            record_metadata = candidate.record.get_metadata()
+            expected_hash = record_metadata.get("output_sha256") if isinstance(record_metadata, dict) else None
+            return bool(
+                metadata.get("submission_key") == submission_key
+                and metadata.get("kind") == payload.get("kind")
+                and metadata.get("preview_slide_id") == payload.get("preview_slide_id")
+                and expected_hash and expected_hash == metadata.get("output_sha256")
+                and sha256_file(candidate.path) == expected_hash
+            )
         except (OSError, VideoRenderError):
             return False
 
@@ -549,6 +550,8 @@ class VideoRenderService:
                 "",
             ),
             "elapsed_sec": task["elapsed_sec"],
+            "kind": task["kind"],
+            "preview_slide_id": task["preview_slide_id"],
             "message": "当前输入已有可用视频，无需重复渲染。",
         }
 
@@ -617,6 +620,8 @@ class VideoRenderService:
                         candidates,
                         key=lambda value: value["started_at"],
                     )
+            if task is not None:
+                task = dict(task)
         if task is not None and task.get("status") in {"queued", "rendering"}:
             # 持久任务是最终状态来源：worker 崩溃、启动恢复或任何路径写
             # 出终态后，内存里的活跃快照（queued/rendering）不得盖过
@@ -630,6 +635,8 @@ class VideoRenderService:
                 and persistent_active.status in {"succeeded", "failed", "interrupted", "cancelled"}
             ):
                 task = self._persistent_job_to_task(persistent_active)
+            elif persistent_active is not None and task["status"] == "queued":
+                task = self._attach_queue_ahead(persistent_active, task)
         if task is None:
             persistent = (
                 self.job_store.get(
@@ -640,7 +647,7 @@ class VideoRenderService:
                 else self.job_store.latest(project_id)
             )
             if persistent:
-                task = self._persistent_job_to_task(persistent)
+                task = self._attach_queue_ahead(persistent, self._persistent_job_to_task(persistent))
         if task is None:
             return {
                 "success": True,
@@ -651,7 +658,10 @@ class VideoRenderService:
                 "elapsed_sec": 0.0,
                 "error": None,
                 "video": None,
-                "videos": self.list_video_items(project),
+                "videos": self.list_video_items(project, db),
+                "kind": None,
+                "preview_slide_id": None,
+                "result_artifact_id": None,
             }
 
         elapsed = (
@@ -659,39 +669,32 @@ class VideoRenderService:
             if task["status"] == "rendering"
             else task.get("elapsed_sec", 0.0)
         )
-        video = task.get("video")
-        output_filename = str(
-            task.get("output_filename") or ""
-        )
-        if not video and output_filename:
+        video = None
+        artifact_id = task.get("result_artifact_id")
+        output_filename = task.get("output_filename")
+        if task["status"] == "success" and output_filename:
             try:
-                output_path = self.project_video_file(
-                    project,
-                    output_filename,
-                )
-                if output_path.is_file():
-                    video = self.video_item(project, output_path)
-            except (VideoRenderError, OSError):
-                video = None
+                candidate = self.artifacts.published_video(db, project, output_filename, artifact_id=artifact_id)
+                if candidate is not None:
+                    video = self.artifacts.video_item(project, candidate.path, candidate=candidate)
+            except (OSError, VideoRenderError):
+                pass
         return {
             "success": True,
             "task_id": task["task_id"],
             "status": task["status"],
             "stage": task.get("stage"),
-            "stage_label": RENDER_STAGE_LABELS.get(
-                task.get("stage") or "",
-                "",
-            ),
+            "stage_label": RENDER_STAGE_LABELS.get(task.get("stage") or "", ""),
             "started_at": task["started_at"],
             "finished_at": task.get("finished_at"),
             "elapsed_sec": elapsed,
             "queue_ahead": task.get("queue_ahead"),
             "error": task.get("error"),
             "video": video,
-            "videos": (
-                task.get("videos")
-                or self.list_video_items(project)
-            ),
+            "videos": self.list_video_items(project, db),
+            "kind": task.get("kind") or "full",
+            "preview_slide_id": task.get("preview_slide_id"),
+            "result_artifact_id": artifact_id,
         }
 
     def run_render_job(
@@ -701,171 +704,155 @@ class VideoRenderService:
         render_lock: threading.Lock | None = None,
         account_id: str = "default",
         slide_id: str | None = None,
+        submission_key: str | None = None,
     ) -> None:
-        """执行一次视频渲染任务。
-
-        render_lock 由 start_render 在请求线程获取后显式移交（审查 L-12）：
-        渲染全生命周期持有同一把按项目互斥锁，由本 worker 在 finally 中释放。
-        未传锁（历史调用方/测试直调）时沿用旧的按需读取 + locked() 守卫。
-        """
-        account_context_token = set_current_account_id(account_id)
-        # worker 已从队列取出任务：内存状态从 queued 翻转为 rendering，
-        # 持久层同步置 running。否则整个渲染期间 render_status 一直返回
-        # 创建时的 queued，前端始终显示"排队中"，且 _prune_tasks_locked
-        # 的活动任务保护集合恒为空。
-        self._set_task_status(task_id, "rendering")
-        db = self.dependencies.session_factory()
+        """Run one task; initialization and cleanup share the same lease."""
+        account_context_token = None
+        db = None
         try:
+            account_context_token = set_current_account_id(account_id)
+            self._set_task_status(task_id, "rendering")
+            db = self.dependencies.session_factory()
             project = (
                 db.query(Project)
                 .filter(Project.id == project_id, Project.account_id == get_current_account_id())
                 .first()
             )
             if not project:
-                self._set_task_status(
-                    task_id,
-                    "error",
-                    error="项目不存在",
-                )
-                return
+                raise VideoRenderError(404, "项目不存在")
+            self._render_and_publish(db, project, task_id, slide_id, submission_key)
+        except generation_control.GenerationStopped:
+            self._rollback_failed_render(db, task_id)
+            self._write_terminal_safely(project_id, task_id, "cancelled")
+        except Exception as exc:
+            self._rollback_failed_render(db, task_id)
+            logger.exception("Async render failed for project %s", project_id)
+            self._write_terminal_safely(project_id, task_id, "error", error=str(exc))
+        finally:
             try:
-                # Source inputs may be edited while the long-running render
-                generation_control.checkpoint(project_id, 'video')
-                # proceeds. Never publish the result as the current version
-                # when that happens.
-                submission_at_start = self._submission_key(project, slide_id=slide_id)
-                from project_impact_service import snapshot_impacts
+                if db is not None:
+                    try:
+                        db.close()
+                    except Exception:
+                        logger.exception("Render session cleanup failed for %s", task_id)
+            finally:
+                try:
+                    if account_context_token is not None:
+                        reset_current_account_id(account_context_token)
+                finally:
+                    self._release_render_lease(project_id, task_id, render_lock)
 
-                output_impacts_at_start = snapshot_impacts(
-                    project.run_dir, affected=("output",)
-                )
-                render_started = time.time()
-                run_kwargs: dict[str, Any] = {
-                    "output_dir": self.project_video_dir(project),
-                    "set_stage": lambda stage: self._controlled_stage(project_id, task_id, stage),
-                }
+    @staticmethod
+    def _rollback_failed_render(db: Session | None, task_id: str) -> None:
+        if db is not None:
+            try:
+                db.rollback()
+            except Exception:
+                logger.exception("Render transaction rollback failed for %s", task_id)
+
+    def _render_and_publish(
+        self, db: Session, project: Project, task_id: str,
+        slide_id: str | None, submission_key: str | None,
+    ) -> None:
+        from project_impact_service import resolve_impacts, snapshot_impacts
+
+        project_id = project.id
+        with project_artifact_lock(project.run_dir):
+            generation_control.checkpoint(project_id, "video")
+            submission_at_start = self._submission_key(project, slide_id=slide_id)
+            if submission_key and submission_key != submission_at_start:
+                raise VideoRenderError(409, "渲染排队期间项目输入已变化，请检查并重新提交。")
+            if submission_key:
+                # Validate again: approvals can be withdrawn without changing
+                # a source file, while the worker waits for its global slot.
                 if slide_id:
-                    run_kwargs["slide_id"] = slide_id
-                result = self.runner.run(project, **run_kwargs)
-                render_elapsed = round(time.time() - render_started, 1)
-                logger.info(
-                    "[render-time] project=%s stage=remotion elapsed=%ss slide_id=%s",
-                    project.id, render_elapsed, slide_id or "all",
-                )
-                # 数字人讲解合成：仅整片渲染启用，单页快速预览跳过
-                composite_started = time.time()
-                if slide_id:
-                    dh_composited = False
+                    self.validate_submission(project, preview=True)
                 else:
-                    result, dh_composited = self._apply_digital_human_composite(
-                        project,
-                        result,
-                        task_id,
-                    )
-                if self._submission_key(project, slide_id=slide_id) != submission_at_start:
-                    raise RuntimeError(
-                        "渲染期间项目输入已变化；旧成品保留，请检查修改后重新生成。"
-                    )
-                composite_elapsed = round(time.time() - composite_started, 1)
-                if composite_elapsed > 0.5:
-                    logger.info(
-                        "[render-time] project=%s stage=digital_human elapsed=%ss",
-                        project.id, composite_elapsed,
-                    )
-                self._set_task_stage(task_id, "finalizing")
-                render_fingerprint = (
-                    self.current_render_input_fingerprint(project)
-                )
+                    self.validate_submission(project)
+            output_impacts = snapshot_impacts(project.run_dir, affected=("output",))
+            original_changes = {(item["id"], item["generation"]) for item in output_impacts}
+
+        with self.artifacts.staging_directory(project) as staging:
+            render_started = time.time()
+            run_kwargs = {
+                "output_dir": staging,
+                "set_stage": lambda stage: self._controlled_stage(project_id, task_id, stage),
+            }
+            if slide_id:
+                run_kwargs["slide_id"] = slide_id
+            result = self.runner.run(project, **run_kwargs)
+            render_elapsed = round(time.time() - render_started, 1)
+            composite_started = time.time()
+            if slide_id:
+                dh_composited = False
+            else:
+                result, dh_composited = self._apply_digital_human_composite(project, result, task_id)
+            composite_elapsed = round(time.time() - composite_started, 1)
+            cover = None if slide_id else self._export_video_cover_png(project, result.output_path)
+            self._controlled_stage(project_id, task_id, "finalizing")
+            run_dir = project.run_dir
+            with project_artifact_lock(run_dir):
+                if submission_key:
+                    db.rollback()  # End the render-start read transaction before checking current inputs.
+                    db.refresh(project)
+                pending = snapshot_impacts(project.run_dir, affected=("output",))
+                new_changes = any((item["id"], item["generation"]) not in original_changes for item in pending)
+                if new_changes or self._submission_key(project, slide_id=slide_id) != submission_at_start:
+                    raise VideoRenderError(409, "渲染期间项目输入已变化；旧成品保留，请检查修改后重新生成。")
+                generation_control.checkpoint(project_id, "video")
+                render_fingerprint = self.current_render_input_fingerprint(project)
                 visual_settings = self.artifacts.visual_settings(project)
                 render_completed_at = utc_now_naive()
                 project_created_at = getattr(project, "created_at", None)
-                project_total_elapsed_sec: int | None = None
+                elapsed = None
                 if isinstance(project_created_at, datetime):
-                    project_total_elapsed_sec = max(
-                        0,
-                        round((render_completed_at - project_created_at).total_seconds()),
-                    )
-                render_metadata = {
+                    elapsed = max(0, round((render_completed_at - project_created_at).total_seconds()))
+                metadata = {
                     "rendered_at": render_completed_at.isoformat(timespec="seconds"),
-                    # This measures the complete user-visible production cycle,
-                    # not only the Remotion subprocess duration.
-                    "project_total_elapsed_sec": project_total_elapsed_sec,
-                    "reveal_pipeline_version": (
-                        self.config.pipeline_version
-                    ),
-                    "video_background": visual_settings[
-                        "video_background"
-                    ],
-                    "subtitle_style": visual_settings[
-                        "subtitle_style"
-                    ],
+                    "project_total_elapsed_sec": elapsed,
+                    "reveal_pipeline_version": self.config.pipeline_version,
+                    "video_background": visual_settings["video_background"],
+                    "subtitle_style": visual_settings["subtitle_style"],
                     "manifest": "reveal_manifest.json",
                     "input_fingerprint": render_fingerprint,
+                    "submission_key": submission_at_start,
+                    "kind": "preview" if slide_id else "full",
+                    "preview_slide_id": slide_id,
                     "color_standard": "bt709_tv_yuv420p",
                     "color_validation": result.color_validation,
                     "digital_human_composite": dh_composited,
-                    "preview_slide_id": slide_id,
-                    "cover_filename": (
-                        None if slide_id else self._export_video_cover_png(project, result.output_path)
-                    ),
+                    "cover_filename": cover,
                     "timing_sec": {
                         "remotion_render": render_elapsed,
                         "digital_human_composite": composite_elapsed,
                     },
                 }
-                artifact = self.artifacts.record_rendered_video(
-                    db,
-                    project,
-                    result.output_path,
-                    result.output_filename,
-                    render_metadata=render_metadata,
-                    render_fingerprint=render_fingerprint,
-                )
-                invalidation_service.complete_stage(project, 8)
-                from project_impact_service import resolve_impacts
+                with self.artifacts.record_rendered_video(
+                    db, project, result.output_path, result.output_filename,
+                    render_metadata=metadata, render_fingerprint=render_fingerprint,
+                ) as (artifact, target):
+                    if not slide_id:
+                        invalidation_service.complete_stage(project, 8)
+                    artifact_id = artifact.id
+                    self.job_store.mark_published(
+                        db, project_id, task_id, artifact_id=artifact_id, filename=target.name,
+                    )
+                    db.commit()
 
-                # The render that was just published covers the current
-                # project-wide output. Keep unrelated page review items.
-                resolve_impacts(
-                    project.run_dir,
-                    affected=("output",),
-                    snapshot=output_impacts_at_start,
+                # Job success and the artifact are now committed together.
+                # Never make success depend on listing unrelated historical files.
+                self._cache_task_status(
+                    task_id, "success", output_filename=target.name, result_artifact_id=artifact_id,
                 )
-                db.commit()
-                video = self.video_item(project, result.output_path)
-                videos = self.list_video_items(project)
-                self._set_task_status(
-                    task_id,
-                    "success",
-                    video=video,
-                    videos=videos,
-                    output_filename=(
-                        video.get("filename")
-                        or result.output_filename
-                    ),
-                    result_artifact_id=artifact.id,
-                )
-            except generation_control.GenerationStopped:
-                self._set_task_status(task_id, 'cancelled')
-            except Exception as exc:
-                logger.exception(
-                    "Async render failed for project %s",
-                    project_id,
-                )
-                self._set_task_status(
-                    task_id,
-                    "error",
-                    error=str(exc),
-                )
-        finally:
-            generation_control.finish(project_id, 'video', task_id)
-            db.close()
-            # R2-006: 只释放显式移交的锁;locked() 探测可能误释放他人持有的锁。
-            try:
-                if render_lock is not None:
-                    render_lock.release()
-            finally:
-                reset_current_account_id(account_context_token)
+                if not slide_id:
+                    try:
+                        resolve_impacts(project.run_dir, affected=("output",), snapshot=output_impacts)
+                    except Exception:
+                        logger.exception("Video was published but review reminders could not be cleared")
+            logger.info(
+                "[render-time] project=%s scope=%s remotion=%ss presenter=%ss",
+                project_id, slide_id or "all", render_elapsed, composite_elapsed,
+            )
 
     def _export_video_cover_png(
         self,
@@ -921,7 +908,7 @@ class VideoRenderService:
 
         支持两种数字人源视频：
           - 上传模式（mode=upload）：使用已上传的整段讲解视频 digi_upload.mp4；
-          - 生成模式（mode=comfyui/generate）：使用已生成的整段数字人视频 digi_full.mp4。
+          - 实拍对口型（mode=latentsync）：使用已经发布的整段讲师视频 digi_full.mp4。
 
         上传模式直接调用本机 FFmpeg 合成，不依赖 9001 推理服务。只要数字人
         已启用，源视频、FFmpeg 或合成结果任一不可用都必须使任务失败；绝不能把
@@ -930,48 +917,28 @@ class VideoRenderService:
         返回 (result, composited)：composited=True 时 result.color_validation
         已经是合成后成片的重新校验结果（审查 M-07）。
         """
-        cfg_path = (
-            Path(project.run_dir) / "planning" / "digital_human.json"
-        )
-        if not cfg_path.exists():
-            return result, False
-        composite_out = result.output_path.with_name(
-            result.output_filename.rsplit(".", 1)[0] + "_dh.mp4"
-        )
+        from digital_human_contracts import InvalidPresenterConfig, load_config
+
+        composite_out = result.output_path.with_name(result.output_path.stem + "_dh.mp4")
         try:
-            cfg = json.loads(
-                cfg_path.read_text(encoding="utf-8-sig")
-            )
-        except (OSError, json.JSONDecodeError) as exc:
-            self._discard_unpublished_digital_human_outputs(
-                result.output_path,
-                composite_out,
-            )
-            raise DigitalHumanCompositeError(
-                "数字人讲解配置无法读取，请返回“数字人讲解”重新保存后再生成。"
-            ) from exc
-        if not isinstance(cfg, dict):
-            self._discard_unpublished_digital_human_outputs(
-                result.output_path,
-                composite_out,
-            )
-            raise DigitalHumanCompositeError(
-                "数字人讲解配置格式错误，请返回“数字人讲解”重新保存后再生成。"
-            )
+            cfg = load_config(project.run_dir, strict=True)
+        except InvalidPresenterConfig as exc:
+            self._discard_unpublished_digital_human_outputs(result.output_path, composite_out)
+            raise DigitalHumanCompositeError(str(exc)) from exc
         if not cfg.get("enabled"):
             return result, False
-        mode = str(cfg.get("mode") or "upload").strip().lower()
+        mode = cfg["mode"]
         digi_dir = Path(project.run_dir) / "planning" / "digital_human"
         upload_video = digi_dir / "digi_upload.mp4"
         full_video = digi_dir / "digi_full.mp4"
         digi = upload_video if mode == "upload" else full_video
-        if mode in {"portrait", "latentsync"}:
+        if mode == "latentsync":
             from digital_human_source_service import presenter_source_stale, presenter_audio_stale
             entry = (cfg.get("slides") or {}).get("full") or {}
             if (presenter_source_stale(project.run_dir, cfg, entry)
                     or presenter_audio_stale(project.run_dir, entry, "full")):
                 self._discard_unpublished_digital_human_outputs(result.output_path, composite_out)
-                raise DigitalHumanCompositeError("讲师照片、动作视频或旁白已变化，请返回第 7 步重新生成讲师视频")
+                raise DigitalHumanCompositeError("实拍讲师底片、口型档位或旁白已变化，请返回第 7 步重新生成讲师视频")
         if not digi.is_file() or digi.stat().st_size <= 0:
             if mode == "upload":
                 message = (
@@ -1050,6 +1017,9 @@ class VideoRenderService:
                 result.output_path,
                 composite_out,
             )
+            from digital_human_service import PresenterTimingError
+            if isinstance(exc, PresenterTimingError):
+                raise DigitalHumanCompositeError(str(exc)) from exc
             raise DigitalHumanCompositeError(
                 "数字人讲解合成失败，请检查上传视频格式和 FFmpeg 组件后重试。"
             ) from exc
@@ -1282,6 +1252,8 @@ class VideoRenderService:
                 )
             ),
             "queue_ahead": active.get("queue_ahead"),
+            "kind": active.get("kind") or "full",
+            "preview_slide_id": active.get("preview_slide_id"),
             "message": (
                 "已加入渲染队列，等待前面的任务完成"
                 if queued
@@ -1341,7 +1313,7 @@ class VideoRenderService:
         for task_id, _task in finished[max_tasks - len(active_ids):]:
             self._tasks.pop(task_id, None)
 
-    def _set_task_status(
+    def _cache_task_status(
         self,
         task_id: str,
         status: str,
@@ -1364,6 +1336,8 @@ class VideoRenderService:
                     task["finished_at"] = time.time()
                 task.update(fields)
             self._prune_tasks_locked()
+    def _set_task_status(self, task_id: str, status: str, **fields: Any) -> None:
+        self._cache_task_status(task_id, status, **fields)
         persistent_status = {
             "rendering": "running",
             "success": "succeeded",
@@ -1405,7 +1379,7 @@ class VideoRenderService:
         job: LocalJob,
     ) -> dict[str, Any]:
         public_status = {
-            "queued": "rendering",
+            "queued": "queued",
             "running": "rendering",
             "succeeded": "success",
             "failed": "error",
@@ -1441,8 +1415,9 @@ class VideoRenderService:
             "finished_at": finished_at,
             "elapsed_sec": round(elapsed, 1),
             "error": job.error,
-            "video": None,
-            "videos": None,
+            "submission_key": payload.get("submission_key"),
+            "kind": payload.get("kind") or ("preview" if str(payload.get("output_filename") or "").startswith("preview_") else "full"),
+            "preview_slide_id": payload.get("preview_slide_id"),
             "output_filename": (
                 str(payload.get("output_filename") or "")
                 or None

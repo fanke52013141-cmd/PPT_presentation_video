@@ -294,7 +294,6 @@ def test_builtin_prompts_and_mask_state_are_reset_per_project():
     storyboard = (ROOT / "static" / "storyboard.js").read_text(encoding="utf-8")
     storyboard_prompts = (ROOT / "static" / "storyboard_prompts.js").read_text(encoding="utf-8")
     mask_workspace = (ROOT / "static" / "mask_workspace.js").read_text(encoding="utf-8")
-    mask_editor = (ROOT / "static" / "mask_editor.js").read_text(encoding="utf-8")
     workspace_navigation = (ROOT / "static" / "workspace_navigation.js").read_text(encoding="utf-8")
     css = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
     style_manager = (ROOT / "static" / "style_reference_manager_extension.js").read_text(encoding="utf-8")
@@ -305,7 +304,7 @@ def test_builtin_prompts_and_mask_state_are_reset_per_project():
     assert "function resetStep5ProjectState()" in mask_workspace
     assert "resetStep5ProjectState();" in workspace_navigation
     assert "let manifestProjectId = ''" in mask_workspace
-    assert "manifestProjectId !== projectId" in mask_editor
+    # Cross-project draft isolation is exercised by test_middle_mask_workflow.js.
     assert "renderStep2PromptTemplateOptions('');" in storyboard_prompts
     assert "template.prompt_type === state.activeStep2PromptMode && template.built_in" not in storyboard_prompts
     assert "selectedTemplateId: 'handdrawn'" in style_manager

@@ -207,7 +207,7 @@ def workflow(api):
 
 # ---- 数字人讲师就绪门禁（真实项目存储 + 已确认音频） ----
 
-def test_presenter_readiness_gates_render_submission(workflow, api):
+def test_presenter_readiness_gates_render_submission(workflow, api, monkeypatch):
     from pathlib import Path
 
     from database import Project, SessionLocal
@@ -242,6 +242,9 @@ def test_presenter_readiness_gates_render_submission(workflow, api):
     digi = root / "planning" / "digital_human"
     digi.mkdir(parents=True, exist_ok=True)
     (digi / "digi_upload.mp4").write_bytes(b"placeholder-presenter-video")
+    monkeypatch.setattr("digital_human_source_service.probe_video_metadata", lambda _path: {
+        "duration_sec": 600.0, "width": 320, "height": 180,
+    })
     switched = invoke(api, "digital_human.config.update", {
         "project_id": pid, "config": {"enabled": True, "mode": "upload"},
     })
@@ -575,6 +578,17 @@ def test_delete_all_images_cleans_files_and_preserves_audio(workflow, api):
     assert before_audio.status_code == 200, before_audio.text
     listed = invoke(api, "image.list", {"project_id": project_id})
     assert listed.status_code == 200, listed.text
+    # Some earlier scenarios intentionally remove slide_002. Restore only
+    # missing fixture pages so this scenario also runs alone/in marked subsets.
+    for item in listed.json()["images"]:
+        if item.get("exists"):
+            continue
+        uploaded = api.post(
+            f"/api/agent/v1/projects/{project_id}/images/upload",
+            data={"slide_id": item["slide_id"], "disposition": "cleanup"},
+            files={"file": ("fixture.png", _png_bytes(320, 180), "image/png")},
+        )
+        assert uploaded.status_code == 200, uploaded.text
     changes = []
     for slide_id in ("slide_001", "slide_002"):
         preview = invoke(api, "image.change_preview.get", {

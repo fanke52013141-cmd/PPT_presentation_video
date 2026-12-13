@@ -18,14 +18,16 @@ import json
 import os
 from copy import deepcopy
 from typing import Any, Optional
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener
 from urllib.error import HTTPError, URLError
 
 DEFAULT_BASE_URL = os.environ.get("PPT_AGENT_API_URL", "http://127.0.0.1:8000")
 DEFAULT_TIMEOUT = 30  # seconds for normal requests
-# PPT_APP_TOKEN is retained only as a transition fallback for existing local
-# launch scripts. Agent API authentication is configured by this variable.
-DEFAULT_APP_TOKEN = os.environ.get("PPT_AGENT_API_KEY") or os.environ.get("PPT_APP_TOKEN", "")
+def urlopen(request, *, timeout):
+    # Named JSON and binary requests must not forward either credential to
+    # a redirect outside the configured application.
+    from agent_client.transfers import _SameOriginRedirect
+    return build_opener(_SameOriginRedirect()).open(request, timeout=timeout)
 
 
 class AgentClientError(Exception):
@@ -44,13 +46,30 @@ class AgentClient:
     def __init__(
         self,
         base_url: str = DEFAULT_BASE_URL,
-        app_token: str = DEFAULT_APP_TOKEN,
+        app_token: Optional[str] = None,
         timeout: int = DEFAULT_TIMEOUT,
+        *,
+        agent_token: Optional[str] = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
-        self.app_token = app_token
+        # A caller providing just app_token has historically supplied one
+        # shared Bearer credential. Explicit dual keys keep both identities.
+        self.app_token = (
+            app_token if app_token is not None
+            else os.environ.get("PPT_STUDIO_ACCESS_TOKEN") or os.environ.get("PPT_APP_TOKEN", "")
+        )
+        self.agent_token = (
+            agent_token if agent_token is not None
+            else (os.environ.get("PPT_AGENT_API_KEY", "") if app_token is None else "")
+        )
         self.timeout = timeout
-        self._discovery_cache: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
+        self._discovery_cache: dict[tuple[str, str, str], tuple[str, dict[str, Any]]] = {}
+
+    def authentication_headers(self) -> dict[str, str]:
+        if self.app_token and self.agent_token:
+            return {"X-App-Token": self.app_token, "X-Agent-Token": self.agent_token}
+        token = self.agent_token or self.app_token
+        return {"Authorization": f"Bearer {token}"} if token else {}
 
     def discover(self, *, q: str = "", domain: str = "", offset: int = 0, limit: int = 50) -> dict[str, Any]:
         return self._request("GET", "/api/agent/v1/capabilities", params={
@@ -109,10 +128,9 @@ class AgentClient:
                 url = f"{url}?{query}"
 
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
-        if self.app_token:
-            headers["Authorization"] = f"Bearer {self.app_token}"
+        headers.update(self.authentication_headers())
 
-        cache_key = (url, self.app_token)
+        cache_key = (url, self.app_token, self.agent_token)
         cached = self._discovery_cache.get(cache_key) if conditional else None
         if cached:
             headers["If-None-Match"] = cached[0]
@@ -159,8 +177,7 @@ class AgentClient:
     def get_bytes(self, path: str) -> tuple[bytes, str]:
         """Fetch a binary Agent API resource with the usual authentication."""
         headers = {"Accept": "*/*"}
-        if self.app_token:
-            headers["Authorization"] = f"Bearer {self.app_token}"
+        headers.update(self.authentication_headers())
         req = Request(f"{self.base_url}{path}", method="GET", headers=headers)
         try:
             with urlopen(req, timeout=self.timeout) as resp:
@@ -204,7 +221,7 @@ class AgentClient:
         name: str,
         description: str = "",
         canvas_profile: str = "landscape_16_9",
-        automation_mode: str = "auto",
+        automation_mode: Optional[str] = None,
         review_policy: str = "none",
         mask_enabled: bool = False,
         config_package_id: Optional[str] = None,
@@ -217,18 +234,20 @@ class AgentClient:
         manual_pause_steps: Optional[list[str]] = None,
         image_style_template: Optional[str] = None,
         production_mode: str = "guided",
-        presentation_mode: str = "full_frame",
+        presentation_mode: Optional[str] = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "name": name,
             "description": description,
             "canvas_profile": canvas_profile,
-            "automation_mode": automation_mode,
             "review_policy": review_policy,
             "mask_enabled": mask_enabled,
             "production_mode": production_mode,
-            "presentation_mode": presentation_mode,
         }
+        if automation_mode is not None:
+            body["automation_mode"] = automation_mode
+        if presentation_mode is not None:
+            body["presentation_mode"] = presentation_mode
         if config_package_id is not None:
             body["config_package_id"] = config_package_id
         if config_package_version is not None:
@@ -250,7 +269,7 @@ class AgentClient:
 
     def list_projects(self, status: Optional[str] = None, limit: int = 50) -> dict[str, Any]:
         return self._request("GET", "/api/agent/v1/projects", params={
-            "status": status,
+            "status_filter": status,
             "limit": limit,
         })
 
@@ -338,9 +357,14 @@ class AgentClient:
     def list_checkpoints(self, project_id: str) -> dict[str, Any]:
         return self._request("GET", f"/api/agent/v1/projects/{project_id}/checkpoints")
 
-    def approve_checkpoint(self, project_id: str, checkpoint: str, approved: bool = True, notes: str = "", idempotency_key: Optional[str] = None) -> dict[str, Any]:
+    def approve_checkpoint(
+        self, project_id: str, checkpoint: str, approved: bool = True, notes: str = "",
+        idempotency_key: Optional[str] = None, *, operation_id: str, review_revision: int,
+    ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "checkpoint": checkpoint,
+            "operation_id": operation_id,
+            "review_revision": review_revision,
             "approved": approved,
         }
         if notes:

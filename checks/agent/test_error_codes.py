@@ -225,7 +225,8 @@ def test_mask_result_update_rolls_back_manifest_on_build_failure(api, monkeypatc
         api.post("/api/agent/v1/invoke", json={
             "capability_id": "mask.result.update",
             "expected_contract_revision": detail.json()["contract_revision"],
-            "arguments": {"project_id": project["project_id"], "payload": changed_manifest, "build_assets": True},
+            "arguments": {"project_id": project["project_id"], "payload": changed_manifest,
+                          "build_assets": True, "expected_manifest_sha256": mask_manifest_service.mask_manifest_digest(previous_manifest)},
         })
 
     on_disk = jsonlib.loads(manifest_path.read_text(encoding="utf-8"))

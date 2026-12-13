@@ -9,6 +9,7 @@ elapsed 的 rendering 分支永不命中，且 _prune_tasks_locked 的运行中
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,6 +48,9 @@ class _RecordingJobStore:
         self.updates.append(kwargs)
         return None
 
+    def mark_published(self, _db, _project_id, _job_id, **fields):
+        self.updates.append({"status": "succeeded", **fields})
+
     def get(self, _job_id, project_id=None):
         return self.get_result
 
@@ -76,6 +80,9 @@ def _build_service(tmp_path: Path, output_path: Path, job_store) -> tuple:
             return None
 
     class FakeArtifacts:
+        def staging_directory(self, _project):
+            return nullcontext(output_path.parent)
+
         def project_video_dir(self, _project):
             return output_path.parent
 
@@ -89,12 +96,12 @@ def _build_service(tmp_path: Path, output_path: Path, job_store) -> tuple:
             }
 
         def record_rendered_video(self, _db, _project, _path, _filename, **_kwargs):
-            return SimpleNamespace(id="artifact-test")
+            return nullcontext((SimpleNamespace(id="artifact-test"), _path))
 
         def video_item(self, _project, path, *_args):
             return {"filename": Path(path).name}
 
-        def list_video_items(self, _project):
+        def list_video_items(self, _project, db=None):
             return [{"filename": output_path.name}]
 
     status_during_run: list[str] = []
@@ -251,7 +258,7 @@ def test_render_status_prefers_persistent_terminal_over_stale_memory(
     monkeypatch.setattr(
         service,
         "list_video_items",
-        lambda _project: [],
+        lambda _project, _db: [],
     )
 
     class NullDb:

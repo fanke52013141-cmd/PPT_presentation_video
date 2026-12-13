@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 import json
 import logging
 from pathlib import Path
-import shutil
 from typing import Any, Callable, Optional
 import uuid
 
 from fastapi import HTTPException
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from database import ArtifactRecord, Chapter, Course, LocalJob, Project
 from account_context import get_current_account_id
+from agent_idempotency_service import AgentIdempotencyService, IdempotencyConflictError
 from project_storage import (
     UnsafeProjectPath,
     project_run_dir,
@@ -33,9 +35,27 @@ from visual_settings_service import (
     normalize_subtitle_style,
 )
 from storyboard_planning import normalize_target_duration_sec
+from project_config_runtime import MAX_PROJECT_CONFIG_BYTES
+import project_directory_transaction as directory_tx
 
 
 logger = logging.getLogger("PPTStudio.Projects")
+
+
+def _normalize_mode(value: str, name: str, allowed: set[str]) -> str:
+    mode = value.strip().lower()
+    if mode not in allowed:
+        raise HTTPException(status_code=400, detail=f"{name} 必须为 {' 或 '.join(sorted(allowed))}")
+    return mode
+
+
+def _normalize_ai_mode(value: str) -> str:
+    return _normalize_mode(value, "ai_mode", {"auto", "manual"})
+
+
+def _check_presentation_mode(production_mode: str, presentation_mode: str) -> None:
+    if production_mode == "one_click" and presentation_mode == "reveal":
+        raise HTTPException(status_code=400, detail="一键生成仅支持整页展示；请切换到分步制作后启用元素动画")
 
 
 class ProjectCreate(BaseModel):
@@ -74,9 +94,11 @@ class ProjectCreate(BaseModel):
 
 class AiModeUpdate(BaseModel):
     ai_mode: str
+    expected_revision: Optional[int] = Field(None, ge=0)
 
 
 class ProjectUpdate(BaseModel):
+    expected_revision: Optional[int] = Field(None, ge=0)
     name: Optional[str] = None
     description: Optional[str] = None
     ai_mode: Optional[str] = None
@@ -96,6 +118,7 @@ class ProjectDependencies:
     materialize_image_style: Optional[
         Callable[[Project, dict[str, Any]], dict[str, Any] | None]
     ] = None
+    session_factory: Optional[Callable[[], Session]] = None
 
 
 class ProjectService:
@@ -119,15 +142,11 @@ class ProjectService:
             self.dependencies.runs_root / project_id,
             project_id,
         )
-        for child in ("inputs", "planning", "slides", "review"):
-            (run_dir / child).mkdir(parents=True, exist_ok=True)
         initial_step_status = {
             str(index): "pending"
             for index in range(1, 9)
         }
-        ai_mode = (payload.ai_mode or "auto").strip().lower()
-        if ai_mode not in {"auto", "manual"}:
-            ai_mode = "auto"
+        ai_mode = _normalize_ai_mode(payload.ai_mode if payload.ai_mode is not None else "auto")
         canvas_profile = normalize_canvas_profile(payload.canvas_profile)
         target_duration_sec = normalize_target_duration_sec(payload.target_duration_sec)
         review_policy = (payload.review_policy or "none").strip().lower()
@@ -151,17 +170,16 @@ class ProjectService:
         raw_pause = payload.manual_pause_steps or []
         manual_pause = [s for s in raw_pause if s in _valid_pause]
         image_style_template = (payload.image_style_template or "default").strip()
-        production_mode = (payload.production_mode or "guided").strip().lower()
-        if production_mode not in {"one_click", "guided"}:
-            production_mode = "guided"
-        presentation_mode = (payload.presentation_mode or "full_frame").strip().lower()
-        if presentation_mode not in {"full_frame", "reveal"}:
-            presentation_mode = "full_frame"
-        # One-click is always a complete-frame video.  ``mask_enabled`` stays
-        # as a compatibility mirror for legacy render/timeline code.
-        if production_mode == "one_click":
-            presentation_mode = "full_frame"
-        mask_enabled = 1 if presentation_mode == "reveal" else 0
+        production_mode = _normalize_mode(
+            payload.production_mode if payload.production_mode is not None else "guided",
+            "production_mode", {"one_click", "guided"},
+        )
+        if "presentation_mode" in payload.model_fields_set and payload.presentation_mode is not None:
+            presentation_mode = _normalize_mode(payload.presentation_mode, "presentation_mode", {"full_frame", "reveal"})
+        else:
+            presentation_mode = "reveal" if payload.mask_enabled else "full_frame"
+        _check_presentation_mode(production_mode, presentation_mode)
+        mask_enabled = int(presentation_mode == "reveal")
         configured_subtitle_style: dict[str, Any] | None = None
         course_id = str(payload.course_id or "").strip() or None
         chapter_id = str(payload.chapter_id or "").strip() or None
@@ -253,6 +271,14 @@ class ProjectService:
                         )
                     except Exception as exc:
                         raise HTTPException(status_code=400, detail=f"账号默认创作配置不可用: {exc}") from exc
+        project_snapshot: dict[str, Any] | None = None
+        if creation_config is not None:
+            project_snapshot = {
+                **creation_config,
+                "project_overrides": deepcopy(config_overrides or {}),
+            }
+            if len(json.dumps(project_snapshot, ensure_ascii=False, indent=2).encode("utf-8")) > MAX_PROJECT_CONFIG_BYTES:
+                raise HTTPException(status_code=400, detail="项目创作配置快照超过可读取大小")
         if creation_config is None and (config_version is not None or config_overrides):
             raise HTTPException(
                 status_code=400,
@@ -323,8 +349,15 @@ class ProjectService:
             ),
         )
         project.set_step_status(initial_step_status)
+        marker: Path | None = None
         db.add(project)
         try:
+            # Flush before touching files: this acquires the SQLite writer and
+            # validates within the same transaction that recovery serializes on.
+            db.flush()
+            marker = directory_tx.begin_creation(self.dependencies.runs_root, run_dir)
+            for child in ("inputs", "planning", "slides", "review"):
+                (run_dir / child).mkdir(parents=True)
             write_project_canvas_snapshot(project)
             if configured_subtitle_style is not None:
                 visual_settings_path = run_dir / PROJECT_VISUAL_SETTINGS_FILE
@@ -346,19 +379,19 @@ class ProjectService:
                         visual_settings_path,
                         visual_settings_payload,
                     )
-            if creation_config is not None:
+            if project_snapshot is not None:
                 snapshot_path = run_dir / "planning" / "project_config.json"
                 if self.dependencies.write_json_atomic is None:
                     snapshot_path.write_text(
                         json.dumps(
-                            creation_config,
+                            project_snapshot,
                             ensure_ascii=False,
                             indent=2,
                         ),
                         encoding="utf-8",
                     )
                 else:
-                    self.dependencies.write_json_atomic(snapshot_path, creation_config)
+                    self.dependencies.write_json_atomic(snapshot_path, project_snapshot)
                 config_payload = creation_config.get("payload")
                 image_style = (
                     config_payload.get("image_style")
@@ -373,7 +406,11 @@ class ProjectService:
             db.commit()
         except Exception:
             db.rollback()
+            if marker is not None and db.get(Project, project_id) is None and directory_tx.discard(run_dir):
+                directory_tx.discard(marker)
             raise
+        if marker is not None:
+            directory_tx.discard(marker)
         db.refresh(project)
         canvas = get_canvas_profile(project.canvas_profile)
         return {
@@ -488,52 +525,53 @@ class ProjectService:
         payload: AiModeUpdate,
         db: Session,
     ) -> dict[str, Any]:
+        project, _ = self.apply_update(
+            project_id, ProjectUpdate(ai_mode=payload.ai_mode, expected_revision=payload.expected_revision), db,
+        )
+        return {"success": True, "ai_mode": project.ai_mode, "revision": project.revision}
+
+    def apply_update(self, project_id: str, payload: ProjectUpdate, db: Session) -> tuple[Project, bool]:
+        """Single Web/Agent metadata edit command and optimistic write boundary."""
         project = self._project(project_id, db, get_current_account_id())
-        ai_mode = (payload.ai_mode or "").strip().lower()
-        if ai_mode not in {"auto", "manual"}:
+        changes: dict[str, Any] = {}
+        if payload.name is not None:
+            changes["name"] = payload.name.strip()
+        if payload.description is not None:
+            changes["description"] = payload.description
+        if payload.ai_mode is not None:
+            changes["ai_mode"] = _normalize_ai_mode(payload.ai_mode)
+        production_mode = (
+            _normalize_mode(payload.production_mode, "production_mode", {"one_click", "guided"})
+            if payload.production_mode is not None else project.production_mode or "guided"
+        )
+        if payload.production_mode is not None:
+            changes["production_mode"] = production_mode
+            if production_mode == "one_click":
+                changes.update(presentation_mode="full_frame", mask_enabled=0)
+        if payload.presentation_mode is not None:
+            presentation_mode = _normalize_mode(payload.presentation_mode, "presentation_mode", {"full_frame", "reveal"})
+            _check_presentation_mode(production_mode, presentation_mode)
+            changes.update(presentation_mode=presentation_mode, mask_enabled=int(presentation_mode == "reveal"))
+        try:
+            AgentIdempotencyService.check_revision(project, payload.expected_revision)
+            if all(getattr(project, name) == value for name, value in changes.items()):
+                return project, False
+            AgentIdempotencyService.bump_revision(db, project)
+            for name, value in changes.items():
+                setattr(project, name, value)
+            db.commit()
+            db.refresh(project)
+            return project, True
+        except IdempotencyConflictError as exc:
+            db.rollback()
             raise HTTPException(
-                status_code=400,
-                detail="ai_mode 必须为 auto 或 manual",
-            )
-        project.ai_mode = ai_mode
-        db.commit()
-        db.refresh(project)
-        return {"success": True, "ai_mode": project.ai_mode}
+                status_code=409, detail={**exc.details, "message": str(exc)},
+            ) from exc
 
     def update(
-        self,
-        project_id: str,
-        payload: "ProjectUpdate",
-        db: Session,
+        self, project_id: str, payload: ProjectUpdate, db: Session,
     ) -> dict[str, Any]:
-        project = self._project(project_id, db, get_current_account_id())
-        if payload.name is not None:
-            project.name = payload.name.strip()
-        if payload.description is not None:
-            project.description = payload.description
-        if payload.ai_mode is not None:
-            ai_mode = (payload.ai_mode or "").strip().lower()
-            if ai_mode not in {"auto", "manual"}:
-                ai_mode = "auto"
-            project.ai_mode = ai_mode
-        if payload.production_mode is not None:
-            production_mode = (payload.production_mode or "").strip().lower()
-            if production_mode not in {"one_click", "guided"}:
-                raise HTTPException(status_code=400, detail="production_mode 必须为 one_click 或 guided")
-            project.production_mode = production_mode
-            if production_mode == "one_click":
-                project.presentation_mode = "full_frame"
-                project.mask_enabled = 0
-        if payload.presentation_mode is not None:
-            presentation_mode = (payload.presentation_mode or "").strip().lower()
-            if presentation_mode not in {"full_frame", "reveal"}:
-                raise HTTPException(status_code=400, detail="presentation_mode 必须为 full_frame 或 reveal")
-            if (project.production_mode or "guided") == "one_click" and presentation_mode == "reveal":
-                raise HTTPException(status_code=400, detail="一键生成仅支持整页展示；请切换到分步制作后启用元素动画")
-            project.presentation_mode = presentation_mode
-            project.mask_enabled = 1 if presentation_mode == "reveal" else 0
-        db.commit()
-        db.refresh(project)
+        project, _ = self.apply_update(project_id, payload, db)
         return {
             "success": True,
             "project": {
@@ -543,16 +581,29 @@ class ProjectService:
                 "ai_mode": project.ai_mode or "auto",
                 "production_mode": project.production_mode or "guided",
                 "presentation_mode": project.presentation_mode or "full_frame",
+                "revision": project.revision,
             },
         }
 
     def delete(
+        self, project_id: str, db: Session, account_id: str | None = None,
+    ) -> dict[str, Any]:
+        from project_execution_guard import project_execution_guard
+
+        with project_execution_guard(project_id):
+            return self._delete_under_lease(project_id, db, account_id)
+
+    def _delete_under_lease(
         self,
         project_id: str,
         db: Session,
         account_id: str | None = None,
     ) -> dict[str, Any]:
+        from one_click_orchestrator import active_one_click_operation_id
+
         project = self._project(project_id, db, account_id or get_current_account_id())
+        if active_one_click_operation_id(project):
+            raise HTTPException(status_code=409, detail="项目正在一键生成，请暂停并等待任务结束后再删除。")
         # 拒绝在活跃渲染/一键生成任务期间删除，避免渲染线程重建
         # 已删除目录（幽灵目录）或对已删除记录继续写库。
         active_job = (
@@ -585,44 +636,58 @@ class ProjectService:
                     detail="项目目录与当前工作区不匹配，请先核对项目文件位置。",
                 ) from exc
             run_dir = None
-        if run_dir is not None and run_dir.exists():
-            try:
-                shutil.rmtree(run_dir)
-            except Exception as exc:
-                logger.error(
-                    "Failed to delete directory %s: %s",
-                    run_dir,
-                    exc,
-                )
-                raise HTTPException(
-                    status_code=500,
-                    detail="项目文件删除失败",
-                ) from exc
-        # 清理 Remotion 运行时缓存目录（scripts/remotion/public/runtime/<id>），
-        # 避免删除项目后缓存永久残留、占用磁盘。
+        staged: Path | None = None
+        try:
+            db.query(ArtifactRecord).filter(
+                ArtifactRecord.project_id == project_id,
+            ).delete(synchronize_session=False)
+            db.query(LocalJob).filter(LocalJob.project_id == project_id).delete(
+                synchronize_session=False,
+            )
+            db.delete(project)
+            db.flush()
+            if run_dir is not None and run_dir.exists():
+                staged = directory_tx.stage_deletion(self.dependencies.runs_root, run_dir)
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            if staged is not None and db.get(Project, project_id) is not None:
+                try:
+                    directory_tx.restore_staged_directory(staged, run_dir)
+                except OSError:
+                    logger.exception("Project directory kept in recovery journal for %s", project_id)
+            raise HTTPException(status_code=500, detail="项目未能完整删除，请检查后重试") from exc
+        if staged is not None:
+            directory_tx.discard(staged)
+        # Render's runtime shadow is a rebuildable cache, not user material.
         runtime_cache = (
             Path(__file__).resolve().parent
-            / "scripts"
-            / "remotion"
-            / "public"
-            / "runtime"
-            / project_id
+            / "scripts" / "remotion" / "public" / "runtime" / project_id
         )
-        if runtime_cache.exists():
-            shutil.rmtree(runtime_cache, ignore_errors=True)
-        (
-            db.query(ArtifactRecord)
-            .filter(ArtifactRecord.project_id == project_id)
-            .delete(synchronize_session=False)
-        )
-        (
-            db.query(LocalJob)
-            .filter(LocalJob.project_id == project_id)
-            .delete(synchronize_session=False)
-        )
-        db.delete(project)
-        db.commit()
+        directory_tx.discard(runtime_cache)
         return {"success": True, "message": "项目删除成功"}
+
+    def reconcile_project_directories(self, db: Session) -> None:
+        root = self.dependencies.runs_root
+        if not (root / ".project-transactions").is_dir():
+            return
+        # Do not reconcile a staging directory while another worker is deleting
+        # or creating its row. SQLite serializes this with the workers' flushes.
+        db.execute(text("BEGIN IMMEDIATE"))
+        try:
+            def project_exists(project_id: str, path: Path) -> bool:
+                project = db.get(Project, project_id)
+                if project is None:
+                    return False
+                try:
+                    return project_run_dir(root, project.run_dir, project_id) == path
+                except UnsafeProjectPath:
+                    # An unexpected/moved project is not a license to erase its
+                    # journal. Leave manual recovery available.
+                    raise ValueError("Project recovery path does not match the stored row")
+            directory_tx.reconcile(root, project_exists)
+        finally:
+            db.rollback()
 
     def _is_missing_run_record(self, project: Project) -> bool:
         try:
@@ -660,8 +725,12 @@ def configure_project_service(
     dependencies: ProjectDependencies,
 ) -> ProjectService:
     global _SERVICE
-    _SERVICE = ProjectService(dependencies)
-    return _SERVICE
+    service = ProjectService(dependencies)
+    if dependencies.session_factory is not None:
+        with dependencies.session_factory() as db:
+            service.reconcile_project_directories(db)
+    _SERVICE = service
+    return service
 
 
 def get_project_service() -> ProjectService:

@@ -33,6 +33,7 @@ from agent_api.errors import (
 from agent_api.fingerprints import request_fingerprint
 from agent_idempotency_service import get_idempotency_service, IdempotencyConflictError
 from fastapi import APIRouter
+from one_click_orchestrator import ManualModeOneClickError, ReviewConflictError
 
 from agent_api.domain_routes.common import (
     _idempotency_replay_or_raise,
@@ -52,6 +53,13 @@ def agent_start_pipeline(
     """Start or resume the automated pipeline."""
     project = _resolve_project(db, project_id)
 
+    one_click_payload = {
+        key: value.strip() for key in ("start_from", "stop_at", "mode")
+        if (value := getattr(payload, key)) and value.strip()
+    }
+
+    one_click_payload["mode"] = (one_click_payload.get("mode") or "resume").lower()
+
     idempotency = get_idempotency_service()
     try:
         claim = idempotency.claim(
@@ -59,7 +67,7 @@ def agent_start_pipeline(
             project_id,
             payload.idempotency_key or "",
             request_fingerprint(
-                "pipeline.run", payload.model_dump(mode="json"), project_id=project_id
+                "pipeline.run", one_click_payload, project_id=project_id
             ),
         )
     except IdempotencyConflictError as e:
@@ -71,15 +79,7 @@ def agent_start_pipeline(
     try:
         from one_click_orchestrator import start_one_click
 
-        one_click_payload: dict[str, Any] = {}
-        if "start_from" in payload.model_fields_set and payload.start_from:
-            one_click_payload["start_from"] = payload.start_from
-        if payload.stop_at:
-            one_click_payload["stop_at"] = payload.stop_at
-        if payload.mode:
-            one_click_payload["mode"] = payload.mode
-
-        result = start_one_click(project, one_click_payload)
+        result = start_one_click(project, one_click_payload, db=db)
         status = unwrap_one_click_status(result)
 
         response = PipelineRunResult(
@@ -91,6 +91,9 @@ def agent_start_pipeline(
         ).model_dump()
         idempotency.finalize(claim.record_pk, True, response)
         return response
+    except (ManualModeOneClickError, ReviewConflictError) as e:
+        idempotency.finalize(claim.record_pk, False, None, retryable=True)
+        raise ConflictError(str(e)) from e
     except ValueError as e:
         # 请求级校验错误：副作用发生前失败，同键同体重试安全。
         idempotency.finalize(claim.record_pk, False, None, retryable=True)
@@ -124,6 +127,10 @@ def agent_pipeline_status(
         blocking_errors=op.blocking_errors,
         warnings=op.warnings,
         artifacts=op.artifacts,
+        review_checkpoint=str(status_dict.get("review_checkpoint") or ""),
+        review_revision=status_dict.get("review_revision"),
+        review_decision=str(status_dict.get("review_decision") or ""),
+        candidate_video=status_dict.get("pending_video") if status_dict.get("status") == "waiting_for_review" else None,
     ).model_dump()
 
 
@@ -240,6 +247,9 @@ def _sse_generator(
             "stages": stage_items,
             "blocking_errors": status_dict.get("blocking_errors", []),
             "review_checkpoint": status_dict.get("review_checkpoint", ""),
+            "review_revision": status_dict.get("review_revision"),
+            "review_decision": status_dict.get("review_decision", ""),
+            "candidate_video": status_dict.get("pending_video") if status == "waiting_for_review" else None,
             "updated_at": status_dict.get("updated_at", ""),
         }
 
@@ -332,7 +342,7 @@ def agent_resume_pipeline(
         if payload.stop_at:
             one_click_payload["stop_at"] = payload.stop_at
 
-        result = start_one_click(project, one_click_payload)
+        result = start_one_click(project, one_click_payload, db=db)
         status = unwrap_one_click_status(result)
 
         response = PipelineRunResult(
@@ -344,6 +354,9 @@ def agent_resume_pipeline(
         ).model_dump()
         idempotency.finalize(claim.record_pk, True, response)
         return response
+    except (ManualModeOneClickError, ReviewConflictError) as e:
+        idempotency.finalize(claim.record_pk, False, None, retryable=True)
+        raise ConflictError(str(e)) from e
     except ValueError as e:
         # 请求级校验错误：副作用发生前失败，同键同体重试安全。
         idempotency.finalize(claim.record_pk, False, None, retryable=True)
@@ -404,29 +417,28 @@ def agent_approve_checkpoint(
         return replay
 
     try:
+        from one_click_orchestrator import CheckpointDecision, reject_one_click_checkpoint, start_one_click
+
+        review = CheckpointDecision(checkpoint, payload.operation_id, payload.review_revision)
         if payload.approved:
-            # Resume pipeline from this checkpoint
-            from one_click_orchestrator import start_one_click
-
-            start_one_click(
-                project,
-                {"mode": "resume", "approved_checkpoint": checkpoint},
-            )
-            next_stage = "pipeline resumed"
+            status = unwrap_one_click_status(start_one_click(project, db=db, review=review))
+            next_stage = str(status.get("effective_start_stage") or "")
         else:
-            from one_click_orchestrator import reject_one_click_checkpoint
-
-            reject_one_click_checkpoint(project, checkpoint, payload.notes)
-            next_stage = "pipeline remains halted at checkpoint"
+            status = reject_one_click_checkpoint(project, review, payload.notes, db=db)
+            next_stage = ""
 
         response = CheckpointResult(
             project_id=project_id,
+            operation_id=payload.operation_id,
             checkpoint=checkpoint,
             approved=payload.approved,
             next_stage=next_stage,
         ).model_dump()
         idempotency.finalize(claim.record_pk, True, response)
         return response
+    except (ManualModeOneClickError, ReviewConflictError) as exc:
+        idempotency.finalize(claim.record_pk, False, None, retryable=True)
+        raise ConflictError(str(exc)) from exc
     except AgentAPIError as exc:
         finalize_claim_failure(claim, exc)
         raise

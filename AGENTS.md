@@ -236,8 +236,7 @@ sizes.
 - `static/storyboard_background_extension.js` owns the video-background settings modal;
   writes must use runtime.state.currentProject, never a sessionStorage fallback.
 - `static/select_menus.js` owns custom select-menu presentation and interaction.
-- `static/ai_mask_auto_state.js` owns pure project-scoped AI Mask attempt state.
-- `static/ai_mask_extension.js` owns AI Mask settings, execution and preview controls.
+- `static/ai_mask_extension.js` owns AI Mask settings, explicit-click execution, and preview controls; merely opening the guided workspace must not request a model.
 - `static/digital_human_panel.js` owns optional visible Step 7 configuration and jobs.
 - Extension-local DOM bindings are allowed and must be idempotent; transport and
   HTML escaping reuse api_client.js and ui_foundation.js.
@@ -342,10 +341,11 @@ that pass compares frozen anchor envelopes exclusively.
 
 - The application runs as one single-machine local process: the Step 3 image
   generation dedupe guard, TTS launch throttle, LLM concurrency gate, and all
-  artifact locks are process-local `threading` primitives. `start_server.py`
-  refuses to launch while the configured port is already in use. Never run a
-  second server instance against the same data directory and do not replace
-  these gates with per-request objects.
+  artifact locks are process-local threading primitives. Both the desktop
+  launcher and ASGI lifecycle require OS locks for the normalized database,
+  runs and data paths. The launcher binds before composition; migration and
+  job recovery start only after ownership. Never bypass those checks or turn
+  the process-local generation gates into per-request objects.
 - Production schema changes use consecutive `migrations/NNNN_name.sql` files
   through `database_migrations.py`; never restore `create_all` or startup-time
   handwritten `ALTER TABLE` calls. Applied migrations are immutable and
@@ -375,14 +375,13 @@ that pass compares frozen anchor envelopes exclusively.
 - Deleting a rendered video deletes both the MP4 and its sidecar.
 - Runtime data under `runs/`, `outputs/`, `logs/`, and Remotion `public/runtime`
   is never committed.
-- Tests must never write into the user's real data. `checks/conftest.py` points
-  `PPT_STUDIO_DB_PATH` and `PPT_STUDIO_RUNS_DIR` at a session-scoped temporary
-  directory before `database` is imported, so `pytest` (however it is invoked)
-  is isolated. `checks/**` cases use `database.SessionLocal` and the runtime
-  project directories directly; without that isolation one full run inserts
-  about 15-30 test projects into the user's `data/projects.db` and leaves
-  orphan directories in `runs/`. Do not bypass those two variables in new
-  cases that need the real paths.
+- Tests must never write into a real installation or use real providers.
+  `scripts/run_checks.py` creates disposable paths for every child process.
+  `checks/conftest.py` and standalone checks that import the application use
+  `scripts/check_isolation.py` before any storage import; never inherit a
+  caller's DB, runs, data, credentials, logs, or API limiter paths. Mock remote
+  requests; the Python checks permit loopback only. Use per-test temporary
+  directories for explicit fixtures.
 - Additive `ALTER TABLE ... ADD COLUMN` statements are applied idempotently: a
   database that already has the current schema but an empty ledger (created by
   `Base.metadata.create_all`, or restored from a newer snapshot) must still

@@ -73,6 +73,7 @@ def confirm_storyboard_reuse(
     """Record a human decision that the existing storyboard still serves the article."""
     project = project_or_404(db, project_id)
     from pipeline_lifecycle import project_artifact_lock
+    from storyboard_reuse import save_storyboard_reuse_approval
 
     with project_artifact_lock(project.run_dir):
         root = Path(project.run_dir)
@@ -85,6 +86,7 @@ def confirm_storyboard_reuse(
                 or sha256_file(root / "inputs" / "article.md") != payload.get("article_sha256")
                 or sha256_file(root / "planning" / "visual_contract.json") != payload.get("contract_sha256")):
             raise HTTPException(status_code=409, detail="文章或分镜已变化，请刷新后重新核对")
+        save_storyboard_reuse_approval(root)
         settled = resolve_impacts(project.run_dir, affected=("storyboard",), source_version=version)
     return {"success": True, "resolved": bool(settled)}
 

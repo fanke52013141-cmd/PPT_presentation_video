@@ -181,7 +181,7 @@ def test_project_creation_binds_and_snapshots_creation_config(
             "content_hash": "hash-v3",
         }
         snapshot = Path(project["run_dir"]) / "planning" / "project_config.json"
-        assert json.loads(snapshot.read_text(encoding="utf-8")) == effective
+        assert json.loads(snapshot.read_text(encoding="utf-8")) == {**effective, "project_overrides": {}}
         assert project["mask_enabled"] is False
         assert project["production_mode"] == "guided"
         assert project["presentation_mode"] == "full_frame"
@@ -286,3 +286,67 @@ def test_creation_config_pause_steps_accept_annotation_module(
     finally:
         db.close()
         engine.dispose()
+
+
+def test_project_database_failure_restores_existing_directory_and_removes_new_directory(tmp_path, monkeypatch):
+    from database import Project
+    from fastapi import HTTPException
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'lifecycle.db'}")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    service = ProjectService(ProjectDependencies(
+        runs_root=tmp_path / "runs", project_audio_confirmed=lambda _: False,
+    ))
+    with factory() as db:
+        pid = service.create(ProjectCreate(name="Keep me"), db)["project"]["id"]
+        run_dir = Path(db.get(Project, pid).run_dir)
+        marker = run_dir / "inputs" / "article.md"
+        marker.write_text("preserve original article", encoding="utf-8")
+
+        def fail():
+            raise OSError("synthetic failure before commit")
+
+        with monkeypatch.context() as context:
+            context.setattr(db, "commit", fail)
+            with pytest.raises(HTTPException, match="未能完整删除"):
+                service.delete(pid, db)
+            assert db.get(Project, pid) is not None
+            assert marker.read_text(encoding="utf-8") == "preserve original article"
+            with pytest.raises(OSError, match="synthetic"):
+                service.create(ProjectCreate(name="Not committed"), db)
+
+        assert [p.name for p in service.dependencies.runs_root.iterdir() if not p.name.startswith(".")] == [pid]
+        assert db.query(Project).count() == 1
+        assert service.delete(pid, db)["success"] is True
+        assert not run_dir.exists()
+
+
+def test_project_startup_reconciles_interrupted_file_moves(tmp_path):
+    import project_directory_transaction as tx
+    from database import Project
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'recovery.db'}")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    runs = tmp_path / "runs"
+    service = ProjectService(ProjectDependencies(runs_root=runs, project_audio_confirmed=lambda _: False))
+    with factory() as db:
+        survivor = service.create(ProjectCreate(name="Keep retired files"), db)["project"]["id"]
+        run_dir = Path(db.get(Project, survivor).run_dir)
+        marker = run_dir / "inputs" / "article.md"
+        marker.write_text("survivor", encoding="utf-8")
+        staged_survivor = tx.stage_deletion(runs, run_dir)
+
+        gone = runs / "committed-delete"
+        gone.mkdir()
+        staged_gone = tx.stage_deletion(runs, gone)
+        abandoned = runs / "uncommitted-create"
+        pending = tx.begin_creation(runs, abandoned)
+        abandoned.mkdir()
+
+    with factory() as db:
+        service.reconcile_project_directories(db)
+        assert db.get(Project, survivor) is not None
+    assert marker.read_text(encoding="utf-8") == "survivor"
+    assert not any(path.exists() for path in (staged_survivor, staged_gone, pending, abandoned))

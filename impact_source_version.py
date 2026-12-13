@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from artifact_fingerprint import sha256_file, sha256_json
+from storyboard_contract_diff import visual_slide_input
 
 
 def _json(path: Path) -> Any:
@@ -23,18 +24,6 @@ def _slide(contract: Any, slide_id: str) -> dict[str, Any]:
         if isinstance(item, dict) and str(item.get("slide_id") or "") == slide_id:
             return item
     return {}
-
-
-def _visual_input(slide: dict[str, Any]) -> dict[str, Any]:
-    visual = {key: value for key, value in slide.items() if key not in {"slide_id", "narration_beats"}}
-    beats = slide.get("narration_beats")
-    if isinstance(beats, list):
-        visual["narration_anchors"] = [
-            {key: value for key, value in beat.items()
-             if key not in {"spoken_text", "tts_text", "source_text"}}
-            for beat in beats if isinstance(beat, dict)
-        ]
-    return visual
 
 
 def _narration_input(slide: dict[str, Any]) -> list[str]:
@@ -58,14 +47,15 @@ def impact_source_version(run_dir: str | Path, reason: str, scope_id: str) -> st
         value = [str(item.get("slide_id") or "") for item in (contract or {}).get("slides", [])
                  if isinstance(item, dict)] if isinstance(contract, dict) else []
     elif reason == "storyboard_visual_changed":
-        value = _visual_input(_slide(contract, scope_id))
+        value = visual_slide_input(_slide(contract, scope_id))
     elif reason == "storyboard_narration_changed":
         value = _narration_input(_slide(contract, scope_id))
     elif reason == "slide_image_changed":
         value = [sha256_file(slide / name) for name in (
             "visual_draft.png", "visual_draft.raw.png", "visual_draft.raw.sha256")]
     elif reason == "mask_content_changed":
-        value = _json(root / "reveal_manifest.json")
+        from mask_manifest_versions import effective_mask_manifest
+        value = effective_mask_manifest(_json(root / "reveal_manifest.json"))
     elif reason == "annotation_changed":
         value = [sha256_file(slide / "annotations.json"),
                  sha256_file(slide / "annotation_timeline.json")]

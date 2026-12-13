@@ -56,6 +56,11 @@ from image_generation_retry import (
 )
 from canvas_profile_service import get_canvas_profile, get_project_canvas
 from artifact_fingerprint import sha256_file, sha256_json
+from runtime_credential_values import (
+    connection_value as _connection_value,
+    credential_value as _credential_value,
+    redact_runtime_secrets as _redact_runtime_secrets,
+)
 from image_change_preview import preview_image_change
 from image_style_anchor import (
     auto_slide1_style_anchor_path as _auto_slide1_style_anchor_path,
@@ -74,7 +79,7 @@ from ai_provider_service import ImagePayloadTooLarge
 import invalidation_service
 import generation_governor
 from artifact_registry import record_artifact, remove_artifact_record
-from pipeline_lifecycle import read_json_file as read_json_artifact, write_json_atomic
+from pipeline_lifecycle import project_artifact_lock, read_json_file as read_json_artifact, write_json_atomic
 from project_storage import slide_file as storage_slide_file
 from project_style_reference_service import (
     can_send_project_references,
@@ -84,7 +89,7 @@ from project_style_reference_service import (
 )
 from storyboard_prompt_templates import normalized_prompt_hash, read_prompt_template
 from ip_character_service import (
-    IP_PROMPT_MARKER,
+    refresh_managed_ip_prompt,
     ip_character_reference_paths,
     render_ip_character_prompt,
 )
@@ -95,6 +100,7 @@ from visual_provenance import (
     validate_visual_provenance_set,
     visual_provenance_status,
     visual_slide_contract_hash,
+    visual_slide_entry_hashes,
     write_visual_provenance,
 )
 from repository_paths import (
@@ -475,35 +481,6 @@ def configure_image_workflow_dependencies(
     write_project_log = dependencies.write_project_log
     resolve_model_connection = dependencies.resolve_model_connection
     get_credential = dependencies.get_credential
-
-
-def _connection_value(connection: Any, name: str, default: Any = None) -> Any:
-    if isinstance(connection, dict):
-        return connection.get(name, default)
-    return getattr(connection, name, default)
-
-
-def _credential_value(values: Any, *names: str) -> str:
-    if not isinstance(values, dict):
-        return ""
-    normalized = {
-        str(key).replace("-", "_").lower(): value
-        for key, value in values.items()
-    }
-    for name in names:
-        value = normalized.get(name.replace("-", "_").lower())
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
-
-
-def _redact_runtime_secrets(value: Any, secrets: Any) -> str:
-    text = str(value)
-    if isinstance(secrets, dict):
-        for secret in secrets.values():
-            if isinstance(secret, str) and secret:
-                text = text.replace(secret, "[REDACTED]")
-    return text
 
 
 def _project_image_runtime(project: Project) -> Optional[Dict[str, Any]]:
@@ -1364,6 +1341,7 @@ def compose_step3_batch_copy_prompt(
     canvas_profile: Any = None,
     *,
     layout_mode: Optional[str] = None,
+    ip_by_slide: dict[str, str] | None = None,
 ) -> str:
     project_ref = canvas_profile if hasattr(canvas_profile, "run_dir") else None
     slide_sections = []
@@ -1379,9 +1357,13 @@ def compose_step3_batch_copy_prompt(
         )
         any_title = any_title or slide_title_on
         slide_id = str(slide.get("slide_id") or "").strip() or "未命名"
-        slide_sections.append(
-            f"--- Slide {slide_id} ---\n{build_step3_slide_specific_prompt(slide, canvas_profile, title_enabled=slide_title_on, layout_mode=slide_mode)}"
+        slide_text = build_step3_slide_specific_prompt(
+            slide, canvas_profile, title_enabled=slide_title_on, layout_mode=slide_mode,
         )
+        scoped_ip = (ip_by_slide or {}).get(slide_id)
+        if scoped_ip:
+            slide_text += f"\n\n{scoped_ip}"
+        slide_sections.append(f"--- Slide {slide_id} ---\n{slide_text}")
     global_block = f"{build_step3_global_image_prompt(style_prompt, system_content, canvas_profile)}"
     if ip_prompt_segment:
         global_block += f"\n\n{ip_prompt_segment}"
@@ -1599,9 +1581,32 @@ def update_step3_prompt_settings(
     return step3_prompt_settings_response(project)
 
 
-def get_slide_prompts(project_id: str, db: Session):
-    project = project_or_404(db, project_id)
+def step3_generation_input_version(
+    project: Any, slide_id: str, *, slide_contract_hash: str | None = None,
+) -> str:
+    """Pin the queued page. Intentionally exclude the batch's evolving first-image style anchor."""
+    from project_config_runtime import PROJECT_VISUAL_SETTINGS_FILENAME
 
+    root = Path(project.run_dir)
+    return sha256_json({
+        "slot": preview_image_change(root, slide_id)["version"],
+        "visual": slide_contract_hash if slide_contract_hash is not None else visual_slide_contract_hash(root, slide_id),
+        "config": sha256_file(root / "planning/project_config.json"),
+        "visual_settings": sha256_file(root / PROJECT_VISUAL_SETTINGS_FILENAME),
+        "prompt_settings": sha256_file(step3_image_prompts_path(project)),
+        "ip": sha256_file(root / "planning/ip_characters.json"),
+    })
+
+
+def get_slide_prompts(project_id: str, db: Session, *, include_input_versions: bool = False):
+    project = project_or_404(db, project_id)
+    if include_input_versions:
+        with project_artifact_lock(project.run_dir):
+            return _read_slide_prompts(project, include_input_versions=True)
+    return _read_slide_prompts(project)
+
+
+def _read_slide_prompts(project: Any, *, include_input_versions: bool = False):
     contract_path = os.path.join(project.run_dir, "planning", "visual_contract.json")
     if not os.path.exists(contract_path):
         raise HTTPException(status_code=400, detail="分镜规划尚未生成")
@@ -1614,12 +1619,19 @@ def get_slide_prompts(project_id: str, db: Session):
     slides = [slide for slide in contract.get("slides", []) if isinstance(slide, dict)]
     topic = contract.get("topic") if isinstance(contract.get("topic"), dict) else {}
     topic_name = str(topic.get("topic_name") or project.name or "")
+    versions = visual_slide_entry_hashes(slides) if include_input_versions else {}
     style_prompt = profile_style_prompt(project)
     system_content = read_step3_image_system_content(project)
+    include_refs = _image_reference_policy(project)["policy"] != "text_only"
+    ip_global = refresh_managed_ip_prompt(project, None, "", include_references=include_refs)
+    ip_by_slide = {}
     for slide in slides:
         slide_id = slide["slide_id"]
+        ip_segment = ip_global or refresh_managed_ip_prompt(project, slide_id, "", include_references=include_refs)
+        if ip_segment and not ip_global:
+            ip_by_slide[slide_id] = ip_segment
         generated_prompt = project_generate_prompt_for_slide(
-            project, slide, topic_name, ip_prompt_segment=render_ip_character_prompt(project, slide_id)
+            project, slide, topic_name, ip_prompt_segment=ip_segment,
         )
         slide_prompts.append(
             {
@@ -1627,6 +1639,10 @@ def get_slide_prompts(project_id: str, db: Session):
                 "title": slide["main_title"],
                 "prompt": generated_prompt,
                 "slide_prompt": build_step3_slide_specific_prompt(slide, project),
+                "ip_prompt_segment": ip_segment,
+                **({"input_version": step3_generation_input_version(
+                    project, slide_id, slide_contract_hash=versions.get(slide_id),
+                )} if include_input_versions else {}),
             }
         )
 
@@ -1637,7 +1653,7 @@ def get_slide_prompts(project_id: str, db: Session):
             build_step3_global_image_prompt(style_prompt, system_content, project), project
         ),
         "batch_prompt": compose_step3_batch_copy_prompt(
-            style_prompt, slides, system_content, render_ip_character_prompt(project, None), project
+            style_prompt, slides, system_content, ip_global, project, ip_by_slide=ip_by_slide,
         ),
         "prompt_settings": {
             "system_content": system_content,
@@ -1665,7 +1681,8 @@ def claim_slide_image_generation(project_id: str, slide_id: str) -> bool:
 
 
 def release_slide_image_generation(project_id: str, slide_id: str) -> None:
-    _ACTIVE_IMAGE_GENERATIONS.discard((str(project_id), str(slide_id)))
+    with _IMAGE_GENERATION_GUARD_LOCK:
+        _ACTIVE_IMAGE_GENERATIONS.discard((str(project_id), str(slide_id)))
 
 
 def active_slide_image_generation(project_id: str) -> List[str]:
@@ -1681,6 +1698,12 @@ def active_slide_image_generation(project_id: str) -> List[str]:
 # 不超过该页剩余预算（调用侧取两者较小值）。
 _IMAGE_QUEUE_WAIT_CAP_SEC = 120.0
 
+
+
+def _require_image_management_idle(project: Any, db: Session) -> None:
+    from image_batch_service import has_active_image_batch
+    if active_slide_image_generation(project.id) or has_active_image_batch(project.id, db):
+        raise HTTPException(409, detail="图片正在排队或生成，请等待完成或停止队列后再操作")
 
 def _governed_reference_edit(
     governor: Any,
@@ -1771,6 +1794,7 @@ def generate_slide_image(
     defer_invalidation: bool = False,
     disposition: str = "keep",
     expected_version: str | None = None,
+    expected_input_version: str | None = None,
 ):
     if not claim_slide_image_generation(project_id, slide_id):
         raise HTTPException(
@@ -1791,6 +1815,7 @@ def generate_slide_image(
                 staging_dir=staging_dir,
                 disposition=disposition,
                 expected_version=expected_version,
+                **({"expected_input_version": expected_input_version} if expected_input_version else {}),
             )
     finally:
         release_slide_image_generation(project_id, slide_id)
@@ -1930,6 +1955,127 @@ def _run_step3_ocr_fidelity_audit(
     return report
 
 
+@dataclass(frozen=True)
+class _GenerationReferences:
+    prompt: str
+    paths: list[str]
+    use_images: bool
+    status: str
+    requested_style_count: int
+
+
+def _plan_generation_references(
+    project: Project, slide_id: str, effective_prompt: str, *,
+    preview: bool, model: str, base_url: str, image_provider: str,
+    image_public_config: dict[str, Any], reference_policy: dict[str, Any],
+) -> _GenerationReferences:
+    """Resolve the exact references/prompt before any generation submission."""
+    reference_status = "not_requested"
+    project_references = project_reference_paths(project)
+    if reference_policy["policy"] == "text_only":
+        style_reference_paths: List[str] = []
+        reference_status = "text_only"
+    elif project_references:
+        style_reference_paths = list(project_references)
+    else:
+        style_tokens = read_style_tokens_data()
+        style_reference_paths = active_style_reference_paths()
+        legacy_style_supported = should_send_style_reference_images(
+            model=model,
+            base_url=base_url,
+            reference_paths=style_reference_paths,
+            style_tokens=style_tokens,
+        )
+        if not legacy_style_supported and reference_policy["policy"] == "preferred":
+            style_reference_paths = []
+            reference_status = "fallback_text_only"
+    if (
+        reference_policy["policy"] == "required"
+        and len(style_reference_paths) < reference_policy["minimum"]
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "当前创作配置要求使用参考图，但项目参考图不足："
+                f"至少 {reference_policy['minimum']} 张，当前 {len(style_reference_paths)} 张。"
+            ),
+        )
+    ip_reference_paths = ip_character_reference_paths(project, slide_id) if reference_policy["policy"] != "text_only" else []
+    auto_anchor_used = False
+    if not style_reference_paths and not preview and reference_policy["policy"] != "text_only":
+        anchor_path = _auto_slide1_style_anchor_path(project, str(slide_id))
+        if anchor_path:
+            style_reference_paths = [anchor_path]
+            auto_anchor_used = True
+    reference_paths = list(style_reference_paths) + list(ip_reference_paths)
+    use_reference_images = False
+    max_reference_images = 3
+    if reference_paths:
+        use_reference_images, max_reference_images = _image_reference_capability(
+            model, base_url, image_public_config, reference_paths, provider=image_provider,
+        )
+        if auto_anchor_used and use_reference_images:
+            effective_prompt += (
+                "\n\n风格一致性锚点：参考附带的首页风格图，保持一致的线条笔触、配色板、角色画风与纯白留白质感；"
+                "严禁照搬首页的构图、文字或具体元素，必须严格按当前页最小输入全新绘制。"
+            )
+        if (
+            reference_policy["policy"] == "required"
+            and max_reference_images < reference_policy["minimum"]
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "当前图片模型最多支持 "
+                    f"{max_reference_images} 张参考图，少于创作配置要求的 "
+                    f"{reference_policy['minimum']} 张。"
+                ),
+            )
+        # Honor the mandatory style minimum, then make room for the selected IP characters.
+        reserved_style = reference_policy["minimum"] if reference_policy["policy"] == "required" else 0
+        reference_paths = (style_reference_paths[:reserved_style] + ip_reference_paths
+                           + style_reference_paths[reserved_style:])[:max_reference_images]
+    if reference_policy["policy"] == "required" and not use_reference_images:
+        raise HTTPException(
+            status_code=409,
+            detail="当前图片模型未启用参考图能力，请在模型设置中开启后再生成。",
+        )
+    if reference_paths and not use_reference_images:
+        text_fingerprint_applied = False
+        if not preview and reference_policy["policy"] != "text_only":
+            fp_anchor = (
+                style_reference_paths[0]
+                if (auto_anchor_used and style_reference_paths)
+                else _auto_slide1_style_anchor_path(project, str(slide_id))
+            )
+            if fp_anchor:
+                fp = _get_or_extract_text_style_fingerprint(project, fp_anchor)
+                if fp and fp.get("fingerprint_text"):
+                    effective_prompt += (
+                        "\n\n风格一致性视觉锚点（从首页提取，仅锁定配色、笔触质感与固定角色外观，严禁复刻首页文字或构图）：\n"
+                        f"{fp['fingerprint_text']}"
+                    )
+                    reference_status = "text_fingerprint_anchor"
+                    text_fingerprint_applied = True
+                    logger.info(
+                        "Applied Slide-1 text visual style fingerprint for %s (source=%s, cache_hit=%s, palette=%s)",
+                        slide_id,
+                        fp.get("source"),
+                        fp.get("cache_hit"),
+                        ",".join(fp.get("palette_hexes") or []),
+                    )
+        if not text_fingerprint_applied:
+            if reference_status == "not_requested":
+                reference_status = "fallback_text_only"
+            logger.info(
+                "Skipping binary style reference images for %s: active references are not compatible with current model/style.",
+                slide_id,
+            )
+    return _GenerationReferences(
+        effective_prompt, reference_paths, use_reference_images, reference_status, len(style_reference_paths),
+    )
+
+
 def _generate_slide_image_impl(
     project_id: str,
     slide_id: str,
@@ -1941,8 +2087,13 @@ def _generate_slide_image_impl(
     staging_dir: str,
     disposition: str = "keep",
     expected_version: str | None = None,
+    expected_input_version: str | None = None,
 ):
     project = project_or_404(db, project_id)
+    if expected_input_version:
+        with reveal_lock_for(project):
+            if expected_input_version != step3_generation_input_version(project, slide_id):
+                raise HTTPException(409, detail="排队期间页面输入或图片已变化；旧任务未提交生图")
 
     project_runtime = _project_image_runtime(project)
     if project_runtime is None:
@@ -1986,120 +2137,28 @@ def _generate_slide_image_impl(
             image_size = "1536x1024" if canvas["width"] > canvas["height"] else "1024x1024"
     else:
         image_size = normalize_image_size(f"{canvas['width']}x{canvas['height']}")
-    effective_prompt = enforce_white_generation_background(prompt, project)
-    ip_prompt_segment = render_ip_character_prompt(project, slide_id)
-    if ip_prompt_segment and IP_PROMPT_MARKER not in effective_prompt:
-        effective_prompt = effective_prompt + "\n\n" + ip_prompt_segment
+    reference_policy = _image_reference_policy(project)
+    effective_prompt = refresh_managed_ip_prompt(
+        project, slide_id, enforce_white_generation_background(prompt, project),
+        include_references=reference_policy["policy"] != "text_only",
+    )
     logger.info(
         f"Generating image for {slide_id} using {model}, size={image_size}, prompt: {effective_prompt[:80]}"
     )
 
     used_reference_paths: List[str] = []
-    reference_policy = _image_reference_policy(project)
-    reference_status = "not_requested"
-    project_references = project_reference_paths(project)
-    if reference_policy["policy"] == "text_only":
-        style_reference_paths: List[str] = []
-        reference_status = "text_only"
-    elif project_references:
-        style_reference_paths = list(project_references)
-    else:
-        style_tokens = read_style_tokens_data()
-        style_reference_paths = active_style_reference_paths()
-        legacy_style_supported = should_send_style_reference_images(
-            model=model,
-            base_url=base_url,
-            reference_paths=style_reference_paths,
-            style_tokens=style_tokens,
-        )
-        if not legacy_style_supported and reference_policy["policy"] == "preferred":
-            style_reference_paths = []
-            reference_status = "fallback_text_only"
-    if (
-        reference_policy["policy"] == "required"
-        and len(style_reference_paths) < reference_policy["minimum"]
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "当前创作配置要求使用参考图，但项目参考图不足："
-                f"至少 {reference_policy['minimum']} 张，当前 {len(style_reference_paths)} 张。"
-            ),
-        )
-    ip_reference_paths = ip_character_reference_paths(project, slide_id)
-    auto_anchor_used = False
-    if not style_reference_paths and not preview and reference_policy["policy"] != "text_only":
-        anchor_path = _auto_slide1_style_anchor_path(project, str(slide_id))
-        if anchor_path:
-            style_reference_paths = [anchor_path]
-            auto_anchor_used = True
-    reference_paths = list(style_reference_paths) + list(ip_reference_paths)
-    use_reference_images = False
-    max_reference_images = 3
-    if reference_paths:
-        use_reference_images, max_reference_images = _image_reference_capability(
-            model, base_url, image_public_config, reference_paths, provider=image_provider,
-        )
-        if auto_anchor_used and use_reference_images:
-            effective_prompt += (
-                "\n\n风格一致性锚点：参考附带的首页风格图，保持一致的线条笔触、配色板、角色画风与纯白留白质感；"
-                "严禁照搬首页的构图、文字或具体元素，必须严格按当前页最小输入全新绘制。"
-            )
-        if (
-            reference_policy["policy"] == "required"
-            and max_reference_images < reference_policy["minimum"]
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "当前图片模型最多支持 "
-                    f"{max_reference_images} 张参考图，少于创作配置要求的 "
-                    f"{reference_policy['minimum']} 张。"
-                ),
-            )
-        reference_paths = reference_paths[:max_reference_images]
-    if reference_policy["policy"] == "required" and not use_reference_images:
-        raise HTTPException(
-            status_code=409,
-            detail="当前图片模型未启用参考图能力，请在模型设置中开启后再生成。",
-        )
-    if reference_paths and not use_reference_images:
-        text_fingerprint_applied = False
-        if not preview and reference_policy["policy"] != "text_only":
-            fp_anchor = (
-                style_reference_paths[0]
-                if (auto_anchor_used and style_reference_paths)
-                else _auto_slide1_style_anchor_path(project, str(slide_id))
-            )
-            if fp_anchor:
-                fp = _get_or_extract_text_style_fingerprint(project, fp_anchor)
-                if fp and fp.get("fingerprint_text"):
-                    effective_prompt += (
-                        "\n\n风格一致性视觉锚点（从首页提取，仅锁定配色、笔触质感与固定角色外观，严禁复刻首页文字或构图）：\n"
-                        f"{fp['fingerprint_text']}"
-                    )
-                    reference_status = "text_fingerprint_anchor"
-                    text_fingerprint_applied = True
-                    logger.info(
-                        "Applied Slide-1 text visual style fingerprint for %s (source=%s, cache_hit=%s, palette=%s)",
-                        slide_id,
-                        fp.get("source"),
-                        fp.get("cache_hit"),
-                        ",".join(fp.get("palette_hexes") or []),
-                    )
-        if not text_fingerprint_applied:
-            if reference_status == "not_requested":
-                reference_status = "fallback_text_only"
-            logger.info(
-                "Skipping binary style reference images for %s: active references are not compatible with current model/style.",
-                slide_id,
-            )
+    references = _plan_generation_references(
+        project, slide_id, effective_prompt, preview=preview, model=model, base_url=base_url,
+        image_provider=image_provider, image_public_config=image_public_config, reference_policy=reference_policy,
+    )
+    effective_prompt, reference_paths = references.prompt, references.paths
+    use_reference_images, reference_status = references.use_images, references.status
 
     def current_input_version() -> str:
-        current_prompt = enforce_white_generation_background(prompt, project)
-        current_ip = render_ip_character_prompt(project, slide_id)
-        if current_ip and IP_PROMPT_MARKER not in current_prompt:
-            current_prompt += "\n\n" + current_ip
+        current_prompt = refresh_managed_ip_prompt(
+            project, slide_id, enforce_white_generation_background(prompt, project),
+            include_references=_image_reference_policy(project)["policy"] != "text_only",
+        )
         runtime = _project_image_runtime(project)
         return sha256_json({
             # 视觉投影:讲稿文本变化不改变生图输入,避免 narration-only
@@ -2112,7 +2171,10 @@ def _generate_slide_image_impl(
             "references": [sha256_file(path) for path in reference_paths],
         })
 
-    input_version = current_input_version()
+    with reveal_lock_for(project):
+        if expected_input_version and expected_input_version != step3_generation_input_version(project, slide_id):
+            raise HTTPException(409, detail="排队期间页面输入或图片已变化；旧任务未提交生图")
+        input_version = current_input_version()
 
     # ── 有界自动重试：只针对单页的"提交/轮询/下载"短暂故障 ──
     # 成功写盘的图片立即保留；配置类错误（HTTPException）不重试；
@@ -2176,25 +2238,16 @@ def _generate_slide_image_impl(
                         len(reference_files),
                     )
                 except Exception as reference_error:
-                    if reference_policy["policy"] == "required":
-                        safe_reference_error = _redact_runtime_secrets(
-                            reference_error, runtime_secrets
-                        )
-                        raise HTTPException(
-                            status_code=502,
-                            detail=f"参考图生成失败，已按创作配置停止：{safe_reference_error}",
-                        ) from reference_error
-                    reference_info = classify_image_error(
-                        reference_error, phase=image_generation_errors.PHASE_SUBMIT
-                    )
-                    if reference_info.retryable:
-                        # 参考图编辑的暂时性故障不切换到无参考重发（那会再次
-                        # 付费提交）；交给本轮循环按结构化信息退避重试。
+                    unsupported = image_generation_errors.reference_edit_not_supported(reference_error)
+                    if reference_policy["policy"] == "required" and unsupported:
+                        raise HTTPException(502, detail="模型不支持必需的参考图编辑，未改用纯提示词生成") from reference_error
+                    if not unsupported:
+                        # Let the retry executor distinguish unknown submissions, auth and queue errors.
                         raise
                     reference_status = "fallback_text_only"
                     logger.warning(
                         "Reference image generation is unavailable, falling back to images.generate: %s",
-                        reference_error,
+                        _redact_runtime_secrets(reference_error, runtime_secrets),
                     )
                 finally:
                     for reference_file in reference_files:
@@ -2217,7 +2270,7 @@ def _generate_slide_image_impl(
                     ),
                     resume_task_id=resume_task_id,
                 )
-                if is_toapis and reference_paths:
+                if is_toapis and use_reference_images and reference_paths:
                     used_reference_paths = list(reference_paths)
                     reference_status = "used"
 
@@ -2427,7 +2480,7 @@ def _generate_slide_image_impl(
                         reference_paths=used_reference_paths,
                         reference_policy=reference_policy["policy"],
                         reference_status=reference_status,
-                        requested_reference_count=len(style_reference_paths),
+                        requested_reference_count=references.requested_style_count,
                         submitted_reference_count=len(used_reference_paths),
                         source_bytes=img_bytes,
                         candidate=preview,
@@ -2440,7 +2493,11 @@ def _generate_slide_image_impl(
                             _seed_step6_text_layout_cache(
                                 project, str(slide_id), str(live_path), cap_res, cap_cfg, cap_bytes
                             )
-            except HTTPException:
+            except HTTPException as exc:
+                # This branch is reached only after receiving the generated
+                # image. A local 409/4xx must not free an external submission's
+                # idempotency key just because the image was not applied.
+                exc.execution_may_have_completed = True
                 raise
             except Exception as finalize_error:
                 failure = ImagePageFailure(
@@ -2468,6 +2525,7 @@ def _generate_slide_image_impl(
                     "reference_count": len(used_reference_paths),
                     "generation_attempts": attempts,
                     "candidate_url": f"/api/projects/{project_id}/slides/{slide_id}/candidate?t={uuid.uuid4().hex[:6]}",
+                    "change_version": preview_image_change(project.run_dir, slide_id)["version"],
                     "candidate_sha256": sha256_file(live_path),
                     "image_sha256": sha256_file(Path(live_path).with_name("visual_draft.png")),
                 }
@@ -2534,7 +2592,12 @@ def _generate_slide_image_impl(
     # image_generation_failure 汇总所有失败页，而不是只见首个异常。
     failure_exc = image_generation_errors.ImageGenerationFailure(failure)
     status_code = 503 if (failure.recoverable or failure.retryable) else 500
-    if failure.code == CODE_GATEWAY_BUSY:
+    if failure.outcome_unknown:
+        detail = {
+            "code": "image_submission_outcome_unknown",
+            "message": "上游是否完成生图暂不明确。已停止自动重发；请先核对结果，再决定是否重新生成。",
+        }
+    elif failure.code == CODE_GATEWAY_BUSY:
         detail = f"生图网关额度排队超时，请稍后继续：{failure.message}"
     elif failure.recoverable:
         detail = (
@@ -2631,9 +2694,18 @@ def upload_slide_image(
                     project, slide_id, disposition, expected_version,
                 )
                 if _same_effective_slide_image(image_path, candidate_path):
+                    # Explicit re-upload can adopt an old identical bitmap whose
+                    # origin could not be proven. Do not rewrite good source or
+                    # invalidate geometry/audio just to record that decision.
+                    source_verified = not visual_provenance_status(project.run_dir, slide_id).get("valid")
+                    if source_verified:
+                        write_visual_provenance(
+                            project.run_dir, slide_id, image_path=image_path,
+                            provider="manual_upload", source_type="local_upload",
+                            source_bytes=content, source_filename=str(file.filename or ""),
+                        )
                     return {
-                        "success": True,
-                        "unchanged": True,
+                        "success": True, "unchanged": True, "source_verified": source_verified,
                         "image_url": f"/api/projects/{project_id}/slides/{slide_id}/image",
                     }
                 archive_current_slide_image(project, slide_id, keep_derivatives=keep_derivatives)
@@ -2745,9 +2817,6 @@ def apply_slide_candidate(project_id: str, payload: Dict[str, Any], db: Session)
         project, slide_id, "visual_candidate.png"
     )
     image_path = current_slide_file_or_404(project, slide_id, "visual_draft.png")
-    if not os.path.exists(candidate_path):
-        raise HTTPException(status_code=404, detail="候选图片不存在，请先生成")
-
     from image_region_repair import ImageCandidateApplyPayload, ImageRegionConflict, prepare_regional_candidate
     from pydantic import ValidationError
 
@@ -2757,6 +2826,18 @@ def apply_slide_candidate(project_id: str, payload: Dict[str, Any], db: Session)
         raise HTTPException(status_code=422, detail=exc.errors(include_input=False, include_context=False)) from exc
     with reveal_lock_for(project), tempfile.TemporaryDirectory(prefix="region-repair-", dir=Path(image_path).parent) as staging:
         original_candidate = Path(candidate_path)
+        if not original_candidate.exists():
+            raise HTTPException(404, detail="候选图片不存在，请先生成")
+        if not request.expected_candidate_sha256 and not request.expected_version:
+            raise HTTPException(428, detail="采纳前请核对候选图片，提交候选摘要或变更预览版本")
+        keep_derivatives = _check_image_change_choice(
+            project, slide_id, request.disposition, request.expected_version or None,
+        )
+        if (
+            request.expected_candidate_sha256 and sha256_file(original_candidate) != request.expected_candidate_sha256
+            or "expected_image_sha256" in request.model_fields_set and sha256_file(image_path) != request.expected_image_sha256
+        ):
+            raise HTTPException(409, detail="原图或候选图已变化，请重新查看后再采纳")
         if request.regions:
             try:
                 candidate_path = str(prepare_regional_candidate(image_path, candidate_path,
@@ -2770,11 +2851,6 @@ def apply_slide_candidate(project_id: str, payload: Dict[str, Any], db: Session)
             and sha256_file(candidate_path) == sha256_file(image_path)
             and sha256_file(mask_source_raw_path(Path(candidate_path)))
             == sha256_file(mask_source_raw_path(Path(image_path)))
-        )
-        keep_derivatives = _check_image_change_choice(
-            project, slide_id,
-            str(payload.get("disposition") or "keep"),
-            str(payload.get("expected_version") or "") or None,
         )
         if not same_visual:
             archive_current_slide_image(project, slide_id, keep_derivatives=keep_derivatives)
@@ -2799,61 +2875,57 @@ def apply_slide_candidate(project_id: str, payload: Dict[str, Any], db: Session)
 
 def delete_all_slide_images(project_id: str, db: Session, payload: Dict[str, Any] | None = None):
     project = project_or_404(db, project_id)
-    slide_ids = read_current_slide_ids_or_404(project)
-    deleted_count = 0
     with reveal_lock_for(project):
-        choices = {
-            str(item.get("slide_id") or ""): item
-            for item in (payload or {}).get("changes", [])
-            if isinstance(item, dict)
-        } if isinstance((payload or {}).get("changes"), list) else {}
-        for slide_id in slide_ids:
-            item = choices.get(slide_id, {})
-            _check_image_change_choice(
-                project, slide_id,
-                str(item.get("disposition") or "keep"),
-                str(item.get("expected_version") or "") or None,
+        _require_image_management_idle(project, db)
+        slide_ids = read_current_slide_ids_or_404(project)
+        targets = [
+            slide_id for slide_id in slide_ids
+            if Path(storage_slide_file(project.run_dir, slide_id, "visual_draft.png")).is_file()
+        ]
+        supplied = (payload or {}).get("changes")
+        if supplied is None and not targets:
+            return {"success": True, "deleted_count": 0, "slide_ids": []}
+        if not isinstance(supplied, list) or any(
+            not isinstance(item, dict) or not item.get("slide_id") or not item.get("expected_version")
+            for item in supplied
+        ):
+            raise HTTPException(428, detail="批量删除需要每个待删图片的变更预览版本")
+        choices = {str(item["slide_id"]): item for item in supplied}
+        if len(choices) != len(supplied) or set(choices) != set(targets):
+            raise HTTPException(409, detail="图片列表已变化，请重新查看后批量删除")
+        order_version = (payload or {}).get("order_version")
+        if order_version and order_version != step3_image_assignment_version(project.run_dir, slide_ids):
+            raise HTTPException(409, detail="图片对应关系已变化，请重新查看后批量删除")
+        if not targets:
+            return {"success": True, "deleted_count": 0, "slide_ids": []}
+        for slide_id in targets:
+            item = choices[slide_id]
+            _check_image_change_choice(project, slide_id, str(item.get("disposition") or "keep"), str(item["expected_version"]))
+        for slide_id in targets:
+            item = choices[slide_id]
+            image_path = Path(storage_slide_file(project.run_dir, slide_id, "visual_draft.png"))
+            candidate_path = Path(storage_slide_file(project.run_dir, slide_id, "visual_candidate.png"))
+            archive_current_slide_image(
+                project, slide_id, keep_derivatives=str(item.get("disposition") or "keep") == "keep",
             )
-        for slide_id in slide_ids:
-            image_path = Path(
-                storage_slide_file(project.run_dir, slide_id, "visual_draft.png")
-            )
-            candidate_path = Path(
-                storage_slide_file(project.run_dir, slide_id, "visual_candidate.png")
-            )
-            if image_path.exists():
-                item = choices.get(slide_id, {})
-                archive_current_slide_image(
-                    project, slide_id,
-                    keep_derivatives=str(item.get("disposition") or "keep") == "keep",
-                )
-                image_path.unlink()
-                deleted_count += 1
             for path in (
-                candidate_path,
+                image_path, candidate_path,
                 visual_provenance_path(project.run_dir, slide_id),
                 visual_provenance_path(project.run_dir, slide_id, candidate=True),
             ):
-                try:
-                    path.unlink()
-                except FileNotFoundError:
-                    pass
+                path.unlink(missing_ok=True)
             remove_mask_source_pair(image_path)
             remove_mask_source_pair(candidate_path)
-        invalidation_service.slide_images_changed(
-            project,
-            slide_ids,
-            all_images_exist=False,
-        )
+        invalidation_service.slide_images_changed(project, targets, all_images_exist=False)
         try:
             db.query(ArtifactRecord).filter(
-                ArtifactRecord.project_id == project.id,
-                ArtifactRecord.artifact_type == "image",
+                ArtifactRecord.project_id == project.id, ArtifactRecord.artifact_type == "image",
+                ArtifactRecord.relative_path.in_([f"slides/{slide_id}/visual_draft.png" for slide_id in targets]),
             ).delete(synchronize_session=False)
         except Exception:
             logger.warning("Failed to remove image artifact records for project %s", project.id, exc_info=True)
         db.commit()
-    return {"success": True, "deleted_count": deleted_count, "slide_ids": slide_ids}
+    return {"success": True, "deleted_count": len(targets), "slide_ids": targets}
 
 
 def delete_slide_image(
@@ -2868,6 +2940,7 @@ def delete_slide_image(
     if not os.path.exists(image_path):
         raise HTTPException(status_code=404, detail="图片不存在")
     with reveal_lock_for(project):
+        _require_image_management_idle(project, db)
         keep_derivatives = _check_image_change_choice(
             project, slide_id, disposition, expected_version,
         )
@@ -3217,84 +3290,69 @@ def update_step3_image_order(project_id: str, payload: Dict[str, Any], db: Sessi
 
 def confirm_images(project_id: str, db: Session):
     project = project_or_404(db, project_id)
-    from project_impact_service import resolve_impacts, snapshot_impacts
+    from project_impact_service import snapshot_impacts
 
-    impact_snapshot = snapshot_impacts(project.run_dir, affected=("images",))
-    slide_ids = read_current_slide_ids_or_404(project)
-    missing_images = [
-        slide_id
-        for slide_id in slide_ids
-        if not os.path.exists(
-            os.path.join(project.run_dir, "slides", slide_id, "visual_draft.png")
-        )
-    ]
-    if missing_images:
-        raise HTTPException(
-            status_code=400, detail=f"以下页面还没有图片: {', '.join(missing_images)}"
-        )
-    provenance_errors = validate_visual_provenance_set(project.run_dir, slide_ids)
-    if provenance_errors:
-        details = ", ".join(
-            f"{item['slide_id']}({item['reason']})" for item in provenance_errors
-        )
-        raise HTTPException(
-            status_code=409,
-            detail=f"以下页面图片来源缺失或已过期，请重新生成或上传: {details}",
-        )
+    root = Path(project.run_dir)
+    contract_path = root / "planning/visual_contract.json"
+    manifest_path = root / "reveal_manifest.json"
+    with reveal_lock_for(project):
+        _require_image_management_idle(project, db)
+        impact_snapshot = snapshot_impacts(project.run_dir, affected=("images",))
+        slide_ids = read_current_slide_ids_or_404(project)
+        missing = [slide_id for slide_id in slide_ids if not (root / "slides" / slide_id / "visual_draft.png").is_file()]
+        if missing:
+            raise HTTPException(400, detail=f"以下页面还没有图片: {', '.join(missing)}")
+        provenance_errors = validate_visual_provenance_set(project.run_dir, slide_ids)
+        if provenance_errors:
+            details = ", ".join(f"{item['slide_id']}({item['reason']})" for item in provenance_errors)
+            raise HTTPException(409, detail=f"以下页面图片来源缺失或已过期，请重新生成或上传: {details}")
+        expected_contract = sha256_file(contract_path)
+        expected_assignment = step3_image_assignment_version(project.run_dir, slide_ids)
+        frozen_contract = contract_path.read_bytes() if not manifest_path.is_file() else None
 
-    # 步骤4：确认图片。将步骤 3 与 4 状态标记为已完成
-    # 自动调用 write_reveal_manifest_template.py 生成 manifest 模板
-    manifest_path = os.path.join(project.run_dir, "reveal_manifest.json")
-    if not os.path.exists(manifest_path):
-        template_script = os.path.abspath(
-            os.path.join(
-                os.path.dirname(__file__),
-                "scripts",
-                "write_reveal_manifest_template.py",
+    manifest = None
+    if frozen_contract is not None:
+        template_script = Path(__file__).resolve().parent / "scripts/write_reveal_manifest_template.py"
+        with tempfile.TemporaryDirectory(prefix="ppt-image-confirm-") as temporary:
+            staged_contract = Path(temporary) / "visual_contract.json"
+            staged_contract.write_bytes(frozen_contract)
+            staged_manifest = Path(temporary) / "reveal_manifest.json"
+            res = run_subprocess_killable(
+                [sys.executable, str(template_script), "--run-dir", project.run_dir,
+                 "--contract", str(staged_contract), "--out", str(staged_manifest)],
+                capture_output=True, text=True, encoding="utf-8", timeout_sec=90,
             )
-        )
-        res = run_subprocess_killable(
-            [sys.executable, template_script, "--run-dir", project.run_dir],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout_sec=90,
-        )
-        if res.returncode != 0:
-            logger.error(f"Failed to write reveal manifest template: {res.stderr}")
-            write_project_log(
-                project,
-                "step5_manifest_template_error",
-                returncode=res.returncode,
-                stdout=res.stdout.strip(),
-                stderr=res.stderr.strip(),
-            )
-            raise HTTPException(
-                status_code=500, detail="自动创建 Mask 标注文件失败，请确认分镜规划正常"
-            )
+            if res.returncode == 0:
+                manifest = read_json_artifact(staged_manifest)
+            if not isinstance(manifest, dict):
+                write_project_log(project, "step5_manifest_template_error",
+                                  returncode=res.returncode, stderr=res.stderr.strip())
+                raise HTTPException(500, detail="自动创建 Mask 标注文件失败，请确认分镜规划正常")
 
-        # Final rendering is manual-mask-only. Do not run historical box-fitting
-        # algorithms during normal project initialization.
-    sync_reveal_manifest_to_contract(project)
-    refresh_reveal_semantic_blocks(project)
+    with reveal_lock_for(project):
+        _require_image_management_idle(project, db)
+        if (
+            expected_contract != sha256_file(contract_path)
+            or expected_assignment != step3_image_assignment_version(project.run_dir, slide_ids)
+            or impact_snapshot != snapshot_impacts(project.run_dir, affected=("images",))
+        ):
+            raise HTTPException(409, detail="确认期间分镜或图片已修改，请重新查看后确认")
+        if manifest is not None and not manifest_path.is_file():
+            write_json_atomic(manifest_path, manifest)
+        # Final rendering does not use historical box-fitting algorithms.
+        sync_reveal_manifest_to_contract(project)
+        refresh_reveal_semantic_blocks(project)
 
-    # Register slide images as queryable artifacts for the Agent API.
-    for slide_id in slide_ids:
-        img_path = os.path.join(project.run_dir, "slides", slide_id, "visual_draft.png")
-        if os.path.exists(img_path):
+        for slide_id in slide_ids:
+            img_path = str(root / "slides" / slide_id / "visual_draft.png")
             try:
                 record_artifact(
-                    db,
-                    project_id=project.id,
-                    artifact_type="image",
-                    path=img_path,
-                    relative_path=f"slides/{slide_id}/visual_draft.png",
-                    mime_type="image/png",
+                    db, project_id=project.id, artifact_type="image", path=img_path,
+                    relative_path=f"slides/{slide_id}/visual_draft.png", mime_type="image/png",
                     metadata={"slide_id": slide_id},
                 )
             except Exception:
                 logger.warning("Failed to register image artifact for slide %s", slide_id, exc_info=True)
 
-    handle_step_navigation(project, 4, db)
-    resolve_impacts(project.run_dir, affected=("images",), snapshot=impact_snapshot)
+        handle_step_navigation(project, 4, db, impact_snapshot=impact_snapshot)
     return {"success": True}

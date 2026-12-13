@@ -79,9 +79,18 @@ async function main() {
       const search = await page.locator('.stitch-search-input').boundingBox();
       assert.ok(search.x >= 0 && search.x + search.width <= width, `search should fit at ${width}px`);
       const header = await page.locator('.app-header').boundingBox();
-      const headerActions = await page.locator('.app-header > div:last-child').boundingBox();
       assert.equal(header.width, width);
-      assert.ok(headerActions.y + headerActions.height <= header.y + header.height, `header actions should fit at ${width}px`);
+      const headerActions = page.locator('.app-header-actions button:visible');
+      assert.ok(await headerActions.count() >= 7, 'the existing controls must be visible');
+      for (const action of await headerActions.all()) {
+        const bounds = await action.boundingBox();
+        const id = await action.getAttribute('id');
+        assert.ok(bounds && bounds.width > 0 && bounds.height > 0, `${id} must have a visible hit target at ${width}px`);
+        assert.ok(bounds.x >= header.x && bounds.x + bounds.width <= header.x + header.width + 0.5,
+          `${id} must fit horizontally at ${width}px`);
+        assert.ok(bounds.y >= header.y && bounds.y + bounds.height <= header.y + header.height + 0.5,
+          `${id} must fit vertically at ${width}px`);
+      }
       if (width < 640) {
         assert.equal(search.width, (await grid.boundingBox()).width);
         assert.ok(search.width > width - 64, 'the stacked search field should fill the content area');
@@ -89,16 +98,21 @@ async function main() {
     }
     await page.setViewportSize({ width: 1707, height: 781 });
     const longTitle = page.locator('.stitch-video-name').filter({ hasText: '空项目 0 ' });
-    const titleState = await longTitle.evaluate(node => ({ title: node.title, text: node.textContent, truncated: node.scrollWidth > node.clientWidth, ellipsis: getComputedStyle(node).textOverflow }));
+    const titleState = await longTitle.evaluate(node => {
+      const style = getComputedStyle(node);
+      return { title: node.title, text: node.textContent, lines: node.clientHeight / parseFloat(style.lineHeight),
+        clamp: style.webkitLineClamp, hasMoreContent: node.scrollHeight > node.clientHeight };
+    });
     assert.equal(titleState.title, titleState.text);
-    assert.equal(titleState.truncated, true);
-    assert.equal(titleState.ellipsis, 'ellipsis');
+    assert.equal(titleState.clamp, '2');
+    assert.ok(titleState.lines >= 1 && titleState.lines <= 2.05);
+    assert.equal(titleState.hasMoreContent, true);
     const createCard = page.locator('.stitch-new-video-card');
     const projectCard = page.locator('.stitch-video-card').first();
     const completeSegment = projectCard.locator('.stitch-progress-segment.is-complete').first();
     const incompleteSegment = page.locator('.stitch-video-card').nth(1).locator('.stitch-progress-segment.is-complete').first();
     assert.equal(await completeSegment.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(47, 122, 77)');
-    assert.equal(await incompleteSegment.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(37, 99, 168)');
+    assert.equal(await incompleteSegment.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(245, 197, 24)');
     const moreButton = projectCard.locator('.stitch-video-more');
     await projectCard.hover();
     await moreButton.hover();
@@ -108,10 +122,17 @@ async function main() {
     assert.ok(moreBounds.y - coverBounds.y <= 4);
     assert.ok(coverBounds.x + coverBounds.width - moreBounds.x - moreBounds.width <= 4);
     const populatedHeight = (await projectCard.boundingBox()).height;
-    assert.ok(Math.abs((await createCard.boundingBox()).height - populatedHeight) < 1);
+    const populatedWidth = (await projectCard.boundingBox()).width;
+    const populatedCreate = await createCard.boundingBox();
+    assert.ok(Math.abs(populatedCreate.width - populatedWidth) < 1);
+    assert.ok(Math.abs(populatedCreate.height - populatedHeight) < 1);
     await page.getByRole('button', { name: '筛选课程：空课程' }).click();
     assert.equal(await page.locator('.stitch-video-card').count(), 0);
-    assert.ok(Math.abs((await createCard.boundingBox()).height - populatedHeight) < 1);
+    const emptyCreate = await createCard.boundingBox();
+    // The empty route must keep a full-sized grid target. It need not reserve
+    // two lines for a long project name when there are no neighboring cards.
+    assert.ok(Math.abs(emptyCreate.width - populatedWidth) < 1);
+    assert.ok(emptyCreate.height >= emptyCreate.width * 9 / 16 + 60);
     assert.equal(await page.locator('.stitch-chapter-node').evaluate(node => getComputedStyle(node, '::before').content), 'none');
     await page.locator('.stitch-all-videos-selector').click();
     for (const id of ['btn-create-account', 'btn-edit-current-account']) {
@@ -148,7 +169,8 @@ async function main() {
     await protocol.click();
     assert.equal(await protocol.getAttribute('aria-expanded'), 'true');
     assert.equal(await protocol.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 255, 255)');
-    assert.equal(await protocol.evaluate(node => getComputedStyle(node).fontSize), '12px');
+    const protocolFontSize = await protocol.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
+    assert.ok(protocolFontSize >= 12 && protocolFontSize <= 13, 'D03 requires a readable form label size');
     await modelModal.getByRole('listbox').getByRole('option', { name: 'OpenRouter' }).click();
     assert.equal(await protocol.getAttribute('aria-expanded'), 'false');
     assert.equal(await modelModal.locator('#model-form-protocol').inputValue(), 'openrouter');
@@ -163,8 +185,11 @@ async function main() {
     const accountMenu = page.locator('#account-picker-menu');
     const menuBox = await accountMenu.boundingBox();
     const switcherBox = await page.locator('.account-switcher').boundingBox();
-    assert.equal(menuBox.width, switcherBox.width);
-    assert.equal(menuBox.x, switcherBox.x);
+    assert.ok(menuBox.width >= switcherBox.width && menuBox.width <= 320.5, 'account labels and row actions need a readable menu');
+    const anchorOverlap = Math.min(menuBox.x + menuBox.width, switcherBox.x + switcherBox.width)
+      - Math.max(menuBox.x, switcherBox.x);
+    assert.ok(anchorOverlap >= switcherBox.width - 2, 'wider account list must remain visually attached to the switcher');
+    assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= page.viewportSize().width);
     assert.equal(await accountMenu.locator('.account-picker-row').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(253, 251, 243)');
     await page.locator('#account-picker-trigger').click();
 
@@ -188,7 +213,10 @@ async function main() {
     }
     const configTabHeights = () => config.getByRole('tab').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
     assert.deepEqual(await configTabHeights(), [32, 32, 32, 32]);
-    assert.equal((await config.locator('#creation-config-package-name').boundingBox()).height, (await config.locator('.creation-config-package-card').boundingBox()).height);
+    const packageNameBounds = await config.locator('#creation-config-package-name').boundingBox();
+    const packageCardBounds = await config.locator('.creation-config-package-card').boundingBox();
+    assert.ok(packageNameBounds.height >= 36 && Math.abs(packageNameBounds.height - packageCardBounds.height) <= 3);
+    assert.equal(await config.locator('#creation-config-package-name').isEditable(), true);
     await config.getByRole('tab', { name: '视觉与风格' }).click();
     assert.equal(await config.locator('.creation-config-policy-card small, .creation-config-image-style-copy small').count(), 0);
     await config.getByRole('tab', { name: '输出与交付' }).click();

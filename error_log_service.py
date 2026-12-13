@@ -20,14 +20,19 @@ Each entry contains::
 
 from __future__ import annotations
 
+from collections import deque
 import json
 import logging
 import os
 import re
 from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
 from typing import Any, Optional
 
+from error_log_contract import ERROR_LOG_MAX_LIMIT
 from repository_paths import LOGS_DIR
+from video_contracts import VideoRenderError
 
 
 logger = logging.getLogger("PPTStudio.ErrorLog")
@@ -50,6 +55,7 @@ _STEP_LABELS: dict[str, str] = {
     "render": "Step 8 视频渲染",
 }
 
+_DAILY_LOG = re.compile(r"error_log_\d{8}\.jsonl")
 _PROJECT_ID_RE = re.compile(r"/projects/([^/^]+)")
 
 
@@ -75,7 +81,7 @@ def log_pipeline_error(
     error_type: str = "",
     details: dict[str, Any] | None = None,
     request_path: str = "",
-) -> str:
+) -> str | None:
     """Write a structured error entry to the daily error log.
 
     Parameters
@@ -99,18 +105,19 @@ def log_pipeline_error(
 
     Returns
     -------
-    str
-        Absolute path to the error log file that was written.
+    str or None
+        The log path only when this write succeeded. Logging errors never
+        replace the failure that the caller is already handling.
     """
     if not project_id and request_path:
         project_id = _extract_project_id_from_path(request_path)
 
-    os.makedirs(ERROR_LOG_DIR, exist_ok=True)
-    today = datetime.now().strftime("%Y%m%d")
-    log_file = os.path.join(ERROR_LOG_DIR, f"error_log_{today}.jsonl")
+    now = datetime.now()
+    log_file = os.path.join(ERROR_LOG_DIR, f"error_log_{now:%Y%m%d}.jsonl")
 
     entry: dict[str, Any] = {
-        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "event_id": uuid4().hex,
+        "timestamp": now.isoformat(timespec="seconds"),
         "project_id": project_id,
         "project_name": project_name,
         "step": _resolve_step_label(step),
@@ -120,12 +127,72 @@ def log_pipeline_error(
     }
 
     try:
+        line = json.dumps(entry, ensure_ascii=False) + "\n"
+        os.makedirs(ERROR_LOG_DIR, exist_ok=True)
         with open(log_file, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except OSError as write_exc:
+            fh.write(line)
+    except (OSError, TypeError, ValueError, RecursionError) as write_exc:
         logger.warning("Failed to write error log to %s: %s", log_file, write_exc)
+        return None
 
     return log_file
+
+
+def log_video_render_error(error: VideoRenderError, *, project_id: str, step: str) -> None:
+    """The HTTP/Agent boundaries both call this once with service details."""
+    context = error.diagnostics
+    log_pipeline_error(
+        project_id=project_id,
+        project_name=context.project_name if context else "",
+        step=step,
+        error_message=str(error.detail),
+        error_type=context.error_type if context else type(error).__name__,
+        details=context.details if context else None,
+    )
+
+
+def read_recent_error_logs(limit: int, *, directory: str | Path | None = None) -> dict[str, Any]:
+    """Return newest entries first across days, skipping damaged lines only."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= ERROR_LOG_MAX_LIMIT:
+        raise ValueError(f"log limit must be an integer between 1 and {ERROR_LOG_MAX_LIMIT}")
+    log_dir = Path(directory) if directory is not None else Path(ERROR_LOG_DIR)
+    entries: list[dict[str, Any]] = []
+    invalid_lines = 0
+    try:
+        paths = sorted(
+            (path for path in log_dir.iterdir() if _DAILY_LOG.fullmatch(path.name)),
+            key=lambda path: path.name, reverse=True,
+        )
+    except OSError:
+        paths = []
+    for path in paths:
+        recent = deque(maxlen=limit - len(entries))
+        try:
+            # Binary lines let us skip individual invalid UTF-8 records too.
+            with path.open("rb") as file:
+                for raw in file:
+                    if not raw.strip():
+                        continue
+                    try:
+                        entry = json.loads(raw)
+                        if not isinstance(entry, dict):
+                            raise ValueError("error log records must be objects")
+                    except (ValueError, RecursionError):
+                        invalid_lines += 1
+                        continue
+                    recent.append(entry)
+        except OSError:
+            continue
+        entries.extend(reversed(recent))
+        if len(entries) >= limit:
+            break
+    return {
+        "success": True,
+        "entries": entries,
+        "total": len(entries),
+        "skipped_invalid_lines": invalid_lines,
+        "log_dir": str(log_dir),
+    }
 
 
 def get_latest_error_log_path() -> Optional[str]:

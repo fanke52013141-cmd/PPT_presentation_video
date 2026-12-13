@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from database import get_db
-from error_log_service import log_pipeline_error
+from error_log_service import log_video_render_error
 from video_contracts import VideoRenderError
 from video_render_service import VideoRenderService, get_video_render_service
 
@@ -26,12 +26,7 @@ def _service_call(
     try:
         return operation()
     except VideoRenderError as exc:
-        log_pipeline_error(
-            project_id=project_id,
-            step=step,
-            error_message=str(exc.detail),
-            error_type="VideoRenderError",
-        )
+        log_video_render_error(exc, project_id=project_id, step=step)
         raise HTTPException(
             status_code=exc.status_code,
             detail=exc.detail,

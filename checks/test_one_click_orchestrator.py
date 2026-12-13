@@ -93,10 +93,10 @@ def test_narration_annotation_is_opt_in_for_automatic_runs(monkeypatch) -> None:
 def test_ai_mask_annotation_is_opt_in_for_automatic_runs(monkeypatch) -> None:
     project = SimpleNamespace()
 
-    monkeypatch.setattr(one_click, "get_config_value", lambda *_args: False)
+    monkeypatch.setattr(policy, "get_config_value", lambda *_args: False)
     assert one_click._should_annotate_ai_mask(project) is False
 
-    monkeypatch.setattr(one_click, "get_config_value", lambda *_args: True)
+    monkeypatch.setattr(policy, "get_config_value", lambda *_args: True)
     assert one_click._should_annotate_ai_mask(project) is True
 
 
@@ -248,16 +248,31 @@ def test_one_click_route_enables_reveal_only_when_package_requests_ai_mask(monke
             assert value is project
 
     monkeypatch.setattr(one_click_routes, "_project_or_404", lambda *_args: project)
-    monkeypatch.setattr(one_click_routes, "start_one_click", lambda value, _payload: {"success": True, "project": value.id})
+    class FakeThread:
+        def __init__(self, **kwargs):
+            pass
 
-    monkeypatch.setattr(one_click_routes, "get_config_value", lambda *_args: True)
+        def is_alive(self):
+            return False
+
+        def start(self):
+            pass
+
+    from tempfile import TemporaryDirectory
+    temp = TemporaryDirectory()
+    monkeypatch.setattr(project, "run_dir", temp.name)
+    monkeypatch.setattr(one_click.threading, "Thread", FakeThread)
+    monkeypatch.setattr(one_click, "_should_annotate_ai_mask", lambda *_args: True)
+    monkeypatch.setattr(one_click.AgentIdempotencyService, "bump_revision",
+                        lambda _db, obj: setattr(obj, "revision", 1))
     result = one_click_routes.start_one_click_route(project.id, {}, db=Db())
     assert result["success"] is True
     assert project.presentation_mode == "reveal"
     assert project.mask_enabled == 1
+    assert project.revision == 1
     assert commits == ["commit"]
 
-    monkeypatch.setattr(one_click_routes, "get_config_value", lambda *_args: False)
+    monkeypatch.setattr(one_click, "_should_annotate_ai_mask", lambda *_args: False)
     one_click_routes.start_one_click_route(project.id, {}, db=Db())
     assert project.presentation_mode == "full_frame"
     assert project.mask_enabled == 0
@@ -523,6 +538,9 @@ def test_resume_rewinds_render_to_tts_when_audio_is_not_confirmed() -> None:
             encoding="utf-8",
         )
         image.write_bytes(b"image")
+        from visual_provenance import write_visual_provenance
+        write_visual_provenance(root, "slide_001", image_path=image,
+                                provider="openai_compatible", source_type="api_generation")
         manifest.write_text(
             json.dumps({
                 "slides": [{"slide_id": "slide_001"}],
@@ -918,7 +936,8 @@ def test_one_click_uses_configured_mask_or_full_frame_and_safe_audio_modes() -> 
     services_source = Path("pipeline_services.py").read_text(encoding="utf-8")
     assert "Build full-frame scenes" in source
     assert "services.annotate_ai_mask" in source
-    assert "automation.ai_mask_annotation" in source
+    assert "automatic_ai_mask_enabled(project)" in source
+    assert "automation.ai_mask_annotation" in Path("one_click_resume_policy.py").read_text(encoding="utf-8")
     assert '"ai_mask", "AI Mask 标注"' in source
     assert '"confirmation_mode": "automatic_technical"' in services_source
     assert "pipeline_service_factory" in source
@@ -1144,14 +1163,16 @@ def test_parallel_av_overlaps_images_and_tts_and_logs_savings(monkeypatch, tmp_p
         def close(self):
             return None
 
-    def slow_generate_image(slide_id, prompt, defer_invalidation=True):
+    def slow_generate_image(slide_id, prompt, defer_invalidation=True, *, expected_input_version=None):
+        assert expected_input_version == "snapshot-001"
         _time.sleep(0.35)
         out = tmp_path / "slides" / slide_id / "visual_draft.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(b"png")
         return {"success": True}
 
-    def slow_tts():
+    def slow_tts(*, bind_timeline, operation_id):
+        assert bind_timeline is False and operation_id
         _time.sleep(0.30)
         return {"success": True}
 
@@ -1159,7 +1180,7 @@ def test_parallel_av_overlaps_images_and_tts_and_logs_savings(monkeypatch, tmp_p
         storyboard_script=lambda: {"success": True},
         storyboard_visual=lambda: {"success": True},
         storyboard_compose=lambda: {"success": True},
-        image_prompts=lambda: {"prompts": [{"slide_id": "slide_001", "prompt": "p"}]},
+        image_prompts=lambda: {"prompts": [{"slide_id": "slide_001", "prompt": "p", "input_version": "snapshot-001"}]},
         generate_image=slow_generate_image,
         finalize_images=lambda _ids: {"success": True},
         confirm_images=lambda: {"success": True},
@@ -1169,7 +1190,7 @@ def test_parallel_av_overlaps_images_and_tts_and_logs_savings(monkeypatch, tmp_p
         init_narration=lambda: {"success": True, "beats": {"slide_001": []}},
         save_narration=lambda _b: {"success": True},
         synthesize_audio=slow_tts,
-        confirm_audio=lambda: {"success": True},
+        confirm_audio=lambda **_kwargs: {"success": True},
         render_video=lambda: {"job_id": "r1", "status": "completed", "video": {"url": "/v.mp4"}},
         render_status=lambda _jid: {"status": "completed", "video": {"url": "/v.mp4"}},
     )
@@ -1227,7 +1248,8 @@ def test_parallel_av_reports_tts_failure_while_preserving_completed_images(monke
         def close(self):
             return None
 
-    def ok_generate_image(slide_id, prompt, defer_invalidation=True):
+    def ok_generate_image(slide_id, prompt, defer_invalidation=True, *, expected_input_version=None):
+        assert expected_input_version == "snapshot-001"
         out = tmp_path / "slides" / slide_id / "visual_draft.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(b"png")
@@ -1237,7 +1259,7 @@ def test_parallel_av_reports_tts_failure_while_preserving_completed_images(monke
         storyboard_script=lambda: {"success": True},
         storyboard_visual=lambda: {"success": True},
         storyboard_compose=lambda: {"success": True},
-        image_prompts=lambda: {"prompts": [{"slide_id": "slide_001", "prompt": "p"}]},
+        image_prompts=lambda: {"prompts": [{"slide_id": "slide_001", "prompt": "p", "input_version": "snapshot-001"}]},
         generate_image=ok_generate_image,
         finalize_images=lambda _ids: {"success": True},
         confirm_images=lambda: {"success": True},
@@ -1246,8 +1268,8 @@ def test_parallel_av_reports_tts_failure_while_preserving_completed_images(monke
         narration=lambda: {"success": False, "message": "尚未生成"},
         init_narration=lambda: {"success": True, "beats": {"slide_001": []}},
         save_narration=lambda _b: {"success": True},
-        synthesize_audio=lambda: {"success": False, "error": "tts quota exceeded"},
-        confirm_audio=lambda: {"success": True},
+        synthesize_audio=lambda **_kwargs: {"success": False, "error": "tts quota exceeded"},
+        confirm_audio=lambda **_kwargs: {"success": True},
         render_video=lambda: {"job_id": "r1", "status": "completed", "video": {"url": "/v.mp4"}},
         render_status=lambda _jid: {"status": "completed", "video": {"url": "/v.mp4"}},
     )

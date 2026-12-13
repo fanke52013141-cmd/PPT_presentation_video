@@ -876,7 +876,6 @@ body:not(.workspace-open) #page-home .stitch-video-more svg { width: 16px !impor
 body:not(.workspace-open) #page-home .stitch-video-play { position: relative; z-index: 2; display: grid; width: 40px; height: 40px; place-items: center; border-radius: 50%; background: rgba(30, 29, 34, .88); color: #fff; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); transition: transform .22s ease, background .2s ease, box-shadow .2s ease; }
 body:not(.workspace-open) #page-home .stitch-video-card:hover .stitch-video-play { background: var(--stitch-brand); transform: scale(1.1); box-shadow: 0 8px 22px rgba(245, 197, 24, .32); }
 body:not(.workspace-open) #page-home .stitch-video-content { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; justify-content: space-between; padding: 12px !important; }
-body:not(.workspace-open) #page-home .stitch-video-name { margin: 0 !important; overflow: hidden; color: var(--stitch-dark) !important; font-size: 13px !important; font-weight: 700 !important; line-height: 1.4 !important; text-overflow: ellipsis; white-space: nowrap; }
 body:not(.workspace-open) #page-home .stitch-video-progress-block { margin-top: 12px !important; }
 body:not(.workspace-open) #page-home .stitch-video-progress-row { display: flex; align-items: center; justify-content: space-between; color: #75707b !important; font-size: 10px !important; }
 body:not(.workspace-open) #page-home .stitch-video-progress-row span:last-child { color: #278f68 !important; font-weight: 700; }
@@ -2112,7 +2111,6 @@ body:not(.workspace-open) #page-home .stitch-video-grid {
 }
 body:not(.workspace-open) #page-home .stitch-video-preview { aspect-ratio: 16 / 8.5 !important; }
 body:not(.workspace-open) #page-home .stitch-video-content { padding: 12px !important; }
-body:not(.workspace-open) #page-home .stitch-video-name { font-size: 14px !important; }
 body:not(.workspace-open) #page-home .stitch-video-more {
   opacity: 0 !important;
   pointer-events: none !important;
@@ -2354,7 +2352,6 @@ body:not(.workspace-open) #page-home .stitch-video-menu .icon-action-btn::after 
 body:not(.workspace-open) #page-home .stitch-video-grid { gap: .7rem !important; }
 body:not(.workspace-open) #page-home .stitch-video-preview { aspect-ratio: 16 / 9 !important; }
 body:not(.workspace-open) #page-home .stitch-video-content { flex: 0 0 auto !important; padding: .3rem .45rem .34rem !important; }
-body:not(.workspace-open) #page-home .stitch-video-name { display: block !important; min-height: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; line-height: 1.4 !important; }
 body:not(.workspace-open) #page-home .stitch-video-progress-block { margin-top: .12rem !important; }
 body:not(.workspace-open) #page-home .stitch-video-progress,
 body:not(.workspace-open) #page-home .stitch-progress-segment { height: 4px !important; }
@@ -2586,10 +2583,19 @@ body:not(.workspace-open) #page-home .stitch-video-content {
   justify-content: flex-start !important;
   padding: 5px 7px 6px !important;
 }
+/* Legacy metadata fallback; the active H01 title layout lives in Sunny Butter. */
 body:not(.workspace-open) #page-home .stitch-video-name {
+  display: block !important;
   min-height: 29px !important;
   max-height: 29px !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  color: var(--stitch-dark) !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
   line-height: 14.5px !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
 }
 body:not(.workspace-open) #page-home .stitch-video-progress-block {
   margin-top: 2px !important;

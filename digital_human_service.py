@@ -435,6 +435,10 @@ def _build_static_circle_mask_png(diameter: int, out_path: Path) -> Path:
     return out_path
 
 
+class PresenterTimingError(RuntimeError):
+    """An actionable timing error safe to show the user."""
+
+
 def composite_circle(
     *,
     digi_video: Path,
@@ -459,58 +463,33 @@ def composite_circle(
     """
     shape = "rect" if str(shape).lower() in ("rect", "rectangle", "square") else "circle"
     digi_size = _probe_video_size(digi_video)
-    import math
-    start_sec = float(start_sec)
-    if not math.isfinite(start_sec) or start_sec < 0:
-        raise RuntimeError("视频起点必须为非负秒数")
+    from digital_human_source_service import PRESENTER_ISSUE_MESSAGES, upload_timing_issue
+
     if short_video_policy not in ("reject", "loop", "hold"):
-        raise RuntimeError("无效的短视频处理方式")
+        raise PresenterTimingError("无效的短视频处理方式")
     presenter_duration = _probe_duration_sec(digi_video)
-    if start_sec >= presenter_duration:
-        raise RuntimeError("视频起点必须早于视频结束时间")
+    if issue := upload_timing_issue(start_sec, presenter_duration, short_video_policy):
+        raise PresenterTimingError(PRESENTER_ISSUE_MESSAGES[issue])
+    start_sec = float(start_sec)
     presenter_input = (["-stream_loop", "-1"] if short_video_policy == "loop" else [])
     presenter_input += ["-ss", str(start_sec), "-i", str(digi_video)]
     base_size = _probe_video_size(base_video) if base_video else None
     if base_size is None:
         base_size = digi_size
-    # r 相对"页面短边"，保证预览与最终合成一致（r=0.25 → 直径=页面短边的一半）
-    short_side = min(base_size)
-    r = max(0.02, min(0.95, float(circle.get("r", DEFAULT_CIRCLE["r"]))))
-    diameter = max(2, int(round(r * short_side)) * 2)
-    cx_ratio = float(circle.get("cx", DEFAULT_CIRCLE["cx"]))
-    cy_ratio = float(circle.get("cy", DEFAULT_CIRCLE["cy"]))
-    cx_px = int(round(cx_ratio * base_size[0]))
-    cy_px = int(round(cy_ratio * base_size[1]))
+    from digital_human_geometry import cover_crop_pixels, normalize_circle, normalize_video_crop, positive_round
+
+    circle = normalize_circle(circle, DEFAULT_CIRCLE)
+    diameter = max(2, positive_round(circle["r"] * min(base_size)) * 2)
+    cx_px = positive_round(circle["cx"] * base_size[0])
+    cy_px = positive_round(circle["cy"] * base_size[1])
     if position:
         x = int(position.get("x", 0))
         y = int(position.get("y", 0))
     else:
         x = cx_px - diameter // 2
         y = cy_px - diameter // 2
-
-    # 视频在框内相对位置：默认居中、cover、不额外缩放
-    video = video if isinstance(video, dict) else {}
-    ox = max(0.0, min(1.0, float(video.get("ox", 0.5))))
-    oy = max(0.0, min(1.0, float(video.get("oy", 0.5))))
-    zoom = max(0.5, min(4.0, float(video.get("zoom", 1.0))))
-    target = int(round(diameter * zoom))
-    # zoom<1 时 target<diameter，crop 会超界导致 ffmpeg 失败；
-    # zoom 语义是"cover 填满后的额外放大"，强制至少 1.0（cover 填满窗口）。
-    if target < diameter:
-        target = diameter
-        zoom = max(1.0, zoom)
-    # cover 缩放后实际尺寸（较小边 = target）
-    w, h = digi_size
-    if w > 0 and h > 0 and w >= h:
-        scaled_w = int(round(target * w / h))
-        scaled_h = target
-    else:
-        scaled_w = target
-        scaled_h = int(round(target * h / w)) if w > 0 else target
-    max_dx = max(0, scaled_w - diameter)
-    max_dy = max(0, scaled_h - diameter)
-    crop_x = int(round(max_dx * ox))
-    crop_y = int(round(max_dy * oy))
+    crop_config = normalize_video_crop(video)
+    scaled_w, scaled_h, crop_x, crop_y = cover_crop_pixels(diameter, digi_size, crop_config)
 
     cx_local = diameter / 2
     cy_local = diameter / 2
@@ -521,10 +500,10 @@ def composite_circle(
     mask_png_path: Optional[Path] = None
     extra_inputs: list[str] = []
 
-    # digi 缩放到 target（≥窗口直径），再按 ox/oy 裁出窗口；圆形额外加 alpha 遮罩
+    # Explicit scale and exact crop avoid chroma rounding of edge offsets.
     base_digi = (
-        f"[0:v]scale={target}:{target}:force_original_aspect_ratio=increase,"
-        f"crop={diameter}:{diameter}:{crop_x}:{crop_y},setsar=1"
+        f"[0:v]scale={scaled_w}:{scaled_h},"
+        f"crop={diameter}:{diameter}:{crop_x}:{crop_y}:exact=1,setsar=1"
     )
     if shape == "rect":
         digi_filter = f"{base_digi},format=yuv420p[digi]"
@@ -580,9 +559,8 @@ def composite_circle(
             base_duration = _probe_duration_sec(base_video)
             if base_duration <= 0:
                 raise RuntimeError("无法读取课程视频时长，数字人合成已停止。")
-            # Allow the standard 0.4s presentation tail and frame rounding.
-            if short_video_policy == "reject" and presenter_duration - start_sec + 0.5 < base_duration:
-                raise RuntimeError("讲师视频短于课程，请更换视频或明确启用循环播放")
+            if issue := upload_timing_issue(start_sec, presenter_duration, short_video_policy, base_duration):
+                raise PresenterTimingError(PRESENTER_ISSUE_MESSAGES[issue])
             audio_args = ["-c:a", "copy"] if _probe_audio_codec(base_video) == "aac" else ["-c:a", "aac"]
         else:
             base_duration = 0.0
@@ -613,7 +591,7 @@ def composite_circle(
         "diameter": diameter,
         "position": {"x": x, "y": y},
         "base_size": base_size,
-        "video": {"ox": ox, "oy": oy, "zoom": zoom, "crop": [crop_x, crop_y]},
+        "video": {**crop_config, "crop": [crop_x, crop_y]},
     }
 
 
@@ -1004,6 +982,8 @@ def composite(payload: Dict[str, Any]) -> Dict[str, Any]:
             start_sec=payload.get("start_sec", 0),
             short_video_policy=payload.get("short_video_policy", "reject"),
         )
+    except PresenterTimingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc))
     result["success"] = True

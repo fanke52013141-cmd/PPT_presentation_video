@@ -75,5 +75,21 @@ async function tick() {
   assert.equal(ws.activeJob.jobId, 'new');
   assert.equal(nodes.get('annotation-job-status').textContent, before);
   assert.equal(timers.size, 0);
+  const followups = [];
+  box.loadAnnotationCandidates = async () => {};
+  box.submitAnnotationJob = async (operation, opts) => followups.push({operation, ids: [...opts.slideIds]});
+  ws.activeJob = {jobId: 'ocr', projectId: 'p', slideId: 's'};
+  run('annotationAutoPlanRequest = {projectId:"p",slideId:"s",slideIds:["s","s2"]};');
+  box.API.get = async () => ({status: 'succeeded', result: {slides: [
+    {slide_id: 's', status: 'stale_input'}, {slide_id: 's2', status: 'cached'},
+  ]}});
+  run('pollAnnotationJob("ocr", "detect_text", "p", "s")');
+  await tick();
+  assert.deepEqual(followups, [{operation: 'plan', ids: ['s2']}]);
+  run('annotationAutoPlanRequest = {projectId:"p",slideId:"s",slideIds:["s"]};');
+  box.API.get = async () => ({status: 'succeeded', result: {slides: [{slide_id: 's', status: 'stale_input'}]}});
+  run('pollAnnotationJob("ocr2", "detect_text", "p", "s")');
+  await tick();
+  assert.equal(followups.length, 1);
   console.log('annotation job progress checks passed');
 })().catch(error => { console.error(error); process.exit(1); });

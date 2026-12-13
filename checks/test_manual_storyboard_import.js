@@ -10,6 +10,8 @@ const nodes = new Map();
 const state = { currentProject: { id: 'test' }, slides: [], activeSlideIndex: 0 };
 let savedSlides;
 let downloaded;
+let failNextSave = false;
+const savedCounts = [];
 const scope = {
   state,
   Blob,
@@ -26,11 +28,20 @@ const scope = {
   escHtml: value => String(value).replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`),
   saveCurrentSlideInputToState() {},
   async saveStep2Contract(options) {
-    assert.equal(options.skipCurrentSlideSync, true);
-    savedSlides = JSON.parse(JSON.stringify(state.slides));
-    return { success: true, validation: { valid: true } };
+    assert.equal(options.requireValidContract, true);
+    savedCounts.push(options.slides.length);
+    if (failNextSave) {
+      failNextSave = false;
+      throw new Error('mock network connection lost');
+    }
+    savedSlides = JSON.parse(JSON.stringify(options.slides));
+    return { success: true, validation: { valid: true }, contract: { slides: savedSlides } };
   },
-  async loadStep2Data() {},
+  step2CurrentProjectId: () => state.currentProject.id,
+  workspaceNavigationVersion: 1,
+  isCurrentWorkspaceProject: (id, version) => id === state.currentProject.id && version === 1,
+  renderStep2Workspace() {},
+
   showToast() {},
 };
 vm.createContext(scope);
@@ -85,10 +96,24 @@ async function main() {
   read([template[0]]);
   assert.equal(nodes.get('btn-step2-batch-import-append').textContent, '追加导入');
   assert.equal(nodes.get('btn-step2-batch-import-overwrite').hidden, false);
+  failNextSave = true;
   await scope.submitStep2BatchImport('append');
+  assert.equal(state.slides.length, 2, 'a failed attempt does not append to the current draft');
+  await scope.submitStep2BatchImport('append');
+  assert.deepEqual(savedCounts.slice(-2), [3, 3]);
   assert.deepEqual(savedSlides.slice(0, 2), templateSlides);
   assert.equal(savedSlides.length, 3);
   assert.equal(new Set(savedSlides.map(slide => slide.slide_id)).size, 3);
+
+  state.step2SlideTitleEnabled = false;
+  scope.downloadStep2BatchTemplate();
+  const guideWithoutTitle = await downloaded.blob.text();
+  const exampleWithoutTitle = guideWithoutTitle.split('合法格式示例（仅演示结构；实际内容必须来自用户材料）\n')[1];
+  const parsedWithoutTitle = JSON.parse(exampleWithoutTitle);
+  assert.ok(parsedWithoutTitle.every(page => page.segments.every(segment => segment.role === 'content_body')));
+  assert.ok(parsedWithoutTitle.every(page => page.narration === page.segments.map(segment => segment.speech_segment).join('')));
+  assert.match(read(exampleWithoutTitle), /已解析 2 页分镜/);
+  state.step2SlideTitleEnabled = true;
 
   // Old import shapes and aliases are explicitly rejected.
   for (const legacy of [

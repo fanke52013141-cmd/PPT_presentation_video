@@ -33,7 +33,7 @@ class AccountRenameRequest(BaseModel):
 
 class AccountDefaultConfigRequest(BaseModel):
     package_id: Optional[str] = None
-    version: Optional[str] = None
+    version: Optional[int] = Field(None, ge=1)
 
 
 class AgentTokenRequest(BaseModel):
@@ -77,7 +77,7 @@ CAPABILITIES = [
         service_ref="account_routes.account_create",
     ),
     _cap(
-        id="accounts.provision",
+        id="accounts.provision", behavior_version="2",
         description="Provision a ready-to-run account from the current one without exposing reused secrets.",
         request_model=AccountProvisionRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/accounts/provision",
@@ -101,7 +101,7 @@ CAPABILITIES = [
         service_ref="account_routes.account_delete",
     ),
     _cap(
-        id="accounts.default_config.update",
+        id="accounts.default_config.update", version="1.1", behavior_version="2",
         description="Set or clear one account's default creation configuration; the package must resolve inside that account.",
         request_model=AccountDefaultConfigRequest,
         agent_api_method="PUT", agent_api_path="/api/agent/v1/accounts/{account_id}/default-config",

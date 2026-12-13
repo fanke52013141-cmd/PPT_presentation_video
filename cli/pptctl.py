@@ -17,7 +17,7 @@ Examples:
     pptctl run start --project abc123 --stop-at image_review
     pptctl run status --project abc123
     pptctl run resume --project abc123
-    pptctl approve --project abc123 --checkpoint image_review
+    pptctl approve --project abc123 --checkpoint image_review --operation-id pipeline:run123 --review-revision 5
     pptctl stage get --project abc123 --stage storyboard
     pptctl image regenerate --project abc123 --slide slide_001 --instruction "更有冲击力"
     pptctl narration update --project abc123 --slide slide_001 --text "新旁白内容"
@@ -76,7 +76,7 @@ def _print_error(msg: str) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_project_create(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.create_project(
             name=args.name,
@@ -85,6 +85,7 @@ def cmd_project_create(args: argparse.Namespace) -> None:
             automation_mode=args.mode,
             review_policy=args.review_policy,
             mask_enabled=args.mask_enabled,
+            presentation_mode=args.presentation_mode,
             config_package_id=args.config_package_id,
             config_package_version=args.config_package_version,
             config_overrides=json.loads(args.config_overrides) if args.config_overrides else None,
@@ -99,7 +100,7 @@ def cmd_project_create(args: argparse.Namespace) -> None:
 
 
 def cmd_project_list(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.list_projects(status=args.status, limit=args.limit)
         _print_json(result)
@@ -109,7 +110,7 @@ def cmd_project_list(args: argparse.Namespace) -> None:
 
 
 def cmd_project_show(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.get_project(args.project)
         _print_json(result)
@@ -119,7 +120,7 @@ def cmd_project_show(args: argparse.Namespace) -> None:
 
 
 def cmd_project_state(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         _print_json(client.get_project_state(args.project))
     except AgentClientError as exc:
@@ -128,7 +129,7 @@ def cmd_project_state(args: argparse.Namespace) -> None:
 
 
 def cmd_project_update(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.update_project(
             args.project,
@@ -149,7 +150,7 @@ def cmd_project_update(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_source_set(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     content = None
     if args.file:
         with open(args.file, "r", encoding="utf-8") as f:
@@ -175,7 +176,7 @@ def cmd_source_set(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_run_start(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.start_pipeline(
             args.project,
@@ -191,7 +192,7 @@ def cmd_run_start(args: argparse.Namespace) -> None:
 
 
 def cmd_run_status(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.get_pipeline_status(args.project)
         _print_json(result)
@@ -209,7 +210,7 @@ def cmd_run_stream(args: argparse.Namespace) -> None:
     })
     interval = getattr(args, "interval", 1.0)
     max_polls = getattr(args, "max_polls", 1800)
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     last_fingerprint: Optional[str] = None
     try:
         for _ in range(max_polls):
@@ -232,7 +233,7 @@ def cmd_run_stream(args: argparse.Namespace) -> None:
 
 
 def cmd_run_resume(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.resume_pipeline(args.project, stop_at=args.stop_at, idempotency_key=args.idempotency_key)
         _print_json(result)
@@ -246,9 +247,13 @@ def cmd_run_resume(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_approve(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
-        result = client.approve_checkpoint(args.project, args.checkpoint, approved=not args.reject, notes=args.notes, idempotency_key=args.idempotency_key)
+        result = client.approve_checkpoint(
+            args.project, args.checkpoint, approved=not args.reject, notes=args.notes,
+            idempotency_key=args.idempotency_key, operation_id=args.operation_id,
+            review_revision=args.review_revision,
+        )
         _print_json(result)
     except AgentClientError as e:
         _print_error(str(e))
@@ -260,7 +265,7 @@ def cmd_approve(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_stage_get(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.get_stage(args.project, args.stage)
         _print_json(result)
@@ -274,7 +279,7 @@ def cmd_stage_get(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_image_regenerate(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.regenerate_image(args.project, args.slide, args.instruction, idempotency_key=args.idempotency_key)
         _print_json(result)
@@ -288,7 +293,7 @@ def cmd_image_regenerate(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_narration_update(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.update_narration(args.project, args.slide, args.text, expected_revision=args.expected_revision, idempotency_key=args.idempotency_key)
         _print_json(result)
@@ -302,7 +307,7 @@ def cmd_narration_update(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_tts_synthesize(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.synthesize_tts(args.project, idempotency_key=args.idempotency_key)
         _print_json(result)
@@ -316,7 +321,7 @@ def cmd_tts_synthesize(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_video_render(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.render_video(args.project, idempotency_key=args.idempotency_key)
         _print_json(result)
@@ -330,7 +335,7 @@ def cmd_video_render(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_artifacts_list(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.list_artifacts(args.project, artifact_type=args.type, slide_id=args.slide)
         _print_json(result)
@@ -340,7 +345,7 @@ def cmd_artifacts_list(args: argparse.Namespace) -> None:
 
 
 def cmd_artifact_get(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.get_artifact(args.project, args.artifact)
         _print_json(result)
@@ -357,7 +362,7 @@ def cmd_project_delete(args: argparse.Namespace) -> None:
     if not args.confirm_delete:
         _print_error("project delete is destructive; pass --confirm-delete to proceed")
         sys.exit(1)
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.delete_project(args.project, expected_revision=args.expected_revision,
                                        idempotency_key=args.idempotency_key)
@@ -378,7 +383,7 @@ def _save_agent_bytes(client: AgentClient, path: str, out: str, *, expected_sha2
 
 
 def cmd_checkpoint_list(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.list_checkpoints(args.project)
         _print_json(result)
@@ -388,7 +393,7 @@ def cmd_checkpoint_list(args: argparse.Namespace) -> None:
 
 
 def cmd_image_get(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     _save_agent_bytes(
         client,
         f"/api/agent/v1/projects/{args.project}/slides/{args.slide}/image",
@@ -397,7 +402,7 @@ def cmd_image_get(args: argparse.Namespace) -> None:
 
 
 def cmd_audio_get(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     _save_agent_bytes(
         client,
         f"/api/agent/v1/projects/{args.project}/slides/{args.slide}/audio",
@@ -406,7 +411,7 @@ def cmd_audio_get(args: argparse.Namespace) -> None:
 
 
 def cmd_video_latest(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     _save_agent_bytes(
         client,
         f"/api/agent/v1/projects/{args.project}/videos/latest",
@@ -415,7 +420,7 @@ def cmd_video_latest(args: argparse.Namespace) -> None:
 
 
 def cmd_artifact_download(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         metadata = client.get_artifact(args.project, args.artifact)
         digest = args.sha256 or metadata["artifact"].get("sha256")
@@ -435,7 +440,7 @@ def cmd_artifact_download(args: argparse.Namespace) -> None:
 def cmd_image_upload(args: argparse.Namespace) -> None:
     from agent_client.transfers import upload_file
 
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = upload_file(
             client,
@@ -458,7 +463,7 @@ def cmd_image_upload(args: argparse.Namespace) -> None:
 
 
 def cmd_diagnostics(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.get_diagnostics()
         _print_json(result)
@@ -472,7 +477,7 @@ def cmd_diagnostics(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_digital_human_config(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         if getattr(args, "set", None):
             body = json.loads(args.set)
@@ -486,7 +491,7 @@ def cmd_digital_human_config(args: argparse.Namespace) -> None:
 
 
 def cmd_digital_human_health(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.check_digital_human_health(args.project)
         _print_json(result)
@@ -496,7 +501,7 @@ def cmd_digital_human_health(args: argparse.Namespace) -> None:
 
 
 def cmd_digital_human_generate(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.generate_digital_human(args.project)
         _print_json(result)
@@ -513,7 +518,7 @@ def cmd_digital_human_generate(args: argparse.Namespace) -> None:
 
 def cmd_batch_status(args: argparse.Namespace) -> None:
     """Get pipeline status for all (or filtered) projects in one call."""
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         projects = client.list_projects(status=args.status)
         project_list = projects.get("projects", projects) if isinstance(projects, dict) else projects
@@ -536,7 +541,7 @@ def cmd_batch_status(args: argparse.Namespace) -> None:
 
 def cmd_batch_render(args: argparse.Namespace) -> None:
     """Submit video render jobs for all ready projects."""
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         projects = client.list_projects()
         project_list = projects.get("projects", projects) if isinstance(projects, dict) else projects
@@ -562,7 +567,7 @@ def cmd_batch_cleanup(args: argparse.Namespace) -> None:
     if not getattr(args, "confirm_delete", False):
         _print_error("Batch cleanup is destructive. Re-run with --confirm-delete.")
         sys.exit(2)
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         projects = client.list_projects(status=args.status)
         project_list = projects.get("projects", projects) if isinstance(projects, dict) else projects
@@ -584,7 +589,7 @@ def cmd_batch_cleanup(args: argparse.Namespace) -> None:
 
 
 def cmd_meta(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.get_meta()
         _print_json(result)
@@ -594,7 +599,7 @@ def cmd_meta(args: argparse.Namespace) -> None:
 
 
 def cmd_identity(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         _print_json(client.get_identity())
     except AgentClientError as e:
@@ -607,7 +612,7 @@ def cmd_identity(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_generation_control(args: argparse.Namespace) -> None:
-    client = AgentClient(base_url=args.base_url, app_token=args.token)
+    client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
     try:
         result = client.stop_generation(args.project, args.stage, args.operation_id) if args.subcommand == 'stop' else client.get_generation_status(args.project, args.stage)
         _print_json(result)
@@ -625,8 +630,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="Agent API base URL")
     parser.add_argument(
         "--token",
-        default=os.environ.get("PPT_AGENT_API_KEY") or os.environ.get("PPT_APP_TOKEN", ""),
+        default=os.environ.get("PPT_AGENT_API_KEY", ""),
         help="Agent API key (defaults to PPT_AGENT_API_KEY)",
+    )
+
+    parser.add_argument(
+        "--app-token", default=os.environ.get("PPT_STUDIO_ACCESS_TOKEN") or os.environ.get("PPT_APP_TOKEN"),
+        help="Independent application access token (PPT_STUDIO_ACCESS_TOKEN or PPT_APP_TOKEN)",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -653,9 +663,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--name", required=True)
     p_create.add_argument("--description", default="")
     p_create.add_argument("--canvas", default="landscape_16_9", choices=["landscape_16_9", "portrait_9_16"])
-    p_create.add_argument("--mode", default="auto", choices=["auto", "manual", "agent"])
+    p_create.add_argument("--mode", choices=["auto", "manual"], help="Defaults to the creation package automation mode")
     p_create.add_argument("--review-policy", default="none", choices=["none", "images_and_video", "all_stages"], help="Review policy for checkpoint approval")
-    p_create.add_argument("--mask-enabled", action=argparse.BooleanOptionalAction, default=True, help="Enable or disable AI Mask")
+    p_create.add_argument("--mask-enabled", action=argparse.BooleanOptionalAction, default=False,
+                          help="Legacy shorthand for --presentation-mode reveal")
+    p_create.add_argument("--presentation-mode", choices=["full_frame", "reveal"], help="Defaults to full-frame presentation")
     p_create.add_argument("--config-package-id", default=None, help="Creation configuration package ID")
     p_create.add_argument("--config-package-version", type=int, default=None, help="Pinned creation configuration version")
     p_create.add_argument("--config-overrides", default=None, help="JSON object with project-only configuration overrides")
@@ -740,6 +752,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap_parser = subparsers.add_parser("approve", help="Approve/reject checkpoint")
     ap_parser.add_argument("--project", required=True)
     ap_parser.add_argument("--checkpoint", required=True)
+    ap_parser.add_argument("--operation-id", required=True, help="Exact operation ID from pipeline status")
+    ap_parser.add_argument("--review-revision", type=int, required=True, help="Revision shown for the pending review")
     ap_parser.add_argument("--reject", action="store_true")
     ap_parser.add_argument("--notes", default="", help="Notes for rejection")
     ap_parser.add_argument("--idempotency-key", default=None, help="Idempotency key to prevent duplicate approvals")

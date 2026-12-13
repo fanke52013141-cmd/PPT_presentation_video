@@ -168,7 +168,7 @@ class AnnotationJobStore:
             for item in detail.get("items", [])[:60]:
                 if isinstance(item, dict):
                     safe_items.append({key: value for key, value in item.items()
-                        if key in ("annotation_id", "reason", "phrase_start_sec", "target_ready_sec", "delay_sec")
+                        if key in ("slide_id", "annotation_id", "reason", "phrase_start_sec", "target_ready_sec", "delay_sec")
                         and isinstance(value, (str, int, float))})
         self._update(
             job_id,

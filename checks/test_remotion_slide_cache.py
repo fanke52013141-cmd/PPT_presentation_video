@@ -320,3 +320,110 @@ def test_concurrent_snapshots_preserve_previous_assets(tmp_path, monkeypatch):
     assert a == c and a != b
     assert (a / "public" / asset).read_bytes() == bytes([0])
     assert (b / "public" / asset).read_bytes() == bytes([1])
+
+
+def test_hard_cut_cache_mux_matches_cumulative_fractional_frame_plan(tmp_path: Path):
+    """Use real H.264/AAC clips with longer audio tails, fully offline."""
+    from render_frame_plan import frame_windows
+
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg, "native FFmpeg is required for this offline regression"
+    slides = [
+        {"slide_id": f"slide_{index:03}", "start_sec": round(index * 5.01, 3), "duration_sec": 5.01}
+        for index in range(20)
+    ]
+    windows = frame_windows(slides, 30, 100.2)
+    assert windows[-1][1] == 3006
+    assert sum(end - start for start, end in windows) == 3006
+    templates = {}
+    for index, (start, end) in enumerate(windows):
+        color = "red" if index % 2 == 0 else "blue"
+        count = end - start
+        identity = (color, count)
+        if identity in templates:
+            continue
+        video = tmp_path / f"{color}-{count}.mp4"
+        subprocess.run([
+            ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"color={color}:s=32x32:r=30",
+            "-f", "lavfi", "-i", "sine=frequency=450:sample_rate=48000:d=5.2",
+            "-frames:v", str(count), "-c:v", "libx264", "-threads", "1", "-c:a", "aac", str(video),
+        ], check=True, timeout=30, capture_output=True)
+        templates[identity] = video
+
+    clips = [templates[("red" if index % 2 == 0 else "blue", end - start)]
+             for index, (start, end) in enumerate(windows)]
+    runner = _make_runner(tmp_path, [], ffmpeg)
+    output = tmp_path / "hard-cut.mp4"
+    assert runner._concat_slide_clips(ffmpeg, clips, output, tmp_path / "list.txt", windows, 30)
+    frame_bytes = subprocess.check_output([
+        ffmpeg, "-v", "error", "-i", str(output), "-vf", "scale=1:1",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+    ], timeout=30)
+    assert len(frame_bytes) // 3 == 3006
+    for index, (start, end) in enumerate(windows):
+        for position in (start, end - 1):
+            red, _, blue = frame_bytes[position * 3:(position + 1) * 3]
+            assert (red > blue) == (index % 2 == 0), (index, position, red, blue)
+    pcm = subprocess.check_output([
+        ffmpeg, "-v", "error", "-i", str(output), "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+    ], timeout=30)
+    assert abs(len(pcm) // 2 - 100.2 * 48000) <= 1024
+
+
+def test_static_reveal_cache_and_ffmpeg_fastpath_use_real_built_scene(tmp_path: Path, monkeypatch):
+    import json
+    from PIL import Image
+
+    from scripts.build_remotion_props import RuntimeAssetStore, convert_scene_assets
+    from scripts.build_reveal_scene import _slide_reveal_cache_valid, compose_slide
+
+    run = tmp_path / "test"
+    production = run / "slides/s01"
+    production.mkdir(parents=True)
+    master = production / "visual_draft.png"
+    Image.new("RGB", (64, 36), "blue").save(master)
+    canvas = {"width": 64, "height": 36, "background": "#FEFDF9"}
+    definition = {"slide_id": "s01", "slide_dir": "slides/s01", "master": "visual_draft.png", "groups": []}
+    compose_slide(definition, run, tmp_path, canvas)
+    report = json.loads((production / "reveal_report.json").read_text())
+    assert report["fallback_full_slide"] and report["build_fingerprint"]
+    assert _slide_reveal_cache_valid(production, report["build_fingerprint"])
+
+    from scripts import build_reveal_scene
+    real_writer = build_reveal_scene.static_slide_outputs
+    def do_not_rebuild(*_args, **_kw):
+        pytest.fail("unchanged static slide was rebuilt")
+    monkeypatch.setattr(build_reveal_scene, "static_slide_outputs", do_not_rebuild)
+    compose_slide(definition, run, tmp_path, canvas)
+    assert not list(production.glob(".reveal-build-*"))
+    monkeypatch.setattr(build_reveal_scene, "static_slide_outputs", real_writer)
+    Image.new("RGB", (64, 36), "red").save(master)
+    compose_slide(definition, run, tmp_path, canvas)
+    assert not _slide_reveal_cache_valid(production, report["build_fingerprint"])
+
+    public = tmp_path / "public"
+    store = RuntimeAssetStore(public, "test")
+    scene = convert_scene_assets(json.loads((production / "scene.json").read_text()), production, tmp_path, store)
+    assert [layer["role"] for layer in scene["layers"]] == ["full_slide"]
+    voice = public / "voice.mp3"
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg, "native FFmpeg is required for this offline regression"
+    subprocess.run(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", str(voice)],
+        check=True, capture_output=True, timeout=15,
+    )
+    slide = {"scene": scene, "audio_file": "voice.mp3", "audio_timeline": {"audio_start_sec": 0}, "frame_count": 31}
+    props = {"subtitle_style": {"enabled": False}, "width": 64, "height": 36, "fps": 30}
+    result = rr.RemotionRunner._is_pure_static_slide(props, slide, public)
+    assert result is not None and result[0].name == "full_slide.png"
+    output = tmp_path / "static.mp4"
+    runner = _make_runner(tmp_path, [], ffmpeg)
+    assert runner._render_static_slide_ffmpeg(
+        ffmpeg, props, slide, *result, output, VideoEncoderSelection("libx264", "cpu", False),
+    )
+    frames = subprocess.check_output([
+        ffmpeg, "-v", "error", "-i", str(output), "-vf", "scale=1:1",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+    ], timeout=15)
+    assert len(frames) // 3 == 31 and frames[0] > frames[2]
+    assert rr.RemotionRunner._is_pure_static_slide(props, {**slide, "audio_timeline": {"audio_start_sec": 0.1}}, public) is None

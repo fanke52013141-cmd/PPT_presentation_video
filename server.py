@@ -1,5 +1,12 @@
 import os
 import sys
+
+if __name__ == "__main__":
+    from start_server import main as start_main
+
+    raise SystemExit(start_main(sys.argv[1:], hold_until_exit=True))
+
+from functools import partial
 import logging
 from pathlib import Path
 
@@ -11,6 +18,7 @@ from PIL import Image
 from database import init_db, Project
 from config_store import get_all_settings, update_settings, get_setting, get_bounded_int_setting
 from app_middleware import install_static_asset_cache_policy
+from application_lifecycle import install_lifecycle, run_configured_recovery
 from app_security import configured_allowed_hosts, configured_allowed_origins, install_access_control
 from account_context import AccountContextMiddleware
 from account_service import (
@@ -139,10 +147,10 @@ from project_path_service import (
 from project_storage import slide_file as storage_slide_file
 from template_utils import normalized_template_name, template_timestamp
 
-# 初始化日志与数据库
+# 初始化日志；数据库延迟到取得实例锁后的生命周期。
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("PPTStudio")
-init_db()
+startup_steps = [init_db, ensure_active_image_style_storage]
 
 app = FastAPI(title="PPT Visualization Studio", description="本地 PPT 演示视频生成系统（Soft Pastel Studio 界面）")
 
@@ -157,6 +165,8 @@ app.add_middleware(
         "Content-Type",
         "If-Match",
         "X-App-Token",
+        "X-Agent-Token",
+        "X-API-Key",
         "X-PPT-Studio-Request",
         "X-PPT-Account-ID",
     ],
@@ -167,9 +177,7 @@ install_access_control(app)
 app.add_middleware(AccountContextMiddleware)
 install_static_asset_cache_policy(app)
 
-os.makedirs(RUNS_DIR, exist_ok=True)
 MAX_CONFIG_IMPORT_BYTES = int(os.environ.get("PPT_STUDIO_MAX_CONFIG_IMPORT_BYTES", str(25 * 1024 * 1024)))
-os.makedirs(DATA_DIR, exist_ok=True)
 AI_KNOWLEDGE_STEP2_SCRIPT_EXTENSION = """
 <AIKnowledgeAudienceOverride>
 当前模板专用于中文 AI 知识视频。目标受众是已经接触过 ChatGPT、智能助手或常见 AI 产品，但并非算法专家的职场人。他们更关心机制为什么成立、能力边界在哪里、会怎样影响实际工作，以及应该如何判断和行动。
@@ -202,7 +210,6 @@ LEGACY_INTERVIEW_SCRIPT_PROMPT_HASH = "7e6f9fbd452f9c94bc02b3c5226edcde21a4bb69d
 from ai_mask_contracts import REVEAL_PIPELINE_VERSION
 
 
-ensure_active_image_style_storage()
 
 
 STEP2_LLM_TIMEOUT_SEC = 240.0
@@ -231,10 +238,9 @@ from generation_governor import (
 configure_generation_governor(
     GenerationGovernorDependencies(
         get_bounded_int_setting=get_bounded_int_setting,
-        write_log=lambda event, **fields: logger.info(
-            "generation_governor event=%s %s", event, fields
-        ),
-    )
+        write_log=lambda event, **fields: logger.info("generation_governor event=%s %s", event, fields),
+    ),
+    lazy=True,
 )
 
 
@@ -271,7 +277,11 @@ try:
         router as settings_router,
     )
     from settings_service import SettingsDependencies, configure_settings_dependencies
-    from project_style_integration import (export_current_project_style_templates, import_current_project_style_templates, materialize_project_image_style, validate_current_project_style_templates)
+    from config_import_database import config_import_database_transaction
+    from project_style_integration import (
+        current_project_style_import_paths, export_current_project_style_templates,
+        import_current_project_style_templates, materialize_project_image_style, validate_current_project_style_templates,
+    )
 
     configure_tts_provider_dependencies(
         TtsProviderDependencies(
@@ -328,6 +338,9 @@ try:
             import_project_style_templates=import_current_project_style_templates,
             list_accounts=list_accounts_across_sessions,
             upsert_account=upsert_account_with_explicit_id,
+            import_database_transaction=config_import_database_transaction,
+            project_style_import_paths=current_project_style_import_paths,
+            write_credential_store=lambda value: write_json_atomic(CREDENTIALS_PATH, value, owner_only=True),
         )
     )
     configure_settings_routes(
@@ -575,7 +588,7 @@ try:
             get_credential=get_credential,
         )
     )
-    recover_image_batch_jobs()
+    startup_steps.append(recover_image_batch_jobs)
     app.include_router(image_workflow_router)
 except Exception as exc:
     logger.exception(
@@ -625,6 +638,7 @@ try:
     from project_routes import router as project_router
     from course_routes import router as course_router
     from project_service import ProjectDependencies, configure_project_service
+    from database import SessionLocal as ProjectSessionLocal
 
     configure_project_service(
         ProjectDependencies(
@@ -640,6 +654,7 @@ try:
             get_default_creation_config=get_default_creation_config,
             write_json_atomic=write_json_atomic,
             materialize_image_style=materialize_project_image_style,
+            session_factory=ProjectSessionLocal,
         )
     )
     app.include_router(project_router)
@@ -678,7 +693,8 @@ except Exception as exc:
 try:
     from annotation_runtime import configure_annotation_runtime
 
-    configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_lock_for)
+    annotation_job_store = configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_lock_for)
+    startup_steps.append(annotation_job_store.interrupt_orphaned)
 except Exception as exc:
     logger.exception(
         "Explicit annotation route registration failed: %s",
@@ -694,8 +710,8 @@ from narration_service import (
     update_step6_result,
 )
 from tts_service import (
-    confirm_tts_audio,
-    synthesize_tts_resumable,
+    confirm_tts_exclusive,
+    synthesize_tts_exclusive,
 )
 
 try:
@@ -783,18 +799,19 @@ try:
     from database import SessionLocal as TtsAsyncSessionLocal
     import tts_service as tts_service_module
     from tts_service import (
-        TtsAsyncDependencies,
-        configure_tts_async_service,
+        TtsAsyncDependencies, configure_tts_async_service,
     )
 
     # 持久化 TTS 合成后台任务：重启恢复 running→interrupted、queued→重新排队；进程级并发 1-4。
-    configure_tts_async_service(
-        TtsAsyncDependencies(
-            session_factory=TtsAsyncSessionLocal,
-            synthesize=tts_service_module.synthesize_tts_resumable,
-            max_workers=get_bounded_int_setting("tts_job_workers", default=1, min_value=1, max_value=4),
-        ),
+    tts_async_dependencies = TtsAsyncDependencies(
+        session_factory=TtsAsyncSessionLocal,
+        synthesize=tts_service_module.synthesize_tts_resumable,
     )
+    configure_tts_async_service(tts_async_dependencies, recover_jobs=False)
+    startup_steps.append(partial(
+        run_configured_recovery, configure_tts_async_service,
+        tts_async_dependencies, ("tts_job_workers", 4), "max_workers",
+    ))
     app.include_router(narration_router)
     app.include_router(tts_router)
 except Exception as exc:
@@ -865,7 +882,6 @@ except Exception as exc:
 
 
 static_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "static"))
-os.makedirs(static_dir, exist_ok=True)
 
 try:
     from database import SessionLocal as VideoSessionLocal
@@ -881,6 +897,7 @@ try:
     from video_render_service import (
         VideoRenderDependencies,
         configure_video_render_service,
+        get_video_render_service,
     )
     from video_routes import router as video_router
 
@@ -925,15 +942,17 @@ try:
         )
     )
     # 跨项目渲染并发上限（1-3）：多余提交保留为持久 queued 任务排队。
-    video_render_service = configure_video_render_service(
-        VideoRenderDependencies(
-            session_factory=VideoSessionLocal,
-            artifact_service=video_artifact_service,
-            remotion_runner=remotion_runner,
-            config=video_render_config,
-            max_concurrent_renders=get_bounded_int_setting("max_concurrent_renders", default=1, min_value=1, max_value=3),
-        )
+    video_render_dependencies = VideoRenderDependencies(
+        session_factory=VideoSessionLocal,
+        artifact_service=video_artifact_service,
+        remotion_runner=remotion_runner,
+        config=video_render_config,
     )
+    video_render_service = configure_video_render_service(video_render_dependencies, recover_jobs=False)
+    startup_steps.append(partial(
+        run_configured_recovery, configure_video_render_service,
+        video_render_dependencies, ("max_concurrent_renders", 3), "max_concurrent_renders",
+    ))
     app.include_router(video_router)
 except Exception as exc:
     logger.exception("Explicit video render route registration failed: %s", exc)
@@ -991,13 +1010,11 @@ try:
             update_result=update_step6_result,
         ),
         media=MediaPipelineOperations(
-            synthesize_audio=synthesize_tts_resumable,
-            confirm_audio=confirm_tts_audio,
-            render_video=lambda project_id, db: (
-                video_render_service.start_render(db, project_id)
-            ),
+            synthesize_audio=synthesize_tts_exclusive,
+            confirm_audio=confirm_tts_exclusive,
+            render_video=lambda project_id, db: get_video_render_service().start_render(db, project_id),
             render_video_status=lambda project_id, db, task_id=None: (
-                video_render_service.render_status(
+                get_video_render_service().render_status(
                     db,
                     project_id,
                     task_id=task_id,
@@ -1006,6 +1023,7 @@ try:
         ),
     )
 
+    pipeline_factory = partial(ProjectPipelineServices, pipeline_operations)
     configure_one_click_dependencies(
         OneClickDependencies(
             session_factory=OneClickSessionLocal,
@@ -1019,20 +1037,10 @@ try:
             read_project_article_source=read_project_article_source,
             write_project_log=write_project_log,
             inspect_tts_preflight=inspect_tts_preflight,
-            pipeline_service_factory=lambda db, project_id: ProjectPipelineServices(
-                pipeline_operations,
-                db,
-                project_id,
-            ),
+            pipeline_service_factory=pipeline_factory,
         )
     )
-    configure_pipeline_service_factory(
-        lambda db, project_id: ProjectPipelineServices(
-            pipeline_operations,
-            db,
-            project_id,
-        )
-    )
+    configure_pipeline_service_factory(pipeline_factory)
     app.include_router(one_click_router)
 except Exception as exc:
     logger.exception("Explicit one-click route registration failed: %s", exc)
@@ -1059,13 +1067,15 @@ except Exception as exc:
 try:
     from agent_api import router as agent_api_router, register_agent_error_handlers
     from agent_api.auth import AgentAuthMiddleware
+    from agent_api.request_limits import AgentInputLimitMiddleware
     from agent_api.rate_limit import AgentRateLimitMiddleware
     from agent_api.rate_limit_store import get_rate_limit_store
     from agent_api.request_tracing import AgentRequestTracingMiddleware
 
+    app.add_middleware(AgentInputLimitMiddleware)
     app.add_middleware(
         AgentRateLimitMiddleware,
-        persistent_store=get_rate_limit_store(),
+        persistent_store=get_rate_limit_store(initialize=False),
         trust_proxy_headers=os.environ.get("PPT_AGENT_TRUST_PROXY_HEADERS", "") == "1",
     )
     app.add_middleware(AgentRequestTracingMiddleware)
@@ -1121,17 +1131,13 @@ except Exception as exc:
 try:
     from database import SessionLocal as PptxSessionLocal
     from pptx_routes import router as pptx_router
-    from pptx_service import (
-        PptxServiceDependencies,
-        configure_pptx_export_service,
-    )
+    from pptx_service import PptxServiceDependencies, configure_pptx_export_service
 
-    configure_pptx_export_service(
-        PptxServiceDependencies(
-            session_factory=PptxSessionLocal,
-            runs_root=Path(RUNS_DIR),
-        )
+    pptx_export_service = configure_pptx_export_service(
+        PptxServiceDependencies(session_factory=PptxSessionLocal, runs_root=Path(RUNS_DIR)),
+        recover_jobs=False,
     )
+    startup_steps.append(pptx_export_service.recover_jobs)
     app.include_router(pptx_router)
 except Exception as exc:
     logger.exception("Explicit PPTX export route registration failed: %s", exc)
@@ -1172,7 +1178,4 @@ except Exception as exc:
 # 挂载静态资源
 app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
 
-if __name__ == "__main__":
-    from start_server import main as start_main
-
-    raise SystemExit(start_main())
+install_lifecycle(app, tuple(startup_steps))

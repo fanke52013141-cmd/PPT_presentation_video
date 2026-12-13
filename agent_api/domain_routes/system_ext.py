@@ -3,14 +3,14 @@ model connections and diagnostics."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, File, Query, Request, UploadFile
 from fastapi.responses import Response
 
 from agent_contract.domains.freeform import FreeFormRequest
 from agent_contract.domains.system import (
-    CredentialUpdateRequest,
+    CredentialsListRequest, CredentialUpdateRequest, ConnectionsListRequest, ConnectionsListResult,
 )
 from model_connection_models import (
     ModelConnectionCopy,
@@ -36,6 +36,8 @@ from settings_routes import (
     export_full_config_zip,
 )
 from app_security import verify_access_token
+from diagnostics_routes import ErrorLogLimitQuery
+from error_log_contract import ERROR_LOG_DEFAULT_LIMIT
 
 router = APIRouter()
 
@@ -67,7 +69,7 @@ def _require_secret_confirmation(payload: dict[str, Any], request) -> None:
 
 @router.get("/settings")
 def agent_get_settings() -> dict[str, Any]:
-    return settings_service.get_settings()
+    return settings_service.mask_sensitive_settings(settings_service.get_settings(), force=True)
 
 
 @router.put("/settings")
@@ -103,7 +105,6 @@ def agent_export_config_secrets_zip(payload: FreeFormRequest, request: Request) 
 def agent_import_config(payload: FreeFormRequest) -> dict[str, Any]:
     from agent_api.domain_routes.common import agent_http_error
 
-    _config_import_limit()
     try:
         return _import_full_config(payload.payload)
     except ValueError as exc:
@@ -114,8 +115,10 @@ def agent_import_config(payload: FreeFormRequest) -> dict[str, Any]:
 async def agent_import_config_zip(file: UploadFile = File(...)) -> dict[str, Any]:
     from agent_api.domain_routes.common import agent_http_error
 
-    _config_import_limit()
-    data = await file.read()
+    maximum = _config_import_limit()
+    data = await file.read(maximum + 1)
+    if len(data) > maximum:
+        raise agent_http_error(413, "配置文件超过允许的大小")
     if not data:
         raise agent_http_error(400, "上传的配置包为空")
     try:
@@ -179,11 +182,11 @@ async def agent_upload_comfyui_tts_workflow(file: UploadFile = File(...)) -> dic
 
 
 @router.get("/credentials")
-def agent_list_credentials(include_disabled: bool = Query(False)) -> dict[str, Any]:
+def agent_list_credentials(payload: Annotated[CredentialsListRequest, Query()]) -> dict[str, Any]:
     from credential_routes import _run
 
     return _run(
-        lambda: {"credentials": credential_service.list_credentials(include_disabled=include_disabled)}
+        lambda: {"credentials": credential_service.list_credentials(include_disabled=payload.include_disabled)}
     )
 
 
@@ -211,14 +214,13 @@ def agent_update_credential(payload: CredentialUpdateRequest) -> dict[str, Any]:
 
 @router.get("/model-connections")
 def agent_list_model_connections(
-    kind: str | None = Query(None),
-    include_archived: bool = Query(False),
-) -> dict[str, Any]:
-
+    payload: Annotated[ConnectionsListRequest, Query()],
+) -> ConnectionsListResult:
     try:
-        return connection_service.list_model_connections(
-            kind=kind, include_archived=include_archived
+        rows = connection_service.list_model_connections(
+            kind=payload.kind, include_archived=payload.include_archived,
         )
+        return ConnectionsListResult(connections=rows)
     except Exception as exc:
         _raise_agent_error(exc)
 
@@ -313,7 +315,7 @@ def agent_delete_model_connection(connection_id: str) -> dict[str, Any]:
 
 
 @router.get("/runtime/diagnostics")
-def agent_runtime_diagnostics(request) -> dict[str, Any]:
+def agent_runtime_diagnostics(request: Request) -> dict[str, Any]:
     return diagnostics_routes.runtime_diagnostics(request)
 
 
@@ -323,7 +325,7 @@ def agent_governor_snapshot() -> dict[str, Any]:
 
 
 @router.get("/error-log")
-def agent_get_error_log(limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
+def agent_get_error_log(limit: ErrorLogLimitQuery = ERROR_LOG_DEFAULT_LIMIT) -> dict[str, Any]:
     return diagnostics_routes.get_error_log(limit=limit)
 
 

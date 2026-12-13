@@ -47,3 +47,42 @@ def test_manual_storyboard_reuse_rejects_stale_review(tmp_path: Path, monkeypatc
         project_routes.confirm_storyboard_reuse("p", payload, None)
     assert exc.value.status_code == 409
     assert len(list_impacts(tmp_path)) == 1
+
+
+def test_confirmed_reuse_unblocks_only_the_exact_contract_and_script(tmp_path, monkeypatch):
+    import os
+    from one_click_resume_policy import storyboard_rebuild_reasons
+    from pipeline_lifecycle import write_json_atomic
+
+    article, contract, version = _setup(tmp_path, monkeypatch)
+    project = SimpleNamespace(run_dir=str(tmp_path), get_step_status=lambda:{"2":"in_progress"})
+    script = tmp_path / "planning/slide_script_plan.json"
+    write_json_atomic(script, {"slides":[{"narration":"kept"}]})
+    write_json_atomic(tmp_path / "planning/visual_contract.validation.json", {
+        "valid": True, "contract_sha256": sha256_file(contract),
+        "source_article_sha256": "older_article", "source_script_sha256": sha256_file(script),
+    })
+    assert storyboard_rebuild_reasons(project)
+    payload = {"source_version":version,"article_sha256":sha256_file(article),"contract_sha256":sha256_file(contract)}
+    assert project_routes.confirm_storyboard_reuse("p",payload,None)["resolved"]
+    assert storyboard_rebuild_reasons(project) == []
+    write_json_atomic(script, {"slides":[{"narration":"edited again"}]})
+    os.utime(script, (1,1))
+    assert storyboard_rebuild_reasons(project)
+
+def test_reuse_approval_cannot_bypass_unapplied_script_edit(tmp_path, monkeypatch):
+    from one_click_resume_policy import storyboard_rebuild_reasons
+    from pipeline_lifecycle import write_json_atomic
+
+    article, contract, version = _setup(tmp_path, monkeypatch)
+    project = SimpleNamespace(run_dir=str(tmp_path), get_step_status=lambda:{"2":"in_progress"})
+    script = tmp_path / "planning/slide_script_plan.json"
+    write_json_atomic(script, {"slides":[{"narration":"first script"}]})
+    write_json_atomic(tmp_path / "planning/visual_contract.validation.json", {
+        "valid":True, "contract_sha256":sha256_file(contract),
+        "source_article_sha256":"older_article", "source_script_sha256":sha256_file(script),
+    })
+    payload = {"source_version":version,"article_sha256":sha256_file(article),"contract_sha256":sha256_file(contract)}
+    write_json_atomic(script, {"slides":[{"narration":"updated between preview and click"}]})
+    assert project_routes.confirm_storyboard_reuse("p",payload,None)["resolved"]
+    assert storyboard_rebuild_reasons(project) == ["visual_contract_stale_or_invalid"]

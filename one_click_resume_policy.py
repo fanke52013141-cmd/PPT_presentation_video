@@ -7,7 +7,11 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
+from artifact_fingerprint import sha256_file
+from storyboard_reuse import storyboard_reuse_approval_current
 from tts_artifacts import confirmation_status
+from visual_provenance import PROVENANCE_SCHEMA_VERSION, provenance_path, visual_provenance_status
+from project_config_runtime import get_config_value
 
 
 STAGE_IDS = (
@@ -53,15 +57,26 @@ def has_article(project: Any) -> bool:
 def has_contract(project: Any) -> bool:
     root = run_dir(project)
     contract_path = root / "planning" / "visual_contract.json"
-    if not contract_path.is_file() or mtime(root / "inputs" / "article.md") > mtime(contract_path):
-        return False
-    # 合约由演讲稿派生：演讲稿在合约之后被保存过（例如在分镜规划里增删
-    # 页面），即使旧合约仍能通过校验，也必须视为过期并重建。
-    if mtime(root / "planning" / "slide_script_plan.json") > mtime(contract_path):
+    if not contract_path.is_file():
         return False
     validation = read_json(root / "planning" / "visual_contract.validation.json", {})
     if not isinstance(validation, dict) or validation.get("valid") is not True:
         return False
+    explicit_reuse = storyboard_reuse_approval_current(root)
+    for key, path in (
+        ("source_article_sha256", root / "inputs/article.md"),
+        ("source_script_sha256", root / "planning/slide_script_plan.json"),
+    ):
+        # The existing review action approves using a composed storyboard for
+        # the new article. It never blesses an unapplied edit to its script.
+        if key == "source_article_sha256" and explicit_reuse:
+            continue
+        if key in validation:
+            if validation[key] != sha256_file(path):
+                return False
+        elif mtime(path) > mtime(contract_path):
+            # Old validation reports have no source hash.
+            return False
     try:
         actual_hash = hashlib.sha256(contract_path.read_bytes()).hexdigest()
     except OSError:
@@ -69,10 +84,21 @@ def has_contract(project: Any) -> bool:
     return bool(validation.get("contract_sha256")) and validation.get("contract_sha256") == actual_hash
 
 
-def has_script_plan(project: Any) -> bool:
-    plan = read_json(run_dir(project) / "planning" / "slide_script_plan.json", {})
-    slides = plan.get("slides") if isinstance(plan, dict) else None
-    return bool(slides)
+def storyboard_script_resume_action(project: Any) -> str:
+    """Choose whether to keep, regenerate, or ask to review a saved script."""
+    root = run_dir(project)
+    article = root / "inputs/article.md"
+    script_path = root / "planning/slide_script_plan.json"
+    plan = read_json(script_path, {})
+    if not isinstance(plan, dict) or not plan.get("slides"):
+        return "regenerate"
+    source = plan.get("article_source")
+    if isinstance(source, dict) and source.get("sha256"):
+        if source["sha256"] == sha256_file(article):
+            return "reuse"
+        return "regenerate" if source.get("origin") == "auto" else "review"
+    # Legacy authorship is unknown: do not silently regenerate a possibly hand-written draft.
+    return "review" if mtime(article) > mtime(script_path) else "reuse"
 
 
 def slide_ids(project: Any) -> list[str]:
@@ -85,27 +111,32 @@ def slide_ids(project: Any) -> list[str]:
     ]
 
 
-def upstream_image_inputs(project: Any, slide_id: str) -> list[Path]:
-    root = run_dir(project)
-    paths = [
-        root / "planning" / "visual_contract.json",
-        root / "slides" / slide_id / "visual_prompt.md",
-    ]
-    # Style/reference edits configure future generations. Existing approved
-    # images remain reusable, just as in the manual image workflow.
-    return paths
+def _image_resume_action(root: Path, slide_id: str) -> str:
+    if not (root / "slides" / slide_id / "visual_draft.png").is_file():
+        return "generate"
+    status = visual_provenance_status(root, slide_id)
+    if status.get("valid"):
+        return "reuse"
+    if status.get("reason") == "contract_hash_changed":
+        source = read_json(provenance_path(root, slide_id), {})
+        if isinstance(source, dict) and source.get("schema_version") == PROVENANCE_SCHEMA_VERSION:
+            return "generate"
+    # A bitmap with missing/legacy-wide or invalid proof is not permission
+    # to pay for and replace it. Keep the current bytes for human review.
+    return "review"
 
 
 def image_needs_generation(project: Any, slide_id: str) -> bool:
-    image_path = run_dir(project) / "slides" / slide_id / "visual_draft.png"
-    if not image_path.is_file():
-        return True
-    image_mtime = mtime(image_path)
-    return any(mtime(path) > image_mtime for path in upstream_image_inputs(project, slide_id))
+    return _image_resume_action(run_dir(project), slide_id) == "generate"
 
 
 def slides_requiring_images(project: Any) -> list[str]:
     return [slide_id for slide_id in slide_ids(project) if image_needs_generation(project, slide_id)]
+
+
+def slides_requiring_image_review(project: Any) -> list[str]:
+    root = run_dir(project)
+    return [slide_id for slide_id in slide_ids(project) if _image_resume_action(root, slide_id) == "review"]
 
 
 def has_fresh_narration(project: Any) -> bool:
@@ -136,7 +167,11 @@ def _validate_images(project: Any) -> list[str]:
     if not ids:
         return ["contract_has_no_slides"]
     stale = slides_requiring_images(project)
-    return [] if not stale else [f"images_stale:{','.join(stale)}"]
+    review = slides_requiring_image_review(project)
+    return (
+        ([f"images_stale:{','.join(stale)}"] if stale else [])
+        + ([f"images_need_source_review:{','.join(review)}"] if review else [])
+    )
 
 
 def _validate_confirm_images(project: Any) -> list[str]:
@@ -171,7 +206,14 @@ def _validate_narration(project: Any) -> list[str]:
     return [] if has_fresh_narration(project) else ["narration_stale_or_invalid"]
 
 
+def automatic_ai_mask_enabled(project: Any) -> bool:
+    """Old/full-frame projects omit AI annotation but still require a valid scene."""
+    return get_config_value(project, "automation.ai_mask_annotation", False) is True
+
+
 def _validate_ai_mask(project: Any) -> list[str]:
+    if not automatic_ai_mask_enabled(project):
+        return _validate_confirm_images(project)
     manifest = read_json(run_dir(project) / "reveal_manifest.json", {})
     slides = manifest.get("slides") if isinstance(manifest, dict) else None
     actual = [
@@ -196,8 +238,6 @@ def _validate_tts(project: Any) -> list[str]:
 
 
 def _validate_annotation(project: Any) -> list[str]:
-    from project_config_runtime import get_config_value
-
     if get_config_value(project, "automation.annotation_annotation", False) is not True:
         return []
     settings_path = run_dir(project) / "planning" / "annotation_settings.json"
@@ -236,9 +276,11 @@ STAGE_INTERNAL_STEP = {
 
 
 def _project_state_reasons(project: Any, stage_id: str) -> list[str]:
+    if stage_id == "storyboard" and storyboard_reuse_approval_current(run_dir(project)):
+        return []
+    if stage_id == "ai_mask" and not automatic_ai_mask_enabled(project):
+        return []
     if stage_id == "annotation":
-        from project_config_runtime import get_config_value
-
         if get_config_value(project, "automation.annotation_annotation", False) is not True:
             return []
         settings = read_json(run_dir(project) / "planning" / "annotation_settings.json", {})

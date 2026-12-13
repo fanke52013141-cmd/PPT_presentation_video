@@ -10,9 +10,26 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+
+if __package__:
+    from .check_isolation import isolated_subprocess_env
+else:
+    from check_isolation import isolated_subprocess_env
 
 
 ROOT = Path(__file__).resolve().parents[1]
+REMOTION = ROOT / "scripts" / "remotion"
+QUICK_JAVASCRIPT_CHECKS = {
+    "test_ai_mode_project_scope.js", "test_visible_flow.js",
+    "test_frontend_quality.js", "test_image_region_repair_ui.js",
+    "test_subtitle_paging.js", "test_annotation_workspace.js",
+    "test_annotation_save_flow.js", "test_annotation_edit_recovery.js",
+    "test_annotation_job_progress.js", "test_annotation_playback.js",
+    "test_narration_project_scope.js", "test_transport_contract.js",
+    "test_middle_mask_workflow.js", "test_output_project_scope.js",
+    "test_image_revision_ui.js", "test_storyboard_revision_ui.js", "test_article_draft_ui.js",
+}
 QUICK_PYTHON_CHECKS = (
     ROOT / "checks" / "test_step_ownership_contract.py",
     ROOT / "checks" / "test_source_hardening.py",
@@ -24,10 +41,13 @@ QUICK_PYTHON_CHECKS = (
 def run(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None) -> None:
     display = " ".join(command)
     print(f"\n==> {display}", flush=True)
-    process_env = os.environ.copy() if env is None else env.copy()
-    existing_pythonpath = process_env.get("PYTHONPATH", "")
-    process_env["PYTHONPATH"] = str(ROOT) + (os.pathsep + existing_pythonpath if existing_pythonpath else "")
-    subprocess.run(command, cwd=cwd, env=process_env, check=True)
+    base_env = dict(os.environ if env is None else env)
+    # Do not share databases even between consecutive checks: startup should
+    # never recover jobs left behind by a previous regression test.
+    with TemporaryDirectory(prefix="pptstudio-check-", ignore_cleanup_errors=True) as directory:
+        process_env = isolated_subprocess_env(base_env, Path(directory))
+        process_env["PYTHONPATH"] = str(ROOT)
+        subprocess.run(command, cwd=cwd, env=process_env, check=True)
 
 
 def python_check(path: Path) -> None:
@@ -49,7 +69,25 @@ def standalone_python_checks() -> list[Path]:
     return result
 
 
-def quick_checks() -> None:
+def frontend_checks(*, complete: bool) -> None:
+    candidates = sorted(path for suffix in ("*.js", "*.cjs")
+                        for path in (ROOT / "checks").glob("test_" + suffix))
+    selected = candidates if complete else [path for path in candidates if path.name in QUICK_JAVASCRIPT_CHECKS]
+    print(f"Frontend regression cases: {len(selected)}/{len(candidates)} "
+          f"({'all' if complete else 'quick subset'})", flush=True)
+    failures = []
+    for path in selected:
+        try:
+            run(["node", str(path.relative_to(ROOT))])
+        except subprocess.CalledProcessError:
+            failures.append(path.name)
+    if failures:
+        raise SystemExit(f"Frontend regression: {len(selected) - len(failures)}/{len(selected)} passed; "
+                         f"failed: {', '.join(failures)}")
+    print(f"Frontend regression: {len(selected)}/{len(selected)} passed.", flush=True)
+
+
+def quick_checks(*, check_frontend: bool = True) -> None:
     run([sys.executable, "scripts/check_agent_coverage.py"])
     run([sys.executable, "-m", "pytest", "checks/agent/test_feature_coverage.py",
          "checks/agent/test_dynamic_invocation.py", "checks/agent/test_operation_lifecycle.py",
@@ -57,126 +95,18 @@ def quick_checks() -> None:
     run([sys.executable, "scripts/generate_agent_contracts.py", "--check"])
     run([sys.executable, "scripts/check_contract_version_discipline.py"])
     run([sys.executable, "-m", "ruff", "check", "."])
+    root_python = sorted(path.name for path in ROOT.glob("*.py"))
     run([
-        sys.executable,
-        "-m",
-        "compileall",
-        "-q",
-        "start_server.py",
-        "ai_mask_config.py",
-        "ai_mask_assignment.py",
-        "ai_mask_component_detection.py",
-        "ai_mask_contracts.py",
-        "ai_mask_doclayout.py",
-        "ai_mask_engine.py",
-        "ai_mask_manifest_apply.py",
-        "ai_mask_object_graph.py",
-        "ai_mask_routes.py",
-        "ai_mask_semantic_matcher.py",
-        "ai_mask_service.py",
-        "ai_provider_service.py",
-        "annotation_contracts.py",
-        "annotation_ocr_baidu.py",
-        "annotation_invalidation.py",
-        "annotation_job_store.py",
-        "annotation_jobs.py",
-        "annotation_planner.py",
-        "annotation_prompt_templates.py",
-        "annotation_routes.py",
-        "annotation_service.py",
-        "annotation_store.py",
-        "annotation_text_layout.py",
-        "annotation_timeline.py",
-        "app_middleware.py",
-        "app_security.py",
-        "artifact_fingerprint.py",
-        "artifact_registry.py",
-        "article_routes.py",
-        "article_service.py",
-        "config_portability_service.py",
-        "database.py",
-        "database_migrations.py",
-        "diagnostics_routes.py",
-        "invalidation_service.py",
-        "json_llm_service.py",
-        "mask_editor_routes.py",
-        "mask_manifest_service.py",
-        "mask_preview_service.py",
-        "one_click_orchestrator.py",
-        "one_click_resume_policy.py",
-        "one_click_routes.py",
-        "narration_routes.py",
-        "narration_audio_service.py",
-        "narration_service.py",
-        "pptx_export.py",
-        "pptx_routes.py",
-        "pptx_service.py",
-        "project_profile_service.py",
-        "project_profile_store.py",
-        "project_path_service.py",
-        "project_routes.py",
-        "project_service.py",
-        "project_style_context.py",
-        "project_style_reference_service.py",
-        "project_style_reference_store.py",
-        "storyboard_background.py",
-        "storyboard_background_render.py",
-        "storyboard_routes.py",
-        "storyboard_planning.py",
-        "storyboard_llm.py",
-        "storyboard_profiles.py",
-        "storyboard_prompt_templates.py",
-        "storyboard_service.py",
-        "server.py",
-        "settings_routes.py",
-        "settings_service.py",
-        "pipeline_lifecycle.py",
-        "pipeline_state.py",
-        "project_storage.py",
-        "project_style_routes.py",
-        "project_style_template_service.py",
-        "image_style_reverse_service.py",
-        "step3_image_style_service.py",
-        "template_utils.py",
-        "reveal_manifest_service.py",
-        "tts_artifacts.py",
-        "tts_provider_service.py",
-        "tts_routes.py",
-        "tts_service.py",
-        "visual_provenance.py",
-        "visual_contract_service.py",
-        "video_artifact_service.py",
-        "video_contracts.py",
-        "video_job_store.py",
-        "video_render_service.py",
-        "video_routes.py",
-        "remotion_runner.py",
-        "runtime_support.py",
-        "project_runtime_service.py",
-        "repository_paths.py",
-        "route_inventory.py",
-        "scripts",
-        "checks",
+        sys.executable, "-m", "compileall", "-q", "-x", r"[/\\](node_modules|\.venv|runtime)[/\\]", *root_python,
+        "scripts", "checks", "agent_api", "agent_contract", "agent_client", "mcp_server", "cli",
     ])
     for source in sorted((ROOT / "static").glob("*.js")):
         run(["node", "--check", str(source.relative_to(ROOT))])
-    python_check(QUICK_PYTHON_CHECKS[0])
-    run(["node", "checks/test_visible_flow.js"])
-    run(["node", "checks/test_frontend_quality.js"])
-    run(["node", "checks/test_image_region_repair_ui.js"])
-    run(["node", "checks/test_subtitle_paging.js"])
-    run(["node", "checks/test_ai_mask_auto_state.js"])
-    run(["node", "checks/test_annotation_workspace.js"])
-    run(["node", "checks/test_annotation_save_flow.js"])
-    run(["node", "checks/test_annotation_edit_recovery.js"])
-    run(["node", "checks/test_annotation_job_progress.js"])
-    run(["node", "checks/test_annotation_playback.js"])
-    run(["node", "checks/test_narration_project_scope.js"])
+    run([sys.executable, "-m", "pytest", "-q", *(str(path.relative_to(ROOT)) for path in QUICK_PYTHON_CHECKS)])
+    if check_frontend:
+        frontend_checks(complete=False)
     python_check(ROOT / "scripts" / "check_source_registration_contract.py")
     python_check(ROOT / "scripts" / "check_static_extension_references.py")
-    python_check(ROOT / "checks" / "test_source_hardening.py")
-    for path in QUICK_PYTHON_CHECKS[2:]:
-        python_check(path)
     run([
         sys.executable,
         "-m",
@@ -286,7 +216,9 @@ def quick_checks() -> None:
 
 
 def full_checks() -> None:
-    quick_checks()
+    quick_checks(check_frontend=False)
+    frontend_checks(complete=True)
+    preview_bundle_check()
     quick_check_set = set(QUICK_PYTHON_CHECKS)
     for path in standalone_python_checks():
         if path not in quick_check_set:
@@ -294,25 +226,36 @@ def full_checks() -> None:
     run([sys.executable, "-m", "pytest", "-q"])
 
 
+def preview_bundle_check() -> None:
+    run(["node", "build_annotation_preview.cjs", "--check"], cwd=REMOTION)
+
+
 def remotion_check() -> None:
-    remotion = ROOT / "scripts" / "remotion"
-    npm = shutil.which("npm") or shutil.which("npm.cmd")
     npx = shutil.which("npx") or shutil.which("npx.cmd")
-    if not npm or not npx:
-        raise SystemExit("npm and npx are required for --with-remotion")
-    run([npm, "ci"], cwd=remotion)
-    run([npx, "tsc", "--noEmit", "-p", "tsconfig.json"], cwd=remotion)
+    if not npx:
+        raise SystemExit("Install Node and run npm ci in scripts/remotion before --with-remotion")
+    run([npx, "--no-install", "tsc", "--noEmit", "-p", "tsconfig.json"], cwd=REMOTION)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--level", choices=("quick", "full"), default="quick")
     parser.add_argument("--with-remotion", action="store_true")
+    parser.add_argument("--frontend-only", action="store_true",
+                        help="Run all Node, browser and preview checks without Python application tests")
     parser.add_argument(
         "--require-complete", action="store_true",
         help="Require complete Agent acceptance for a full-openness release (full level only)",
     )
     args = parser.parse_args()
+    if args.frontend_only:
+        if args.require_complete:
+            parser.error("--frontend-only cannot validate complete Agent acceptance")
+        frontend_checks(complete=True)
+        preview_bundle_check()
+        if args.with_remotion:
+            remotion_check()
+        return 0
     if args.require_complete and args.level != "full":
         parser.error("--require-complete requires --level full")
     if args.require_complete:

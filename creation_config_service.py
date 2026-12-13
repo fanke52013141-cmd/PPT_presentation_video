@@ -8,6 +8,8 @@ application composition root.
 
 from __future__ import annotations
 
+from local_configuration_lock import configuration_lock
+
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -142,6 +144,14 @@ class CreationConfigConflict(CreationConfigError):
     pass
 
 
+class CreationConfigNotConfigured(RuntimeError):
+    """Registry is not configured in this process."""
+
+
+class CreationConfigArchived(CreationConfigConflict):
+    """Archived packages cannot be used for new projects."""
+
+
 class CreationConfigValidationError(CreationConfigError):
     pass
 
@@ -191,7 +201,7 @@ class CreationConfigDependencies:
 
 
 _dependencies: CreationConfigDependencies | None = None
-_config_lock = RLock()
+_config_lock = configuration_lock
 
 
 def _synchronized(function: Callable[..., Any]) -> Callable[..., Any]:
@@ -213,7 +223,7 @@ def configure_creation_config_dependencies(
 
 def _deps() -> CreationConfigDependencies:
     if _dependencies is None:
-        raise RuntimeError("Creation configuration dependencies have not been configured")
+        raise CreationConfigNotConfigured("Creation configuration dependencies have not been configured")
     return _dependencies
 
 
@@ -431,11 +441,14 @@ def _validate_image_style(value: Any) -> dict[str, Any]:
         raise CreationConfigValidationError("required 模式至少需要 1 张参考图")
     if policy == "text_only":
         minimum = 0
+    if "auto_style_anchor" in value and not isinstance(value["auto_style_anchor"], bool):
+        raise CreationConfigValidationError("image_style.auto_style_anchor 必须为布尔值")
     return {
         "template_id": template_id,
         "version": raw_version,
         "reference_policy": policy,
         "minimum_reference_images": minimum,
+        **({"auto_style_anchor": value["auto_style_anchor"]} if "auto_style_anchor" in value else {}),
     }
 
 
@@ -782,28 +795,6 @@ def _store() -> dict[str, Any]:
     store.setdefault("packages", {})
     if store["version"] != STORE_VERSION or not isinstance(store["packages"], dict):
         raise CreationConfigError("创作配置存储版本不受支持")
-    changed = False
-    for package in store["packages"].values():
-        if not isinstance(package, dict):
-            continue
-        versions = package.get("versions")
-        if isinstance(versions, dict) and versions:
-            current = versions.get(str(package.get("latest_version") or ""))
-            if not isinstance(current, dict):
-                current = next(
-                    (item for item in reversed(list(versions.values())) if isinstance(item, dict)),
-                    None,
-                )
-            if current is not None and (len(versions) != 1 or current.get("version") != 1):
-                current = deepcopy(current)
-                current["version"] = 1
-                current["payload"] = validate_payload(current.get("payload") or {})
-                current["content_hash"] = content_hash(current["payload"])
-                package["latest_version"] = 1
-                package["versions"] = {"1": current}
-                changed = True
-    if changed:
-        _deps().store.write(store)
     return store
 
 
@@ -817,9 +808,9 @@ def _package_or_raise(store: dict[str, Any], package_id: str) -> dict[str, Any]:
 
 
 def _version_or_raise(package: dict[str, Any], version: int | None) -> dict[str, Any]:
-    requested = package.get("latest_version")
-    if not isinstance(requested, int) or requested < 1:
-        raise CreationConfigError("创作配置版本数据不正确")
+    requested = package.get("latest_version") if version is None else version
+    if not isinstance(requested, int) or isinstance(requested, bool) or requested < 1:
+        raise CreationConfigValidationError("创作配置版本必须为正整数")
     record = (package.get("versions") or {}).get(str(requested))
     if not isinstance(record, dict):
         raise CreationConfigNotFound("未找到创作配置版本")
@@ -876,6 +867,23 @@ def get_creation_config(package_id: str) -> dict[str, Any]:
     return _public_package(_package_or_raise(_store(), package_id), include_payload=True)
 
 
+def validate_creation_config_fields(*, name: Any, description: Any, tags: Any, payload: Any) -> None:
+    """Preflight the non-persistent parts of creating a configuration."""
+    _normalized_name(name)
+    _normalized_description(description)
+    _normalized_tags(tags)
+    validate_payload(payload)
+
+
+@_synchronized
+def discard_uncommitted_creation_config(package_id: str) -> None:
+    """Compensate a failed account transaction; never used for normal deletion."""
+    store = _store()
+    _package_or_raise(store, package_id)
+    del store["packages"][package_id]
+    _deps().store.write(store)
+
+
 @_synchronized
 def create_creation_config(
     *,
@@ -918,17 +926,15 @@ def create_creation_config(
 @_synchronized
 def create_creation_config_version(package_id: str, *, payload: Any) -> dict[str, Any]:
     updated = update_creation_config(package_id, payload=payload)
-    return updated["versions"][0]
+    return next(record for record in updated["versions"] if record["version"] == updated["latest_version"])
 
 
 @_synchronized
 def update_creation_config(package_id: str, *, payload: Any, name: Any = None) -> dict[str, Any]:
-    """Replace a package's current configuration without creating a backup.
+    """Replace the current editable configuration; retain imported history.
 
-    Projects receive a materialized configuration snapshot at creation time, so
-    updating a reusable package must affect future projects only.  Retaining
-    a growing user-visible revision history provides no recovery path in the
-    product and made a straightforward save operation needlessly confusing.
+    Runtime follows the editable value for non-overridden fields. A legacy
+    historical record is read-only and is never silently rewritten by a read.
     """
     normalized_payload = validate_payload(payload)
     dependencies = _deps()
@@ -943,12 +949,6 @@ def update_creation_config(package_id: str, *, payload: Any, name: Any = None) -
     current["created_at"] = timestamp
     if name is not None:
         package["name"] = _normalized_name(name)
-    # Old revisions are not a user-facing feature.  Keep only the current
-    # record while retaining its internal revision number for legacy project
-    # snapshots and default-config references.
-    current["version"] = 1
-    package["latest_version"] = 1
-    package["versions"] = {"1": current}
     package["updated_at"] = timestamp
     dependencies.store.write(store)
     return _public_package(package, include_payload=True)
@@ -1014,7 +1014,7 @@ def resolve_creation_config(
 ) -> dict[str, Any]:
     package = _package_or_raise(_store(), package_id)
     if package.get("archived"):
-        raise CreationConfigConflict("已归档的创作配置不能用于新项目")
+        raise CreationConfigArchived("已归档的创作配置不能用于新项目")
     source = _version_or_raise(package, version)
     if overrides is None:
         overrides = {}

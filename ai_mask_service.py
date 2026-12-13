@@ -26,6 +26,9 @@ class AiMaskDependencies:
 
 
 import generation_control
+from mask_manifest_service import (
+    check_mask_revision, mark_mask_change, mask_manifest_digest, read_mask_manifest,
+)
 
 
 class AiMaskTaskService:
@@ -51,6 +54,9 @@ class AiMaskTaskService:
         project: Any,
         settings_override: dict[str, Any] | None = None,
         slide_ids: list[str] | None = None,
+        *,
+        revision_payload: dict[str, Any] | None = None,
+        db: Any = None,
     ) -> dict[str, Any]:
         settings = get_ai_mask_settings()
         if isinstance(settings_override, dict):
@@ -59,6 +65,8 @@ class AiMaskTaskService:
             )
         methodology, output_structure = read_ai_mask_prompts()
         with self.dependencies.reveal_lock_for(project):
+            before = read_mask_manifest(project)
+            check_mask_revision(before, revision_payload or {})
             result = ai_mask_engine._annotate_project(
                 self.engine_dependencies,
                 project,
@@ -68,6 +76,10 @@ class AiMaskTaskService:
                 self.dependencies.vision_matcher,
                 slide_ids,
             )
+            after = read_mask_manifest(project)
+            if db is not None and mark_mask_change(project, before, after):
+                db.commit()
+            result["manifest_sha256"] = mask_manifest_digest(after)
         try:
             self.dependencies.write_project_log(
                 project,

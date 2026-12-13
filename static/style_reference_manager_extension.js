@@ -2,7 +2,7 @@
   'use strict';
 
   const STATE = {
-    projectId: sessionStorage.getItem('ppt_project_style_reference_project_id') || '',
+    projectId: '',
     activeTab: 'template',
     style: {},
     references: { images: [] },
@@ -69,41 +69,24 @@
   }
 
   function activeProjectId() {
-    const current = window.state?.currentProject?.id || window.PPTStudio?.getCurrentProject?.()?.id;
-    if (current) rememberProjectId(current);
-    return STATE.projectId || '';
+    const projectId = window.PPTStudio?.runtime?.state?.currentProject?.id;
+    return projectId ? String(projectId) : '';
   }
 
-  function patchWorkspaceNavigation() {
-    const patch = () => {
-      if (window.enterWorkspace && !window.enterWorkspace.__styleReferencePatched) {
-        const original = window.enterWorkspace;
-        window.enterWorkspace = async function patchedEnterWorkspace(projectId) {
-          rememberProjectId(projectId);
-          const result = await original.apply(this, arguments);
-          ensureStep3EntryButton();
-          return result;
-        };
-        window.enterWorkspace.__styleReferencePatched = true;
-      }
-      if (window.exitWorkspace && !window.exitWorkspace.__styleReferencePatched) {
-        const original = window.exitWorkspace;
-        window.exitWorkspace = function patchedExitWorkspace() {
-          STATE.projectId = '';
-          sessionStorage.removeItem('ppt_project_style_reference_project_id');
-          sessionStorage.removeItem('ppt_image_style_reverse_project_id');
-          return original.apply(this, arguments);
-        };
-        window.exitWorkspace.__styleReferencePatched = true;
-      }
-    };
-    patch();
-    const timer = setInterval(() => {
-      patch();
-      if (window.enterWorkspace?.__styleReferencePatched) clearInterval(timer);
-    }, 500);
+  function bindWorkspaceLifecycle() {
+    document.addEventListener('ppt:workspace-opened', event => {
+      rememberProjectId(event.detail.projectId);
+      ensureStep3EntryButton();
+    });
+    document.addEventListener('ppt:workspace-closed', () => {
+      STATE.projectId = '';
+      STATE.selectedTemplateId = 'handdrawn';
+      STATE.activeTab = 'template';
+      sessionStorage.removeItem('ppt_project_style_reference_project_id');
+      sessionStorage.removeItem('ppt_image_style_reverse_project_id');
+      closeManager();
+    });
   }
-
 
   function ensureModal() {
     let modal = document.getElementById('modal-style-reference-manager');
@@ -711,9 +694,12 @@
     if (modal) modal.style.display = 'none';
   }
 
+  let booted = false;
   function boot() {
+    if (booted) return;
+    booted = true;
     ensureModal();
-    patchWorkspaceNavigation();
+    bindWorkspaceLifecycle();
     ensureStep3EntryButton();
   }
 

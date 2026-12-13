@@ -10,61 +10,48 @@
 
 ## 本地启动
 
-Windows PowerShell：
+Windows 先安装 Python 3.13，再运行 `.\run_local.ps1`（也可双击 `start_here.bat`）。启动器使用
+`requirements.lock`，仅在依赖清单变化或上一次未完成时同步 `.venv`。服务就绪才打开浏览器，默认
+[http://127.0.0.1:8000](http://127.0.0.1:8000)，也可用 `PPT_STUDIO_PORT` 设置端口。相同数据
+目录只允许一个实例；再次启动会提示已有地址。`停止.bat` 只请求此安装启动的实例退出。
+
+手动启动（按 [.python-version](.python-version) 选择解释器）：
 
 ```powershell
-python -m venv .venv
+py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.lock
-$env:PYTHONPATH = (Get-Location).Path
-.\.venv\Scripts\python.exe server.py
+.\.venv\Scripts\python.exe start_server.py --open-browser
 ```
 
-`requirements.lock` is the verified release environment for Python 3.13. Use
-`requirements.txt` only when intentionally refreshing dependency versions; after
-that refresh, regenerate the lock file and run the complete validation suite.
-For tests and quality checks, additionally install `-r requirements-dev.txt`.
-
-Deployment-only environment variables, including network access, Agent API,
-digital-human, media-tool, and rendering settings, are documented in
-[`docs/environment.md`](docs/environment.md). Keep `.env.example` limited to
-the normal local setup values so optional integrations are never enabled by
-accident.
-
-打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。
-
-也可以使用：
-
-```powershell
-.\run_local.ps1
-```
+`requirements.txt` 只用于有意刷新依赖；刷新后更新锁定文件和完整回归。网络、存储、可选数字人及
+FFmpeg 配置见 [环境变量](docs/environment.md)。
 
 ## 用户流程
 
-1. 导入文章，或输入话题让 AI 生成文章；文章生成的 System Content 可单独配置。
-2. 分别配置“文章➡️slides”和“slides➡️可视化”，再生成并编辑分镜。
-3. 配置最终视频背景与图片风格，生成或上传每页完整图片；图片风格支持参考图反推、System Content 生成参考图、手动上传参考图和命名模板。
-4. AI 自动拆解画面元素，并用多模态模型关联演讲稿语块、生成彩色 Mask。
-5. 编辑旁白、生成音频并试听确认。
-6. （可选）“勾画标注”工作区：框选区域或点选文字候选生成手写圈/横线/荧光笔标注，关联讲稿短语；确认后随视频渲染（需在页面顶部打开“视频中启用勾画”）。
-7. 在“作品输出”中生成、下载和删除 MP4 视频或图片型 PPTX。
+完整版有 8 个固定可见步骤，后端仍使用既有内部编号。界面与一键进度共享
+[`static/flow.js`](static/flow.js)；下表列出两套编号，便于对照日志和接口。
 
-视频渲染和 PPTX 导出任务会写入本机 SQLite。刷新页面不会丢失任务状态；应用异常退出后，未完成的视频任务会显示为“已中断”，可以重新生成。新生成的 MP4、调速 MP4 和 PPTX 都会登记产物记录，并在删除文件时同步清理。
-
-### 用户步骤与内部 API 步骤映射
-
-用户界面现在固定为 6 个可见步骤，但后端和历史检查脚本仍保留内部 Step 编号。维护时按下表对齐口径：
-
-| 用户可见步骤 | 内部 API / 产物阶段 | 主要产物 |
+| 用户可见步骤 | 内部 API / 产物阶段 | 主要产物与用户动作 |
 | --- | --- | --- |
-| Step 1 导入文章 | Step 1 import | `inputs/article.md`（文章唯一事实来源） |
-| Step 2 分镜规划 | Step 2 storyboard / visual contract | `planning/visual_contract.json` |
-| Step 3 图片生成/上传 | Step 3 images + Step 4 image confirmation | `slides/<slide_id>/visual_draft.png`, `reveal_manifest.json` |
-| Step 4 Mask | Step 5 reveal manifest / mask assets | `reveal_manifest.json`, reveal layer assets |
-| Step 5 旁白与音频 | Step 6 narration + Step 7 TTS/audio confirmation | `planning/narration_beats.json`, `voice.mp3`, subtitles/timelines |
-| 可选:勾画标注（编号不占位） | annotation settings / OCR jobs / planning / confirm | `planning/annotation_settings.json`、`slides/<id>/text_layout.json`、`slides/<id>/annotations.json`、`slides/<id>/annotation_timeline.json` |
-| Step 6 作品输出 | Step 8 Remotion render / PPTX export | `remotion_props.json`、视频与 `.render.json`、图片型 `.pptx` |
+| Step 1 导入文章 | Step 1 import | 手动导入或从主题生成 `inputs/article.md` |
+| Step 2 分镜规划 | Step 2 storyboard / visual contract | 编辑讲稿分镜和可视化，`planning/visual_contract.json` |
+| Step 3 图片生成 | Step 3 images + Step 4 image confirmation | 生成或上传每页图片，再确认；`slides/<slide_id>/visual_draft.png` |
+| Step 4 AI Mask 标注 | Step 5 reveal manifest / mask assets | 多模态关联画面与讲稿；`reveal_manifest.json`、Reveal 图层 |
+| Step 5 旁白与音频 | Step 6 narration + Step 7 TTS/audio confirmation | 编辑旁白、生成并试听确认；旁白、音频、字幕与时间轴 |
+| Step 6 勾画标注 | Step 10 annotation settings / OCR / planning / confirm | 保存“确认标注”或“不使用标注”；启用后写入视频，`annotations.json` 与 `annotation_timeline.json` |
+| Step 7 数字人讲解 | Step 9 digital-human configuration / jobs | 可选；未启用时不阻塞作品输出，不计入必做进度 |
+| Step 8 作品输出 | Step 8 Remotion render / PPTX export | 生成、下载和管理 MP4、调速版或图片型 PPTX |
 
-文档、检查脚本和代码注释中如出现 Step 5/6/7/8，默认指内部 API 编号；面向用户的说明应优先使用 6 步流程。
+视频与 PPTX 的后台任务保存在本机 SQLite。刷新可恢复任务查看，异常退出后的未完成任务会标为
+已中断或已取消，可重新执行。成功产物与登记记录同步发布、删除。
+
+### Windows 便携版
+
+用 `scripts/prepare_portable_runtime.ps1 -DryRun` 查看准备项，再执行该脚本补齐内置运行时；
+另需 `scripts/remotion` 的锁定 Node 依赖、离线 Windows Chromium 和有分发许可的字体。
+`scripts/build_portable_package.ps1` 默认构建**公开分发版**，不从当前安装读取账号、令牌、API 凭据、
+本地模板或历史项目。显式使用 `-PrivateMigration` 才会加入个人设置与凭据，同样不包含历史项目，
+不要把私人迁机包发给他人。便携版没有可选数字人和本地 ComfyUI/IndexTTS；复制后的旧创作包会清除不可用的数字人暂停点，作品输出仍称第 8 步。
 
 ## 当前 Mask 渲染规则
 
@@ -150,44 +137,30 @@ python server.py
 
 ## 验证
 
-CI 自动检查：
+CI 与本地以 `scripts/run_checks.py` 为统一入口。`--level quick` 跑优先检查；
+`--level full --with-remotion` 另跑全部 Node/Chromium、预览 bundle 内容比较、完整 pytest、
+TypeScript 和 Agent 契约。浏览器加载真实前端、拦截外部 URL，API 使用假响应；不会调用真实
+LLM、图像、TTS 或进行收费渲染。默认测试库、业务数据、日志和运行目录都是一次性的，不能用
+环境变量误指到正在运行的应用。
 
-pull request 到 `main` 时会运行 `.github/workflows/ci.yml`，其执行 canonical 入口：
-
-```powershell
-python scripts\run_checks.py --level full
-```
-
-并在 `scripts/remotion` 下运行 `npx tsc --noEmit -p tsconfig.json`。`run_checks.py` 依次执行 compileall、所有 `node --check`、`checks/*.js`、独立检查脚本（`test_source_hardening.py`、`check_source_registration_contract.py`、`check_python_startup_hooks.py`、`check_runtime_hotfixes.py`、`check_static_extension_references.py` 等）和全部 pytest。
-
-这些检查不需要 LLM、生图、TTS API key，也不会执行真实 Remotion 渲染。
-
-本地基础检查和手动 smoke 验证：
-
-完整检查入口统一为 `scripts\run_checks.py --level full`（与 CI 一致）。以下是最常用的一批，便于快速迭代：
+在 Windows PowerShell 装好开发依赖，再验证：
 
 ```powershell
-.\.venv\Scripts\python.exe -m compileall -q server.py scripts checks
-node --check static\workflow_state.js
-node --check static\workflow_state.js
-node --check static\flow.js
-node checks\test_visible_flow.js
-node checks\test_frontend_quality.js
-.\.venv\Scripts\python.exe checks\test_source_hardening.py
-.\.venv\Scripts\python.exe checks\test_generalized_settings.py
-.\.venv\Scripts\python.exe checks\test_subtitle_style.py
-.\.venv\Scripts\python.exe checks\test_reveal_mask_integrity.py
-.\.venv\Scripts\python.exe checks\test_reveal_pipeline_isolation.py
-.\.venv\Scripts\python.exe checks\test_slide_visual_invalidation.py
-.\.venv\Scripts\python.exe -m pytest checks\test_database_migrations.py checks\test_invalidation_service.py -q
-.\.venv\Scripts\python.exe -m pytest checks\test_source_runtime_safeguards.py -q
-.\.venv\Scripts\python.exe checks\test_audio_confirmation.py
-.\.venv\Scripts\python.exe checks\test_audio_tail_padding.py
-Push-Location scripts\remotion
-npm ci
-npx tsc --noEmit -p tsconfig.json
-Pop-Location
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+npm --prefix scripts/remotion ci
+$browserTests = Join-Path (Get-Location) ".tmp\ppt-playwright"
+$env:NODE_PATH = Join-Path $browserTests "node_modules"
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $browserTests "browsers"
+npm install --prefix $browserTests --no-audit --no-fund playwright@1.62.1
+node (Join-Path $env:NODE_PATH "playwright\cli.js") install chromium
+.\.venv\Scripts\python.exe scripts\run_checks.py --level full --with-remotion
 ```
+
+Linux 如果要约束 Python 原生扩展和子进程也完全不能外连，在安装依赖之后运行
+`python scripts/run_checks_offline_linux.py python scripts/run_checks.py --level full --with-remotion`。
+这需要可用的 Linux 用户/网络命名空间，测试 URL 只允许新命名空间的回环。只验证前端可使用
+`--frontend-only --with-remotion`。没有 Chromium 或其他必要依赖时，完整验证应明确报失败，
+不得计作通过。CI 的 Agent 版本检查比较 PR 基线，而不只比较已提交的 HEAD。
 
 验证已有运行项目：
 

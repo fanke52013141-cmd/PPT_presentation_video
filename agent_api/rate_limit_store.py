@@ -35,11 +35,22 @@ CREATE INDEX IF NOT EXISTS idx_rate_limit_ts ON rate_limit_hits(ts)
 class RateLimitStore:
     """SQLite-backed sliding-window rate limit counter."""
 
-    def __init__(self, db_path: str | os.PathLike[str] | None = None) -> None:
+    def __init__(self, db_path: str | os.PathLike[str] | None = None, *, initialize: bool = True) -> None:
         self._db_path = str(db_path if db_path is not None else AGENT_RATE_LIMIT_DB_PATH)
         self._lock = Lock()
-        Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._init_db()
+        self._initialized = False
+        if initialize:
+            self._ensure_initialized()
+
+    def _ensure_initialized(self) -> None:
+        if not self._initialized:
+            Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
+            self._init_db()
+            self._initialized = True
+
+    def _connect(self) -> sqlite3.Connection:
+        self._ensure_initialized()
+        return sqlite3.connect(self._db_path)
 
     def _init_db(self) -> None:
         """Create the table and index if they don't exist."""
@@ -65,7 +76,7 @@ class RateLimitStore:
         cutoff = now - window_seconds
 
         with self._lock:
-            conn = sqlite3.connect(self._db_path)
+            conn = self._connect()
             try:
                 # Prune expired entries globally (cheap with index on ts).
                 conn.execute("DELETE FROM rate_limit_hits WHERE ts < ?", (cutoff,))
@@ -97,7 +108,7 @@ class RateLimitStore:
         """Remove entries older than *window_seconds*. Returns deleted count."""
         cutoff = time.time() - window_seconds
         with self._lock:
-            conn = sqlite3.connect(self._db_path)
+            conn = self._connect()
             try:
                 cursor = conn.execute(
                     "DELETE FROM rate_limit_hits WHERE ts < ?",
@@ -112,7 +123,7 @@ class RateLimitStore:
         """Return the current hit count for a client within the window."""
         cutoff = time.time() - window_seconds
         with self._lock:
-            conn = sqlite3.connect(self._db_path)
+            conn = self._connect()
             try:
                 cursor = conn.execute(
                     "SELECT COUNT(*) FROM rate_limit_hits WHERE client_key = ? AND ts >= ?",
@@ -125,7 +136,7 @@ class RateLimitStore:
     def reset(self) -> None:
         """Clear all stored hits (for testing)."""
         with self._lock:
-            conn = sqlite3.connect(self._db_path)
+            conn = self._connect()
             try:
                 conn.execute("DELETE FROM rate_limit_hits")
                 conn.commit()
@@ -139,11 +150,13 @@ _store: Optional[RateLimitStore] = None
 
 def get_rate_limit_store(
     db_path: str | os.PathLike[str] | None = None,
+    *,
+    initialize: bool = True,
 ) -> RateLimitStore:
     """Return the shared RateLimitStore singleton."""
     global _store
     if _store is None:
-        _store = RateLimitStore(db_path)
+        _store = RateLimitStore(db_path, initialize=initialize)
     return _store
 
 

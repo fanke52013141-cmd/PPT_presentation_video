@@ -16,7 +16,7 @@ set "ROOT=%~dp0"
 set "FFMPEG_BINARY=%ROOT%tools\ffmpeg\bin\ffmpeg.exe"
 set "FFPROBE_BINARY=%ROOT%tools\ffmpeg\bin\ffprobe.exe"
 set "PPT_STUDIO_HOST=127.0.0.1"
-set "PPT_STUDIO_PORT=8000"
+if not defined PPT_STUDIO_PORT set "PPT_STUDIO_PORT=8000"
 
 rem ---- 把包内 Node / ffmpeg 追加到本会话 PATH（Remotion 需要 npx） ----
 set "PATH=%ROOT%runtime\node;%ROOT%tools\ffmpeg\bin;%PATH%"
@@ -53,17 +53,8 @@ echo   关闭本窗口即停止服务
 echo ============================================
 echo.
 
-rem ---- 延迟 4 秒后自动打开浏览器 ----
-start "" /min cmd /c "timeout /t 4 /nobreak >nul & start "" http://127.0.0.1:%PPT_STUDIO_PORT%"
-
-rem ---- 路径自适应：包被复制/移动到新位置后，自动修正包内本地资源绝对路径（幂等） ----
-"%ROOT%runtime\python\python.exe" "%ROOT%scripts\portable_relocate.py"
-if errorlevel 1 (
-  echo [警告] 路径自适应脚本执行失败，本地素材引用可能失效，将继续启动。
-)
-
-rem ---- 前台启动服务（窗口显示运行日志） ----
-"%ROOT%runtime\python\python.exe" "%ROOT%server.py"
+rem ---- The launcher owns storage before relocation or browser open ----
+"%ROOT%runtime\python\python.exe" "%ROOT%start_server.py" --portable --open-browser
 
 echo.
 echo 服务已退出。

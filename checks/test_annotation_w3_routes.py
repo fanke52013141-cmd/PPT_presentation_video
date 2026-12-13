@@ -282,3 +282,16 @@ def test_persisted_preview_route_rejects_stale_completed_result(client, project)
     assert result.json()["result"]["revision"] == revision
     (run_root / "slides" / "slide_001" / "visual_draft.png").write_bytes(b"changed image")
     assert client.get(url).status_code == 409
+
+
+@pytest.mark.parametrize("scope, status", [
+    ([], 422), (None, 422), (["slide_001", "slide_001"], 422), ([42], 422),
+    (["unknown"], 404), ([f"slide_{i:03d}" for i in range(41)], 413),
+])
+def test_invalid_explicit_job_scope_never_queues_every_page(client, project, scope, status):
+    project_id, _ = project
+    response = client.post(f"/api/projects/{project_id}/annotations/jobs",
+                           json={"operation": "detect_text", "slide_ids": scope})
+    assert response.status_code == status, response.text
+    with SessionLocal() as db:
+        assert db.query(LocalJob).filter(LocalJob.project_id == project_id).count() == 0

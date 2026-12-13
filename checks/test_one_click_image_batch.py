@@ -67,6 +67,7 @@ class StubImageProvider:
         self.behavior[slide_id] = "ok"
 
     def generate_image(self, slide_id, prompt, defer_invalidation=True, **_kwargs):
+        assert _kwargs["expected_input_version"] == f"snapshot-{slide_id}"
         self.calls.append(str(slide_id))
         mode = self.behavior.get(str(slide_id), "ok")
         if mode == "ok":
@@ -99,7 +100,11 @@ class StubImageProvider:
     def _write(self, slide_id: str) -> None:
         slide_dir = self.run_dir / "slides" / slide_id
         slide_dir.mkdir(parents=True, exist_ok=True)
-        (slide_dir / "visual_draft.png").write_bytes(f"png-{slide_id}".encode("utf-8"))
+        image = slide_dir / "visual_draft.png"
+        image.write_bytes(f"png-{slide_id}".encode("utf-8"))
+        from visual_provenance import write_visual_provenance
+        write_visual_provenance(self.run_dir, slide_id, image_path=image,
+                                provider="openai_compatible", source_type="api_generation")
 
     def image_hash(self, slide_id: str) -> str:
         path = self.run_dir / "slides" / slide_id / "visual_draft.png"
@@ -136,7 +141,7 @@ def orchestrator(monkeypatch: pytest.MonkeyPatch):
             return SimpleNamespace(
                 image_prompts=lambda: {
                     "prompts": [
-                        {"slide_id": _slide_id(index), "prompt": "p"}
+                        {"slide_id": _slide_id(index), "prompt": "p", "input_version": f"snapshot-{_slide_id(index)}"}
                         for index in range(1, SLIDE_COUNT + 1)
                     ]
                 },
@@ -284,3 +289,16 @@ def test_pause_requested_mid_batch_is_honoured_at_stage_boundary(
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_resume_keeps_unverified_legacy_bitmap_without_an_automatic_submit(tmp_path, orchestrator):
+    project = _prepare_project(tmp_path)
+    legacy = Path(project.run_dir) / "slides/slide_003/visual_draft.png"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"existing image without a source record")
+    provider, run, _, _ = orchestrator(project, {})
+    status = run("run-legacy",mode="resume",start_from="images")
+    assert status["status"] == "paused" and status["current_stage"] == "images"
+    assert "来源待核对" in json.dumps(status,ensure_ascii=False)
+    assert legacy.read_bytes() == b"existing image without a source record"
+    assert provider.calls == []

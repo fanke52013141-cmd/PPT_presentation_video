@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -24,8 +23,8 @@ from database import Project
 from canvas_profile_service import get_project_canvas
 from runtime_support import run_subprocess_killable
 from project_config_runtime import get_config_value
-from project_config_runtime import get_config_value
 from scripts.build_remotion_props import read_subtitle_style
+from render_frame_plan import RENDER_FPS, frame_index, frame_windows
 from video_acceleration import (
     VideoEncoderSelection,
     encoder_reencode_arguments,
@@ -525,6 +524,7 @@ class RemotionRunner:
     ) -> str:
         normalized_slide = dict(slide)
         normalized_slide["start_sec"] = 0.0
+        normalized_slide["start_frame"] = 0
         asset_hashes: dict[str, str] = {}
         scene = slide.get("scene") if isinstance(slide.get("scene"), dict) else {}
         canvas = scene.get("canvas") if isinstance(scene.get("canvas"), dict) else {}
@@ -559,7 +559,7 @@ class RemotionRunner:
             "pen_sfx_hash": self._hash_public_asset(public_dir, audio_mix.get("pen_sfx_asset")),
         }
         payload = {
-            "cache_version": "slide_clip_v2",
+            "cache_version": "slide_clip_v3_frame_windows",
             "bundle_key": bundle_key,
             "fps": props.get("fps", 30),
             "width": props.get("width", 1920),
@@ -590,12 +590,22 @@ class RemotionRunner:
         layers = scene.get("layers") if isinstance(scene.get("layers"), list) else []
         anim_events = (slide.get("animation_timeline") or {}).get("events") or []
         ann_events = (slide.get("annotation_timeline") or {}).get("events") or []
-        if layers or anim_events or ann_events:
+        if anim_events or ann_events or slide.get("digital_human"):
             return None
-        if slide.get("digital_human"):
+        if float((slide.get("audio_timeline") or {}).get("audio_start_sec") or 0) != 0:
             return None
         canvas = scene.get("canvas") if isinstance(scene.get("canvas"), dict) else {}
         bg_rel = canvas.get("background_asset")
+        if layers:
+            if len(layers) != 1 or not isinstance(layers[0], dict):
+                return None
+            layer = layers[0]
+            expected_box = {"x": 0, "y": 0, "w": canvas.get("width"), "h": canvas.get("height")}
+            if (layer.get("role") != "full_slide" or layer.get("type") != "png"
+                    or layer.get("box") != expected_box or layer.get("opacity", 1) != 1
+                    or layer.get("cutout_asset")):
+                return None
+            bg_rel = layer.get("asset")
         audio_rel = slide.get("audio_file")
         if not isinstance(bg_rel, str) or not bg_rel or not isinstance(audio_rel, str) or not audio_rel:
             return None
@@ -618,7 +628,8 @@ class RemotionRunner:
         fps = int(props.get("fps", 30) or 30)
         width = int(props.get("width", 1920) or 1920)
         height = int(props.get("height", 1080) or 1080)
-        duration_sec = max(0.1, float(slide.get("duration_sec") or 1.0))
+        count = int(slide["frame_count"])
+        duration_sec = count / fps
         enc_args = [
             "-c:v",
             encoder_selection.encoder,
@@ -631,7 +642,7 @@ class RemotionRunner:
             "-framerate", str(fps),
             "-i", str(bg_path),
             "-i", str(audio_path),
-            "-t", f"{duration_sec:.3f}",
+            "-t", f"{duration_sec:.9f}", "-frames:v", str(count),
             "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
             *enc_args,
             "-r", str(fps),
@@ -673,13 +684,12 @@ class RemotionRunner:
         audio_mix = props.get("audio_mix") if isinstance(props.get("audio_mix"), dict) else {}
         if len(clip_paths) < 2 or str(audio_mix.get("transition_type") or "crossfade").lower() == "none":
             return False
-        fps = int(props.get("fps", 30) or 30)
-        raw_frames = max(0, math.floor(float(audio_mix.get("transition_sec", 0.35) or 0.0) * fps + 0.5))
+        fps = int(props.get("fps", RENDER_FPS) or RENDER_FPS)
+        raw_frames = max(0, frame_index(float(audio_mix.get("transition_sec", 0.35) or 0.0), fps))
         if raw_frames <= 0:
             return False
-        starts = [math.floor(float(slide.get("start_sec") or 0) * fps + 0.5) for slide in slides]
-        frames = [max(1, end - start) for start, end in zip(starts, starts[1:])]
-        frames.append(max(1, math.floor(float(slides[-1].get("duration_sec") or 1.0) * fps + 0.5)))
+        windows = frame_windows(slides, fps, props.get("total_duration_sec"))
+        frames = [end - start for start, end in windows]
         if len(frames) != len(clip_paths):
             return False
         boundary_frames: list[int] = []
@@ -714,13 +724,7 @@ class RemotionRunner:
             else:
                 parts.append(f"[{last}][v{i + 1}]concat=n=2:v=1:a=0,fps={fps},settb=1/{fps}[{out}]")
             last = out
-        audio_inputs = "".join(
-            f"[{i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"apad,atrim=end_sample={round(frames[i] * 48000 / fps)},asetpts=PTS-STARTPTS[a{i}];"
-            for i in range(len(clip_paths))
-        )
-        audio_join = "".join(f"[a{i}]" for i in range(len(clip_paths))) + f"concat=n={len(clip_paths)}:v=0:a=1[aout]"
-        filter_complex = ";".join(parts) + ";" + audio_inputs + audio_join
+        filter_complex = ";".join(parts) + ";" + self._clip_audio_graph(windows, fps)
         total_sec = sum(frames) / fps
         tmp_output = output_path.with_name(output_path.stem + ".xfade.tmp.mp4")
         cmd = [
@@ -733,7 +737,7 @@ class RemotionRunner:
             "-pix_fmt", "yuv420p",
             "-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709",
             "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
-            "-t", f"{total_sec:.3f}",
+            "-t", f"{total_sec:.9f}", "-frames:v", str(sum(frames)),
             "-movflags", "+faststart",
             str(tmp_output),
         ]
@@ -754,35 +758,61 @@ class RemotionRunner:
         finally:
             tmp_output.unlink(missing_ok=True)
 
+    @staticmethod
+    def _clip_audio_graph(windows: list[tuple[int, int]], fps: int, *, input_offset: int = 0) -> str:
+        parts = []
+        labels = []
+        for index, (start, end) in enumerate(windows):
+            samples = round(end * 48000 / fps) - round(start * 48000 / fps)
+            label = f"a{index}"
+            parts.append(
+                f"[{index + input_offset}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                f"apad,atrim=end_sample={samples},asetpts=PTS-STARTPTS[{label}]"
+            )
+            labels.append(f"[{label}]")
+        parts.append("".join(labels) + f"concat=n={len(windows)}:v=0:a=1[aout]")
+        return ";".join(parts)
+
     def _concat_slide_clips(
         self,
         ffmpeg: str,
         clip_paths: list[Path],
         output_path: Path,
         concat_list_path: Path,
+        windows: list[tuple[int, int]],
+        fps: int,
     ) -> bool:
-        lines = []
-        for p in clip_paths:
-            escaped = p.resolve().as_posix().replace("'", "'\\''")
-            lines.append(f"file '{escaped}'")
+        """Hard-cut join: remux already aligned video, concatenate exact audio samples.
+
+        The concat demuxer normally advances by the longest muxed stream of
+        each clip (including AAC priming/padding). Explicit page durations plus
+        a separately trimmed audio track prevent cumulative boundary drift.
+        """
+        if len(windows) != len(clip_paths) or not windows:
+            return False
+        lines = ["ffconcat version 1.0"]
+        inputs: list[str] = []
+        for path, (start, end) in zip(clip_paths, windows):
+            escaped = path.resolve().as_posix().replace("'", "'\\''")
+            lines.extend([f"file '{escaped}'", f"duration {(end - start) / fps:.12f}"])
+            inputs.extend(["-threads", "1", "-vn", "-i", str(path)])
         concat_list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        duration = windows[-1][1] / fps
         cmd = [
-            ffmpeg,
-            "-y",
-            "-f", "concat",
-            "-safe", "0",
-            "-i", str(concat_list_path),
-            "-c", "copy",
-            "-movflags", "+faststart",
-            str(output_path),
+            ffmpeg, "-y", "-filter_complex_threads", "1",
+            "-f", "concat", "-safe", "0", "-i", str(concat_list_path), *inputs,
+            "-filter_complex", self._clip_audio_graph(windows, fps, input_offset=1),
+            "-map", "0:v:0", "-map", "[aout]",
+            "-c:v", "copy",
+            # MP4 clips can have an AAC priming offset on their container
+            # start. Rebase the copied video packets to their own first PTS.
+            "-bsf:v", "setts=pts=PTS-STARTPTS:dts=DTS-STARTPTS",
+            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
+            "-t", f"{duration:.9f}", "-movflags", "+faststart", str(output_path),
         ]
         res = run_subprocess_killable(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout_sec=180,
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout_sec=max(180, int(duration * 2) + 30),
         )
         return res.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0
 
@@ -804,7 +834,13 @@ class RemotionRunner:
         ffmpeg: str,
         set_stage: Callable[[str], None],
     ) -> Path | None:
-        slides = props.get("slides") or []
+        original_slides = props.get("slides") or []
+        fps = int(props.get("fps", RENDER_FPS) or RENDER_FPS)
+        windows = frame_windows(original_slides, fps, props.get("total_duration_sec"))
+        slides = [
+            {**slide, "start_frame": start, "frame_count": end - start}
+            for slide, (start, end) in zip(original_slides, windows)
+        ]
         cache_dir = Path(project.run_dir) / "output" / ".slide_clip_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         bundle_key = self._source_digest(remotion_dir)
@@ -887,12 +923,13 @@ class RemotionRunner:
 
                 if not rendered_ok:
                     single_slide = dict(slide)
-                    single_slide["start_sec"] = 0.0
+                    single_slide.update(start_sec=0.0, start_frame=0)
                     single_props = {
                         "fps": props.get("fps", 30),
                         "width": props.get("width", 1920),
                         "height": props.get("height", 1080),
-                        "total_duration_sec": round(float(single_slide.get("duration_sec") or 1.0), 3),
+                        "total_duration_sec": single_slide["frame_count"] / fps,
+                        "total_duration_frames": single_slide["frame_count"],
                         "subtitle_style": props.get("subtitle_style"),
                         "audio_mix": audio_mix,
                         "slides": [single_slide],
@@ -952,7 +989,7 @@ class RemotionRunner:
                 os.replace(tmp_clip, clip_path)
                 # Prune stale cached clips for the same slide_id
                 for stale in cache_dir.glob(f"{sid}_*.mp4"):
-                    if stale != clip_path and not stale.name.endswith(".tmp.mp4"):
+                    if stale != clip_path and re.fullmatch(r"[a-f0-9]{16}\.mp4", stale.name[len(sid) + 1:]):
                         stale.unlink(missing_ok=True)
                 return used_static
             except BaseException:
@@ -1000,7 +1037,7 @@ class RemotionRunner:
             if not concat_ok:
                 concat_list = cache_dir / f"concat_{uuid.uuid4().hex[:8]}.txt"
                 try:
-                    concat_ok = self._concat_slide_clips(ffmpeg, clip_paths, output_path, concat_list)
+                    concat_ok = self._concat_slide_clips(ffmpeg, clip_paths, output_path, concat_list, windows, fps)
                 finally:
                     concat_list.unlink(missing_ok=True)
         concat_elapsed = round(time.time() - concat_started, 3)

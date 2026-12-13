@@ -49,7 +49,7 @@ class TestUrlConstruction:
         client.list_projects(status="active", limit=10)
 
         called_url = mock_urlopen.call_args[0][0].full_url
-        assert "status=active" in called_url
+        assert "status_filter=active" in called_url
         assert "limit=10" in called_url
 
     @patch("agent_client.client.urlopen")
@@ -260,7 +260,7 @@ class TestMethodPathMapping:
     def test_approve_checkpoint_path(self, mock_urlopen):
         self._mock_response(mock_urlopen)
         client = AgentClient(base_url="http://test")
-        client.approve_checkpoint("p1", "image_review")
+        client.approve_checkpoint("p1", "image_review", operation_id="pipeline:run-a", review_revision=3)
         url = mock_urlopen.call_args[0][0].full_url
         assert "/api/agent/v1/projects/p1/checkpoints/image_review/approve" in url
 

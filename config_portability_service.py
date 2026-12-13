@@ -5,11 +5,14 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
-from dataclasses import dataclass
+from contextlib import AbstractContextManager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from datetime import datetime
 import io
 import json
 import os
+from pathlib import Path
 import posixpath
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional
@@ -22,6 +25,9 @@ from settings_service import (
 )
 from account_context import account_scope, get_current_account_id
 from credential_store import STORE_VERSION as CREDENTIAL_STORE_VERSION
+from config_import_transaction import FileRollback, ImportDatabaseBindings
+from project_storage import safe_identifier
+from local_configuration_lock import configuration_lock, synchronized_configuration
 
 
 @dataclass(frozen=True)
@@ -55,10 +61,15 @@ class ConfigPortabilityDependencies:
     # Both stay optional so single-account test doubles keep working and the
     # bundle degrades to the legacy current-account snapshot when absent.
     list_accounts: Optional[Callable[[], List[Dict[str, Any]]]] = None
-    upsert_account: Optional[Callable[..., Dict[str, Any]]] = None
+    upsert_account: Optional[Callable[..., Any]] = None
+    import_database_transaction: Optional[Callable[[], AbstractContextManager[ImportDatabaseBindings]]] = None
+    project_style_import_paths: Optional[Callable[[Any], list[Path]]] = None
+    write_credential_store: Optional[Callable[[dict[str, Any]], Any]] = None
 
 
 _dependencies: ConfigPortabilityDependencies | None = None
+_import_dependencies = ContextVar("config_import_dependencies", default=None)
+_import_file_rollback = ContextVar("config_import_files", default=None)
 
 
 def configure_config_portability_dependencies(
@@ -69,6 +80,8 @@ def configure_config_portability_dependencies(
 
 
 def _deps() -> ConfigPortabilityDependencies:
+    if (import_deps := _import_dependencies.get()) is not None:
+        return import_deps
     if _dependencies is None:
         raise RuntimeError(
             "Config portability dependencies have not been configured"
@@ -495,6 +508,7 @@ def _export_all_accounts(*, contains_secrets: bool) -> List[Dict[str, Any]]:
     return entries
 
 
+@synchronized_configuration
 def build_config_export_bundle(
     settings: Dict[str, Any],
     *,
@@ -657,9 +671,12 @@ def _import_reusable_config(payload: Any, *, model_scope: str = "all") -> None:
     current_account_id = get_current_account_id()
 
     if dependencies.import_project_style_templates:
-        dependencies.import_project_style_templates(
-            payload.get("image_style_resources")
-        )
+        style_resources = payload.get("image_style_resources")
+        rollback = _import_file_rollback.get()
+        if rollback is not None and dependencies.project_style_import_paths:
+            for path in dependencies.project_style_import_paths(style_resources):
+                rollback.capture(path)
+        dependencies.import_project_style_templates(style_resources)
 
     _import_model_connections(payload, scope=model_scope)
 
@@ -686,35 +703,106 @@ def _import_reusable_config(payload: Any, *, model_scope: str = "all") -> None:
             existing["version"] = "creation_config_store_v1"
             dependencies.write_json_atomic(dependencies.creation_configs_path, existing)
 
+    _import_credential_bundle(payload)
+
+
+def _import_credential_bundle(
+    payload: Any, *, shared_only: bool = False,
+) -> None:
+    if not isinstance(payload, dict):
+        return
+    dependencies = _deps()
     credentials = payload.get("credentials")
     if (
-        dependencies.credentials_path
-        and isinstance(credentials, dict)
-        and credentials.get("included") is True
+        not dependencies.credentials_path
+        or not isinstance(credentials, dict)
+        or credentials.get("included") is not True
+        or not isinstance(credentials.get("credentials"), dict)
     ):
-        items = credentials.get("credentials")
-        if isinstance(items, dict):
-            existing = dependencies.read_json_file(
-                dependencies.credentials_path,
-                {"version": CREDENTIAL_STORE_VERSION, "credentials": {}},
-            )
-            if not isinstance(existing, dict):
-                existing = {"version": CREDENTIAL_STORE_VERSION, "credentials": {}}
-            target = existing.setdefault("credentials", {})
-            if not isinstance(target, dict):
-                target = {}
-                existing["credentials"] = target
-            for reference, item in items.items():
-                if not isinstance(item, dict) or not isinstance(item.get("secret_values"), dict):
-                    continue
-                imported = dict(item)
-                if str(imported.get("scope") or "account") == "global":
-                    imported["scope"] = "global"
-                else:
-                    imported["account_id"] = current_account_id
-                target[str(reference)] = imported
-            existing["version"] = CREDENTIAL_STORE_VERSION
+        return
+    existing = dependencies.read_json_file(
+        dependencies.credentials_path,
+        {"version": CREDENTIAL_STORE_VERSION, "credentials": {}},
+    )
+    if not isinstance(existing, dict) or not isinstance(existing.get("credentials"), dict):
+        existing = {"version": CREDENTIAL_STORE_VERSION, "credentials": {}}
+    target = existing["credentials"]
+    current_account_id = get_current_account_id()
+    shared_refs = _shared_model_credential_refs(payload)
+    legacy_refs = _model_credential_refs(payload) - shared_refs
+    changed = False
+    for reference, item in credentials["credentials"].items():
+        ref = str(reference)
+        if not isinstance(item, dict) or not item.get("secret_values"):
+            continue
+        if not isinstance(item["secret_values"], dict):
+            continue
+        if not all(isinstance(value, str) and value.strip() for value in item["secret_values"].values()):
+            continue
+        if shared_only and ref not in shared_refs:
+            continue
+        imported = dict(item)
+        imported.setdefault("credential_ref", ref)
+        imported.setdefault("created_at", "")
+        imported.setdefault("updated_at", imported["created_at"])
+        imported.setdefault("state", "active")
+        if ref not in shared_refs:
+            imported["account_id"] = current_account_id
+        if ref in shared_refs or ref in legacy_refs:
+            # v1 private models become shared during the intentional registry
+            # migration; retain their source account metadata.
+            imported["scope"] = "global"
+        else:
+            imported.pop("scope", None)
+        current = target.get(ref)
+        if isinstance(current, dict):
+            # A portability merge may update a credential for the same owner,
+            # but must not silently replace a different account's credential.
+            if (current.get("scope") or "account") != "global" and (
+                str(current.get("account_id") or "default")
+                != str(imported.get("account_id") or "default")
+            ):
+                continue
+            if current == imported:
+                continue
+        target[ref] = imported
+        changed = True
+    if changed:
+        existing["version"] = CREDENTIAL_STORE_VERSION
+        if dependencies.write_credential_store is not None:
+            dependencies.write_credential_store(existing)
+        else:
             dependencies.write_json_atomic(dependencies.credentials_path, existing)
+
+
+def _shared_model_credential_refs(payload: Any) -> set[str]:
+    models = payload.get("models") if isinstance(payload, dict) else None
+    items = models.get("connections") if isinstance(models, dict) else None
+    return _global_model_credential_refs({
+        "connections": {
+            key: item for key, item in (items or {}).items()
+            if _is_global_model_item(models, item)
+        } if isinstance(items, dict) else {}
+    })
+
+
+def _model_credential_refs(payload: Any) -> set[str]:
+    return _global_model_credential_refs(payload.get("models")) if isinstance(payload, dict) else set()
+
+
+def _configured_import_credentials(references: set[str]) -> set[str]:
+    dependencies = _deps()
+    if not dependencies.credentials_path or not references:
+        return set()
+    store = dependencies.read_json_file(dependencies.credentials_path, {})
+    items = store.get("credentials") if isinstance(store, dict) else None
+    if not isinstance(items, dict):
+        return set()
+    return {
+        ref for ref in references
+        if isinstance(item := items.get(ref), dict)
+        and item.get("state", "active") == "active" and item.get("secret_values")
+    }
 
 
 def _upsert_imported_accounts(
@@ -773,17 +861,6 @@ def _import_accounts_reusable_configs(accounts: List[Dict[str, Any]]) -> None:
             _import_reusable_config(reusable, model_scope="private")
 
 
-def _account_credentials_included(account: Dict[str, Any]) -> bool:
-    reusable = account.get("reusable_config")
-    if not isinstance(reusable, dict):
-        return False
-    credential_bundle = reusable.get("credentials")
-    return (
-        isinstance(credential_bundle, dict)
-        and credential_bundle.get("included") is True
-    )
-
-
 def _account_display_name(account: Dict[str, Any]) -> str:
     return str(
         account.get("name")
@@ -792,20 +869,15 @@ def _account_display_name(account: Dict[str, Any]) -> str:
     ).strip()
 
 
-def _import_accounts_message(accounts: List[Dict[str, Any]]) -> str:
-    names = "、".join(
-        name for name in map(_account_display_name, accounts) if name
-    )[:60]
+def _import_accounts_message(
+    accounts: List[Dict[str, Any]], *, missing_refs: set[str],
+    credentials_included: bool,
+) -> str:
+    names = "、".join(name for name in map(_account_display_name, accounts) if name)[:60]
     message = f"；已导入 {len(accounts)} 个账号（{names}）的模型与创作配置"
-    missing = [
-        _account_display_name(account)
-        for account in accounts
-        if _account_display_name(account)
-        and not _account_credentials_included(account)
-    ]
-    if missing:
-        message += f"；账号 {('、'.join(missing))[:60]} 需重新配置凭据"
-    else:
+    if missing_refs:
+        message += f"；还有 {len(missing_refs)} 项模型凭据需重新配置"
+    elif credentials_included:
         message += "；凭据均已随包还原"
     return message
 
@@ -874,25 +946,67 @@ def import_full_config(payload: Dict[str, Any]) -> Dict[str, Any]:
     # A previous exporter could produce an empty account-filtered model list;
     # importing it must never silently make a usable installation look blank.
     _validate_model_bundles(payload)
+    accounts = payload.get("accounts")
+    if isinstance(accounts, list):
+        seen: set[str] = set()
+        for account in accounts:
+            if not isinstance(account, dict) or not str(account.get("id") or "").strip():
+                continue
+            account_id = safe_identifier(account["id"], label="account_id")
+            if account_id in seen:
+                raise ValueError("配置包含重复账号")
+            if account.get("status") not in (None, "", "active", "deleted", "inactive"):
+                raise ValueError("配置包含未知账号状态")
+            seen.add(account_id)
+    transaction = dependencies.import_database_transaction
+    with configuration_lock:
+        if transaction is None:
+            return _apply_full_config(payload)
+        with FileRollback() as files, transaction() as bindings:
+            for path in (
+                dependencies.model_connections_path, dependencies.creation_configs_path,
+                dependencies.credentials_path, dependencies.storyboard_templates_path,
+                dependencies.step2_prompt_templates_path, dependencies.image_style_templates_index,
+                dependencies.style_tokens_path,
+                *(Path(dependencies.style_reference_dir) / name for name in dependencies.style_reference_files.values()),
+            ):
+                files.capture(path)
+            context = _import_dependencies.set(replace(
+                dependencies, get_all_settings=bindings.get_settings,
+                update_settings=bindings.update_settings, upsert_account=bindings.upsert_account,
+            ))
+            file_context = _import_file_rollback.set(files)
+            files.begin_writes()
+            try:
+                return _apply_full_config(payload)
+            finally:
+                _import_file_rollback.reset(file_context)
+                _import_dependencies.reset(context)
+
+
+def _apply_full_config(payload: Dict[str, Any]) -> Dict[str, Any]:
+    dependencies = _deps()
     accounts_payload = (
         payload.get("accounts")
         if isinstance(payload.get("accounts"), list)
         else []
     )
     imported_accounts = _upsert_imported_accounts(accounts_payload)
+    reusable = payload.get("reusable_config")
     if imported_accounts:
-        # Account entries are authoritative.  The compatibility snapshot at the
-        # bundle root contributes only the one shared model registry; it must
-        # not overwrite account-scoped packages or duplicate style imports.
-        _import_model_connections(
-            payload.get("reusable_config"),
-            scope="global",
-        )
+        # Do not replay the current-account compatibility snapshot. The root
+        # supplies shared connections and only the credentials they reference.
+        _import_credential_bundle(reusable, shared_only=True)
+        _import_model_connections(reusable, scope="global")
         _import_accounts_reusable_configs(imported_accounts)
+        imported_refs = _shared_model_credential_refs(reusable)
+        for account in imported_accounts:
+            imported_refs |= _model_credential_refs(account.get("reusable_config"))
     else:
         # Legacy version 2 bundle (or a v3 bundle without account rows):
         # everything belongs to the current account.
-        _import_reusable_config(payload.get("reusable_config"))
+        _import_reusable_config(reusable)
+        imported_refs = _model_credential_refs(reusable)
 
     settings = payload.get("settings")
     if isinstance(settings, dict):
@@ -971,6 +1085,8 @@ def import_full_config(payload: Dict[str, Any]) -> Dict[str, Any]:
         )
         if os.path.commonpath([base_dir, template_dir]) != base_dir:
             continue
+        if (rollback := _import_file_rollback.get()) is not None:
+            rollback.capture(template_dir)
         os.makedirs(
             os.path.join(template_dir, "references"),
             exist_ok=True,
@@ -1005,21 +1121,25 @@ def import_full_config(payload: Dict[str, Any]) -> Dict[str, Any]:
             dependencies.image_style_templates_index,
             imported_image_templates,
         )
+    missing_refs = imported_refs - _configured_import_credentials(imported_refs)
+    credentials = reusable.get("credentials") if isinstance(reusable, dict) else None
+    included = isinstance(credentials, dict) and credentials.get("included") is True
     if imported_accounts:
-        reusable_message = _import_accounts_message(imported_accounts)
+        reusable_message = _import_accounts_message(
+            imported_accounts, missing_refs=missing_refs, credentials_included=included,
+        )
     else:
-        reusable = payload.get("reusable_config")
         reusable_message = ""
         if isinstance(reusable, dict):
-            credential_bundle = reusable.get("credentials")
-            if (
-                not isinstance(credential_bundle, dict)
-                or credential_bundle.get("included") is not True
-            ):
+            if missing_refs or not included:
                 reusable_message = "；模型与创作配置已导入，凭据需在当前账号重新配置"
             else:
                 reusable_message = "；模型、创作配置和凭据已导入"
-    return {"success": True, "message": "配置已导入" + reusable_message}
+    return {
+        "success": True,
+        "message": "配置已导入" + reusable_message,
+        "missing_model_credentials": len(missing_refs),
+    }
 
 
 # ---------------------------------------------------------------------------

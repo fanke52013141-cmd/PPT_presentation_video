@@ -84,7 +84,7 @@ def _format_result(cap_id: str, result: dict[str, Any]) -> list[dict[str, Any]]:
         for p in projects:
             blocks.append(presenters.present_project_summary(p))
 
-    elif cap_id.startswith("pipeline."):
+    elif cap_id in {"pipeline.run", "pipeline.resume", "pipeline.status"}:
         blocks.append(presenters.present_operation_status(result))
 
     elif cap_id == "checkpoint.approve":
@@ -96,7 +96,10 @@ def _format_result(cap_id: str, result: dict[str, Any]) -> list[dict[str, Any]]:
         blocks.append(presenters.present_artifact_list_as_text(proj_id, artifacts))
 
     elif cap_id == "artifact.get":
-        blocks.append(presenters.present_artifact_as_text(result))
+        artifact = result.get("artifact", {})
+        blocks.append(presenters.present_artifact_as_text({
+            **artifact, "download_url": result.get("download_url"),
+        }))
 
     elif cap_id == "diagnostics":
         blocks.append({"type": "text", "text": json.dumps(result, indent=2, ensure_ascii=False, default=str)})

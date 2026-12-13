@@ -52,40 +52,26 @@ if (Test-Path $fontInstaller) {
 }
 
 Write-Host ""
-Write-Host "[2/4] Checking Python dependencies..." -ForegroundColor Green
+Write-Host "[2/4] Checking locked Python dependencies..." -ForegroundColor Green
+& py -3.13 (Join-Path $PSScriptRoot "scripts\bootstrap_dev_environment.py")
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $pythonExe = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
-if (-not (Test-Path $pythonExe)) {
-    py -m venv (Join-Path $PSScriptRoot ".venv")
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Failed to create Python virtual environment. Please ensure Python is installed and added to PATH."
-        Read-Host "Press Enter to exit..."
-        exit $LASTEXITCODE
-    }
-}
-& $pythonExe -m pip install -r (Join-Path $PSScriptRoot "requirements.txt")
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Failed to install Python dependencies. Please ensure Python is installed and added to PATH."
-    Read-Host "Press Enter to exit..."
-    exit $LASTEXITCODE
-}
 
-Write-Host ""
 Write-Host "[3/4] Starting backend FastAPI server..." -ForegroundColor Green
 # Keep ComfyUI outside the project.  The digital-human service receives only
 # the external workflow path and talks to ComfyUI over localhost HTTP.
 $assetsRoot = if ($env:PPT_STUDIO_ASSETS_DIR) { $env:PPT_STUDIO_ASSETS_DIR } else { "D:\PPT_Studio_Assets" }
+$presenter = @()
 $infiniteTalkWorkflow = Join-Path $assetsRoot "InfiniteTalk_TTS\InfiniteTalk\workflow\infinitetalk-数字人_api_windows-compatible.json"
 if (Test-Path $infiniteTalkWorkflow) {
     $env:PPT_DIGITAL_HUMAN_BACKEND = "comfyui"
     $env:PPT_DIGITAL_HUMAN_MOCK = "0"
     $env:PPT_DIGITAL_HUMAN_COMFYUI_WORKFLOW = $infiniteTalkWorkflow
-    if (-not (Get-NetTCPConnection -ComputerName 127.0.0.1 -Port 9001 -State Listen -ErrorAction SilentlyContinue)) {
-        Start-Process -FilePath $pythonExe -ArgumentList @((Join-Path $PSScriptRoot "digital_human_service.py")) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
-        Write-Host "Using external InfiniteTalk workflow: $infiniteTalkWorkflow" -ForegroundColor DarkGreen
-    }
+    $presenter = @('--with-presenter')
+    Write-Host "Using external InfiniteTalk workflow: $infiniteTalkWorkflow" -ForegroundColor DarkGreen
 } else {
     Write-Warning "InfiniteTalk workflow not found at $infiniteTalkWorkflow; digital-human service will use its fallback mode."
 }
-Start-Process "http://localhost:8000"
 $env:PYTHONPATH = "$PSScriptRoot;$env:PYTHONPATH"
-& $pythonExe (Join-Path $PSScriptRoot "start_server.py")
+& $pythonExe (Join-Path $PSScriptRoot "start_server.py") --open-browser @presenter
+exit $LASTEXITCODE

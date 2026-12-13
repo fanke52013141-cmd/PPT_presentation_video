@@ -10,12 +10,16 @@ from digital_human_source_service import generation_source_fingerprint, presente
 
 
 def fixture_state(tmp_path):
+    from digital_human_source_service import register_project_avatar
+    from pipeline_lifecycle import write_json_atomic
+
     audio = tmp_path / "slides/s1/voice.mp3"
-    motion = tmp_path / "planning/digital_human/motion_reference.mp4"
-    for path, value in [(audio, b"new-audio"), (motion, b"new-motion")]:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(value)
-    config = {"mode": "portrait", "motion_source": "custom", "avatar_id": "av_new",
+    audio.parent.mkdir(parents=True)
+    audio.write_bytes(b"new-audio")
+    write_json_atomic(tmp_path / "planning/visual_contract.json", {"slides": [{"slide_id": "s1"}]})
+    register_project_avatar(tmp_path, "av_new", "footage-v2:new")
+    register_project_avatar(tmp_path, "av_other", "footage-v2:other")
+    config = {"mode": "latentsync", "avatar_id": "av_new",
               "circle": {"r": 0.12}, "slides": {"s1": {"published": {
                   "job_id": "previous", "source_sha256": "old-source", "audio_sha256": "old-audio",
               }}}}
@@ -26,19 +30,19 @@ def fixture_state(tmp_path):
         config.update(copy.deepcopy(value))
     def build(value):
         return {"avatar_id": value["avatar_id"], "audio_path": str(audio),
-                "backend": "portrait", "driving_path": str(motion), "slide_id": "s1"}
-    return config, read, write, build, audio, motion
+                "backend": "latentsync", "slide_id": "s1"}
+    return config, read, write, build, audio
 
 
 def test_pending_and_failed_replacement_do_not_relabel_previous_video(tmp_path):
-    config, read, write, build, audio, motion = fixture_state(tmp_path)
+    config, read, write, build, audio = fixture_state(tmp_path)
     def create(payload):
         # Edits after submission cannot alter the immutable engine inputs.
         audio.write_bytes(b"later-audio")
-        motion.write_bytes(b"later-motion")
         assert Path(payload["audio_path"]).read_bytes() == b"new-audio"
-        assert Path(payload["driving_path"]).read_bytes() == b"new-motion"
+        assert payload["avatar_id"] == "av_new" and "driving_path" not in payload
         concurrent = read()
+        concurrent["avatar_id"] = "av_other"
         concurrent["circle"]["r"] = 0.2
         write(concurrent)
         return {"job_id": "job_" + payload["request_id"], "status": "queued"}
@@ -55,7 +59,7 @@ def test_pending_and_failed_replacement_do_not_relabel_previous_video(tmp_path):
 
 
 def test_unknown_submission_reuses_exact_request_and_snapshots(tmp_path):
-    config, read, write, build, audio, motion = fixture_state(tmp_path)
+    config, read, write, build, _audio = fixture_state(tmp_path)
     attempts = []
     def create(payload):
         attempts.append(copy.deepcopy(payload))
@@ -72,7 +76,7 @@ def test_unknown_submission_reuses_exact_request_and_snapshots(tmp_path):
 
 
 def test_published_binding_becomes_stale_when_confirmed_audio_changes(tmp_path):
-    config, _, _, _, audio, _ = fixture_state(tmp_path)
+    config, _, _, _, audio = fixture_state(tmp_path)
     entry = config["slides"]["s1"]
     entry["published"] = {"source_sha256": generation_source_fingerprint(tmp_path, config),
                           "audio_sha256": sha256_file(audio)}
@@ -109,3 +113,24 @@ def test_engine_exact_request_replay_does_not_launch_second_worker(tmp_path, mon
     with pytest.raises(HTTPException) as error:
         service.create_job({**payload, "slide_id": "another-slide"})
     assert error.value.status_code == 409
+
+
+def test_explicit_engine_rejection_is_not_an_unknown_hot_poll(tmp_path):
+    from digital_human_client import DigitalHumanSubmissionRejected
+    from digital_human_job_submission import should_poll_presenter
+
+    config, read, write, build, _audio = fixture_state(tmp_path)
+    requests = []
+    def reject_then_retry(body):
+        requests.append(body)
+        if len(requests) == 1:
+            raise DigitalHumanSubmissionRejected(429, "队列已满")
+        return {"job_id": "job_" + body["request_id"], "status": "queued"}
+
+    deps = PresenterSubmissionDependencies(read, write, build, reject_then_retry, lambda: [])
+    with pytest.raises(DigitalHumanSubmissionRejected):
+        submit_presenter_job(tmp_path, "s1", deps)
+    assert config["slides"]["s1"]["status"] == "submission_rejected"
+    assert not should_poll_presenter(config["slides"]["s1"])
+    submit_presenter_job(tmp_path, "s1", deps)
+    assert requests[0] == requests[1]

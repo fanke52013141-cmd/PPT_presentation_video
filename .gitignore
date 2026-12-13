@@ -40,7 +40,7 @@ outputs/*
 # Local caches and builds
 .cache/
 .tmp/
-node_modules/
+node_modules
 dist/
 build/
 .remotion/
@@ -99,3 +99,6 @@ logs/*
 # Temporary TTS staging from legacy runs
 tts-stage-*/
 .workbuddy/
+
+# OS ownership locks and local venv setup coordination
+*.ppt-studio.lock

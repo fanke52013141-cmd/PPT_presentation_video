@@ -109,6 +109,8 @@ export type Slide = {
   slide_id: string;
   duration_sec: number;
   start_sec: number;
+  start_frame?: number;
+  frame_count?: number;
   scene: Scene;
   audio_file?: string;
   audio_timeline?: {
@@ -164,6 +166,7 @@ export type ArticleVideoProps = {
   width?: number;
   height?: number;
   total_duration_sec: number;
+  total_duration_frames?: number;
   subtitle_style?: SubtitleStyle;
   audio_mix?: AudioMixConfig;
   slides: Slide[];
@@ -1424,15 +1427,15 @@ const SlideView: React.FC<{
 
 export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_style, audio_mix}) => {
   const {fps, durationInFrames: totalFrames} = useVideoConfig();
-  const startFrames = slides.map((slide) => Math.round(slide.start_sec * fps));
+  const startFrames = slides.map((slide) => slide.start_frame ?? Math.round(slide.start_sec * fps));
   const bgmSrc = audio_mix?.bgm_enabled ? toAssetSrc(audio_mix?.bgm_asset) : undefined;
   const bgmVolume = audio_mix?.bgm_volume ?? 0.14;
   const bgmDuckVolume = audio_mix?.bgm_duck_volume ?? 0.045;
   const speechIntervals = React.useMemo(() => {
     const intervals: Array<[number, number]> = [];
     for (const slide of slides) {
-      const slideStart = slide.start_sec || 0;
-      const audioOffset = slide.audio_timeline?.audio_start_sec ?? 0;
+      const slideStart = (slide.start_frame ?? Math.round((slide.start_sec || 0) * fps)) / fps;
+      const audioOffset = Math.round((slide.audio_timeline?.audio_start_sec ?? 0) * fps) / fps;
       const segs = slide.audio_timeline?.segments ?? [];
       if (segs.length > 0) {
         for (const seg of segs) {
@@ -1443,7 +1446,7 @@ export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_styl
       }
     }
     return intervals;
-  }, [slides]);
+  }, [slides, fps]);
 
   const transitionEnabled = slides.length > 1 && audio_mix?.transition_type !== 'none';
   const transitionSec = audio_mix?.transition_sec ?? 0.35;
@@ -1453,10 +1456,11 @@ export const ArticleVideo: React.FC<ArticleVideoProps> = ({slides, subtitle_styl
     <AbsoluteFill style={{background: slides[0]?.scene?.canvas?.background || '#FEFDF9'}}>
       {slides.map((slide, index) => {
         const from = startFrames[index];
-        const baseDurationFrames =
+        const baseDurationFrames = slide.frame_count ?? (
           index < slides.length - 1
             ? Math.max(1, startFrames[index + 1] - from)
-            : Math.max(1, totalFrames - from);
+            : Math.max(1, totalFrames - from)
+        );
         const nextBaseFrames =
           index < slides.length - 1
             ? index + 1 < slides.length - 1

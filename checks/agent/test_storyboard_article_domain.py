@@ -304,3 +304,56 @@ def test_storyboard_invoke_rejects_unknown_arguments(api):
     })
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_manual_skeleton_advances_mode_revision_only_on_a_real_change(api):
+    from database import Project, SessionLocal
+
+    pid = make_project(api, "Manual CAS wiring")
+    with SessionLocal() as db:
+        original = db.get(Project, pid).revision
+    plan = {"slides": [{"main_title": "一页", "narration": "用真实服务保存演讲稿。"}]}
+    submit = invoke(api, "storyboard.skeleton.submit", {"project_id": pid, **plan})
+    assert submit.status_code == 200, submit.text
+    stale = invoke(api, "project.update", {"project_id": pid, "ai_mode": "auto", "expected_revision": original})
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "REVISION_CONFLICT"
+    repeated = api.post(f"/api/projects/{pid}/steps/2/manual-skeleton", json=plan)
+    assert repeated.status_code == 200, repeated.text
+    with SessionLocal() as db:
+        project = db.get(Project, pid)
+        assert (project.ai_mode, project.revision) == ("manual", original + 1)
+
+
+def test_manual_skeleton_rejects_metadata_race_before_publishing_artifacts(api, monkeypatch):
+    from pathlib import Path
+
+    import storyboard_service
+    from database import Project, SessionLocal
+    from project_service import ProjectUpdate, get_project_service
+
+    pid = make_project(api, "Concurrent CAS wiring")
+    with SessionLocal() as db:
+        original = db.get(Project, pid)
+        expected = original.revision
+        contract_path = Path(original.run_dir) / "planning" / "visual_contract.json"
+    existing = contract_path.read_bytes() if contract_path.is_file() else None
+    original_prepare = storyboard_service._prepare_step2_contract
+
+    def concurrent_editor(**kwargs):
+        prepared = original_prepare(**kwargs)
+        with SessionLocal() as other:
+            row, changed = get_project_service().apply_update(pid, ProjectUpdate(
+                name="Concurrent edit", expected_revision=expected,
+            ), other)
+            assert changed and row.revision == expected + 1
+        return prepared
+
+    monkeypatch.setattr(storyboard_service, "_prepare_step2_contract", concurrent_editor)
+    stale = invoke(api, "storyboard.skeleton.submit", {"project_id": pid, "slides": [
+        {"main_title": "旧提交", "narration": "旧稿不能覆盖新项目设置。"},
+    ]})
+    assert stale.status_code == 409, stale.text
+    assert (contract_path.read_bytes() if contract_path.is_file() else None) == existing
+    with SessionLocal() as db:
+        saved = db.get(Project, pid)
+        assert (saved.ai_mode, saved.revision) == ("auto", expected + 1)

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from agent_contract.domains.mask import (
     MaskAnnotateRequest,
+    MaskDraftUpdateRequest,
     MaskResultUpdateRequest,
     MaskSmartSelectionRequest,
 )
@@ -18,7 +19,6 @@ from database import Project, get_db
 from account_context import get_current_account_id
 from ai_mask_config import ai_mask_config_payload, save_ai_mask_settings
 
-import invalidation_service
 import mask_manifest_service as manifest_service
 import mask_preview_service as preview_service
 
@@ -66,8 +66,11 @@ def agent_annotate_ai_mask(
         raise ProjectNotFoundError(project_id)
     try:
         return get_ai_mask_task_service().annotate_project(
-            project, payload.settings or {}, payload.slide_ids
+            project, payload.settings or {}, payload.slide_ids,
+            revision_payload=payload.model_dump(exclude_unset=True), db=db,
         )
+    except manifest_service.MaskManifestError as exc:
+        _translate_error(exc)
     except ValueError as exc:
         from agent_api.domain_routes.common import agent_http_error
         raise agent_http_error(400, str(exc)) from exc
@@ -90,7 +93,7 @@ def agent_mask_semantic_blocks(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
-        return manifest_service.semantic_blocks_project(_project_or_404(db, project_id), payload.payload)
+        return manifest_service.semantic_blocks_project(_project_or_404(db, project_id), payload.payload, db=db)
     except Exception as exc:
         _translate_error(exc)
 
@@ -103,7 +106,7 @@ def agent_get_mask_result(project_id: str, db: Session = Depends(get_db)) -> dic
 @router.post("/projects/{project_id}/mask/repair")
 def agent_repair_mask_result(project_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
-        return manifest_service.repair_step5_result(_project_or_404(db, project_id))
+        return manifest_service.repair_step5_result(_project_or_404(db, project_id), db=db)
     except Exception as exc:
         _translate_error(exc)
 
@@ -111,15 +114,17 @@ def agent_repair_mask_result(project_id: str, db: Session = Depends(get_db)) -> 
 @router.put("/projects/{project_id}/mask/draft")
 def agent_update_mask_draft(
     project_id: str,
-    payload: FreeFormRequest,
+    payload: MaskDraftUpdateRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    project = _project_or_404(db, project_id)
-    result = manifest_service.update_step5_draft(project, payload.payload)
-    if result.get("changed"):
-        invalidation_service.mask_content_changed(project)
-        db.commit()
-    return result
+    try:
+        return manifest_service.update_step5_draft(
+            _project_or_404(db, project_id),
+            {**payload.payload, "expected_manifest_sha256": payload.expected_manifest_sha256},
+            db=db, require_revision=True,
+        )
+    except Exception as exc:
+        _translate_error(exc)
 
 
 @router.put("/projects/{project_id}/mask")
@@ -131,9 +136,10 @@ def agent_update_mask_result(
     try:
         return manifest_service.update_step5_result(
             _project_or_404(db, project_id),
-            payload.payload,
+            {**payload.payload, "expected_manifest_sha256": payload.expected_manifest_sha256},
             build_assets=payload.build_assets,
             db=db,
+            require_revision=True,
         )
     except Exception as exc:
         _translate_error(exc)

@@ -10,10 +10,15 @@ from __future__ import annotations
 
 import logging
 import httpx
+import hashlib
 import os
+from contextlib import contextmanager
 import re
+import shutil
 import subprocess
 import uuid
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -29,9 +34,12 @@ from project_impact_service import resolve_impacts, snapshot_impacts
 
 REPO_ROOT = Path(__file__).resolve().parent
 from digital_human_client import (
+    DigitalHumanSubmissionRejected,
     DigitalHumanUnavailable,
     get_digital_human_client,
 )
+from digital_human_job_submission import should_poll_presenter
+from digital_human_geometry import normalize_circle, normalize_video_crop
 from visual_contract_service import read_contract_slide_ids
 
 logger = logging.getLogger("PPTStudio.DigitalHumanRoutes")
@@ -43,6 +51,7 @@ CONFIG_FILENAME = "digital_human.json"
 from digital_human_contracts import (
     DEFAULT_CIRCLE,
     DIGITAL_HUMAN_MODES,
+    InvalidPresenterConfig,
     SHORT_VIDEO_POLICIES,
     SYNC_MODES,
     default_config,
@@ -51,6 +60,7 @@ from digital_human_contracts import (
 )
 from digital_human_source_service import (
     generation_source_fingerprint, presenter_source_stale, presenter_audio_stale, published_audio_hash,
+    presenter_blocking_message, presenter_readiness,
     project_avatars, register_project_avatar,
 )
 
@@ -96,6 +106,10 @@ def _validate_upload(
                 f"上限 {max_bytes // 1048576}MB"
             ),
         )
+    _validate_upload_type(file, allowed_mimes)
+
+
+def _validate_upload_type(file: UploadFile, allowed_mimes: set[str]) -> None:
     mime = (file.content_type or "").lower()
     if mime and mime not in allowed_mimes:
         raise HTTPException(
@@ -170,8 +184,13 @@ def update_digital_human_config(project: Project, payload: Dict[str, Any]) -> Di
     Shared by the web UI and Agent API so both use identical defaults,
     field whitelisting, nested-field normalization, and file writes.
     """
-    previous = _load_config(project)
-    cfg = _load_config(project)
+    try:
+        previous = load_config(project.run_dir, strict=True)
+        repair = False
+    except InvalidPresenterConfig:
+        previous = _default_config()
+        repair = True
+    cfg = {**previous}
     if "sync_mode" in payload and payload["sync_mode"] not in SYNC_MODES:
         raise HTTPException(status_code=422, detail="请选择有效的口型质量档位")
     if "mode" in payload and payload["mode"] not in DIGITAL_HUMAN_MODES:
@@ -195,14 +214,14 @@ def update_digital_human_config(project: Project, payload: Dict[str, Any]) -> Di
     if isinstance(payload.get("circle"), dict):
         circle = dict(cfg.get("circle") or DEFAULT_CIRCLE)
         circle.update({k: v for k, v in payload["circle"].items() if k in ("cx", "cy", "r")})
-        cfg["circle"] = circle
+        cfg["circle"] = normalize_circle(circle, DEFAULT_CIRCLE)
     if isinstance(payload.get("video"), dict):
         video = dict(cfg.get("video") or {"ox": 0.5, "oy": 0.5, "zoom": 1.0})
         video.update({k: v for k, v in payload["video"].items() if k in ("ox", "oy", "zoom")})
-        cfg["video"] = video
+        cfg["video"] = normalize_video_crop(video)
     # Repeating an identical save must not rewrite the artifact.  Callers use
     # the pre/post configs to decide whether the final MP4 needs review.
-    if cfg != previous:
+    if cfg != previous or repair:
         _save_config(project, cfg)
     return cfg
 
@@ -277,7 +296,7 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
         stored_hash = published_audio_hash(item)
         slides_info[slide_id] = {
             "job_id": item.get("job_id"),
-            "status": item.get("status"),
+            "status": "publishing" if item.get("status") == "done" and should_poll_presenter(item) else item.get("status"),
             "video_exists": video_exists,
             "audio_ready": audio_ok,
             "video_stale": bool(
@@ -295,7 +314,7 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
         full_stored = published_audio_hash(full_item)
         slides_info["full"] = {
             "job_id": full_item.get("job_id"),
-            "status": full_item.get("status"),
+            "status": "publishing" if full_item.get("status") == "done" and should_poll_presenter(full_item) else full_item.get("status"),
             "video_exists": full_exists,
             "audio_ready": _full_audio_path(project).exists(),
             "video_stale": bool(
@@ -305,6 +324,11 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
                     and full_stored != _digi_audio_hash(project, "full"))
             ),
         }
+    readiness = presenter_readiness(project.run_dir)
+    output_readiness = {
+        "enabled": readiness["enabled"], "ready": readiness["ready"], "issues": readiness["issues"],
+        "message": None if readiness["ready"] else presenter_blocking_message(readiness),
+    }
     return {
         "success": True,
         "config": {
@@ -328,6 +352,7 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
         "audio_ready_count": audio_ready_count,
         "total_slides": len(contract_ids),
         "upload_video_exists": _upload_digi_path(project).exists(),
+        "output_readiness": output_readiness,
     }
 
 
@@ -352,44 +377,56 @@ async def upload_dh_video(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     project = _project_or_404(db, project_id)
-    # 有界读取：最多多读 1 字节用于超限判定，避免超大文件全量进内存
-    content = await file.read(MAX_UPLOAD_VIDEO_BYTES + 1)
-    _validate_upload(content, file, MAX_UPLOAD_VIDEO_BYTES, ALLOWED_VIDEO_MIMES)
+    _validate_upload_type(file, ALLOWED_VIDEO_MIMES)
     _validate_video_extension(file.filename)
     dest = _upload_digi_path(project)
-    def publish_config():
-        previous = _load_config(project)
-        cfg = {**previous, "mode": "upload", "enabled": True}
-        config_changed = cfg != previous
-        if config_changed:
-            _save_config(project, cfg)
-        return digital_human_render_config_changed(previous, cfg)
-
+    dest.parent.mkdir(parents=True, exist_ok=True)
     with project_artifact_lock(project.run_dir):
-        source_changed = sha256_file(dest) != sha256_bytes(content)
-        if not source_changed and publish_config():
-            _mark_digital_human_output_changed(project, db)
-    if source_changed:
-        _digi_dir(project).mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(f".{dest.stem}-{uuid.uuid4().hex}.tmp.mp4")
-        try:
-            tmp.write_bytes(content)
-            if probe_video_metadata(tmp, repo_root=REPO_ROOT) is None:
-                raise HTTPException(status_code=400, detail="视频无法解码或缺少有效画面，请上传有效视频")
-            with project_artifact_lock(project.run_dir):
-                changed = sha256_file(dest) != sha256_bytes(content)
-                if changed:
-                    tmp.replace(dest)
-                config_changed = publish_config()
-                if changed or config_changed:
-                    _mark_digital_human_output_changed(project, db)
-        finally:
-            tmp.unlink(missing_ok=True)
+        original_digest = sha256_file(dest)
+        original = _load_config(project)
+        original_selection = (original.get("enabled"), original.get("mode"))
+
+    tmp = dest.with_name(f".{dest.stem}-{uuid.uuid4().hex}.tmp.mp4")
+    size = 0
+    digest = hashlib.sha256()
+    try:
+        # Stream the spooled upload into same-volume staging instead of
+        # holding the entire file (up to 2 GB) in process memory.
+        with tmp.open("wb") as target:
+            while chunk := await file.read(min(1024 * 1024, MAX_UPLOAD_VIDEO_BYTES + 1 - size)):
+                size += len(chunk)
+                if size > MAX_UPLOAD_VIDEO_BYTES:
+                    raise HTTPException(status_code=413, detail=f"视频超过 {MAX_UPLOAD_VIDEO_BYTES // 1048576} MB 上传上限")
+                digest.update(chunk)
+                target.write(chunk)
+        if not size:
+            raise HTTPException(status_code=400, detail="上传文件为空")
+        incoming = digest.hexdigest()
+        if incoming != original_digest and probe_video_metadata(tmp, repo_root=REPO_ROOT) is None:
+            raise HTTPException(status_code=400, detail="视频无法解码或缺少有效画面，请上传有效视频")
+
+        with project_artifact_lock(project.run_dir):
+            current_digest = sha256_file(dest)
+            previous = _load_config(project)
+            cfg = {**previous, "mode": "upload", "enabled": True}
+            if (current_digest not in {original_digest, incoming} or (
+                (previous.get("enabled"), previous.get("mode")) != original_selection and cfg != previous
+            )):
+                raise HTTPException(status_code=409, detail="上传期间讲师视频或模式已经变化，请刷新后重试。")
+            changed = current_digest != incoming
+            if changed:
+                tmp.replace(dest)
+            if cfg != previous:
+                _save_config(project, cfg)
+            if changed or digital_human_render_config_changed(previous, cfg):
+                _mark_digital_human_output_changed(project, db)
+    finally:
+        tmp.unlink(missing_ok=True)
     return {
         "success": True,
         "mode": "upload",
         "filename": file.filename or dest.name,
-        "bytes": len(content),
+        "bytes": size,
         "url": f"/api/projects/{project_id}/digital-human/upload/video",
     }
 
@@ -535,6 +572,8 @@ def _submit_dh(project: Project, slide_id: str, payload: Dict[str, Any]) -> Dict
             impact_snapshot=lambda: snapshot_impacts(project.run_dir,
                 affected=("digital human media",), slide_ids=(slide_id,)),
         ))
+    except DigitalHumanSubmissionRejected as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except DigitalHumanUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except HTTPException:
@@ -560,6 +599,97 @@ def generate_dh_full(project_id: str, payload: Optional[Dict[str, Any]] = None,
     return _submit_dh(_project_or_404(db, project_id), "full", payload or {})
 
 
+_publishing_jobs: set[tuple[str, str]] = set()
+_publication_guard = threading.Lock()
+_SUBMISSION_VISIBILITY_GRACE_SEC = 90
+
+
+@contextmanager
+def _claim_presenter_download(run_dir: str, job_id: str):
+    key = (str(run_dir), job_id)
+    with _publication_guard:
+        claimed = key not in _publishing_jobs
+        if claimed:
+            _publishing_jobs.add(key)
+    try:
+        yield claimed
+    finally:
+        if claimed:
+            with _publication_guard:
+                _publishing_jobs.discard(key)
+
+
+def _presenter_inputs_changed(project: Project, cfg: dict, item: dict, slide_id: str) -> str | None:
+    if presenter_source_stale(project.run_dir, cfg, item, pending=True, slide_id=slide_id):
+        return "stale_source"
+    if str(item.get("audio_sha256") or "") != _digi_audio_hash(project, slide_id):
+        return "stale_audio"
+    return None
+
+
+def _presenter_not_visible(project: Project, slide_id: str, job_id: str) -> dict:
+    """A definitive 404 is not an indefinite retry loop or a license to resubmit."""
+    with project_artifact_lock(project.run_dir):
+        cfg = _load_config(project)
+        item = (cfg.get("slides") or {}).get(slide_id) or {}
+        if item.get("job_id") != job_id:
+            return {"stale": True, "status": "stale_source"}
+        if item.get("status") == "submission_rejected":
+            return {"status": "submission_rejected", "error": "服务已拒绝提交，请检查输入或稍后重试。"}
+        try:
+            recent = time.time() - float(item.get("submitted_at") or 0) < _SUBMISSION_VISIBILITY_GRACE_SEC
+        except (TypeError, ValueError):
+            recent = False
+        if item.get("status") in {"submitting", "submission_unknown"} and recent:
+            return {"status": "submission_unknown", "retry_after_sec": 5, "video_exists": False}
+        if item.get("status") != "awaiting_retry":
+            item["status"] = "awaiting_retry"
+            _save_config(project, cfg)
+        return {
+            "status": "awaiting_retry", "video_exists": False,
+            "error": "服务未找到原任务。可以重试同一生成请求，系统不会分配新的任务标识。",
+        }
+
+
+def _bind_presenter_result(project: Project, cfg: dict, item: dict, job_id: str,
+                           staged: Path, destination: Path) -> None:
+    """Publish the file and its input binding, retaining the old file on error."""
+    backup = staged.with_suffix(".rollback.mp4")
+    had_previous = destination.is_file()
+    if had_previous:
+        try:
+            os.link(destination, backup)
+        except OSError:
+            shutil.copy2(destination, backup)
+    installed = False
+    keep_backup = False
+    try:
+        os.replace(staged, destination)
+        installed = True
+        item["status"] = "done"
+        item["published"] = {
+            "job_id": job_id, "audio_sha256": item.get("audio_sha256"),
+            "source_sha256": item.get("source_sha256"),
+        }
+        item.pop("pending_request", None)
+        _save_config(project, cfg)
+    except Exception:
+        if installed:
+            if had_previous:
+                keep_backup = True
+                os.replace(backup, destination)
+                keep_backup = False
+            else:
+                destination.unlink(missing_ok=True)
+        raise
+    finally:
+        if not keep_backup:
+            try:
+                backup.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not clean presenter backup", exc_info=True)
+
+
 @router.get("/api/projects/{project_id}/digital-human/jobs/{job_id}")
 def get_dh_job(
     project_id: str,
@@ -567,93 +697,101 @@ def get_dh_job(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     project = _project_or_404(db, project_id)
-    owned_entries = (_load_config(project).get("slides") or {}).values()
-    if not any(isinstance(entry, dict) and entry.get("job_id") == job_id for entry in owned_entries):
+    owned = next(((sid, entry) for sid, entry in (_load_config(project).get("slides") or {}).items()
+                  if isinstance(entry, dict) and entry.get("job_id") == job_id), None)
+    if not owned:
         raise HTTPException(status_code=404, detail="当前项目不存在此数字人任务")
+    slide_id, owned_item = owned
+    _assert_safe_slide_id(slide_id)
+    destination = _slide_digi_path(project, slide_id)
+    if (owned_item.get("status") == "done" and (owned_item.get("published") or {}).get("job_id") == job_id
+            and destination.is_file()):
+        cfg = _load_config(project)
+        stale = presenter_source_stale(project.run_dir, cfg, owned_item, slide_id=slide_id)
+        stale = stale or presenter_audio_stale(project.run_dir, owned_item, slide_id)
+        return {"success": True, "job": {
+            "job_id": job_id, "slide_id": slide_id, "status": "done",
+            "video_exists": not stale, "stale": stale,
+        }}
+
     client = get_digital_human_client()
     try:
         job = client.get_job(job_id)
-    except DigitalHumanUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=404, detail=f"任务不存在: {exc}")
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            return {"success": True, "job": {"job_id": job_id, "slide_id": slide_id, **_presenter_not_visible(project, slide_id, job_id)}}
+        raise HTTPException(status_code=503, detail="暂时无法查询数字人任务，请稍后重试") from exc
+    except (DigitalHumanUnavailable, httpx.RequestError) as exc:
+        raise HTTPException(status_code=503, detail="暂时无法查询数字人任务，请稍后重试") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="数字人服务结果格式无效") from exc
 
-    # A completed old job cannot overwrite a newer presenter or audio edit.
-    job_status = job.get("status")
-    if job_status in ("done", "failed"):
-        project = _project_or_404(db, project_id)
-        slide_id = job.get("slide_id")
-        if slide_id:
+    if not isinstance(job, dict) or job.get("slide_id") != slide_id:
+        raise HTTPException(status_code=502, detail="数字人服务返回了与当前页面不匹配的结果")
+    status = job.get("status")
+    if status not in {"done", "failed"}:
+        return {"success": True, "job": job}
+    with project_artifact_lock(project.run_dir):
+        cfg = _load_config(project)
+        item = (cfg.get("slides") or {}).get(slide_id) or {}
+        if item.get("job_id") != job_id:
+            return {"success": True, "job": {**job, "stale": True}}
+        stale = _presenter_inputs_changed(project, cfg, item, slide_id)
+        if stale:
+            item["status"] = stale
+            _save_config(project, cfg)
+            return {"success": True, "job": {**job, "stale": True, "video_exists": False}}
+        if (item.get("published") or {}).get("job_id") == job_id and destination.is_file():
+            return {"success": True, "job": {**job, "status": "done", "video_exists": True}}
+        next_state = "failed" if status == "failed" else "publishing"
+        if item.get("status") != next_state:
+            item["status"] = next_state
+            _save_config(project, cfg)
+    if status == "failed":
+        return {"success": True, "job": job}
+
+    with _claim_presenter_download(project.run_dir, job_id) as claimed:
+        if not claimed:
+            return {"success": True, "job": {**job, "status": "publishing", "video_exists": False, "publication_pending": True}}
+        temporary = destination.with_name(f".{destination.stem}-{uuid.uuid4().hex}.tmp.mp4")
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            client.download_result(job_id, temporary)
+            if not probe_video_metadata(temporary, repo_root=REPO_ROOT):
+                raise ValueError("数字人服务返回的视频无法解码")
             with project_artifact_lock(project.run_dir):
                 cfg = _load_config(project)
-                item = cfg.setdefault("slides", {}).setdefault(slide_id, {})
-                if str(item.get("job_id") or "") != job_id:
-                    return {"success": True, "job": {**job, "stale": True}}
-                if presenter_source_stale(project.run_dir, cfg, item, pending=True, slide_id=slide_id):
-                    item["status"] = "stale_source"
+                item = (cfg.get("slides") or {}).get(slide_id) or {}
+                if item.get("job_id") != job_id:
+                    return {"success": True, "job": {**job, "stale": True, "video_exists": False}}
+                stale = _presenter_inputs_changed(project, cfg, item, slide_id)
+                if stale:
+                    item["status"] = stale
                     _save_config(project, cfg)
                     return {"success": True, "job": {**job, "stale": True, "video_exists": False}}
-                if str(item.get("audio_sha256") or "") != _digi_audio_hash(project, slide_id):
-                    item["status"] = "stale_audio"
-                    _save_config(project, cfg)
-                    return {"success": True, "job": {**job, "stale": True, "video_exists": False}}
-                if ((item.get("published") or {}).get("job_id") == job_id
-                        and _slide_digi_path(project, slide_id).is_file()):
-                    return {"success": True, "job": {**job, "video_exists": True}}
-                item["status"] = job_status if job_status == "failed" else "publishing"
-                _save_config(project, cfg)
-            if job_status == "done":
-                published = False
-                dest = _slide_digi_path(project, slide_id)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                temporary = dest.with_name(f".{dest.stem}-{uuid.uuid4().hex}.tmp.mp4")
-                try:
-                    client.download_result(job_id, temporary)
-                    if not probe_video_metadata(temporary, repo_root=REPO_ROOT):
-                        raise ValueError("数字人服务返回的视频无法解码")
-                    with project_artifact_lock(project.run_dir):
-                        latest = _load_config(project)
-                        latest_item = (latest.get("slides") or {}).get(slide_id) or {}
-                        if (str(latest_item.get("job_id") or "") != job_id
-                                or presenter_source_stale(project.run_dir, latest, latest_item, pending=True, slide_id=slide_id)
-                                or str(latest_item.get("audio_sha256") or "") != _digi_audio_hash(project, slide_id)):
-                            job = {**job, "stale": True}
-                            if str(latest_item.get("job_id") or "") == job_id:
-                                latest_item["status"] = "stale_source"
-                                _save_config(project, latest)
-                        elif ((latest_item.get("published") or {}).get("job_id") == job_id and dest.is_file()):
-                            published = True
-                        else:
-                            os.replace(temporary, dest)
-                            latest_item["status"] = "done"
-                            latest_item["published"] = {
-                                "job_id": job_id,
-                                "audio_sha256": latest_item.get("audio_sha256"),
-                                "source_sha256": latest_item.get("source_sha256"),
-                            }
-                            latest_item.pop("pending_request", None)
-                            _save_config(project, latest)
-                            published = True
-                            resolve_impacts(
-                                project.run_dir,
-                                affected=("digital human media",),
-                                slide_ids=(slide_id,),
-                                snapshot=latest_item.get("impact_snapshot") or [],
-                            )
-                            if slide_id == "full" and latest.get("enabled"):
-                                _mark_digital_human_output_changed(project, db)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("download digi failed: %s", exc)
-                    job = {**job, "publication_error": "数字人视频保存失败，请检查磁盘空间和权限，系统将继续尝试。"}
-                finally:
+                if (item.get("published") or {}).get("job_id") != job_id or not destination.is_file():
+                    _bind_presenter_result(project, cfg, item, job_id, temporary, destination)
                     try:
-                        temporary.unlink()
-                    except FileNotFoundError:
-                        pass
-                job = {**job, "video_exists": published,
-                       "status": "done" if published or job.get("stale") else "publication_failed",
-                       "publication_pending": not published and not job.get("stale")}
-    return {"success": True, "job": job}
+                        resolve_impacts(
+                            project.run_dir, affected=("digital human media",), slide_ids=(slide_id,),
+                            snapshot=item.get("impact_snapshot") or [],
+                        )
+                        if slide_id == "full" and cfg.get("enabled") and cfg.get("mode") == "latentsync":
+                            _mark_digital_human_output_changed(project, db)
+                    except Exception:
+                        logger.exception("Published presenter exists; downstream review update failed")
+        except Exception:
+            logger.exception("Could not publish presenter job %s", job_id)
+            return {"success": True, "job": {
+                **job, "status": "publication_failed", "video_exists": False, "publication_pending": True,
+                "publication_error": "数字人视频保存失败，请检查磁盘空间和权限，系统将继续尝试。",
+            }}
+        finally:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not clean presenter staging file for job %s", job_id, exc_info=True)
+    return {"success": True, "job": {**job, "status": "done", "video_exists": True, "publication_pending": False}}
 
 
 @router.on_event("startup")

@@ -1,4 +1,4 @@
-// Visible Step 6 output workspace: PPTX export, video rendering, persistent-job polling,
+// Visible Step 8 output workspace: PPTX export, video rendering, persistent-job polling,
 // artifact presentation/removal, and playback-speed variants.
 // Shared project state, API helpers, confirmation UI, and workflow refresh live in ui_foundation.js / workflow_state.js / api_client.js.
 
@@ -73,12 +73,13 @@ function showStep8PptxError(title, message) {
 
 function updateStep8LoadingText(stageLabel, elapsedSec, queueAhead) {
   const text = document.getElementById('step8-loading-text');
-  setUiTaskState(text, queueAhead != null ? 'queued' : 'running', text?.textContent || '准备渲染');
+  const queued = queueAhead !== undefined;
+  setUiTaskState(text, queued ? 'queued' : 'running', text?.textContent || '准备渲染');
   if (!text) return;
   // 排队中的渲染任务：显示全局队列位次（queue_ahead 为前面的同类任务数）。
   const loading = document.getElementById('step8-loading');
-  if (loading) loading.dataset.taskState = queueAhead != null ? 'queued' : 'running';
-  if (queueAhead != null) {
+  if (loading) loading.dataset.taskState = queued ? 'queued' : 'running';
+  if (queued) {
     const ahead = Number(queueAhead);
     text.innerText = Number.isFinite(ahead) && ahead > 0 ? `排队中，前面还有 ${ahead} 个渲染任务` : '排队中，等待渲染';
     return;
@@ -94,9 +95,15 @@ async function refreshStep8DigitalHumanStatus(
   projectId = state.currentProject?.id,
   sessionVersion = workspaceNavigationVersion,
 ) {
+  if (!projectId || !isCurrentWorkspaceProject(projectId, sessionVersion)) return null;
+  if (document.documentElement?.dataset?.pptEdition === 'portable') {
+    return { enabled: false, canRender: true, unavailableInEdition: true };
+  }
   const box = document.getElementById('step8-digital-human-status');
   const message = document.getElementById('step8-digital-human-message');
-  if (!projectId || !box || !message || !isCurrentWorkspaceProject(projectId, sessionVersion)) return null;
+  if (!box || !message) {
+    return { enabled: true, canRender: false, unknown: true, message: '数字人状态组件尚未就绪，请重新加载。' };
+  }
   try {
     const panel = window.DigitalHumanPanel;
     if (!panel || typeof panel.getOutputStatus !== 'function') {
@@ -284,7 +291,7 @@ async function loadStep8Data() {
     // 先检查是否有进行中的渲染任务（页面刷新后恢复轮询）
     const statusRes = await API.get(`/api/projects/${projectId}/steps/8/render-status`);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-    if (statusRes.success && (statusRes.status === 'rendering' || statusRes.status === 'queued')) {
+    if (statusRes.success && statusRes.kind !== 'preview' && (statusRes.status === 'rendering' || statusRes.status === 'queued')) {
       document.getElementById('step8-loading').style.display = 'inline-flex';
       if (statusRes.status === 'queued') {
         updateStep8LoadingText(null, 0, statusRes.queue_ahead);
@@ -300,7 +307,7 @@ async function loadStep8Data() {
       }
       return;
     }
-    if (statusRes.success && (statusRes.status === 'interrupted' || statusRes.status === 'error')) {
+    if (statusRes.success && statusRes.kind !== 'preview' && (statusRes.status === 'interrupted' || statusRes.status === 'error')) {
       setStep8OutputError(
         statusRes.status === 'interrupted' ? '视频任务已中断' : '上次视频生成失败',
         statusRes.error || '请重新生成视频。',
@@ -405,6 +412,7 @@ async function runStep8Render() {
     const panel = window.DigitalHumanPanel;
     if (panel?.waitForPendingPersistence) {
       await panel.waitForPendingPersistence();
+      if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     }
     const digitalHumanStatus = await refreshStep8DigitalHumanStatus(projectId, sessionVersion);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
@@ -416,6 +424,7 @@ async function runStep8Render() {
     }
     keepRenderButtonDisabled = true;
   } catch (error) {
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     const message = error?.message || '数字人设置保存失败，请重试。';
     setStep8OutputError('数字人设置未保存', message);
     showToast(`❌ ${message}`, 7000);
@@ -437,7 +446,8 @@ async function runStep8Render() {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     if (res.success && res.task_id) {
       // 异步任务已启动，开始轮询
-      updateStep8LoadingText(res.stage_label, res.elapsed_sec);
+      if (res.status === 'queued') updateStep8LoadingText(null, 0, res.queue_ahead ?? null);
+      else updateStep8LoadingText(res.stage_label, res.elapsed_sec);
       startStep8RenderPolling(res.task_id, projectId, sessionVersion);
     } else if (res.success && res.videos) {
       // 已有渲染任务在进行中，直接显示当前视频列表
@@ -448,6 +458,7 @@ async function runStep8Render() {
       throw new Error(res?.error || res?.detail || '服务器没有返回视频渲染任务编号。');
     }
   } catch(e) {
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     console.error('Step 8 render start failed:', e);
     const message = e?.message || '视频渲染启动失败，请查看项目 logs/pipeline.log。';
     setStep8OutputError('视频渲染失败', message, { showLog: true });
@@ -711,16 +722,28 @@ function showStep8PptxResults(artifacts) {
 }
 
 function deleteStep8Pptx(artifactId) {
-  if (!artifactId) return;
-  showCustomConfirm(
+  const projectId = state.currentProject?.id;
+  const sessionVersion = workspaceNavigationVersion;
+  if (!artifactId || !isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  return showCustomConfirm(
     '删除 PPTX',
     '确定删除这个本地 PPTX 文件吗？删除后无法恢复。',
     async () => {
-      const res = await API.delete(
-        `/api/projects/${state.currentProject.id}/exports/${encodeURIComponent(artifactId)}`,
-      );
-      showStep8PptxResults(res.artifacts || []);
-      showToast('PPTX 已删除。');
+      if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+      try {
+        const res = await API.fetch(
+          `/api/projects/${encodeURIComponent(projectId)}/exports/${encodeURIComponent(artifactId)}`,
+          { method: 'DELETE', silent: true },
+        );
+        if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+        if (!res.success) throw new Error(res.detail || '删除 PPTX 失败。');
+        showStep8PptxResults(res.artifacts || []);
+        showToast('PPTX 已删除。');
+      } catch (error) {
+        if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
+          showToast(`删除 PPTX 失败：${error.message}`, 7000);
+        }
+      }
     }, null, { danger: true, confirm: '删除 PPTX' },
   );
 }
@@ -733,12 +756,17 @@ function showStep8VideoResult(videos) {
   if (!items.length) {
     list.innerHTML = '<div class="soft-outline step6-empty-state ws-empty">暂无渲染记录。</div>';
   } else {
+    const firstFull = items.findIndex(item => item.kind === 'full' && item.is_current);
+    const primary = firstFull >= 0 ? firstFull : items.findIndex(item => item.kind === 'full' || (!item.kind && !item.is_speed_variant));
+    let history = 0;
     list.innerHTML = items.map((item, idx) => {
+      const label = item.kind === 'preview' ? '单页预览 (.MP4)' : item.is_speed_variant
+        ? '调速视频 (.MP4)' : idx === primary ? '成片视频 (.MP4)' : `历史版本 ${++history}`;
       const url = `${item.url}?t=${Date.now()}`;
       const created = item.created_at ? new Date(item.created_at).toLocaleString() : '';
       const playbackRate = Number(item.playback_rate || 1);
       const speedLabel = `${playbackRate.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}×`;
-      const totalElapsed = idx === 0
+      const totalElapsed = idx === primary
         ? formatProjectTotalElapsed(item.project_total_elapsed_sec)
         : '';
       const artifactBadge = item.artifact_state === 'current'
@@ -752,7 +780,7 @@ function showStep8VideoResult(videos) {
         <div class="step8-video-card">
           <div class="step8-video-card-head">
             <strong>
-              ${idx === 0 ? '成片视频 (.MP4)' : `历史版本 ${idx + 1}`}
+              ${label}
               <span class="step8-video-metadata" hidden></span>
               ${item.is_speed_variant ? `<span class="step8-speed-badge">${escHtml(speedLabel)} 调速版</span>` : ''}
               ${totalElapsed ? `<span class="step8-video-total-elapsed">总耗时：${escHtml(totalElapsed)}</span>` : ''}
@@ -805,7 +833,9 @@ function showStep8VideoResult(videos) {
 }
 
 async function generateStep8SpeedVideo(filename, speed, button) {
-  if (!filename || !Number.isFinite(speed)) return;
+  const projectId = state.currentProject?.id;
+  const sessionVersion = workspaceNavigationVersion;
+  if (!filename || !Number.isFinite(speed) || !isCurrentWorkspaceProject(projectId, sessionVersion)) return;
   if (Math.abs(speed - 1) < 0.001) {
     showToast('当前是 1× 原速，直接点击“下载 MP4”即可。');
     return;
@@ -817,15 +847,18 @@ async function generateStep8SpeedVideo(filename, speed, button) {
   }
   try {
     const res = await API.post(
-      `/api/projects/${state.currentProject.id}/videos/${encodeURIComponent(filename)}/speed`,
-      { speed },
+      `/api/projects/${encodeURIComponent(projectId)}/videos/${encodeURIComponent(filename)}/speed`,
+      { speed }, { silent: true },
     );
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     if (res.success) {
       showStep8VideoResult(res.videos || (res.video ? [res.video] : []));
       showToast(`已生成 ${speed}× 调速版，下载按钮会下载调速后的 MP4。`);
     }
   } catch (error) {
-    showToast(`调速视频生成失败：${error.message}`, 7000);
+    if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
+      showToast(`调速视频生成失败：${error.message}`, 7000);
+    }
   } finally {
     if (button?.isConnected) {
       button.disabled = false;
@@ -835,23 +868,41 @@ async function generateStep8SpeedVideo(filename, speed, button) {
 }
 
 function deleteStep8Video(filename) {
-  if (!filename) return;
-  showCustomConfirm(
+  const projectId = state.currentProject?.id;
+  const sessionVersion = workspaceNavigationVersion;
+  const owns = () => isCurrentWorkspaceProject(projectId, sessionVersion);
+  if (!filename || !owns()) return;
+  return showCustomConfirm(
     '删除渲染视频',
     `确定删除本地视频 ${filename} 吗？删除后无法恢复。`,
     async () => {
-      // 释放浏览器中所有 <video> 元素对文件的占用（Windows 下必须）
-      document.querySelectorAll('video').forEach(v => {
-        try { v.pause(); } catch (e) {}
-        v.removeAttribute('src');
-        try { v.load(); } catch (e) {}
-      });
-      // 等待一小段时间让浏览器释放文件句柄
-      await new Promise(r => setTimeout(r, 300));
-      const res = await API.delete(`/api/projects/${state.currentProject.id}/videos/${encodeURIComponent(filename)}`);
-      if (res.success) {
+      if (!owns()) return;
+      // Release only players of this exact file before asking Windows to unlink.
+      const players = [...document.querySelectorAll('#step8-video-list video[data-video-filename]')]
+        .filter(video => video.dataset.videoFilename === filename);
+      const sources = players.map(video => [video, video.getAttribute('src')]);
+      for (const [video] of sources) {
+        try { video.pause(); } catch (_) {}
+        video.removeAttribute('src');
+        try { video.load(); } catch (_) {}
+      }
+      if (players.length) await new Promise(resolve => setTimeout(resolve, 300));
+      if (!owns()) return;
+      try {
+        const res = await API.fetch(
+          `/api/projects/${encodeURIComponent(projectId)}/videos/${encodeURIComponent(filename)}`,
+          { method: 'DELETE', silent: true },
+        );
+        if (!owns()) return;
+        if (!res.success) throw new Error(res.detail || '删除视频失败。');
         showStep8VideoResult(res.videos || []);
         showToast('本地视频已删除。');
+      } catch (error) {
+        if (!owns()) return;
+        for (const [video, source] of sources) {
+          if (source && video.isConnected) video.setAttribute('src', source);
+        }
+        showToast(`删除视频失败：${error.message}`, 7000);
       }
     }, null, { danger: true, confirm: '删除视频' }
   );

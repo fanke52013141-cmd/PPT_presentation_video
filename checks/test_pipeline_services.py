@@ -105,9 +105,12 @@ def test_pipeline_facade_dispatches_through_explicit_operation_groups() -> None:
         ("project-1",),
         {"slide_id": "slide-1", "prompt": "prompt", "preview": False, "db": db},
     )
+    from mask_manifest_service import mask_manifest_digest
+
+    assert calls[7] == ("repair_mask_manifest", (project,), {"db": db})
     assert calls[8] == (
         "build_mask_assets",
-        (project, {"slides": []}),
+        (project, {"slides": [], "expected_manifest_sha256": mask_manifest_digest({"slides": []})}),
         {"build_assets": True, "db": db},
     )
     # [参数顺序修正 20260904] confirm_audio 实际调用为 (project_id, db, payload)。
@@ -125,3 +128,34 @@ def test_pipeline_facade_source_has_no_server_module_dependency() -> None:
     assert "ModuleType" not in source
     assert "server_module" not in source
     assert "self.server" not in source
+
+
+def test_production_audio_facade_passes_current_owner_and_defers_timeline(monkeypatch) -> None:
+    import generation_control
+    import server
+    import tts_service
+    from pipeline_services import get_project_pipeline_services
+
+    assert server.app
+    project_id = "fixture-audio-owner"
+    calls = []
+
+    def synthesize(pid, _db, *, bind_timeline=True):
+        calls.append(("synthesize", pid, bind_timeline, generation_control.status(pid, "tts")["active"]))
+        return {"success": True}
+
+    def confirm(pid, *, db, payload):
+        calls.append(("confirm", pid, payload["confirmation_mode"], generation_control.status(pid, "tts")["active"]))
+        return {"success": True}
+
+    monkeypatch.setattr(tts_service, "synthesize_tts_resumable", synthesize)
+    monkeypatch.setattr(tts_service, "confirm_tts_audio", confirm)
+    facade = get_project_pipeline_services(object(), project_id)
+    with generation_control.operation(project_id, "tts") as operation_id:
+        assert facade.synthesize_audio(bind_timeline=False, operation_id=operation_id)["success"]
+        assert facade.confirm_audio(operation_id=operation_id)["success"]
+    assert calls == [
+        ("synthesize", project_id, False, True),
+        ("confirm", project_id, "automatic_technical", True),
+    ]
+    assert not generation_control.status(project_id, "tts")["active"]

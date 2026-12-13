@@ -23,6 +23,8 @@ def present_artifact_as_text(artifact: dict[str, Any]) -> dict[str, Any]:
         lines.append(f"Slide: {artifact['slide_id']}")
     if artifact.get("revision"):
         lines.append(f"Revision: {artifact['revision']}")
+    if artifact.get("sha256"):
+        lines.append(f"SHA-256: {artifact['sha256']}")
     if artifact.get("download_url"):
         lines.append(f"Download: {artifact['download_url']}")
     return {"type": "text", "text": "\n".join(lines)}
@@ -39,8 +41,10 @@ def present_artifact_list_as_text(
         sid = a.get("slide_id", "-")
         lines.append(
             f"- [{a.get('artifact_type', '?')}] {a.get('filename', '?')} "
-            f"(slide={sid}, id={a.get('artifact_id', '?')[:12]}...)"
+            f"(slide={sid}, id={a.get('artifact_id', '?')})"
         )
+        if a.get("resource_uri"):
+            lines.append(f"  {a['resource_uri']}")
     return {"type": "text", "text": "\n".join(lines)}
 
 
@@ -51,8 +55,19 @@ def present_operation_status(op: dict[str, Any]) -> dict[str, Any]:
         f"Type: {op.get('operation_type', 'N/A')}",
         f"Status: {op.get('status', 'N/A')}",
     ]
-    if op.get("stage"):
-        lines.append(f"Stage: {op['stage']}")
+    stage = op.get("current_stage") or op.get("stage")
+    if stage:
+        lines.append(f"Stage: {stage}")
+    if op.get("review_checkpoint"):
+        lines.append(f"Review checkpoint: {op['review_checkpoint']}")
+        revision = op.get("review_revision")
+        if revision is not None:
+            lines.append(f"Review revision: {revision}")
+        if op.get("review_decision"):
+            lines.append(f"Review decision: {op['review_decision']}")
+    candidate = op.get("candidate_video")
+    if isinstance(candidate, dict) and candidate.get("url"):
+        lines.append(f"Video pending approval: {candidate['url']}")
     if op.get("progress") is not None:
         lines.append(f"Progress: {op['progress']}%")
     if op.get("message"):

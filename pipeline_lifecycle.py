@@ -73,7 +73,7 @@ def read_json_file(path: str | Path) -> Any:
         return None
 
 
-def write_json_atomic(path: str | Path, payload: Any) -> None:
+def write_json_atomic(path: str | Path, payload: Any, *, owner_only: bool = False) -> None:
     """Write JSON through a same-directory temporary file and atomic replace.
 
     原子替换持续失败时保留原目标文件并向上抛出异常：退化为对目标文件
@@ -92,7 +92,12 @@ def write_json_atomic(path: str | Path, payload: Any) -> None:
         last_error: OSError | None = None
         for attempt in range(4):
             try:
-                with temporary.open("w", encoding="utf-8", newline="\n") as file:
+                def private_opener(name: str, flags: int) -> int:
+                    return os.open(name, flags | os.O_EXCL, 0o600)
+                with open(
+                    temporary, "w", encoding="utf-8", newline="\n",
+                    opener=private_opener if owner_only else None,
+                ) as file:
                     file.write(content)
                     file.flush()
                     os.fsync(file.fileno())

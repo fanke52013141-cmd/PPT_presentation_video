@@ -48,7 +48,9 @@ def test_mcp_prefers_agent_api_key_environment(monkeypatch):
 
     server = MCPServer(base_url="http://mock")
 
-    assert server.app_token == "agent-key"
+    assert server.client.agent_token == "agent-key"
+    assert server.client.app_token == "legacy-key"
+    assert server.client.authentication_headers() == {"X-Agent-Token": "agent-key", "X-App-Token": "legacy-key"}
 
 
 class TestInitialize:

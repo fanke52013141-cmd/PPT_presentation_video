@@ -7,18 +7,17 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker
 from database_migrations import run_migrations
+from repository_paths import DATA_DIR
 
 logger = logging.getLogger("PPTStudio.Database")
 
-DB_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "data"))
-os.makedirs(DB_DIR, exist_ok=True)
+DB_DIR = DATA_DIR
 # 数据库文件位置可用 PPT_STUDIO_DB_PATH 覆盖，默认仍是 data/projects.db。
 # 用途：测试套件与真实项目库隔离（见 checks/conftest.py）、备份校验、
 # 并行多环境。生产启动路径不设置该变量，行为不变。
 DB_PATH = os.path.abspath(
     os.environ.get("PPT_STUDIO_DB_PATH") or os.path.join(DB_DIR, "projects.db")
 )
-os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
 DATABASE_URL = f"sqlite:///{DB_PATH}"
 
 engine = create_engine(
@@ -64,7 +63,7 @@ class Project(Base):
     chapter_id = Column(String, nullable=True, index=True)
     # 项目在所属章节/课程未分配区中的排序
     sort_order = Column(Integer, default=0)
-    # Agent 侧乐观锁版本号：每次 Agent 可见变更 +1（Web UI 路径不递增）
+    # 乐观锁：Web/Agent 共享元数据命令，声明版本保护的编辑递增。
     revision = Column(Integer, nullable=False, default=0)
     # Agent 侧审查策略：none / images_and_video / all_stages
     review_policy = Column(String, nullable=False, default="none")
@@ -191,10 +190,6 @@ DEFAULT_SETTINGS = {
     "tts_pitch": "0",
 }
 
-LEGACY_DEFAULTS = {
-    "llm_max_tokens": ("16000", "30000"),
-    "tts_speed": ("1.0", "1.2"),
-}
 
 
 class ArtifactRecord(Base):
@@ -263,6 +258,7 @@ class AgentIdempotencyRecord(Base):
 
 # 初始化数据库结构
 def init_db():
+    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     # 默认使用 WAL 模式：读写并发、写不阻塞读，适合本地一键生成 + 后台渲染 + HTTP 并发。
     # TRAE 沙箱环境下 WAL 文件写入不可靠（disk I/O error），可通过环境变量
     # PPT_STUDIO_JOURNAL_MODE=DELETE 回退到 DELETE 模式。
@@ -288,10 +284,8 @@ def init_db():
         )
         db.execute(statement.on_conflict_do_nothing(index_elements=["key"]))
 
-        for key, (old_value, new_value) in LEGACY_DEFAULTS.items():
-            existing = db.query(Setting).filter(Setting.key == key).first()
-            if existing and existing.value == old_value:
-                existing.value = new_value
+        # Existing values may match a previous default by user choice.
+        # Never infer that provenance from the value itself at startup.
         db.commit()
     finally:
         db.close()

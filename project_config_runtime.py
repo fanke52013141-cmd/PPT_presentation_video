@@ -1,9 +1,9 @@
 """Safe access to a project's current reusable creation configuration.
 
-The project file records which reusable configuration was selected. Runtime
-services resolve that package's single current value so edits apply to every
-referencing project. The saved payload remains only as a legacy fallback for
-isolated tools where the registry is not configured.
+Active packages follow their current values plus explicit project overrides.
+Archived packages are no longer selectable; existing projects use their saved
+effective snapshot. An unreadable snapshot for a bound project is an explicit
+configuration error, never a switch to unrelated global provider settings.
 """
 
 from __future__ import annotations
@@ -53,14 +53,7 @@ def project_config_path(project: Any) -> Path | None:
     return Path(run_dir) / "planning" / PROJECT_CONFIG_FILENAME
 
 
-def load_project_config(project: Any) -> dict[str, Any] | None:
-    """Load the selected package's current value, or ``None`` for legacy projects.
-
-    This intentionally suppresses filesystem and JSON errors.  A configuration
-    snapshot must never make an existing project unusable; individual runtime
-    services fall back to their existing global settings when it is unavailable.
-    The returned value is copied so consumers cannot mutate a cached payload.
-    """
+def _read_project_snapshot(project: Any) -> dict[str, Any] | None:
     path = project_config_path(project)
     if path is None:
         return None
@@ -73,33 +66,63 @@ def load_project_config(project: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     payload = raw.get("payload")
-    if not isinstance(payload, dict):
-        return None
-    if not isinstance(payload.get("schema_version"), str):
-        return None
-    package_id = getattr(project, "creation_config_package_id", None)
-    account_id = str(getattr(project, "account_id", "default") or "default")
-    if isinstance(package_id, str) and package_id.strip():
-        try:
-            from account_context import account_scope
-            import creation_config_service
+    return raw if isinstance(payload, dict) and isinstance(payload.get("schema_version"), str) else None
 
-            with account_scope(account_id):
-                current = creation_config_service.resolve_creation_config(
-                    package_id.strip(), version=None, overrides={}
-                )
-            if isinstance(current, dict) and isinstance(current.get("payload"), dict):
+
+def _legacy_override_delta(base: dict[str, Any], effective: dict[str, Any]) -> dict[str, Any]:
+    """Recover a legacy project's overrides when its original source is identifiable."""
+    return {
+        key: _legacy_override_delta(base[key], value)
+        if isinstance(value, dict) and isinstance(base.get(key), dict)
+        else value
+        for key, value in effective.items() if key not in base or base[key] != value
+    }
+
+
+def load_project_config(project: Any) -> dict[str, Any] | None:
+    """Read the effective payload without rewriting the source or project snapshot."""
+    raw = _read_project_snapshot(project)
+    bound_package = getattr(project, "creation_config_package_id", None)
+    package_id = bound_package.strip() if isinstance(bound_package, str) else ""
+    if not package_id:
+        return deepcopy(raw)
+    if raw is None:
+        raise ProjectConfigBindingError(
+            f"项目的创作配置快照缺失或不可读：{package_id}；请恢复项目配置或重新绑定"
+        )
+    if raw.get("package_id") not in (None, "", package_id):
+        raise ProjectConfigBindingError(f"项目快照与创作配置绑定不匹配：{package_id}")
+
+    from account_context import account_scope
+    import creation_config_service
+
+    overrides = raw.get("project_overrides")
+    if "project_overrides" in raw and not isinstance(overrides, dict):
+        raise ProjectConfigBindingError(f"项目的创作配置覆盖项不可读：{package_id}")
+    try:
+        account_id = str(getattr(project, "account_id", "default") or "default")
+        with account_scope(account_id):
+            if isinstance(overrides, dict):
+                return deepcopy(creation_config_service.resolve_creation_config(
+                    package_id, overrides=overrides,
+                ))
+            current = creation_config_service.resolve_creation_config(package_id, overrides={})
+            source_hash = raw.get("source_content_hash")
+            if not source_hash or raw.get("content_hash") == source_hash:
                 return deepcopy(current)
-        except RuntimeError:
-            # Unit tests and isolated tools may intentionally omit the live
-            # configuration registry; only those environments use the legacy
-            # snapshot fallback.
-            pass
-        except Exception as exc:
-            raise ProjectConfigBindingError(
-                f"当前创作设置不可用: {package_id}"
-            ) from exc
-    return deepcopy(raw)
+            if current.get("source_content_hash") != source_hash:
+                # We cannot infer which old values were explicit overrides
+                # without the original base. Preserve the frozen working
+                # configuration instead of discarding user choices.
+                return deepcopy(raw)
+            overrides = _legacy_override_delta(current["payload"], raw["payload"])
+            return deepcopy(creation_config_service.resolve_creation_config(
+                package_id, overrides=overrides,
+            ))
+    except (creation_config_service.CreationConfigArchived, creation_config_service.CreationConfigNotConfigured):
+        return deepcopy(raw)
+    except Exception as exc:
+        raise ProjectConfigBindingError(f"当前创作设置不可用: {package_id}") from exc
 
 
 def get_config_value(

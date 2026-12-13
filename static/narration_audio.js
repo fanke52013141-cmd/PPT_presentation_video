@@ -10,6 +10,15 @@ let narrationData = null;
 // 归属由 loadStep6Data/initStep6Narration 绑定，随 resetStep6ProjectState 清空。
 let narrationProjectScope = null;
 const step6LocallyEditedSlides = new Set();
+let step6NarrationDigest;
+let step6EditRevision = 0;
+let step6SavedRevision = 0;
+
+function hasStep6PendingEdits() {
+  return step6EditRevision !== step6SavedRevision
+    || Boolean(state.step6AutoSaveTimer || state.step6AutoSavePromise);
+}
+window.hasStep6PendingEdits = hasStep6PendingEdits;
 
 function bindStep6ProjectScope(projectId, sessionVersion) {
   narrationProjectScope = { projectId, sessionVersion };
@@ -24,22 +33,32 @@ function resetStep6ProjectState() {
   state.step6AutoSavePromise = null;
   narrationData = null;
   narrationProjectScope = null;
+  step6NarrationDigest = undefined;
+  step6EditRevision = step6SavedRevision = 0;
+  const annotateBtn = document.getElementById('step6-btn-ai-annotate');
+  if (annotateBtn) annotateBtn.disabled = false;
   step6LocallyEditedSlides.clear();
   const status = document.getElementById('step6-autosave-status');
   const lane = document.getElementById('step6-async-feedback');
   if (status && lane) { lane.appendChild(status); status.textContent = ''; }
+  syncStep7GenerationControls({ clearObserved: true });
   setStep6NextState('打开项目后检查音频。');
 }
 window.resetStep6ProjectState = resetStep6ProjectState;
 // 供工作区导航在切换/退出项目前冲刷防抖窗口内的旁白编辑。
 window.flushStep6Autosave = flushStep6Autosave;
+window.flushStep6PendingEdits = flushStep6PendingEdits;
 
 async function loadStep6Data() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
+  const revision = step6EditRevision;
   const res = await API.get(`/api/projects/${projectId}/steps/6/result`);
-  if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  if (!isCurrentWorkspaceProject(projectId, sessionVersion)
+    || (narrationProjectScope?.projectId === projectId
+      && (revision !== step6EditRevision || hasStep6PendingEdits()))) return;
+  step6NarrationDigest = res.narration_sha256;
   if (res.success && res.beats) {
     narrationData = res.beats;
     bindStep6ProjectScope(projectId, sessionVersion);
@@ -62,6 +81,7 @@ async function initStep6Narration() {
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
   if (res.success) {
     narrationData = res.beats;
+    step6NarrationDigest = res.narration_sha256;
     bindStep6ProjectScope(projectId, sessionVersion);
     normalizeStep6Data();
     updateStep6AutosaveStatus('已同步模板');
@@ -144,17 +164,16 @@ async function annotateStep6Narration() {
     clearTimeout(state.step6AutoSaveTimer);
     state.step6AutoSaveTimer = null;
   }
-  if (state.step6AutoSavePromise) {
-    try {
-      await state.step6AutoSavePromise;
-    } catch (error) {
-      // The annotation request below contains the latest editor state.
-    }
+  while (state.step6AutoSavePromise && isCurrentWorkspaceProject(projectId, sessionVersion)) {
+    await state.step6AutoSavePromise;
   }
   // 等待初始化/保存期间可能已切换项目：归属不符就放弃本次标注。
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
   saveStep6CurrentState();
   normalizeStep6Data();
+  const revision = step6EditRevision;
+  const baseline = step6NarrationDigest;
+  const payload = { ...narrationData, expected_narration_sha256: baseline };
   const btn = document.getElementById('step6-btn-ai-annotate');
   try {
     if (btn) btn.disabled = true;
@@ -163,13 +182,23 @@ async function annotateStep6Narration() {
     // AI 标注逐句段调用 LLM，可能超过 2 分钟，给足前端超时。
     const res = await API.post(
       `/api/projects/${projectId}/steps/6/annotate`,
-      narrationData,
-      { timeoutMs: 300000 },
+      payload,
+      { timeoutMs: 300000, silent: true },
     );
     // 标注请求最长 5 分钟：响应回来时必须重新核对归属，否则 A 项目的
     // 标注结果会渲染进当前已切换到的 B 项目工作区。
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     if (res.success && res.beats) {
+      if (step6NarrationDigest === baseline && 'narration_sha256' in res) {
+        step6NarrationDigest = res.narration_sha256;
+      }
+      if (step6EditRevision !== revision) {
+        // Retain newer local text even when the server finished first. Use
+        // the returned base only if no other local save advanced it.
+        if (step6EditRevision !== step6SavedRevision) scheduleStep6Autosave();
+        return;
+      }
+      step6SavedRevision = revision;
       narrationData = res.beats;
       bindStep6ProjectScope(projectId, sessionVersion);
       normalizeStep6Data();
@@ -181,9 +210,11 @@ async function annotateStep6Narration() {
   } catch (e) {
     if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
       updateStep6AutosaveStatus('AI 标注失败');
+      showToast(e?.message || 'AI 标注失败，请重试。');
+      if (step6EditRevision !== step6SavedRevision && !state.step6AutoSaveTimer) scheduleStep6Autosave();
     }
   } finally {
-    if (btn) btn.disabled = false;
+    if (btn && state.currentProject?.id === projectId) btn.disabled = false;
   }
 }
 
@@ -225,13 +256,7 @@ function normalizeStep6Data() {
   }
   narrationData.slides.forEach(slide => {
     if (!Array.isArray(slide.beats)) slide.beats = [];
-    const seen = new Set();
-    slide.beats = slide.beats.map(normalizeStep6Beat).filter(Boolean).filter(beat => {
-      const key = narrationDedupeKey(beat.spoken_text || beat.tts_text || beat.source_text || '');
-      if (key && seen.has(key)) return false;
-      if (key) seen.add(key);
-      return true;
-    });
+    slide.beats = slide.beats.map(normalizeStep6Beat).filter(Boolean);
   });
   if (state.activeSlideIndex >= narrationData.slides.length) {
     state.activeSlideIndex = Math.max(0, narrationData.slides.length - 1);
@@ -280,7 +305,7 @@ function setStep6NextState(reason = '') {
   const next = document.getElementById('step6-btn-audio-confirm-next');
   if (next) {
     next.dataset.inputBlocked = reason ? 'true' : 'false';
-    next.disabled = Boolean(reason) || next.dataset.generationBusy === 'true';
+    next.disabled = Boolean(reason) || step7IsBusy();
   }
 }
 
@@ -300,8 +325,6 @@ function showStep6AudioReadiness(audioStatus) {
     const location = unmet.length ? '第 ' + unmet.slice(0, 4).join('、')
       + (unmet.length > 4 ? ' 等 ' + unmet.length : '') + ' 页' : '部分页面';
     setStep6NextState(location + '音频未就绪。请生成或更新，再逐页试听。');
-  } else if (state.currentProject?.step_status?.['7'] === 'pending_reconfirmation') {
-    setStep6NextState('音频已变更。请先更新音频，再进入勾画标注。');
   } else {
     setStep6NextState('');
   }
@@ -351,7 +374,7 @@ function renderStep6Workspace() {
       const row = document.createElement('div');
       row.className = 'step6-beat-row';
       row.innerHTML = `
-        <textarea class="step6-tts-input" rows="1" data-slide-index="${slideIndex}" data-beat-index="${beatIndex}" aria-label="${escHtml(slide.slide_id)} 旁白" placeholder="输入旁白文本，可保留停顿和语气标记">${escHtml(beat.tts_text || beat.spoken_text || '')}</textarea>
+        <textarea class="step6-tts-input" rows="1" data-slide-id="${escHtml(slide.slide_id)}" data-beat-id="${escHtml(beat.id)}" aria-label="${escHtml(slide.slide_id)} 旁白" placeholder="输入旁白文本，可保留停顿和语气标记">${escHtml(beat.tts_text || beat.spoken_text || '')}</textarea>
       `;
       const textarea = row.querySelector('textarea');
       textarea.addEventListener('input', (event) => {
@@ -360,7 +383,7 @@ function renderStep6Workspace() {
         if (saveStatus && !slideRow.contains(saveStatus)) {
           slideRow.querySelector('.step6-slide-heading')?.appendChild(saveStatus);
         }
-        updateNarrationBeatText(slideIndex, beatIndex, event.target.value);
+        updateNarrationBeatText(slide.slide_id, beat.id, event.target.value);
       });
       beatsContainer.appendChild(row);
       autoResizeNarrationTextarea(textarea);
@@ -384,10 +407,18 @@ function _resizeNarrationTextarea(textarea) {
   textarea.style.height = `${newHeight}px`;
 }
 
-function updateNarrationBeatText(slideIndex, beatIndex, val) {
-  const slide = narrationData.slides[slideIndex];
-  if (slide && slide.beats[beatIndex]) {
-    if (String(slide.beats[beatIndex].tts_text || '').trim() !== String(val).trim()) {
+function narrationEditorTarget(slideRef, beatRef) {
+  const slides = narrationData?.slides || [];
+  const slide = typeof slideRef === 'number' ? slides[slideRef] : slides.find(row => row.slide_id === slideRef);
+  const beat = typeof beatRef === 'number' ? slide?.beats?.[beatRef] : slide?.beats?.find(row => row.id === beatRef);
+  return { slide, beat };
+}
+
+function updateNarrationBeatText(slideRef, beatRef, val) {
+  const { slide, beat } = narrationEditorTarget(slideRef, beatRef);
+  if (slide && beat) {
+    if (String(beat.tts_text || '').trim() !== String(val).trim()) {
+      ++step6EditRevision;
       step6LocallyEditedSlides.add(slide.slide_id);
       const card = [...document.querySelectorAll('.step6-slide-row')]
         .find(row => row.dataset.slideId === slide.slide_id);
@@ -396,9 +427,9 @@ function updateNarrationBeatText(slideIndex, beatIndex, val) {
           audio_exists: true, stale: true,
         });
       }
-      setStep6NextState('第 ' + (slideIndex + 1) + ' 页旁白已修改；试听前请更新音频。');
+      setStep6NextState('第 ' + (narrationData.slides.indexOf(slide) + 1) + ' 页旁白已修改；试听前请更新音频。');
     }
-    syncStep6BeatText(slide.beats[beatIndex], val);
+    syncStep6BeatText(beat, val);
     scheduleStep6Autosave();
   }
 }
@@ -407,10 +438,10 @@ function saveStep6CurrentState() {
   const list = document.getElementById('step6-beats-list');
   if (!list || !narrationData?.slides) return;
   list.querySelectorAll('.step6-tts-input').forEach(ta => {
-    const slideIdx = Number(ta.dataset.slideIndex);
-    const beatIdx = Number(ta.dataset.beatIndex);
-    const beat = narrationData.slides?.[slideIdx]?.beats?.[beatIdx];
-    if (beat) {
+    const { slide, beat } = narrationEditorTarget(ta.dataset.slideId, ta.dataset.beatId);
+    if (beat && String(beat.tts_text || '').trim() !== String(ta.value).trim()) {
+      ++step6EditRevision;
+      step6LocallyEditedSlides.add(slide.slide_id);
       syncStep6BeatText(beat, ta.value);
     }
   });
@@ -435,6 +466,21 @@ function scheduleStep6Autosave() {
     if (narrationProjectScope?.projectId !== scope.projectId) return;
     saveStep6Narration({ silent: true, scope });
   }, 700);
+}
+
+async function flushStep6PendingEdits() {
+  try {
+    while (hasStep6PendingEdits()) {
+      if (state.step6AutoSavePromise) {
+        if (!(await state.step6AutoSavePromise)) return false;
+        continue;
+      }
+      if (!(await flushStep6Autosave({ userInitiated: false }))) return false;
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 async function flushStep6Autosave(options = {}) {
@@ -476,56 +522,81 @@ async function saveStep6Narration(options = {}) {
     });
     if (!confirmed) return false;
   }
-  if (state.step6AutoSavePromise) {
-    try {
-      await state.step6AutoSavePromise;
-    } catch (error) {
-      // Retry below with the newest editor snapshot.
-    }
+  while (state.step6AutoSavePromise && narrationProjectScope?.projectId === scope.projectId) {
+    await state.step6AutoSavePromise;
   }
   // 归属复查：等待前一个保存期间可能已切换项目并重置旁白状态（narrationData
   // 已被 resetStep6ProjectState 清空或重绑到新项目），此时绝不能再按旧快照保存。
   if (narrationProjectScope?.projectId !== scope.projectId) return false;
   saveStep6CurrentState();
   normalizeStep6Data();
-  const payload = JSON.parse(JSON.stringify(narrationData));
+  const revision = step6EditRevision;
+  const payload = JSON.parse(JSON.stringify({ ...narrationData,
+    expected_narration_sha256: step6NarrationDigest }));
   if (!silent) showToast('💾 正在保存并校验台词信息...');
-  // 请求目标固定为调度时的项目：即使保存等待期间切到 B，这次 PUT 仍指向
-  // 原 project（其自身的编辑写回其自身），绝不读 state.currentProject。
-  const savePromise = putStep6NarrationWithRetry(scope.projectId, payload);
-  state.step6AutoSavePromise = savePromise;
-  try {
-    const res = await savePromise;
-    if (res.success) {
-      // 成功提示只影响当前仍在原项目工作区时的界面；切换后静默收敛。
+  const savePromise = (async () => {
+    try {
+      const res = await putStep6NarrationWithRetry(scope.projectId, payload);
+      if (!res.success) throw new Error(res.message || '无法保存旁白');
+      if (narrationProjectScope?.projectId === scope.projectId) {
+        step6SavedRevision = revision;
+        if ('narration_sha256' in res) step6NarrationDigest = res.narration_sha256;
+      }
       if (isCurrentWorkspaceProject(scope.projectId, scope.sessionVersion)) {
-        updateStep6AutosaveStatus('已自动保存');
-        if (!silent) showToast('🎉 演讲稿修改保存成功！');
+        updateStep6AutosaveStatus(step6EditRevision === revision ? '已自动保存' : '自动保存中...');
+        if (!silent) showToast('演讲稿修改保存成功。');
         refreshCurrentProjectStatus(6).catch(() => {});
         if (document.querySelector('#page-workspace .step-item.active[data-step="6"]')) {
           void loadStep7Data().catch(() => {});
         }
       }
       return true;
+    } catch (e) {
+      if (isCurrentWorkspaceProject(scope.projectId, scope.sessionVersion)) {
+        updateStep6AutosaveStatus('保存失败，修改已保留');
+        showToast(e.status === 409
+          ? '旁白已在其他位置更新，未覆盖原稿。请复制目前修改，再重新打开核对。'
+          : `演讲稿保存失败：${e.message || '网络连接中断'}`);
+      }
+      return false;
     }
-  } catch (e) {
-    if (isCurrentWorkspaceProject(scope.projectId, scope.sessionVersion)) {
-      updateStep6AutosaveStatus('保存失败，请重试');
-      showToast(`❌ 演讲稿保存失败：${e.message || '网络连接中断'}`);
-    }
-    return false;
+  })();
+  state.step6AutoSavePromise = savePromise;
+  try {
+    return await savePromise;
   } finally {
-    if (state.step6AutoSavePromise === savePromise) {
-      state.step6AutoSavePromise = null;
-    }
+    if (state.step6AutoSavePromise === savePromise) state.step6AutoSavePromise = null;
   }
-  return false;
 }
 
-// ==================== 可见步骤 6 的音频阶段（内部步骤 7） ====================
+// ==================== 可见步骤 5 的音频阶段（内部步骤 7） ====================
 
 // 本次合成任务的目标页：这些卡片显示「生成中」，任务结束后清空并重取状态。
-let step7ActiveTtsSlides = new Set();
+const step7LocalJobs = new Map();
+let step7ObservedBusy = null;
+
+function step7IsBusy(projectId = state.currentProject?.id) {
+  return step7LocalJobs.has(projectId) || step7ObservedBusy === projectId;
+}
+
+function step7SlideGenerating(slideId) {
+  return step7LocalJobs.get(state.currentProject?.id)?.targetSlides.has(slideId) === true;
+}
+
+function syncStep7GenerationControls({ clearObserved = false } = {}) {
+  if (clearObserved) step7ObservedBusy = null;
+  const busy = step7IsBusy();
+  for (const id of ['step7-btn-synthesize', 'step6-btn-save-and-tts', 'step7-btn-force-all']) {
+    const button = document.getElementById(id);
+    if (button) button.disabled = busy;
+  }
+  const confirm = document.getElementById('step6-btn-audio-confirm-next');
+  if (confirm) confirm.disabled = busy || confirm.dataset.inputBlocked === 'true';
+  const available = new Set((narrationData?.slides || []).filter(slide => slide.beats.length).map(slide => slide.slide_id));
+  document.querySelectorAll('.step6-generate-slide').forEach(button => {
+    button.disabled = busy || !available.has(button.dataset.slideId);
+  });
+}
 
 function mountNarrationAudioPlayer(slot, audioUrl, slideId) {
   slot.innerHTML = `
@@ -586,7 +657,7 @@ function renderStep7SlideState(stateBadge, slideId, audio) {
   if (!stateBadge) return;
   stateBadge.classList.remove('is-generating', 'is-done', 'is-pending');
   stateBadge.removeAttribute('title');
-  if (audio?.generating || step7ActiveTtsSlides.has(slideId)) {
+  if (audio?.generating || step7SlideGenerating(slideId)) {
     stateBadge.hidden = false;
     stateBadge.classList.add('is-generating');
     setUiTaskState(stateBadge, 'running', '生成中');
@@ -647,7 +718,9 @@ async function loadStep7Data() {
   // 音频槽位按通用 slide_id 匹配（slide_001 等跨项目同名）：A 项目的音频状态
   // 响应迟到时若不守卫，会渲染进当前项目（B）的槽位。
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  step7ObservedBusy = (audioStatus.active_slide_ids || []).length ? projectId : null;
   showStep6AudioReadiness(audioStatus);
+  syncStep7GenerationControls();
   const hasExistingAudio = (audioStatus.slides || []).some(item => item?.audio_exists);
   const canLoadAudio = stepAllowsAudio || hasExistingAudio || (audioStatus.active_slide_ids || []).length > 0;
   synthButton.style.display = canLoadAudio ? 'inline-flex' : 'none';
@@ -669,7 +742,7 @@ async function loadStep7Data() {
     // 生成中 / 已生成 / 待生成，原因只留在悬浮 title。
     const stateBadge = slot.closest('.step6-slide-row')?.querySelector('.step6-slide-state');
     renderStep7SlideState(stateBadge, img.slide_id, audio);
-    const busy = audio?.generating || step7ActiveTtsSlides.has(img.slide_id);
+    const busy = audio?.generating || step7SlideGenerating(img.slide_id);
     const target = audio?.audio_exists && !busy ? 'audio' : (busy ? 'busy' : 'pending');
     // 合成任务轮询每 2 秒进入本函数：槽位 DOM 只在状态切换时重建。
     // 无条件清空重建会让 <audio> 播放器与骨架屏每轮销毁重现，页面高度
@@ -708,38 +781,23 @@ async function runStep7TTS(options = {}) {
     const saved = await flushStep6Autosave({ userInitiated: false });
     if (!saved || !isCurrentWorkspaceProject(projectId, sessionVersion)) return false;
   }
-  const synthButton = document.getElementById('step7-btn-synthesize');
-  const saveAndTtsButton = document.getElementById('step6-btn-save-and-tts');
-  const forceAllButton = document.getElementById('step7-btn-force-all');
-  const confirmButton = document.getElementById('step6-btn-audio-confirm-next');
-  synthButton.disabled = true;
-  saveAndTtsButton.disabled = true;
-  if (forceAllButton) forceAllButton.disabled = true;
-  confirmButton.dataset.generationBusy = 'true';
-  confirmButton.disabled = true;
-  document.querySelectorAll('.step6-generate-slide').forEach(button => { button.disabled = true; });
-
-  // 顶部不再挂全局加载条（2026-10-06 用户裁决）：本次合成的目标页直接在
-  // 卡片上显示「生成中」，任务结束后清空标记并重取音频状态。
-  try {
-    const statusRes = await API.get(`/api/projects/${projectId}/steps/7/audio-status`, { silent: true });
-    const slides = statusRes?.slides || [];
-    step7ActiveTtsSlides = new Set(targetSlideId
-      ? [targetSlideId]
-      : options.force
-        ? slides.map(item => item.slide_id).filter(Boolean)
-        : slides
-          .filter(item => !item?.audio_exists || item?.stale || item?.voice_config_stale)
-          .map(item => item.slide_id));
-  } catch (_) {
-    step7ActiveTtsSlides = new Set();
-  }
-  if (isCurrentWorkspaceProject(projectId, sessionVersion)) await loadStep7Data();
-
-  // TTS 后台任务（M-09 第二步）：提交即返回 job_id，前端轮询直至终态。
-  // 客户端断连/代理超时不再中断合成，状态经 local_jobs 持久化。
+  if (step7IsBusy(projectId) || !isCurrentWorkspaceProject(projectId, sessionVersion)) return false;
+  const jobContext = { targetSlides: new Set(targetSlideId ? [targetSlideId] : []), revision: step6EditRevision };
+  step7LocalJobs.set(projectId, jobContext);
+  syncStep7GenerationControls();
   let pollTimer = null;
   try {
+    // The initial status GET is for per-card feedback, not for authorization
+    // to submit a server-owned job; a temporary GET failure is recoverable.
+    const statusRes = await API.get(`/api/projects/${projectId}/steps/7/audio-status`, { silent: true }).catch(() => null);
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return false;
+    if (!targetSlideId) {
+      jobContext.targetSlides = new Set((statusRes?.slides || [])
+        .filter(item => options.force || !item?.complete || item?.stale || item?.voice_config_stale)
+        .map(item => item.slide_id).filter(Boolean));
+    }
+    await loadStep7Data().catch(() => {});
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return false;
     const submitted = await API.post(
       `/api/projects/${projectId}/steps/7/synthesize-async`,
       {
@@ -751,7 +809,7 @@ async function runStep7TTS(options = {}) {
       throw new Error(submitted.message || '无法创建合成任务');
     }
     const jobId = submitted.job.id;
-    step7ActiveTtsSlides = new Set();
+    jobContext.targetSlides.clear();
 
     const finalJob = await new Promise((resolve, reject) => {
       const started = Date.now();
@@ -764,7 +822,7 @@ async function runStep7TTS(options = {}) {
             { silent: true },
           );
           const job = res.job || {};
-          if (isCurrentWorkspaceProject(projectId, sessionVersion)) await loadStep7Data();
+          if (isCurrentWorkspaceProject(projectId)) await loadStep7Data().catch(() => {});
           if (['completed', 'failed', 'interrupted', 'cancelled'].includes(job.status)) {
             resolve(job);
             return;
@@ -781,18 +839,17 @@ async function runStep7TTS(options = {}) {
       tick();
     });
 
-    step7ActiveTtsSlides.clear();
-
-    // 轮询可达 30 分钟：终态只回写原项目的工作区；已切走时仅收敛按钮状态。
-    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) {
+    if (!isCurrentWorkspaceProject(projectId) || state.currentStep !== 6) {
       return finalJob.status === 'completed';
     }
 
     if (finalJob.status === 'completed') {
-      if (targetSlideId) step6LocallyEditedSlides.delete(targetSlideId);
-      else step6LocallyEditedSlides.clear();
-      await refreshCurrentProjectStatus(6);
-      await loadStep7Data();
+      if (narrationProjectScope?.projectId === projectId && jobContext.revision === step6EditRevision) {
+        if (targetSlideId) step6LocallyEditedSlides.delete(targetSlideId);
+        else step6LocallyEditedSlides.clear();
+      }
+      await refreshCurrentProjectStatus(6).catch(() => {});
+      await loadStep7Data().catch(() => {});
       return true;
     }
 
@@ -809,19 +866,14 @@ async function runStep7TTS(options = {}) {
     await loadStep7Data();
     return false;
   } catch (e) {
-    step7ActiveTtsSlides.clear();
-    showToast(`音频生成失败：${e.message}`, 7000);
+    if (isCurrentWorkspaceProject(projectId) && state.currentStep === 6) {
+      showToast(`音频生成失败：${e.message}`, 7000);
+    }
     return false;
   } finally {
     if (pollTimer) clearTimeout(pollTimer);
-    if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
-    synthButton.disabled = false;
-    saveAndTtsButton.disabled = false;
-    delete confirmButton.dataset.generationBusy;
-    confirmButton.disabled = confirmButton.dataset.inputBlocked === 'true';
-    if (forceAllButton) forceAllButton.disabled = false;
-    document.querySelectorAll('.step6-generate-slide').forEach(button => { button.disabled = false; });
-    }
+    if (step7LocalJobs.get(projectId) === jobContext) step7LocalJobs.delete(projectId);
+    if (state.currentProject?.id === projectId) syncStep7GenerationControls();
   }
 }
 
@@ -865,9 +917,8 @@ async function confirmStep7Audio() {
       showStep6AudioReadiness(audioStatus);
       return false;
     }
-    const step7Status = state.currentProject?.step_status?.['7'] || 'pending';
-    if (step7Status === 'pending_reconfirmation') {
-      showStep6AudioReadiness(audioStatus);
+    if (hasStep6PendingEdits() || step6LocallyEditedSlides.size || (audioStatus.active_slide_ids || []).length) {
+      setStep6NextState('请先保存当前旁白并等待音频生成完成。');
       return false;
     }
     const res = await API.post(`/api/projects/${projectId}/steps/7/confirm`, {});
@@ -883,7 +934,9 @@ async function confirmStep7Audio() {
     }
     return false;
   } finally {
-    confirmButton.disabled = confirmButton.dataset.inputBlocked === 'true' || confirmButton.dataset.generationBusy === 'true';
+    if (state.currentProject?.id === projectId) {
+      confirmButton.disabled = confirmButton.dataset.inputBlocked === 'true' || step7IsBusy(projectId);
+    }
   }
   return false;
 }

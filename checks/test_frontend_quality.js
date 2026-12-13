@@ -94,7 +94,7 @@ for (const apiOwner of ['const API =', "headers.set('X-PPT-Studio-Request'", 'wi
   if (!apiClient.includes(apiOwner)) throw new Error(`API client is missing ${apiOwner}`);
   if (app.includes(apiOwner)) throw new Error(`API client ownership returned to app.js: ${apiOwner}`);
 }
-for (const binaryTransport of ['async getBinary(url)', 'async postBinary(url, body, extra = {})', "options.responseType === 'blob'"]) {
+for (const binaryTransport of ['async getBinary(url, extra = {})', 'async postBinary(url, body, extra = {})', "options.responseType === 'blob'"]) {
   if (!apiClient.includes(binaryTransport)) throw new Error(`API binary transport is missing ${binaryTransport}`);
 }
 for (const repairOwner of ['artifactRepairPrompts', 'offerArtifactRepair']) {
@@ -193,7 +193,6 @@ for (const managementToken of [
   'readBindingValue',
   'versions',
   'copyPackage',
-  'archivePackage',
   "window.API.put(`/api/creation-configs/${encodeURIComponent(state.editingPackageId)}`, { name, payload })",
   'discardCreationConfigChanges',
   'saveCreationConfigAs',
@@ -396,7 +395,7 @@ for (const articleFunction of [
   'openArticleSystemContentModal',
   'generateStep1Article',
   'submitStep1',
-  'saveStep1Edit',
+  'guardStep1DraftBeforeLeaving',
 ]) {
   if (!article.includes(`function ${articleFunction}(`)) {
     throw new Error(`Step 1 article module is missing ${articleFunction}`);
@@ -405,8 +404,8 @@ for (const articleFunction of [
     throw new Error(`Step 1 implementation returned to app.js: ${articleFunction}`);
   }
 }
-if (!article.includes("saveEditButton.style.display = 'inline-flex'")) {
-  throw new Error('saved Step 1 articles do not restore the edit action');
+if (html.includes('id="step1-btn-save-edit"') || article.includes('function saveStep1Edit(')) {
+  throw new Error('Step 1 editing now uses the canonical save-and-continue action');
 }
 if (!article.includes('await navigateToStep(2)') || article.includes('setTimeout(() =>')) {
   throw new Error('Step 1 save still relies on an artificial navigation delay');
@@ -642,8 +641,9 @@ for (const token of [
   '进入作品输出',
   'getOutputStatus: async function',
   'mode === "upload"',
-  'dhUploadInFlight.catch(function () {})',
-  'throw e;',
+  'function enqueuePersistence(context, channel, execute)',
+  'persistence.get(context.pid)',
+  'isCurrentWorkspaceProject(pid, version)',
   '服务器未确认数字人视频上传成功',
 ]) {
   if (!digitalHumanPanel.includes(token)) {
@@ -689,7 +689,7 @@ for (const navigationFunction of [
   'enterWorkspace',
   'exitWorkspace',
   'applyProjectAiMode',
-  'toggleProjectAiMode',
+  'setProjectAiMode',
   'updateStepperUI',
   'refreshCurrentProjectStatus',
   'navigateToStep',
@@ -815,7 +815,7 @@ if (!images.includes("document.getElementById('step3-preview-box').innerHTML = s
   throw new Error('single image generation does not show loading in the preview pane');
 }
 if (!css.includes('.step3-generating-preview')) throw new Error('step 3 loading preview style missing');
-if (!images.includes('await refreshStep3Images();')) throw new Error('step 3 does not wait for image state');
+if (!/await refreshStep3Images\(.+?\);/.test(images)) throw new Error('step 3 does not wait for image state');
 if (!images.includes('setDisabledReason(confirmBtn, !allImagesReady)')) throw new Error('step 3 confirmation is not gated');
 if (!maskEditor.includes('step5AutoSavePromise')) throw new Error('step 5 save serialization missing');
 if (!maskReveal.includes("raw.type || raw.value || 'crop_fade_up'")) {
@@ -912,8 +912,10 @@ for (const manualMaskHandler of ['startMaskPaint', 'startMaskErase', 'deleteMask
   const owner = manualMaskHandler === 'deleteMaskBox' ? maskWorkspace : maskEditor;
   if (!owner.includes(manualMaskHandler)) throw new Error(`manual Mask fallback handler missing: ${manualMaskHandler}`);
 }
-if (!aiMask.includes('maybeAutoAnnotate') || !aiMask.includes("presentationMode() !== 'reveal'") || !aiMask.includes('运行 AI 标注')) {
-  throw new Error('opt-in AI Mask flow is missing');
+if (!aiMask.includes("run.addEventListener('click', runAnnotation)")
+    || !aiMask.includes('运行 AI 标注') || aiMask.includes('maybeAutoAnnotate')
+    || html.includes('ai_mask_auto_state.js')) {
+  throw new Error('AI Mask must remain an explicit click, with no retired auto-attempt watcher');
 }
 for (const reviewToken of ['ai-mask-review-panel', 'focusReviewIssue', 'quality_status']) {
   if (!aiMask.includes(reviewToken)) throw new Error(`AI Mask review UX missing: ${reviewToken}`);
@@ -977,7 +979,7 @@ if (html.includes('请在下方粘贴您的 Markdown 格式文章')) throw new E
     }
   }
 }
-for (const script of ['project_profile_extension.js', 'storyboard_background_extension.js', 'style_reference_manager_extension.js', 'ai_mask_auto_state.js', 'ai_mask_extension.js', 'one_click_extension.js']) {
+for (const script of ['project_profile_extension.js', 'storyboard_background_extension.js', 'style_reference_manager_extension.js', 'ai_mask_extension.js', 'one_click_extension.js']) {
   if (!html.includes(script)) throw new Error(`direct frontend script declaration missing: ${script}`);
 }
 if (!styleManager.includes('style-panel-template-name') || !styleManager.includes('最多只能上传 3 张')) {
@@ -1066,11 +1068,19 @@ if (projectProfile.includes('manual_pause_steps: manualPauseSteps')) {
 if (!workspaceNavigation.includes("document.getElementById('ai-mode-segment').style.display = 'none'")) {
   throw new Error('project AI mode control remains visible after returning to the project library');
 }
-if (!workspaceNavigation.includes('await navigateToStep(visibleStep)') || !workspaceNavigation.includes('workspaceNavigationVersion')) {
+if (!workspaceNavigation.includes('await navigateToStep(visibleStep, { initial: true })') || !workspaceNavigation.includes('workspaceNavigationVersion')) {
   throw new Error('workspace navigation does not await or invalidate stale loads');
 }
-if (!workspaceNavigation.includes('const entryVersion = ++workspaceNavigationVersion') || !workspaceNavigation.includes('entryVersion !== workspaceNavigationVersion')) {
+if (!workspaceNavigation.includes('const entryVersion = ++workspaceNavigationVersion') || !workspaceNavigation.includes('intent !== workspaceTransitionIntent')) {
   throw new Error('workspace entry can still be overwritten by a stale project request');
+}
+for (const extension of [oneClick, styleManager]) {
+  if (/window\.(enterWorkspace|exitWorkspace)\s*=/.test(extension)) {
+    throw new Error('Extensions must not replace core workspace navigation');
+  }
+  if (!extension.includes('ppt:workspace-opened') || !extension.includes('ppt:workspace-closed')) {
+    throw new Error('Workspace lifecycle subscription missing');
+  }
 }
 if (!uiFoundation.includes('await onYes()') || !uiFoundation.includes('showToast(`操作失败')) {
   throw new Error('shared confirmation does not handle asynchronous failures');
@@ -1234,7 +1244,7 @@ for (const workspaceOwner of ['loadStep10Data', 'resetAnnotationsProjectState', 
 if (app.includes('ANNOTATIONS_WS') || app.includes('pendingOps')) {
   throw new Error('annotation business state must not live in workflow_state.js');
 }
-if (!app.includes('annotationsEnabled: window.__annotationsEnabled === true')) {
+if (!app.includes('annotationsEnabled: inWorkspace && window.__annotationsEnabled === true')) {
   throw new Error('projectFlowContext must expose the read-only annotationsEnabled flag');
 }
 // 导航接入:复位、flush、数据路由
@@ -1290,14 +1300,6 @@ if (!html.includes('data-creation-config-pause="annotation"')) {
 // (esbuild 内嵌冻结副本)共用 annotation_playback.js 的采样实现。源文件被修改后
 // 必须重建 annotation_player.bundle.js,否则预览/编辑层/渲染三端各跑一份不同逻辑。
 {
-  const playbackSrc = path.join(root, 'static', 'annotation_playback.js');
-  const previewBundle = path.join(root, 'static', 'annotation_player.bundle.js');
-  if (fs.statSync(playbackSrc).mtimeMs > fs.statSync(previewBundle).mtimeMs) {
-    throw new Error(
-      'static/annotation_playback.js is newer than annotation_player.bundle.js; '
-      + 'run `npm run build:annotation-preview` in scripts/remotion to resync the preview bundle',
-    );
-  }
   const playbackVersion = (html.match(/annotation_playback\.js\?v=([0-9.]+)/) || [])[1];
   if (!playbackVersion) {
     throw new Error('annotation_playback.js must be loaded with an explicit cache version');

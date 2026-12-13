@@ -198,6 +198,7 @@ def agent_update_step2_result(
     body = dict(payload.contract)
     if payload.expected_contract_sha256:
         body["expected_contract_sha256"] = payload.expected_contract_sha256
+    body["require_valid_contract"] = payload.require_valid_contract
     return service.update_step2_result(project_id, body, db)
 
 

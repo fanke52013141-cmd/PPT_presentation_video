@@ -471,5 +471,45 @@ class TestCLIParserStructure:
     def test_parser_approve_has_reject_flag(self):
         from cli.pptctl import build_parser
         parser = build_parser()
-        args = parser.parse_args(["approve", "--project", "p1", "--checkpoint", "image_review", "--reject"])
+        prefix = ["approve", "--project", "p1", "--checkpoint", "image_review", "--reject"]
+        with pytest.raises(SystemExit) as rejected:
+            parser.parse_args(prefix)
+        assert rejected.value.code == 2
+        args = parser.parse_args([*prefix, "--operation-id", "pipeline:run-a", "--review-revision", "3"])
         assert args.reject is True
+        assert args.operation_id == "pipeline:run-a"
+        assert args.review_revision == 3
+
+
+def test_mcp_artifact_and_pipeline_present_the_current_contract():
+    from mcp_server.tools import _format_result
+
+    artifact_id = "exact-artifact-id-not-truncated"
+    artifact = {
+        "artifact_id": artifact_id, "artifact_type": "video", "filename": "scene.mp4",
+        "resource_uri": f"ppt://projects/p/artifacts/{artifact_id}", "size_bytes": 24,
+    }
+    listing = _format_result("artifacts.list", {"project_id": "p", "artifacts": [artifact]})[0]["text"]
+    assert artifact_id in listing and artifact["resource_uri"] in listing
+    path = f"/api/agent/v1/projects/p/artifacts/{artifact_id}/content"
+    detail = _format_result("artifact.get", {"artifact": artifact, "download_url": path})[0]["text"]
+    assert artifact_id in detail and path in detail
+    status = _format_result("pipeline.status", {"operation_id": "pipeline:r", "current_stage": "tts"})[0]["text"]
+    assert "Stage: tts" in status
+
+
+def test_mcp_slides_contains_addressable_slide_items():
+    import json
+    from unittest.mock import MagicMock
+    from mcp_server.resources import read_resource
+
+    client = MagicMock()
+    client.get_project.return_value = {"slide_ids": ["slide_001"]}
+    result = read_resource("ppt://projects/p/slides", client)["contents"][0]
+    assert result["mimeType"] == "application/json"
+    parsed = json.loads(result["text"])
+    assert parsed["slides"] == [{
+        "slide_id": "slide_001",
+        "image_uri": "ppt://projects/p/slides/slide_001/image",
+        "audio_uri": "ppt://projects/p/slides/slide_001/audio",
+    }]

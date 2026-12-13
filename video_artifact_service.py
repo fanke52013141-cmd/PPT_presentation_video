@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
-import shutil
+import stat as stat_mode
 import subprocess
+import tempfile
 import uuid
 from typing import Any, Callable
 
@@ -21,18 +24,18 @@ from runtime_support import run_subprocess_killable
 from account_context import get_current_account_id
 from artifact_fingerprint import render_input_fingerprint, sha256_file
 from artifact_registry import record_artifact, remove_artifact_record
-from database import Account, Project
-from error_log_service import log_pipeline_error
+from database import Account, ArtifactRecord, Project
 from pipeline_lifecycle import project_artifact_lock, write_json_atomic
 from project_storage import (
     UnsafeProjectPath,
     legacy_video_file,
     project_run_dir,
+    safe_child,
     video_file,
     video_sidecar,
     videos_dir,
 )
-from video_contracts import VideoRenderError
+from video_contracts import VideoErrorDiagnostics, VideoRenderError
 
 
 logger = logging.getLogger("PPTStudio.VideoArtifacts")
@@ -73,6 +76,18 @@ def _safe_unlink(path: Path, retries: int = 3, delay: float = 0.5) -> None:
             pass
     except OSError as exc:
         raise VideoRenderError(409, f"视频文件被占用，请关闭预览后重试: {exc}")
+
+
+VIDEO_PUBLICATION_VERSION = 2
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    path: Path
+    stat: os.stat_result
+    metadata: dict[str, Any]
+    metadata_exists: bool
+    record: ArtifactRecord | None = None
 
 
 @dataclass(frozen=True)
@@ -177,7 +192,10 @@ class VideoArtifactService:
         return render_input_fingerprint(
             project.run_dir,
             audio_mix=get_config_value(project, "audio_mix", None),
-            visual_settings=self.visual_settings(project),
+            visual_settings={
+                **self.visual_settings(project),
+                "canvas_profile": getattr(project, "canvas_profile", None) or "landscape_16_9",
+            },
             pipeline_version=self.dependencies.pipeline_version,
         )
 
@@ -207,56 +225,114 @@ class VideoArtifactService:
                 return str(account.name)
         return account_id or "default"
 
-    def build_download_filename(
-        self,
-        project: Project,
-        path: str | Path,
-    ) -> str:
-        """默认下载名：账号名_项目名_YYYYMMDD+两位序号.mp4。
-
-        序号是该视频在「同一自然日内渲染出的视频」中按时间排序的
-        1-based 位置，因此当天第一个视频以 01 结尾。磁盘文件名保持
-        不变，这里只决定交给浏览器的 Content-Disposition 文件名。
-        """
-        target = Path(path)
-        try:
-            own_mtime = target.stat().st_mtime
-        except OSError:
-            own_mtime = datetime.now().timestamp()
-        date_tag = datetime.fromtimestamp(own_mtime).strftime("%Y%m%d")
-        sequence = 1
-        try:
-            siblings = list(target.parent.iterdir())
-        except OSError:
-            siblings = []
-        for sibling in siblings:
-            if sibling == target or sibling.suffix.lower() != ".mp4":
-                continue
+    def _records(self, db: Session | None, project: Project) -> dict[str, ArtifactRecord]:
+        if db is None:
             try:
-                sibling_mtime = sibling.stat().st_mtime
-            except OSError:
-                continue
-            if datetime.fromtimestamp(sibling_mtime).strftime(
-                "%Y%m%d"
-            ) != date_tag:
-                continue
-            if sibling_mtime < own_mtime or (
-                sibling_mtime == own_mtime
-                and sibling.name < target.name
-            ):
-                sequence += 1
-        account_part = _sanitize_download_name_part(
-            self._account_display_name(project),
-            "账号",
+                db = object_session(project)
+            except Exception:
+                return {}
+        if db is None:
+            return {}
+        rows = db.query(ArtifactRecord).filter_by(project_id=project.id, artifact_type="video").all()
+        return {row.filename: row for row in rows if row.relative_path == f"videos/{row.filename}"}
+
+    def _candidate(self, path: Path, record: ArtifactRecord | None = None, *, legacy: bool = False) -> _Candidate | None:
+        if path.name.startswith(".") or path.name.lower().endswith((".tmp.mp4", "_dh.mp4")):
+            return None
+        try:
+            stat = path.lstat()
+            if not stat_mode.S_ISREG(stat.st_mode):
+                return None
+            metadata_exists = self.video_metadata_path(path).is_file()
+            if stat.st_size == 0 or (record is None and not metadata_exists and not legacy):
+                return None
+            metadata = self.read_video_metadata(path)
+        except (OSError, UnsafeProjectPath):
+            return None
+        # Pre-registry sidecars are a supported historic format. New publication
+        # envelopes are never visible until their exact registry row commits.
+        if record is None and metadata.get("publication_version") == VIDEO_PUBLICATION_VERSION:
+            return None
+        return _Candidate(path, stat, metadata, metadata_exists, record)
+
+    @staticmethod
+    def _kind(candidate: _Candidate) -> tuple[str, str | None]:
+        saved = candidate.record.get_metadata() if candidate.record is not None else {}
+        metadata = saved if isinstance(saved, dict) and saved.get("kind") else candidate.metadata
+        slide_id = metadata.get("preview_slide_id")
+        filename = candidate.path.name
+        speed = metadata.get("playback_rate")
+        if metadata.get("kind") == "speed" or metadata.get("source_filename") or "_speed_" in filename or (
+            type(speed) in (float, int) and abs(speed - 1.0) > 0.001
+        ):
+            return "speed", slide_id if isinstance(slide_id, str) else None
+        if metadata.get("kind") == "preview" or slide_id or filename.startswith("preview_"):
+            return "preview", slide_id if isinstance(slide_id, str) else None
+        return "full", None
+
+    def _published(self, project: Project, db: Session | None = None) -> list[_Candidate]:
+        run_dir = self.validated_run_dir(project)
+        directory = videos_dir(run_dir)
+        items: list[_Candidate] = []
+        if directory.is_dir():
+            records = self._records(db, project)
+            for path in directory.iterdir():
+                if path.suffix.lower() != ".mp4":
+                    continue
+                candidate = self._candidate(path, records.get(path.name))
+                if candidate is not None:
+                    items.append(candidate)
+        alias = self._candidate(legacy_video_file(run_dir), legacy=True)
+        if alias is not None and not any(self._kind(item)[0] == "full" for item in items):
+            # Older releases overwrote out.mp4 with a preview or speed variant.
+            # Exclude that alias without deleting the owner's historical file.
+            possible_aliases = [item for item in items if item.stat.st_size == alias.stat.st_size]
+            alias_digest = sha256_file(alias.path) if possible_aliases else None
+            is_linked = alias_digest and any(sha256_file(item.path) == alias_digest for item in possible_aliases)
+            if not is_linked:
+                items.append(alias)
+        return sorted(items, key=lambda item: (item.stat.st_mtime, item.path.name), reverse=True)
+
+    def published_video(
+        self, db: Session, project: Project, filename: str, *, artifact_id: str | None = None,
+    ) -> _Candidate | None:
+        if filename == "out.mp4":
+            if artifact_id:
+                return None
+            return next((item for item in self._published(project, db) if item.path.name == filename), None)
+        path = self.project_video_file(project, filename)
+        query = db.query(ArtifactRecord).filter_by(
+            project_id=project.id, artifact_type="video", relative_path=f"videos/{filename}",
         )
-        project_part = _sanitize_download_name_part(
-            getattr(project, "name", ""),
-            "项目",
-        )
-        return (
-            f"{account_part}_{project_part}_{date_tag}"
-            f"{sequence:02d}.mp4"
-        )
+        if artifact_id:
+            query = query.filter_by(id=artifact_id)
+        record = query.first()
+        if not isinstance(record, ArtifactRecord):
+            record = None
+        if artifact_id and record is None:
+            return None
+        return self._candidate(path, record)
+
+    def _download_names(self, project: Project, items: list[_Candidate]) -> dict[Path, str]:
+        account = _sanitize_download_name_part(self._account_display_name(project), "账号")
+        project_name = _sanitize_download_name_part(getattr(project, "name", ""), "项目")
+        counts: dict[str, int] = {}
+        result = {}
+        for item in sorted(items, key=lambda value: (value.stat.st_mtime, value.path.name)):
+            day = datetime.fromtimestamp(item.stat.st_mtime).strftime("%Y%m%d")
+            serial = counts[day] = counts.get(day, 0) + 1
+            result[item.path] = f"{account}_{project_name}_{day}{serial:02d}.mp4"
+        return result
+
+    def build_download_filename(self, project: Project, path: str | Path, *, db: Session | None = None) -> str:
+        target = Path(path)
+        items = self._published(project, db)
+        if not any(item.path == target for item in items):
+            candidate = self._candidate(target, legacy=True)
+            if candidate is not None:
+                items.append(candidate)
+        names = self._download_names(project, items)
+        return names.get(target, target.name)
 
     def video_item(
         self,
@@ -264,85 +340,75 @@ class VideoArtifactService:
         path: str | Path,
         label: str | None = None,
         current_fingerprint: dict[str, Any] | None = None,
+        *,
+        candidate: _Candidate | None = None,
+        download_filename: str | None = None,
+        visual_settings: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         target = Path(path)
+        if candidate is None:
+            try:
+                stat = target.stat()
+            except OSError as exc:
+                raise FileNotFoundError(f"视频产物不存在: {target}") from exc
+            candidate = _Candidate(
+                target, stat, self.read_video_metadata(target), self.video_metadata_path(target).is_file(),
+            )
+        metadata = candidate.metadata
+        pipeline_version = str(metadata.get("reveal_pipeline_version") or "")
+        video_background = self.dependencies.normalize_color(metadata.get("video_background"), fallback="")
+        settings = visual_settings or self.visual_settings(project)
+        current_background = settings["video_background"]
+        has_subtitle_style = isinstance(metadata.get("subtitle_style"), dict)
+        recorded = candidate.record.get_metadata() if candidate.record is not None else {}
+        invalid = (candidate.metadata_exists and not metadata) or (
+            isinstance(recorded, dict) and recorded.get("publication_version") == VIDEO_PUBLICATION_VERSION
+            and not candidate.metadata_exists
+        )
         try:
-            stat = target.stat()
-        except OSError as exc:
-            raise FileNotFoundError(f"视频产物不存在: {target}") from exc
-        filename = target.name
-        metadata_path = self.video_metadata_path(target)
-        metadata_exists = metadata_path.exists()
-        metadata = self.read_video_metadata(target)
-        pipeline_version = str(
-            metadata.get("reveal_pipeline_version") or ""
-        )
-        video_background = self.dependencies.normalize_color(
-            metadata.get("video_background"),
-            fallback="",
-        )
-        current_visual_settings = self.visual_settings(project)
-        current_background = current_visual_settings["video_background"]
-        has_subtitle_style_metadata = isinstance(
-            metadata.get("subtitle_style"),
-            dict,
-        )
-        subtitle_style = self.dependencies.normalize_subtitle_style(
-            metadata.get("subtitle_style")
-        )
-        current_subtitle_style = current_visual_settings["subtitle_style"]
-        playback_rate = float(
-            metadata.get("playback_rate", 1.0) or 1.0
-        )
-        raw_project_elapsed = metadata.get("project_total_elapsed_sec")
+            subtitle_style = self.dependencies.normalize_subtitle_style(metadata.get("subtitle_style"))
+            playback_rate = float(metadata.get("playback_rate", 1.0))
+            if not math.isfinite(playback_rate) or not 0.5 <= playback_rate <= 2.0:
+                raise ValueError("invalid playback rate")
+        except (TypeError, ValueError, OverflowError):
+            invalid = True
+            subtitle_style = settings["subtitle_style"]
+            playback_rate = 1.0
         try:
-            project_total_elapsed_sec = max(0, round(float(raw_project_elapsed)))
-        except (TypeError, ValueError):
+            project_total_elapsed_sec = max(0, round(float(metadata.get("project_total_elapsed_sec"))))
+        except (TypeError, ValueError, OverflowError):
             project_total_elapsed_sec = None
         stored_fingerprint = metadata.get("input_fingerprint")
-        current_fingerprint = (
-            current_fingerprint
-            or self.current_render_input_fingerprint(project)
-        )
-        if metadata_exists and not metadata:
+        current_fingerprint = current_fingerprint or self.current_render_input_fingerprint(project)
+        if invalid:
             artifact_state = "invalid"
-        elif (
-            not metadata_exists
-            or pipeline_version != self.dependencies.pipeline_version
-            or not isinstance(stored_fingerprint, dict)
-        ):
+        elif not candidate.metadata_exists or pipeline_version != self.dependencies.pipeline_version or not isinstance(stored_fingerprint, dict):
             artifact_state = "legacy"
-        elif (
-            stored_fingerprint.get("digest")
-            != current_fingerprint.get("digest")
-            or video_background != current_background
-            or not has_subtitle_style_metadata
-            or subtitle_style != current_subtitle_style
-        ):
+        elif (stored_fingerprint.get("digest") != current_fingerprint.get("digest")
+              or video_background != current_background or not has_subtitle_style
+              or subtitle_style != settings["subtitle_style"]):
             artifact_state = "stale"
         else:
             artifact_state = "current"
+        filename = target.name
+        kind, slide_id = self._kind(candidate)
         return {
             "filename": filename,
-            "download_filename": self.build_download_filename(
-                project,
-                target,
-            ),
+            "artifact_id": candidate.record.id if candidate.record is not None else None,
+            "download_filename": download_filename or self.build_download_filename(project, target),
             "label": label or filename,
-            "size": stat.st_size,
-            "created_at": datetime.fromtimestamp(
-                stat.st_mtime
-            ).isoformat(timespec="seconds"),
-            "url": f"/api/projects/{project.id}/videos/{filename}",
+            "size": candidate.stat.st_size,
+            "created_at": datetime.fromtimestamp(candidate.stat.st_mtime).isoformat(timespec="seconds"),
+            "url": f"/api/projects/{project.id}/video" if filename == "out.mp4" else f"/api/projects/{project.id}/videos/{filename}",
             "reveal_pipeline_version": pipeline_version or None,
             "video_background": video_background or None,
             "subtitle_style": subtitle_style,
             "playback_rate": playback_rate,
             "project_total_elapsed_sec": project_total_elapsed_sec,
-            "source_filename": (
-                str(metadata.get("source_filename") or "") or None
-            ),
-            "is_speed_variant": abs(playback_rate - 1.0) > 0.001,
+            "source_filename": str(metadata.get("source_filename") or "") or None,
+            "is_speed_variant": kind == "speed",
+            "kind": kind,
+            "preview_slide_id": slide_id,
             "artifact_state": artifact_state,
             "is_current": artifact_state == "current",
             "is_stale": artifact_state == "stale",
@@ -350,47 +416,18 @@ class VideoArtifactService:
             "is_invalid": artifact_state == "invalid",
         }
 
-    def list_video_items(
-        self,
-        project: Project,
-    ) -> list[dict[str, Any]]:
-        run_dir = self.validated_run_dir(project)
-        managed_dir = videos_dir(run_dir)
-        items: list[dict[str, Any]] = []
-        current_fingerprint: dict[str, Any] | None = None
-        if managed_dir.is_dir():
-            for path in managed_dir.iterdir():
-                if path.is_file() and path.suffix.lower() == ".mp4":
-                    current_fingerprint = (
-                        current_fingerprint
-                        or self.current_render_input_fingerprint(project)
-                    )
-                    items.append(
-                        self.video_item(
-                            project,
-                            path,
-                            current_fingerprint=current_fingerprint,
-                        )
-                    )
-        legacy_path = legacy_video_file(run_dir)
-        if legacy_path.exists() and not items:
-            current_fingerprint = (
-                current_fingerprint
-                or self.current_render_input_fingerprint(project)
-            )
-            legacy = self.video_item(
-                project,
-                legacy_path,
-                "out.mp4",
-                current_fingerprint=current_fingerprint,
-            )
-            legacy["url"] = f"/api/projects/{project.id}/video"
-            items.append(legacy)
-        items.sort(
-            key=lambda item: item["created_at"],
-            reverse=True,
-        )
-        return items
+    def list_video_items(self, project: Project, db: Session | None = None) -> list[dict[str, Any]]:
+        published = self._published(project, db)
+        if not published:
+            return []
+        current = self.current_render_input_fingerprint(project)
+        names = self._download_names(project, published)
+        settings = self.visual_settings(project)
+        return [
+            self.video_item(project, item.path, current_fingerprint=current,
+                            candidate=item, download_filename=names[item.path], visual_settings=settings)
+            for item in published
+        ]
 
     def write_render_metadata(
         self,
@@ -402,68 +439,82 @@ class VideoArtifactService:
             metadata,
         )
 
+    @contextmanager
+    def staging_directory(self, project: Project):
+        staging_root = safe_child(self.validated_run_dir(project), "output", ".video-staging")
+        staging_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="video-", dir=staging_root, ignore_cleanup_errors=True) as temporary:
+            yield Path(temporary)
+
+    @contextmanager
     def record_rendered_video(
-        self,
-        db: Session,
-        project: Project,
-        output_path: Path,
-        output_filename: str,
-        *,
-        render_metadata: dict[str, Any],
-        render_fingerprint: dict[str, Any],
-    ) -> Any:
-        self.write_render_metadata(output_path, render_metadata)
-        artifact = record_artifact(
-            db,
-            project_id=project.id,
-            artifact_type="video",
-            path=output_path,
-            relative_path=f"videos/{output_filename}",
-            mime_type="video/mp4",
-            source_fingerprint=render_fingerprint,
-            metadata=render_metadata,
-        )
-        shutil.copy2(
-            output_path,
-            self.project_legacy_video_file(project),
-        )
-        return artifact
+        self, db: Session, project: Project, output_path: Path, output_filename: str, *,
+        render_metadata: dict[str, Any], render_fingerprint: dict[str, Any],
+    ):
+        """Install generated files; caller commits the registry and job together.
 
-    def list_videos(
-        self,
-        db: Session,
-        project_id: str,
-    ) -> dict[str, Any]:
-        project = self.get_project(db, project_id)
-        return {
-            "success": True,
-            "videos": self.list_video_items(project),
+        The new sidecar is installed first so an interrupted publication cannot
+        be mistaken for an unregistered legacy file. The API reads only
+        committed records for the new format.
+        """
+        if not output_path.is_file() or output_path.stat().st_size <= 0:
+            raise VideoRenderError(500, "未生成有效的 MP4 文件")
+        self.project_video_dir(project)
+        destination = self.project_video_file(project, output_filename)
+        sidecar = self.video_metadata_path(destination)
+        cover_name = render_metadata.get("cover_filename")
+        destination_cover = destination.with_suffix(".cover.png")
+        if destination.exists() or sidecar.exists() or (cover_name and destination_cover.exists()):
+            raise VideoRenderError(409, "导出文件名已存在，请重新提交")
+        current_metadata = {
+            **render_metadata,
+            "publication_version": VIDEO_PUBLICATION_VERSION,
+            "output_sha256": sha256_file(output_path),
         }
+        self.write_render_metadata(output_path, current_metadata)
+        installed = []
+        try:
+            os.replace(self.video_metadata_path(output_path), sidecar)
+            installed.append(sidecar)
+            if cover_name:
+                os.replace(output_path.with_suffix(".cover.png"), destination_cover)
+                installed.append(destination_cover)
+            os.replace(output_path, destination)
+            installed.append(destination)
+            artifact = record_artifact(
+                db, project_id=project.id, artifact_type="video", path=destination,
+                relative_path=f"videos/{output_filename}", mime_type="video/mp4",
+                source_fingerprint=render_fingerprint, metadata=current_metadata,
+            )
+            yield artifact, destination
+        except BaseException:
+            for path in reversed(installed):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not clean unpublished file %s", path, exc_info=True)
+                    if path == destination:
+                        # Keep the unpublished marker until the MP4 is gone.
+                        break
+            raise
 
-    def video_download(
-        self,
-        db: Session,
-        project_id: str,
-        filename: str,
-    ) -> Path:
+    def list_videos(self, db: Session, project_id: str) -> dict[str, Any]:
         project = self.get_project(db, project_id)
-        path = self.project_video_file(project, filename)
-        if not path.exists():
-            raise VideoRenderError(404, "视频文件不存在")
-        return path
+        return {"success": True, "videos": self.list_video_items(project, db)}
 
-    def video_download_filename(
-        self,
-        db: Session,
-        project_id: str,
-        filename: str,
-    ) -> str:
-        """为单个视频下载请求解析浏览器默认保存文件名。"""
+    def video_download(self, db: Session, project_id: str, filename: str) -> Path:
         project = self.get_project(db, project_id)
-        path = self.project_video_file(project, filename)
-        if not path.exists():
-            raise VideoRenderError(404, "视频文件不存在")
-        return self.build_download_filename(project, path)
+        published = self.published_video(db, project, filename)
+        if not published:
+            raise VideoRenderError(404, "视频文件不存在或尚未发布")
+        return published.path
+
+    def video_download_filename(self, db: Session, project_id: str, filename: str) -> str:
+        project = self.get_project(db, project_id)
+        published = self.published_video(db, project, filename)
+        if not published:
+            raise VideoRenderError(404, "视频文件不存在或尚未发布")
+        return self.build_download_filename(project, published.path, db=db)
 
     def create_speed_adjusted_video(
         self,
@@ -485,34 +536,29 @@ class VideoArtifactService:
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         project = self.get_project(db, project_id)
-        requested_path = self.project_video_file(project, filename)
+        requested = self.published_video(db, project, filename)
+        if not requested:
+            raise VideoRenderError(404, "视频文件不存在或尚未发布")
         try:
             speed = round(float(payload.get("speed", 1.0)), 2)
         except (TypeError, ValueError) as exc:
             raise VideoRenderError(400, "视频语速必须是数字") from exc
-        if speed < 0.5 or speed > 2.0:
+        if not math.isfinite(speed) or speed < 0.5 or speed > 2.0:
             raise VideoRenderError(400, "视频语速范围为 0.5× 到 2.0×")
-        if not requested_path.exists():
-            raise VideoRenderError(404, "视频文件不存在")
-
-        requested_metadata = self.read_video_metadata(requested_path)
-        source_name = Path(
-            str(requested_metadata.get("source_filename") or filename)
-        ).name
+        source_name = Path(str(requested.metadata.get("source_filename") or filename)).name
         try:
-            source_path = self.project_video_file(project, source_name)
+            source = requested if source_name == filename else self.published_video(db, project, source_name)
         except VideoRenderError:
-            source_name = filename
-            source_path = requested_path
-        if not source_path.exists():
-            source_name = filename
-            source_path = requested_path
+            source = None
+        source = source or requested
+        source_path = source.path
+        source_name = source_path.name
         source_hash = sha256_file(source_path)
         if abs(speed - 1.0) <= 0.001:
             return {
                 "success": True,
-                "video": self.video_item(project, source_path),
-                "videos": self.list_video_items(project),
+                "video": self.video_item(project, source_path, candidate=source),
+                "videos": self.list_video_items(project, db),
             }
 
         ffmpeg = self.dependencies.resolve_media_tool("ffmpeg")
@@ -528,8 +574,15 @@ class VideoArtifactService:
         output_path = self.project_video_file(project, output_name)
         if output_path.exists():
             output_name = f"{source_path.stem}_speed_{speed_tag}x_{uuid.uuid4().hex[:8]}.mp4"
-            output_path = self.project_video_file(project, output_name)
-        temporary = Path(f"{output_path}.{uuid.uuid4().hex}.tmp.mp4")
+        with self.staging_directory(project) as staging:
+            return self._run_speed_variant(db, project, source, source_hash, speed, ffmpeg, staging / output_name)
+
+    def _run_speed_variant(
+        self, db: Session, project: Project, source: _Candidate, source_hash: str | None,
+        speed: float, ffmpeg: str, temporary: Path,
+    ) -> dict[str, Any]:
+        source_path = source.path
+        source_name = source_path.name
         # Use multiplication instead of division to avoid Windows path
         # conversion issues where FFmpeg's MSYS2 layer interprets the '/'
         # in "PTS/1.25" as a path separator (e.g. "setpts=PTS*0.8" == "PTS/1.25").
@@ -581,226 +634,118 @@ class VideoArtifactService:
         except subprocess.TimeoutExpired as exc:
             if temporary.exists():
                 temporary.unlink()
-            log_pipeline_error(
-                project_id=project.id,
-                project_name=getattr(project, "name", ""),
-                step="speed",
-                error_message="生成调速视频超时",
-                error_type="TimeoutExpired",
-                details={
-                    "source_file": source_name,
-                    "speed": speed,
-                    "timeout_sec": self.dependencies.render_timeout_sec,
-                },
-            )
-            raise VideoRenderError(504, "生成调速视频超时") from exc
+            raise VideoRenderError(
+                504, "生成调速视频超时",
+                diagnostics=VideoErrorDiagnostics(
+                    "TimeoutExpired", getattr(project, "name", ""),
+                    {"source_file": source_name, "speed": speed,
+                     "timeout_sec": self.dependencies.render_timeout_sec},
+                ),
+            ) from exc
         if result.returncode != 0 or not temporary.exists():
             if temporary.exists():
                 temporary.unlink()
             error_text = str(result.stderr or "")[-800:]
-            log_pipeline_error(
-                project_id=project.id,
-                project_name=getattr(project, "name", ""),
-                step="speed",
-                error_message=f"生成调速视频失败：{error_text}",
-                error_type="VideoRenderError",
-                details={
-                    "source_file": source_name,
-                    "speed": speed,
-                    "ffmpeg_returncode": result.returncode,
-                    "ffmpeg_command": " ".join(str(c) for c in command),
-                    "ffmpeg_stderr": str(result.stderr or "")[-2000:],
-                },
-            )
             raise VideoRenderError(
-                500,
-                "生成调速视频失败：" + error_text,
+                500, "生成调速视频失败：" + error_text,
+                diagnostics=VideoErrorDiagnostics(
+                    "VideoRenderError", getattr(project, "name", ""),
+                    {"source_file": source_name, "speed": speed,
+                     "ffmpeg_returncode": result.returncode,
+                     "ffmpeg_stderr": str(result.stderr or "")[-2000:]},
+                ),
             )
         if sha256_file(source_path) != source_hash:
             temporary.unlink(missing_ok=True)
             raise VideoRenderError(409, "源视频在调速期间已变化，请重试")
-        os.replace(temporary, output_path)
-        source_metadata = self.read_video_metadata(source_path)
-        source_metadata.update(
-            {
-                "rendered_at": datetime.now().isoformat(
-                    timespec="seconds"
-                ),
-                "playback_rate": speed,
-                "source_filename": source_name,
-                "speed_adjustment": "ffmpeg_setpts_atempo",
-            }
-        )
-        self.write_render_metadata(output_path, source_metadata)
-        record_artifact(
-            db,
-            project_id=project.id,
-            artifact_type="video",
-            path=output_path,
-            relative_path=f"videos/{output_name}",
-            mime_type="video/mp4",
-            source_fingerprint=(
-                source_metadata.get("input_fingerprint")
-                if isinstance(
-                    source_metadata.get("input_fingerprint"),
-                    dict,
-                )
-                else {}
-            ),
-            metadata=source_metadata,
-        )
-        db.commit()
-        item = self.video_item(project, output_path)
+        if temporary.stat().st_size == 0:
+            raise VideoRenderError(500, "调速未生成有效的 MP4 文件")
+        source_metadata = {
+            **source.metadata,
+            "rendered_at": datetime.now().isoformat(timespec="seconds"),
+            "playback_rate": speed,
+            "source_filename": source_name,
+            "speed_adjustment": "ffmpeg_setpts_atempo",
+            "kind": "speed",
+            "preview_slide_id": self._kind(source)[1],
+            "cover_filename": None,
+        }
+        fingerprint = source_metadata.get("input_fingerprint")
+        with self.record_rendered_video(
+            db, project, temporary, temporary.name, render_metadata=source_metadata,
+            render_fingerprint=fingerprint if isinstance(fingerprint, dict) else {},
+        ) as (_artifact, path):
+            db.commit()
+        videos = self.list_video_items(project, db)
         return {
             "success": True,
-            "video": item,
-            "videos": self.list_video_items(project),
+            "video": next(item for item in videos if item["filename"] == path.name),
+            "videos": videos,
         }
 
-    def delete_video(
-        self,
-        db: Session,
-        project_id: str,
-        filename: str,
-    ) -> dict[str, Any]:
+    def delete_video(self, db: Session, project_id: str, filename: str) -> dict[str, Any]:
         project = self.get_project(db, project_id)
-        # 清理此前 _safe_unlink 因占用改名的 .deleted 兜底文件（审查 L-09）
-        video_dir = self.project_video_dir(project)
-        if video_dir.exists():
-            for stale in video_dir.glob("*.deleted"):
-                try:
-                    stale.unlink()
-                except OSError:
-                    pass
-        path = (
-            self.project_legacy_video_file(project)
-            if filename == "out.mp4"
-            else self.project_video_file(project, filename)
-        )
-        if not path.exists():
-            raise VideoRenderError(404, "视频文件不存在")
-        _safe_unlink(path)
-        metadata_path = self.video_metadata_path(path)
-        if metadata_path.exists():
-            _safe_unlink(metadata_path)
-        remove_artifact_record(
-            db,
-            project_id=project.id,
-            artifact_type="video",
-            filename=path.name,
-        )
-        db.commit()
-
-        remaining = self.list_video_items(project)
-        legacy_path = self.project_legacy_video_file(project)
-        regular_remaining = [
-            item
-            for item in remaining
-            if item.get("filename") != "out.mp4"
-            and self.project_video_file(
-                project,
-                item["filename"],
-            ).exists()
-        ]
-        if regular_remaining:
-            newest_path = self.project_video_file(
-                project,
-                regular_remaining[0]["filename"],
+        with project_artifact_lock(self.validated_run_dir(project)):
+            published = self.published_video(db, project, filename)
+            if not published:
+                raise VideoRenderError(404, "视频文件不存在或尚未发布")
+            path = published.path
+            alias = self.project_legacy_video_file(project)
+            alias_copy = (path != alias and alias.is_file() and alias.stat().st_size == published.stat.st_size
+                          and sha256_file(alias) == sha256_file(path))
+            _safe_unlink(path)
+            for sidecar in (self.video_metadata_path(path), path.with_suffix(".cover.png")):
+                if sidecar.exists():
+                    _safe_unlink(sidecar)
+            if alias_copy:
+                _safe_unlink(alias)
+            remove_artifact_record(
+                db, project_id=project.id, artifact_type="video", filename=path.name,
+                relative_path=f"videos/{path.name}",
             )
-            shutil.copy2(newest_path, legacy_path)
-        elif legacy_path.exists():
-            _safe_unlink(legacy_path)
+            db.commit()
+        return {"success": True, "videos": self.list_video_items(project, db)}
+
+    def _final_video(self, db: Session, project: Project) -> tuple[Path | None, dict[str, Any] | None]:
+        items = self._published(project, db)
+        full = [item for item in items if self._kind(item)[0] == "full"]
+        if not full:
+            return None, None
+        current = self.current_render_input_fingerprint(project)
+        names = self._download_names(project, items)
+        settings = self.visual_settings(project)
+        fallback = (None, None)
+        for item in full:
+            view = self.video_item(
+                project, item.path, current_fingerprint=current,
+                candidate=item, download_filename=names[item.path], visual_settings=settings,
+            )
+            if view["is_current"]:
+                return item.path, view
+            if not view["is_invalid"] and fallback[0] is None:
+                fallback = (item.path, view)
+        return fallback
+
+    def final_video_status(self, db: Session, project_id: str) -> dict[str, Any]:
+        project = self.get_project(db, project_id)
+        _, item = self._final_video(db, project)
         return {
             "success": True,
-            "videos": self.list_video_items(project),
+            "exists": item is not None,
+            "video_url": f"/api/projects/{project_id}/video" if item else None,
+            "size": item["size"] if item else 0,
+            "updated_at": item["created_at"] if item else None,
+            "stale": item["is_stale"] if item else False,
+            "status": item["artifact_state"] if item else "missing",
+            "video": item,
+            # Legacy response fields are no longer used to guess provenance.
+            "latest_input_updated_at": None,
+            "latest_input_path": None,
         }
 
-    def final_video_status(
-        self,
-        db: Session,
-        project_id: str,
-    ) -> dict[str, Any]:
+    def final_video_download(self, db: Session, project_id: str) -> Path:
         project = self.get_project(db, project_id)
-        run_dir = self.validated_run_dir(project)
-        video_path = legacy_video_file(run_dir)
-        exists = video_path.exists()
-        video_mtime = video_path.stat().st_mtime if exists else 0.0
-        latest_input_mtime = 0.0
-        latest_input_path: Path | None = None
-        input_candidates = [
-            run_dir / "reveal_manifest.json",
-            run_dir / "planning" / "visual_contract.json",
-        ]
-        slides_dir = run_dir / "slides"
-        if slides_dir.is_dir():
-            for path in slides_dir.rglob("*"):
-                if (
-                    path.is_file()
-                    and path.suffix.lower()
-                    in {
-                        ".json",
-                        ".mp3",
-                        ".srt",
-                        ".png",
-                        ".jpg",
-                        ".jpeg",
-                    }
-                ):
-                    input_candidates.append(path)
-        for path in input_candidates:
-            if not path.exists():
-                continue
-            mtime = path.stat().st_mtime
-            if mtime > latest_input_mtime:
-                latest_input_mtime = mtime
-                latest_input_path = path
-        stale = bool(
-            exists and latest_input_mtime > video_mtime + 1
-        )
-        return {
-            "exists": exists,
-            "video_url": (
-                f"/api/projects/{project_id}/video"
-                if exists
-                else None
-            ),
-            "size": video_path.stat().st_size if exists else 0,
-            "updated_at": (
-                datetime.fromtimestamp(video_mtime).isoformat(
-                    timespec="seconds"
-                )
-                if exists
-                else None
-            ),
-            "stale": stale,
-            "latest_input_updated_at": (
-                datetime.fromtimestamp(
-                    latest_input_mtime
-                ).isoformat(timespec="seconds")
-                if latest_input_mtime
-                else None
-            ),
-            "latest_input_path": (
-                str(latest_input_path)
-                if latest_input_path
-                else None
-            ),
-        }
-
-    def final_video_download(
-        self,
-        db: Session,
-        project_id: str,
-    ) -> Path:
-        project = self.get_project(db, project_id)
-        path = self.project_legacy_video_file(project)
-        if not path.exists():
-            items = self.list_video_items(project)
-            if items:
-                path = self.project_video_file(
-                    project,
-                    items[0]["filename"],
-                )
-        if not path.exists():
+        path, _ = self._final_video(db, project)
+        if not path:
             raise VideoRenderError(404, "最终视频尚未渲染生成")
         return path

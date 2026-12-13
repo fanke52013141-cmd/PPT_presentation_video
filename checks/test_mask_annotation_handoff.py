@@ -19,10 +19,12 @@ def test_annotation_playback_only_builds_and_binds_requested_slide(tmp_path, mon
     calls = []
     monkeypatch.setattr("mask_manifest_service.build_current_reveal_assets",
                         lambda project, *, slide_id: calls.append(("build", slide_id)))
-    monkeypatch.setattr("scripts.bind_reveal_timeline.bind_slide",
-                        lambda directory, lead, preserve: calls.append(("bind", directory.name)))
+    def bind(directory, _lead, _preserve_unmatched, *, preserve_audio_timeline):
+        calls.append(("bind", directory.name, preserve_audio_timeline))
+
+    monkeypatch.setattr("scripts.bind_reveal_timeline.bind_slide", bind)
     _annotation_prepare_playback(SimpleNamespace(run_dir=str(tmp_path)), "slide_002")
-    assert calls == [("build", "slide_002"), ("bind", "slide_002")]
+    assert calls == [("build", "slide_002"), ("bind", "slide_002", True)]
 
 
 def mask(start, end, strokes=()):

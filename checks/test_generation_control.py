@@ -113,14 +113,14 @@ def test_remotion_stop_removes_unpublished_mp4(tmp_path, monkeypatch):
         run_subprocess_bounded=lambda *_args, **_kwargs: None, resolve_media_tool=lambda *_args: None))
     monkeypatch.setattr(runner, '_select_video_encoder', lambda *_args: None)
     monkeypatch.setattr(runner, '_bind_timeline', lambda *_args: None)
-    monkeypatch.setattr(runner, '_build_remotion_props', lambda *_args, slide_id=None: ({}, tmp_path))
+    monkeypatch.setattr(runner, '_build_remotion_props', lambda *_args, slide_id=None, job=None: ({}, tmp_path))
     monkeypatch.setattr(runner, '_ensure_remotion_dependencies', lambda *_args: None)
     monkeypatch.setattr(runner, '_render_video', lambda *_args, slide_id=None: (output, output.name))
     def stopped(*_args):
         raise control.GenerationStopped('用户停止')
     monkeypatch.setattr(runner, '_validate_render_color', stopped)
     with pytest.raises(control.GenerationStopped):
-        runner.run(SimpleNamespace(id='test-stop'), output_dir=tmp_path, set_stage=lambda *_args: None)
+        runner.run(SimpleNamespace(id='test-stop', run_dir=tmp_path), output_dir=tmp_path, set_stage=lambda *_args: None)
     assert not output.exists()
 
 

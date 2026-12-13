@@ -170,6 +170,7 @@ function initGlobalEvents() {
   document.querySelectorAll('.btn-next-step').forEach(btn => {
     btn.addEventListener('click', async () => {
       if (state.currentStep === 2) {
+        if (state.step2BatchDeleteMode) return;
         if (!Array.isArray(state.slides) || state.slides.length === 0) {
           showStep2ValidationError('请先添加至少一个分镜，再进入图片生成。');
           return;
@@ -193,7 +194,6 @@ function initGlobalEvents() {
 
   // ================= 步骤 1 事件 =================
   document.getElementById('step1-btn-submit')?.addEventListener('click', () => submitStep1());
-  document.getElementById('step1-btn-save-edit')?.addEventListener('click', () => saveStep1Edit());
   document.querySelectorAll('[data-step1-mode]').forEach(button => {
     button.addEventListener('click', () => setStep1Mode(button.dataset.step1Mode));
   });
@@ -201,8 +201,10 @@ function initGlobalEvents() {
   document.getElementById('step1-btn-system-content')?.addEventListener('click', () => openArticleSystemContentModal());
   document.getElementById('step1-copy-article')?.addEventListener('click', () => copyStep1Article());
   document.getElementById('step1-article-input')?.addEventListener('input', event => autoResizeTextarea(event.currentTarget));
-  document.getElementById('step1-markdown-editor')?.addEventListener('input', () => syncStep1MarkdownToSource());
+  document.getElementById('step1-markdown-editor')?.addEventListener('input', recordStep1ArticleInput);
   document.getElementById('step1-markdown-editor')?.addEventListener('paste', event => pasteStep1PlainText(event));
+
+  document.getElementById('step1-topic-input')?.addEventListener('input', event => recordStep1TopicInput(event.currentTarget.value));
 
   // ================= 步骤 2 事件 =================
   document.getElementById('step2-btn-generate-script')?.addEventListener('click', () => openStep2ScriptStage());
@@ -276,10 +278,12 @@ function initGlobalEvents() {
     const confirmed = await confirmStep7Audio();
     if (confirmed) navigateToStep(10);
   });
-  document.getElementById('step10-btn-next')?.addEventListener('click', () => navigateToStep(9));
+  document.getElementById('step10-btn-next')?.addEventListener('click', () => {
+    navigateToStep(window.PPTFlow.nextAfterAnnotations(document.documentElement.dataset.pptEdition));
+  });
   document.getElementById('step9-btn-skip')?.addEventListener('click', () => navigateToStep(8));
 
-  // 步骤 7 后端能力已合并到可见步骤 6
+  // 内部步骤 7 音频能力合并在可见步骤 5「旁白与音频」
   document.getElementById('step7-btn-synthesize')?.addEventListener('click', () => runStep7TTS());
   document.getElementById('step7-btn-force-all')?.addEventListener('click', () => confirmForceRegenerateAllTTS());
 

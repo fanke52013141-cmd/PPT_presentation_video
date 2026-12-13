@@ -115,7 +115,7 @@ class TestDigitalHumanResourceTemplates:
         assert len(dh_slide) == 1
         t = dh_slide[0]
         assert t["name"] == "Digital Human Slide Video"
-        assert t["mimeType"] == "video/mp4"
+        assert t["mimeType"] == "application/json"
 
     def test_total_template_count_increased(self):
         templates = list_resource_templates()
@@ -176,8 +176,8 @@ class TestReadDigitalHumanVideos:
             "available": True, "health": {"status": "ok"}
         }
         client.get_digital_human_config.return_value = {
-            "enabled": True,
-            "slides": ["slide_001", "slide_002"],
+            "config": {"enabled": True},
+            "slides": {"slide_001": {}, "slide_002": {}},
         }
         result = read_resource(
             "ppt://projects/p1/digital-human/videos", client
@@ -192,8 +192,8 @@ class TestReadDigitalHumanVideos:
         client = MagicMock()
         client.check_digital_human_health.return_value = {"available": True}
         client.get_digital_human_config.return_value = {
-            "enabled": True,
-            "slides": ["s1", "s2"],
+            "config": {"enabled": True},
+            "slides": {"s1": {}, "s2": {}},
         }
         result = read_resource(
             "ppt://projects/p1/digital-human/videos", client
@@ -236,10 +236,11 @@ class TestReadDigitalHumanVideoSlide:
 
     def test_returns_slide_metadata_with_dict_slides(self):
         client = MagicMock()
+        client.base_url = "http://test-server:9999"
         client.get_digital_human_config.return_value = {
-            "enabled": True,
+            "config": {"enabled": True},
             "slides": {
-                "slide_001": {"presenter": "male_01", "resolution": "1080p"},
+                "slide_001": {"presenter": "male_01", "resolution": "1080p", "video_exists": True},
                 "slide_002": {"presenter": "female_01"},
             },
         }
@@ -253,11 +254,11 @@ class TestReadDigitalHumanVideoSlide:
         assert "download_url" in parsed
         assert "slide_001" in parsed["download_url"]
 
-    def test_returns_configured_true_with_list_slides(self):
+    def test_returns_configured_true_for_pending_slide(self):
         client = MagicMock()
         client.get_digital_human_config.return_value = {
-            "enabled": True,
-            "slides": ["slide_001", "slide_002"],
+            "config": {"enabled": True},
+            "slides": {"slide_001": {}, "slide_002": {}},
         }
         result = read_resource(
             "ppt://projects/p1/digital-human/videos/slide_001", client
@@ -268,7 +269,7 @@ class TestReadDigitalHumanVideoSlide:
     def test_returns_configured_false_for_missing_slide(self):
         client = MagicMock()
         client.get_digital_human_config.return_value = {
-            "enabled": True,
+            "config": {"enabled": True},
             "slides": {"slide_001": {"presenter": "male_01"}},
         }
         result = read_resource(
@@ -292,13 +293,18 @@ class TestReadDigitalHumanVideoSlide:
     def test_download_url_contains_project_and_slide(self):
         client = MagicMock()
         client.base_url = "http://test-server:9999"
-        client.get_digital_human_config.return_value = {"enabled": False}
+        client.get_digital_human_config.return_value = {
+            "config": {"enabled": True},
+            "slides": {"slide_005": {"video_exists": True, "video_stale": False}},
+        }
         result = read_resource(
             "ppt://projects/myproj/digital-human/videos/slide_005", client
         )
         parsed = json.loads(result["contents"][0]["text"])
-        assert "myproj" in parsed["download_url"]
-        assert "slide_005" in parsed["download_url"]
+        expected = "/api/agent/v1/projects/myproj/digital-human/slides/slide_005/video"
+        assert parsed["download_path"] == expected
+        assert parsed["download_url"] == "http://test-server:9999" + expected
+        assert parsed["available"] is True
 
 
 # ---------------------------------------------------------------------------

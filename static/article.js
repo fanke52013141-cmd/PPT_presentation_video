@@ -1,5 +1,61 @@
 // Step 1 article import, topic generation, editing, and prompt settings.
 
+const step1ProjectDrafts = new Map();
+const step1GenerationOwners = new Map();
+let step1GenerateButtonMarkup = null;
+let step1PromptOwner = null;
+let step1RenderedProject = null;
+
+function step1DraftFor(projectId = state.currentProject?.id) {
+  if (!projectId) return null;
+  if (!step1ProjectDrafts.has(projectId)) {
+    step1ProjectDrafts.set(projectId, { text: '', savedText: '', topic: '', mode: 'article', revision: 0, pending: null });
+  }
+  return step1ProjectDrafts.get(projectId);
+}
+
+function setStep1DraftText(draft, text) {
+  if (draft.text !== text) {
+    draft.text = text;
+    draft.revision++;
+  }
+}
+
+function recordStep1ArticleInput() {
+  const text = syncStep1MarkdownToSource();
+  if (step1RenderedProject === state.currentProject?.id) {
+    const draft = step1DraftFor();
+    if (draft) setStep1DraftText(draft, text);
+  }
+  return text;
+}
+
+function recordStep1TopicInput(topic) {
+  const draft = step1DraftFor();
+  if (draft && draft.topic !== topic) {
+    draft.topic = topic;
+    draft.revision++;
+  }
+}
+
+function showStep1ArticleDraft(draft) {
+  const source = document.getElementById('step1-article-input');
+  source.value = draft.text;
+  renderStep1MarkdownEditor(draft.text);
+  autoResizeTextarea(source);
+}
+
+async function guardStep1DraftBeforeLeaving() {
+  if (state.currentStep !== 1) return true;
+  const projectId = state.currentProject?.id;
+  const draft = step1ProjectDrafts.get(projectId);
+  if (!draft || draft.text === draft.savedText) return true;
+  return confirmAction('文章尚未保存', '可以保留当前窗口的草稿后离开；返回本项目可继续编辑。正式保存请使用“进入分镜规划”。', {
+    confirm: '保留草稿并离开', cancel: '继续编辑',
+  });
+}
+window.guardStep1DraftBeforeLeaving = guardStep1DraftBeforeLeaving;
+
 function appendStep1InlineMarkdown(target, text) {
   const parts = String(text ?? '').split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   parts.forEach(part => {
@@ -157,7 +213,16 @@ function pasteStep1PlainText(event) {
     selection.removeAllRanges();
     selection.addRange(range);
   }
-  syncStep1MarkdownToSource();
+  recordStep1ArticleInput();
+}
+
+function renderStep1GenerateButton() {
+  const button = document.getElementById('step1-btn-generate-article');
+  if (!button) return;
+  if (step1GenerateButtonMarkup === null) step1GenerateButtonMarkup = button.innerHTML;
+  const pending = step1GenerationOwners.has(state.currentProject?.id);
+  button.disabled = pending;
+  button.innerHTML = pending ? '生成中…' : step1GenerateButtonMarkup;
 }
 
 async function loadStep1Data() {
@@ -165,35 +230,43 @@ async function loadStep1Data() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
+  const draft = step1DraftFor(projectId);
+  step1RenderedProject = projectId;
+  const topicInput = document.getElementById('step1-topic-input');
+  if (topicInput) {
+    topicInput.value = draft.topic;
+    const count = document.getElementById('step1-topic-character-count');
+    if (count) count.textContent = `${draft.topic.length} / ${topicInput.maxLength}`;
+  }
+  showStep1ArticleDraft(draft);
+  setStep1Mode(draft.mode);
+  renderStep1GenerateButton();
+  const requestRevision = draft.revision;
+  const statusHint = document.getElementById('step1-status-hint');
+  if (statusHint) statusHint.innerText = draft.text !== draft.savedText ? '未保存草稿' : '';
   const result = await API.get(`/api/projects/${projectId}/steps/1/result`);
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-  const articleInput = document.getElementById('step1-article-input');
-  const statusHint = document.getElementById('step1-status-hint');
-  const saveEditButton = document.getElementById('step1-btn-save-edit');
-
-  if (result.success && result.brief) {
-    articleInput.value = result.brief.content || '';
-    document.getElementById('step1-res-title').value = result.brief.title || '';
-    document.getElementById('step1-res-summary').value = result.brief.summary || '';
-    if (statusHint) statusHint.innerText = '文章已保存，可以继续修改';
-    if (saveEditButton) saveEditButton.style.display = 'inline-flex';
-  } else {
-    articleInput.value = '';
-    document.getElementById('step1-res-title').value = '';
-    document.getElementById('step1-res-summary').value = '';
-    if (statusHint) statusHint.innerText = '';
-    if (saveEditButton) saveEditButton.style.display = 'none';
+  const serverText = result.success ? result.brief?.content || '' : '';
+  const pristine = draft.revision === requestRevision && draft.text === draft.savedText;
+  draft.savedText = serverText;
+  if (pristine) {
+    setStep1DraftText(draft, serverText);
+    showStep1ArticleDraft(draft);
   }
-
+  document.getElementById('step1-res-title').value = result.brief?.title || '';
+  document.getElementById('step1-res-summary').value = result.brief?.summary || '';
   document.getElementById('step1-result-box').style.display = 'none';
-  renderStep1MarkdownEditor(articleInput.value);
-  setStep1Mode('article');
-  requestAnimationFrame(() => autoResizeTextarea(articleInput));
+  if (statusHint) statusHint.innerText = draft.text !== draft.savedText
+    ? '未保存草稿'
+    : result.commit_pending ? '文章内容已写入，分镜状态尚未更新。请重试保存。'
+      : result.success ? '文章已保存，可以继续修改' : '';
 }
 
 function setStep1Mode(mode) {
   const normalized = mode === 'topic' ? 'topic' : 'article';
   state.articleInputMode = normalized;
+  const draft = step1DraftFor();
+  if (draft) draft.mode = normalized;
   document.querySelectorAll('[data-step1-mode]').forEach(button => {
     const active = button.dataset.step1Mode === normalized;
     button.classList.toggle('active', active);
@@ -253,7 +326,8 @@ function ensureArticleSystemContentModal() {
         <button id="btn-article-system-x" class="icon-button" type="button" aria-label="关闭">×</button>
       </div>
       <div class="config-editor-scroll">
-        <textarea id="article-generation-system-content" rows="8" aria-labelledby="article-system-heading" spellcheck="false"></textarea>
+        <p id="article-generation-scope" role="status"></p>
+        <textarea id="article-generation-system-content" rows="8" aria-labelledby="article-system-heading" aria-describedby="article-generation-scope" spellcheck="false"></textarea>
       </div>
       <div class="config-editor-actions">
         <button id="btn-article-system-cancel" class="secondary" type="button">取消</button>
@@ -269,6 +343,8 @@ function ensureArticleSystemContentModal() {
   modal.querySelector('#btn-article-system-x').addEventListener('click', close);
   modal.querySelector('#btn-article-system-save').addEventListener('click', async () => {
     const button = modal.querySelector('#btn-article-system-save');
+    const owner = step1PromptOwner;
+    if (!owner?.editable || !isCurrentWorkspaceProject(owner.projectId, owner.sessionVersion)) return;
     const systemContent = modal.querySelector('#article-generation-system-content').value.trim();
     if (!systemContent) {
       showToast('System Content 不能为空');
@@ -277,22 +353,44 @@ function ensureArticleSystemContentModal() {
     button.disabled = true;
     try {
       await API.put('/api/settings/article-generation', { system_content: systemContent });
+      if (step1PromptOwner !== owner || !isCurrentWorkspaceProject(owner.projectId, owner.sessionVersion)) return;
       modal.style.display = 'none';
-      showToast('文章生成 System Content 已保存');
+      showToast('默认文章提示词已保存');
     } finally {
-      button.disabled = false;
+      if (step1PromptOwner === owner) button.disabled = false;
     }
   });
   return modal;
 }
 
 async function openArticleSystemContentModal() {
+  const projectId = state.currentProject?.id;
+  if (!projectId) return;
+  const owner = {projectId, sessionVersion: workspaceNavigationVersion, editable: false};
+  step1PromptOwner = owner;
   const modal = ensureArticleSystemContentModal();
   modal.style.display = 'flex';
   const textarea = modal.querySelector('#article-generation-system-content');
-  textarea.value = '加载中...';
-  const result = await API.get('/api/settings/article-generation');
-  textarea.value = result.system_content || '';
+  const button = modal.querySelector('#btn-article-system-save');
+  const scope = modal.querySelector('#article-generation-scope');
+  textarea.value = '';
+  textarea.readOnly = true;
+  button.disabled = true;
+  scope.textContent = '正在读取当前项目使用的提示词…';
+  const result = await API.get(`/api/projects/${projectId}/steps/1/result`);
+  if (step1PromptOwner !== owner || !isCurrentWorkspaceProject(projectId, owner.sessionVersion)) return;
+  const settings = result.article_generation;
+  if (!settings) {
+    scope.textContent = '未能确定当前项目的提示词来源';
+    return;
+  }
+  owner.editable = settings.editable === true;
+  textarea.value = settings.system_content || '';
+  textarea.readOnly = !owner.editable;
+  button.disabled = !owner.editable;
+  scope.textContent = owner.editable
+    ? '当前项目使用系统默认提示词。此处改动也会影响其他使用默认提示词的项目。'
+    : '当前项目使用创建时保存的提示词。这里仅预览，不会修改其他项目或系统默认值。';
 }
 
 async function generateStep1Article() {
@@ -304,35 +402,48 @@ async function generateStep1Article() {
     showToast('请先输入一个话题');
     return;
   }
-  const button = document.getElementById('step1-btn-generate-article');
-  const originalHtml = button.innerHTML;
-  button.disabled = true;
-  button.innerHTML = '生成中…';
-  renderPageTaskState(document.getElementById('step1-editor-shell'), 'article', 'running', '正在根据话题生成文章', 'text');
+  const draft = step1DraftFor(projectId);
+  if (step1GenerationOwners.has(projectId)) return;
+  const owner = {projectId, sessionVersion};
+  step1GenerationOwners.set(projectId, owner);
+  const status = document.getElementById('step1-status-hint');
+  const shell = document.getElementById('step1-editor-shell');
+  const revision = draft.revision;
+  renderStep1GenerateButton();
+  renderPageTaskState(shell, 'article', 'running', '正在根据话题生成文章', 'text');
   try {
-    const result = await API.post(
+    const reusing = draft.pending?.topic === topic;
+    const result = reusing ? draft.pending : await API.post(
       `/api/projects/${projectId}/steps/1/generate-article`,
-      { topic },
-      // The model request can take up to four minutes. Leave time for queueing
-      // and for the server to return its own timeout response.
-      { timeoutMs: 300000 },
+      { topic }, { timeoutMs: 300000 },
     );
-    // 文章生成可能等待数分钟：迟到响应不得把 A 项目生成的文章写进已切换
-    // 到的 B 项目编辑器。
+    draft.pending = {topic, content: result.content || ''};
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-    const articleInput = document.getElementById('step1-article-input');
-    articleInput.value = result.content || '';
-    renderStep1MarkdownEditor(articleInput.value);
-    autoResizeTextarea(articleInput);
-    document.getElementById('step1-status-hint').innerText = '文章已生成，可编辑后保存';
-    renderPageTaskState(document.getElementById('step1-editor-shell'), 'article', 'done', '文章已生成');
+    if (draft.revision !== revision || reusing) {
+      const reviewedRevision = draft.revision;
+      const replace = await confirmAction('话题文章已生成', '要载入刚生成的文章，替换编辑器中当前的草稿吗？取消后仍可在本次会话中重新载入生成结果。', {
+        confirm: '载入生成结果', cancel: '保留当前草稿',
+      });
+      if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+      if (!replace || draft.revision !== reviewedRevision) {
+        status.innerText = '已保留草稿。再次点击生成，可载入已生成的文章。';
+        renderPageTaskState(shell, 'article', 'done', '生成结果已保留');
+        return;
+      }
+    }
+    setStep1DraftText(draft, draft.pending.content);
+    draft.pending = null;
+    showStep1ArticleDraft(draft);
+    status.innerText = '文章已生成，可编辑后保存';
+    renderPageTaskState(shell, 'article', 'done', '文章已生成');
     showToast('AI 文章已生成');
   } catch (error) {
-    if (isCurrentWorkspaceProject(projectId, sessionVersion)) renderPageTaskState(document.getElementById('step1-editor-shell'), 'article', 'error', `文章生成失败：${error.message}`);
-    throw error;
+    if (isCurrentWorkspaceProject(projectId, sessionVersion)) renderPageTaskState(shell, 'article', 'error', `文章生成失败：${error.message}`);
   } finally {
-    button.disabled = false;
-    button.innerHTML = originalHtml;
+    if (step1GenerationOwners.get(projectId) === owner) {
+      step1GenerationOwners.delete(projectId);
+      if (state.currentProject?.id === projectId) renderStep1GenerateButton();
+    }
   }
 }
 
@@ -340,12 +451,14 @@ async function submitStep1() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
-  const content = syncStep1MarkdownToSource().trim();
+  const content = recordStep1ArticleInput().trim();
   if (!content) {
     showToast('请输入 Markdown 文章内容');
     return;
   }
   if (step1ImportInProgress()) return;
+  const draft = step1DraftFor(projectId);
+  const revision = draft.revision;
   const owner = { projectId, sessionVersion };
   step1ImportOwner = owner;
   updateStep1TopicArticleMeta(content);
@@ -362,7 +475,14 @@ async function submitStep1() {
       `/api/projects/${projectId}/steps/1/import`,
       formData,
     );
-    if (!isCurrentWorkspaceProject(projectId, sessionVersion) || !result.success) return;
+    if (!result.success) return;
+    draft.savedText = result.brief.content || content;
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+    if (draft.revision !== revision && draft.text.trim() !== content) {
+      document.getElementById('step1-status-hint').innerText = '已保存提交时的版本，之后的修改仍在草稿中';
+      return;
+    }
+    setStep1DraftText(draft, draft.savedText);
     document.getElementById('step1-res-title').value = result.brief.title;
     document.getElementById('step1-res-summary').value = result.brief.summary || '';
     document.getElementById('step1-result-box').style.display = 'none';
@@ -375,39 +495,6 @@ async function submitStep1() {
     await navigateToStep(2);
   } finally {
     release();
-  }
-}
-
-async function saveStep1Edit() {
-  const content = syncStep1MarkdownToSource().trim();
-  if (!content) {
-    showToast('文章内容不能为空');
-    return;
-  }
-  // 「保存修改」按钮已按用户要求移除（进入分镜规划即保存），此函数保留给
-  // 后续自动保存复用；按钮引用全部可空化。
-  const button = document.getElementById('step1-btn-save-edit');
-  const originalHtml = button?.innerHTML ?? '';
-  if (button) {
-    button.disabled = true;
-    button.innerHTML = '保存中...';
-  }
-  const payload = {
-    title: state.currentProject?.name || document.getElementById('step1-res-title').value.trim(),
-    summary: document.getElementById('step1-res-summary').value.trim(),
-    content,
-  };
-  try {
-    const result = await API.put(
-      `/api/projects/${state.currentProject.id}/steps/1/result`,
-      payload,
-    );
-    if (result.success) showToast('文章修改已保存');
-  } finally {
-    if (button) {
-      button.disabled = false;
-      button.innerHTML = originalHtml;
-    }
   }
 }
 

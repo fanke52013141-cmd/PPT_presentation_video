@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
-from error_log_service import ERROR_LOG_DIR, get_latest_error_log_path
+from error_log_contract import ERROR_LOG_DEFAULT_LIMIT, ERROR_LOG_MAX_LIMIT
+from error_log_service import get_latest_error_log_path, read_recent_error_logs
 from route_inventory import iter_effective_routes
 import generation_governor
 
@@ -97,44 +97,13 @@ def generation_governor_snapshot() -> dict[str, Any]:
 
 
 
+ErrorLogLimitQuery = Annotated[int, Query(ge=1, le=ERROR_LOG_MAX_LIMIT)]
+
+
 @router.get("/api/error-log")
-def get_error_log(limit: int = 50) -> dict[str, Any]:
-    """Return recent error log entries for quick diagnosis."""
-    import os
-
-    entries: list[dict[str, Any]] = []
-    if not os.path.isdir(ERROR_LOG_DIR):
-        return {
-            "success": True,
-            "entries": [],
-            "total": 0,
-            "log_dir": ERROR_LOG_DIR,
-        }
-
-    files = sorted(
-        (f for f in os.listdir(ERROR_LOG_DIR) if f.endswith(".jsonl")),
-        reverse=True,
-    )
-    for fname in files:
-        fpath = os.path.join(ERROR_LOG_DIR, fname)
-        try:
-            with open(fpath, encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if line:
-                        entries.append(json.loads(line))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if len(entries) >= limit:
-            break
-
-    entries = entries[-limit:]
-    return {
-        "success": True,
-        "total": len(entries),
-        "entries": entries,
-        "log_dir": ERROR_LOG_DIR,
-    }
+def get_error_log(limit: ErrorLogLimitQuery = ERROR_LOG_DEFAULT_LIMIT) -> dict[str, Any]:
+    """Return the newest diagnostic events, not the latest file alone."""
+    return read_recent_error_logs(limit)
 
 
 @router.get("/api/error-log/latest", response_class=PlainTextResponse)

@@ -360,6 +360,22 @@ class VideoJobStore:
         finally:
             db.close()
 
+    @staticmethod
+    def mark_published(db: Session, project_id: str, job_id: str, *, artifact_id: str, filename: str) -> None:
+        """Use the caller's artifact transaction; no independent status commit."""
+        job = db.query(LocalJob).filter_by(id=job_id, project_id=project_id, job_type=VIDEO_RENDER_JOB_TYPE).first()
+        if job is None or job.status not in ACTIVE_JOB_STATUSES:
+            raise RuntimeError("视频任务已失效，无法发布成片。")
+        now = datetime.now()
+        job.status = "succeeded"
+        job.stage = "completed"
+        job.progress = 100
+        job.error = None
+        job.result_artifact_id = artifact_id
+        job.finished_at = job.updated_at = now
+        payload = {**job.get_payload(), "output_filename": filename}
+        job.payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
     def interrupt_orphaned(self, message: str, *, queued_message: str | None = None) -> int:
         db = self.session_factory()
         try:

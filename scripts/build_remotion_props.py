@@ -48,7 +48,10 @@ except ModuleNotFoundError:
     from media_tools import probe_media_duration_sec
 
 
-DEFAULT_FPS = 30
+from render_frame_plan import RENDER_FPS, frame_windows, total_frames
+
+
+DEFAULT_FPS = RENDER_FPS
 DEFAULT_WIDTH = 1920
 DEFAULT_HEIGHT = 1080
 DEFAULT_REMOTION_PUBLIC_DIR = Path("scripts/remotion/public")
@@ -889,13 +892,17 @@ def build_props(
         slides.append(slide)
         start_sec += float(slide["duration_sec"])
 
+    duration = round(start_sec, 3)
+    for slide, (start, end) in zip(slides, frame_windows(slides, fps, duration)):
+        slide.update(start_frame=start, frame_count=end - start)
     audio_mix = prepare_audio_mix_assets(run_dir, slides, asset_store, package_mix)
 
     return {
         "fps": fps,
         "width": width,
         "height": height,
-        "total_duration_sec": round(start_sec, 3),
+        "total_duration_sec": duration,
+        "total_duration_frames": total_frames(duration, fps),
         "subtitle_style": subtitle_style if subtitle_style is not None else read_subtitle_style(run_dir),
         "audio_mix": audio_mix,
         "slides": slides,

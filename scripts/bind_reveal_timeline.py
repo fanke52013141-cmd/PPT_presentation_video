@@ -172,6 +172,10 @@ def bind_slide(
         if not isinstance(event, dict):
             raise BindError(f"Invalid event object: {animation_path}")
         if event.get("link_to_narration") is False:
+            for name in ("linked_segment_id", "narration_start_at"):
+                if name in event:
+                    event.pop(name)
+                    changed = True
             continue
         if preserve_existing_at and isinstance(event.get("at"), (int, float)) and event.get("linked_segment_id"):
             continue
@@ -224,7 +228,7 @@ def bind_slide(
 
     final_audio_delay = float(audio_timeline.get("audio_start_sec", 0.0) or 0.0)
     for event in events:
-        if not isinstance(event, dict):
+        if not isinstance(event, dict) or event.get("link_to_narration") is False:
             continue
         linked_segment_id = str(event.get("linked_segment_id", "")).strip()
         if linked_segment_id in segment_by_id:

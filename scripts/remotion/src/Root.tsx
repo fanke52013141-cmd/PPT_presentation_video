@@ -15,7 +15,7 @@ export const Root: React.FC = () => {
   const fps = inputProps.fps ?? 30;
   const width = inputProps.width ?? 1920;
   const height = inputProps.height ?? 1080;
-  const durationInFrames = Math.max(1, Math.ceil(inputProps.total_duration_sec * fps));
+  const durationInFrames = Math.max(1, inputProps.total_duration_frames ?? Math.ceil(inputProps.total_duration_sec * fps));
 
   return (
     <Composition

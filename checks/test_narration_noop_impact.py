@@ -21,7 +21,7 @@ def test_identical_narration_save_skips_persistence_and_invalidation(tmp_path, m
     monkeypatch.setattr(narration_service, "handle_step_navigation", lambda *_: actions.append("complete"))
     result = narration_service.update_step6_result("project", {"slides": []}, object())
 
-    assert result == {"success": True, "changed": False}
+    assert result == {"success": True, "changed": False, "narration_sha256": narration_service._narration_digest({"slides": []})}
     assert actions == []
     assert confirmation.exists()
     assert Path(beats_path).read_text(encoding="utf-8") == '{"slides": []}'

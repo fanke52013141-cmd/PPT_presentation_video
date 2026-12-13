@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 
 from agent_contract.domains.audio import (
     MediaSettingsUpdateRequest,
+    NarrationAnnotateRequest,
     NarrationResultUpdateRequest,
-    OptionalFreeFormRequest,
     TtsAudioConfirmRequest,
 )
 from agent_contract.domains.freeform import FreeFormRequest
@@ -39,7 +39,13 @@ def agent_update_narration_result(
     payload: NarrationResultUpdateRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return narration.update_step6_result(project_id, payload.payload, db)
+    from agent_api.domain_routes.common import raise_typed_http_error
+
+    try:
+        return narration.update_step6_result(project_id,
+            {**payload.payload, "expected_narration_sha256": payload.expected_narration_sha256}, db)
+    except HTTPException as exc:
+        raise_typed_http_error(exc)
 
 
 @router.post("/projects/{project_id}/narration/repair")
@@ -60,13 +66,16 @@ def agent_update_narration_annotation_settings(payload: FreeFormRequest) -> dict
 @router.post("/projects/{project_id}/narration/annotate")
 def agent_annotate_narration(
     project_id: str,
-    payload: OptionalFreeFormRequest,
+    payload: NarrationAnnotateRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     from agent_api.domain_routes.common import raise_typed_http_error
 
+    body = dict(payload.payload or {})
+    if "expected_narration_sha256" in payload.model_fields_set:
+        body["expected_narration_sha256"] = payload.expected_narration_sha256
     try:
-        return narration.annotate_step6_narration(project_id, db=db, payload=payload.payload)
+        return narration.annotate_step6_narration(project_id, db=db, payload=body or None)
     except HTTPException as exc:
         # Web 层 HTTPException（如 "Narration beats do not exist. Initialize
         # step 6 first."）转为类型化 Agent 错误码。
@@ -75,7 +84,7 @@ def agent_annotate_narration(
 
 @router.post("/projects/{project_id}/tts/sync")
 def agent_tts_sync_synthesize(project_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return tts.synthesize_tts_resumable(project_id, db)
+    return tts.synthesize_tts_exclusive(project_id, db)
 
 
 @router.get("/projects/{project_id}/tts/audio-status")
@@ -89,7 +98,7 @@ def agent_confirm_tts_audio(
     payload: TtsAudioConfirmRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return tts.confirm_tts_audio(project_id, db=db, payload=payload.payload)
+    return tts.confirm_tts_exclusive(project_id, db=db, payload=payload.payload)
 
 
 @router.get("/projects/{project_id}/media/background")

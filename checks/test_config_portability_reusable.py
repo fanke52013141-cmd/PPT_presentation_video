@@ -75,6 +75,9 @@ def _configured_dependencies(tmp_path: Path):
         },
     })
     values.update(
+        write_credential_store=None,
+        import_database_transaction=None,
+        project_style_import_paths=None,
         model_connections_path=str(models),
         creation_configs_path=str(configs),
         credentials_path=str(credentials),

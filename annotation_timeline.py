@@ -1,17 +1,11 @@
 # -*- coding: utf-8 -*-
 """勾画标注时间轴构建器(W4):纯函数,确定性输出。
 
-对应交接文档 7.2:
-
-- 每个事件包含 annotation_id、目标引用、受限笔迹(首期由覆盖层按几何
-  实时绘制,timeline 记录锚点时间与样式,路径细节数据由 W5 路径生成器
-  补充进 strokes 字段)、start/draw_end/hold_end/exit_end、时间来源。
-- 边界约束:``0 <= start < draw_end <= hold_end <= exit_end <= slide_duration``;
-  时间不足返回 needs_review,不产生负 duration,不静默延长视频。
-- 页面事件时间 = 锚点音频内时间 + 用户 offset(offset 只加一次)。
-- 同一时刻默认一个主要绘制动作:冲突在容忍窗口(默认 0.2s)内延后,
-  超窗口或超出语块结束时间进入 needs_review。显式 manual 定时不重排。
-- 静态页/无锚点条目:temporal=manual 时必须带 manual_start_sec。
+- 页面时间 = 实测音频时间 + 播放延迟 + 用户 offset，或历史页面参考时间。
+- 明确的手绘区间按帧向上取整；画完固定保留到翻页。越界、画面未就绪
+  或留白不足时需要复核，不压缩笔迹、不延长视频。
+- 默认允许两个锚定笔迹同时绘制；再重叠会报告 drawing_concurrency_exceeded。
+  显式手工定时不受自动排程的并发限制，也不会被重排。
 """
 from __future__ import annotations
 
@@ -37,9 +31,8 @@ __all__ = [
 TIMELINE_SCHEMA_VERSION = 2
 ANNOTATION_TIMELINE_FILE = "annotation_timeline.json"
 RESOLVER_VERSION = "annotation_timeline_v2"
+# Deprecated compatibility export; the compiler never applies this historical limit.
 CONFLICT_TOLERANCE_SEC = 0.2
-_MIN_DRAW = 0.05
-_MIN_EXIT = 0.0
 
 
 @dataclass(frozen=True)
@@ -100,27 +93,6 @@ def _resolve_start(item: Any, beat_times: Dict[str, Tuple[float, float]]) -> Tup
     if beat is None:
         return None, "anchor", True
     return beat[0] + timing.offset_sec, "anchor", False
-
-
-def _resolve_hold_end(hold_mode: str, hold_duration: Optional[float], beat_end: Optional[float], slide_duration: float, draw_end: float, exit_duration: float) -> Tuple[Optional[float], Optional[float]]:
-    """返回 (hold_end, exit_end);非法窗口返回 (None, None)。
-
-    slide_end 语义:笔迹保留到页尾,退出动画收敛在页尾之内
-    (hold_end = 页长 - exit),否则 exit_end 必然越过页长边界。
-    """
-    if hold_mode == "beat_end":
-        return beat_end, (beat_end + exit_duration) if beat_end is not None else None
-    if hold_mode == "slide_end":
-        hold = slide_duration - exit_duration
-        if hold < draw_end:
-            return None, None
-        return hold, slide_duration
-    if hold_mode == "duration":
-        if hold_duration is None:
-            return None, None
-        hold = draw_end + hold_duration
-        return hold, hold + exit_duration
-    return None, None
 
 
 def schedule_strokes(strokes, draw_duration, fps=30):

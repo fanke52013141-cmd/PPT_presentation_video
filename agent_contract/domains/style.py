@@ -371,7 +371,7 @@ CAPABILITIES = [
         service_ref="ip_character_routes.get_ip_characters",
     ),
     _cap(
-        id="ip.upsert",
+        id="ip.upsert", behavior_version="2",
         description="Create or update one IP character with its reference upload (multipart/form-data).",
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/ip-characters",
         cli_command="ip upsert",
@@ -380,7 +380,7 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="ip.config.update",
+        id="ip.config.update", behavior_version="2",
         description="Update project IP character configuration (without file upload).",
         request_model=FreeFormRequest,
         agent_api_method="PUT", agent_api_path="/api/agent/v1/projects/{project_id}/ip-characters/config",
@@ -388,7 +388,7 @@ CAPABILITIES = [
         service_ref="ip_character_routes.update_ip_character_config",
     ),
     _cap(
-        id="ip.delete",
+        id="ip.delete", behavior_version="2",
         description="Delete one project IP character. Destructive.",
         destructive=True,
         agent_api_method="DELETE", agent_api_path="/api/agent/v1/projects/{project_id}/ip-characters/{character_id}",

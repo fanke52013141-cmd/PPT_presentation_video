@@ -125,14 +125,13 @@ def test_draft_never_builds_or_navigates_and_final_is_explicit(
     )
     payload = {"slides": [{"slide_id": "slide_001", "groups": []}]}
     try:
-        assert manifest_service.update_step5_draft(
-            project,
-            payload,
-        ) == {"success": True, "changed": True}
+        first = manifest_service.update_step5_draft(project, payload)
+        revision = first.pop("manifest_sha256")
+        assert first == {"success": True, "changed": True}
         assert manifest_service.update_step5_draft(
             project,
             {"slides": [{"slide_id": "slide_001", "groups": []}]},
-        ) == {"success": True, "changed": False}
+        ) == {"success": True, "changed": False, "manifest_sha256": revision}
         assert builds == []
         assert navigations == []
 
@@ -147,6 +146,7 @@ def test_draft_never_builds_or_navigates_and_final_is_explicit(
             "success": True,
             "built_assets": False,
             "changed": False,
+            "manifest_sha256": revision,
         }
         assert builds == []
         assert navigations == []
@@ -162,6 +162,7 @@ def test_draft_never_builds_or_navigates_and_final_is_explicit(
             "success": True,
             "built_assets": True,
             "changed": False,
+            "manifest_sha256": revision,
         }
         assert builds == ["build"]
         assert navigations == [5]
@@ -432,3 +433,48 @@ def test_preview_timeout_maps_to_504(
     finally:
         preview_service._dependencies = original_dependencies
     assert captured.value.status_code == 504
+
+
+def test_two_stale_mask_tabs_cannot_overwrite_or_drop_pages(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from database import get_db
+    from pipeline_lifecycle import project_artifact_lock
+    from mask_editor_routes import router
+    import mask_editor_routes
+
+    project = SimpleNamespace(id="mask-tabs", run_dir=str(tmp_path))
+    dependencies = replace(
+        _manifest_dependencies(tmp_path, builds=[], navigations=[]),
+        read_contract_slide_ids=lambda _: ["slide_001", "slide_002"],
+        reveal_lock_for=lambda p: project_artifact_lock(p.run_dir),
+    )
+    monkeypatch.setattr(manifest_service, "_dependencies", dependencies)
+    monkeypatch.setattr(mask_editor_routes, "_project_or_404", lambda *_: project)
+    invalidations = []
+    monkeypatch.setattr(manifest_service, "mark_mask_change", lambda *_: not invalidations.append("changed"))
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: SimpleNamespace(commit=lambda: None)
+
+    payload = {"slides": [{"slide_id": "slide_001", "groups": []}, {"slide_id": "slide_002", "groups": []}]}
+    manifest_service.update_step5_draft(project, payload)
+    with TestClient(app) as client:
+        base = "/api/projects/mask-tabs/steps/5"
+        a = client.get(f"{base}/result").json()
+        b = client.get(f"{base}/result").json()
+        a["manifest"]["slides"][0]["groups"] = [{"id": "manual_group_1", "role": "title"}]
+        first = client.put(f"{base}/draft", json={**a["manifest"], "expected_manifest_sha256": a["manifest_sha256"]})
+        assert first.status_code == 200, first.text
+        b["manifest"]["slides"][1]["groups"] = [{"id": "manual_group_2"}]
+        second = client.put(f"{base}/draft", json={**b["manifest"], "expected_manifest_sha256": b["manifest_sha256"]})
+        assert second.status_code == 409, second.text
+        current = client.get(f"{base}/result").json()
+        assert current["manifest"]["slides"][0]["groups"][0]["id"] == "manual_group_1"
+        assert current["manifest"]["slides"][1]["groups"] == []
+        missing = client.put(f"{base}/result", json={**current["manifest"], "slides": current["manifest"]["slides"][:1],
+                                                    "expected_manifest_sha256": current["manifest_sha256"]})
+        assert missing.status_code == 409, missing.text
+        assert len(client.get(f"{base}/result").json()["manifest"]["slides"]) == 2
+        assert invalidations == ["changed"]

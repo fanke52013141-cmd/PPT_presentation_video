@@ -16,6 +16,10 @@ from agent_api.domain_routes.system import (  # noqa: F401
 from agent_api.domain_routes.system import router as system_router
 router.include_router(system_router)
 
+# Register fixed commands, such as PATCH /projects/reorder, before IDs.
+from agent_api.domain_routes.workspace import router as workspace_router
+router.include_router(workspace_router)
+
 from agent_api.domain_routes.project import (  # noqa: F401
     agent_create_project,
     agent_list_projects,
@@ -143,8 +147,6 @@ from agent_api.domain_routes.annotations import router as annotations_router
 router.include_router(annotations_router)
 from agent_api.domain_routes.digital_human_ext import router as digital_human_ext_router
 router.include_router(digital_human_ext_router)
-from agent_api.domain_routes.workspace import router as workspace_router
-router.include_router(workspace_router)
 from agent_api.domain_routes.system_ext import router as system_ext_router
 router.include_router(system_ext_router)
 from agent_api.domain_routes.accounts import router as accounts_router

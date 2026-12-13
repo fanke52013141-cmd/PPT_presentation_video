@@ -8,30 +8,35 @@
   const VISIBLE_FLOW = Object.freeze([
     Object.freeze({
       step: 1,
+      oneClickStages: Object.freeze(['preflight']),
       label: '导入文章',
       relevantSteps: Object.freeze([1]),
       completionSteps: Object.freeze([1])
     }),
     Object.freeze({
       step: 2,
+      oneClickStages: Object.freeze(['storyboard']),
       label: '分镜规划',
       relevantSteps: Object.freeze([2]),
       completionSteps: Object.freeze([2])
     }),
     Object.freeze({
       step: 3,
+      oneClickStages: Object.freeze(['images', 'confirm_images']),
       label: '图片生成',
       relevantSteps: Object.freeze([3, 4]),
       completionSteps: Object.freeze([4])
     }),
     Object.freeze({
       step: 5,
+      oneClickStages: Object.freeze(['ai_mask']),
       label: 'AI Mask 标注',
       relevantSteps: Object.freeze([5]),
       completionSteps: Object.freeze([5])
     }),
     Object.freeze({
       step: 6,
+      oneClickStages: Object.freeze(['narration', 'tts']),
       label: '旁白与音频',
       relevantSteps: Object.freeze([6, 7]),
       completionSteps: Object.freeze([6, 7]),
@@ -42,6 +47,7 @@
     // 内部 data-step=10 为兼容键,显示序号一律来自 displayFlow。
     Object.freeze({
       step: 10,
+      oneClickStages: Object.freeze(['annotation']),
       label: '勾画标注',
       relevantSteps: Object.freeze([10]),
       completionSteps: Object.freeze([10]),
@@ -49,6 +55,7 @@
     }),
     Object.freeze({
       step: 9,
+      oneClickStages: Object.freeze(['digital_human']),
       label: '数字人讲解',
       relevantSteps: Object.freeze([9]),
       completionSteps: Object.freeze([9]),
@@ -56,6 +63,7 @@
     }),
     Object.freeze({
       step: 8,
+      oneClickStages: Object.freeze(['render']),
       label: '作品输出',
       relevantSteps: Object.freeze([8]),
       completionSteps: Object.freeze([8])
@@ -150,7 +158,11 @@
       label: item.label,
       displayNumber: index + 1,
       item
-    })));
+    })).filter(({ item }) => context.edition !== 'portable' || !item.optional));
+  }
+
+  function nextAfterAnnotations(edition) {
+    return edition === 'portable' ? 8 : 9;
   }
 
   function calculateVisibleProgress(status = {}, context = {}) {
@@ -281,6 +293,7 @@
     visibleStepNumber,
     visibleStepLabel,
     displayFlow,
+    nextAfterAnnotations,
     getVisibleStepState,
     calculateVisibleProgress,
     getPreviousVisibleStep,

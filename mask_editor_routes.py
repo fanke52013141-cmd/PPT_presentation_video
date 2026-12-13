@@ -11,7 +11,6 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from database import get_db
-import invalidation_service
 import mask_manifest_service as manifest_service
 import mask_preview_service as preview_service
 from ai_mask_contracts import resolve_mask_source_master
@@ -47,6 +46,7 @@ def semantic_blocks_project(
         return manifest_service.semantic_blocks_project(
             _project_or_404(db, project_id),
             payload,
+            db=db,
         )
     except Exception as exc:
         _translate_error(exc)
@@ -69,7 +69,7 @@ def repair_step5_result(
 ) -> Dict[str, Any]:
     try:
         return manifest_service.repair_step5_result(
-            _project_or_404(db, project_id)
+            _project_or_404(db, project_id), db=db,
         )
     except Exception as exc:
         _translate_error(exc)
@@ -81,12 +81,12 @@ def update_step5_draft(
     payload: Dict[str, Any],
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    project = _project_or_404(db, project_id)
-    result = manifest_service.update_step5_draft(project, payload)
-    if result.get("changed"):
-        invalidation_service.mask_content_changed(project)
-        db.commit()
-    return result
+    try:
+        return manifest_service.update_step5_draft(
+            _project_or_404(db, project_id), payload, db=db, require_revision=True,
+        )
+    except Exception as exc:
+        _translate_error(exc)
 
 
 @router.post(
@@ -139,6 +139,7 @@ def update_step5_result(
             payload,
             build_assets=build_assets,
             db=db,
+            require_revision=True,
         )
     except Exception as exc:
         _translate_error(exc)

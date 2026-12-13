@@ -10,8 +10,11 @@ Web UI validation and the Agent capability schema cannot drift apart.
 from __future__ import annotations
 
 from enum import Enum
+import json
 from pathlib import Path
 from typing import Any
+
+from digital_human_geometry import normalize_circle, normalize_video_crop
 
 DEFAULT_CIRCLE = {"cx": 0.85, "cy": 0.76, "r": 0.12}
 
@@ -85,26 +88,34 @@ def config_path(run_dir: str | Path) -> Path:
     return Path(run_dir).resolve() / "planning" / CONFIG_FILENAME
 
 
-def load_config(run_dir: str | Path) -> dict[str, Any]:
-    """Read, default and normalize a project presenter config by run directory.
+class InvalidPresenterConfig(ValueError):
+    pass
 
-    Unknown keys are dropped (matching the historical route behavior) so a
-    corrupted or hand-edited file cannot leak arbitrary values into rendering.
-    """
-    from pipeline_lifecycle import read_json_file
 
-    raw = read_json_file(config_path(run_dir))
-    if not isinstance(raw, dict):
+def load_config(run_dir: str | Path, *, strict: bool = False) -> dict[str, Any]:
+    """Normalize the saved config, distinguishing missing from damaged files."""
+    path = config_path(run_dir)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(raw, dict):
+            raise ValueError("expected config object")
+    except FileNotFoundError:
+        raw = {}
+    except (OSError, ValueError) as exc:
+        if strict:
+            raise InvalidPresenterConfig("讲师配置损坏，请返回第 7 步重新保存，再生成 MP4。") from exc
         raw = {}
     cfg = default_config()
     cfg.update({key: value for key, value in raw.items() if key in cfg})
-    if not isinstance(cfg.get("circle"), dict):
-        cfg["circle"] = dict(DEFAULT_CIRCLE)
-    if not isinstance(cfg.get("video"), dict):
-        cfg["video"] = {"ox": 0.5, "oy": 0.5, "zoom": 1.0}
+    cfg["circle"] = normalize_circle(cfg["circle"], DEFAULT_CIRCLE)
+    cfg["video"] = normalize_video_crop(cfg["video"])
+    if not isinstance(cfg.get("slides"), dict):
+        cfg["slides"] = {}
     if cfg.get("shape") not in WINDOW_SHAPES:
         cfg["shape"] = DEFAULT_WINDOW_SHAPE
     if cfg.get("mode") not in DIGITAL_HUMAN_MODES:
+        # Former portrait configs are readable, but a new job needs footage
+        # from the current engine. Historical jobs use their own recovery data.
         cfg.update(mode=DIGITAL_HUMAN_DEFAULT_MODE, avatar_id="")
     return cfg
 
@@ -114,8 +125,12 @@ def digital_human_render_config(config: dict) -> dict:
     if not config.get("enabled"):
         return {"enabled": False}
     result = {key: config.get(key) for key in (
-        "enabled", "mode", "shape", "circle", "video", "position", "border",
+        "enabled", "mode", "shape", "position",
     )}
+    result["circle"] = normalize_circle(config.get("circle"), DEFAULT_CIRCLE)
+    result["video"] = normalize_video_crop(config.get("video"))
+    # border was saved by older clients but never rendered. Compatibility
+    # keeps its record; changes must not invalidate an identical MP4.
     if config.get("mode") == "upload":
         result["upload_start_sec"] = config.get("upload_start_sec", 0)
         result["upload_short_video_policy"] = config.get("upload_short_video_policy", "reject")

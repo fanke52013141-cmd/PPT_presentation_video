@@ -24,7 +24,7 @@ class AnnotationEditorInkRequest(BaseModel):
 
 CAPABILITIES = [
     AgentCapability(
-        id="annotation.summary.get", version="1.0", behavior_version="2",
+        id="annotation.summary.get", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Read the project annotation summary: enable decision, per-slide revision and confirm state.",
         request_model=BaseModel, response_model=BaseModel,
@@ -51,12 +51,12 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.get_slide",
     ),
     AgentCapability(
-        id="annotation.slide.patch", version="1.2", behavior_version="4",
+        id="annotation.slide.patch", version="1.2", behavior_version="5",
         status=CapabilityStatus.stable,
         description=(
             "Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets "
             "timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to "
-            "their difference and hold_mode=slide_end (no offset or exit). Unsupported intervals are rejected."
+            "their difference and hold_mode=slide_end (no offset or exit). Repositioning after an image change requires current expected_image_hash on the update operation."
         ),
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="PATCH", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}",
@@ -100,29 +100,29 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.put_prompts",
     ),
     AgentCapability(
-        id="annotation.slide.prepare", version="1.3", behavior_version="7",
+        id="annotation.slide.prepare", version="1.3", behavior_version="8",
         status=CapabilityStatus.stable,
-        description="Prepare one slide for review; explicit audio intervals are validated without silent compression or deferment.",
+        description="Prepare one slide without modifying confirmed audio. Stale image and OCR targets return structured reasons; explicit intervals are not compressed or deferred.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/prepare",
         mcp_tool_name="ppt_annotation_slide_prepare", cli_command="annotation prepare",
         service_ref="annotation_service.AnnotationService.prepare_slide",
     ),
     AgentCapability(
-        id="annotation.slide.confirm", version="1.3", behavior_version="7",
+        id="annotation.slide.confirm", version="1.3", behavior_version="8",
         status=CapabilityStatus.stable,
-        description="Confirm one slide's annotations against the current revision and inputs; invalid explicit audio intervals block confirmation.",
+        description="Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/confirm",
         mcp_tool_name="ppt_annotation_slide_confirm", cli_command="annotation confirm",
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.3", behavior_version="9",
+        id="annotation.jobs.submit", version="1.3", behavior_version="10",
         status=CapabilityStatus.stable,
         description=(
-            "Submit an OCR, planning, or annotation prepare job. OCR may fall back to line-level vision localization; "
-            "prepare jobs enforce explicit audio interval boundaries."
+            "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; "
+            "explicit scopes must be nonempty and unique. Obsolete inputs are not published."
         ),
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/jobs",
@@ -131,7 +131,7 @@ CAPABILITIES = [
         long_running=True,
     ),
     AgentCapability(
-        id="annotation.jobs.get", version="1.0", behavior_version="3",
+        id="annotation.jobs.get", version="1.0", behavior_version="4",
         status=CapabilityStatus.stable,
         description="Read one annotation job by id; ownership is validated against the account.",
         request_model=BaseModel, response_model=BaseModel,
@@ -149,7 +149,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.cancel_job",
     ),
     AgentCapability(
-        id="annotation.preview.export", version="1.3", behavior_version="7",
+        id="annotation.preview.export", version="1.3", behavior_version="8",
         status=CapabilityStatus.stable,
         description="Export a slide annotation preview using the validated timeline; returns a token for download.",
         request_model=FreeFormRequest, response_model=BaseModel,

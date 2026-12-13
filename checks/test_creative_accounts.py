@@ -178,10 +178,10 @@ def test_account_routes_reject_unbound_initial_default_and_invalid_target_packag
     assert initial_error.value.status_code == 422
 
     def unavailable(*_args, **_kwargs):
-        raise RuntimeError("package belongs to another account")
+        raise creation_config_service.CreationConfigNotFound("package belongs to another account")
 
     monkeypatch.setattr(
-        account_routes.creation_config_service,
+        creation_config_service,
         "resolve_creation_config",
         unavailable,
         raising=False,

@@ -43,12 +43,10 @@ function createWorkflowState() {
     articleInputMode: 'article',
     step2BatchDeleteMode: false,
     step2DeleteSelection: new Set(),
-    step2BatchOriginalSlides: null,
-    step2BatchOriginalActiveIndex: 0,
     step2AutoSaveTimer: null,
-    step2AutoSaveInFlight: false,
-    step2AutoSaveProjectId: '',
     step5AutoSaveTimer: null,
+    step5DraftRevision: 0,
+    step5SavedRevision: 0,
     step5AutoSaveInFlight: false,
     step5AutoSavePromise: null,
     step6AutoSaveTimer: null,
@@ -112,12 +110,15 @@ function getProjectCanvasGeometry(project = state.currentProject) {
 }
 
 function projectFlowContext(project = state.currentProject) {
+  const inWorkspace = Boolean(project?.id && project.id === state.currentProject?.id);
+  const annotationStatus = { completed: 'confirmed', in_progress: 'editing', pending_reconfirmation: 'stale' };
   return {
     audioConfirmed: project?.audio_confirmed === true,
-    digitalHumanEnabled: window.__dhEnabled === true,
-    // 勾画标注(模块六)决策态与输出开关;由 annotations 模块维护
-    annotationsEnabled: window.__annotationsEnabled === true,
-    annotationModuleState: window.__annotationModuleState || 'not_started',
+    digitalHumanEnabled: inWorkspace && window.__dhEnabled === true,
+    // Only the current workspace owns these live optional-module flags.
+    annotationsEnabled: inWorkspace && window.__annotationsEnabled === true,
+    annotationModuleState: inWorkspace ? (window.__annotationModuleState || 'not_started')
+      : (project?.annotation_module_state || annotationStatus[project?.step_status?.['10']] || 'not_started'),
   };
 }
 

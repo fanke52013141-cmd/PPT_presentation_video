@@ -91,6 +91,13 @@ def test_style_edits_and_reference_metadata_do_not_regenerate_existing_images(tm
     assert resume.slides_requiring_images(project) == ["s2"]
     assert image.read_bytes() == b"approved image"
     os.utime(contract, (300, 300))
+    # A touched contract is not evidence that a legacy image needs replacement.
+    assert resume.slides_requiring_images(project) == ["s2"]
+    assert resume.slides_requiring_image_review(project) == ["s1"]
+    from visual_provenance import write_visual_provenance
+    write_visual_provenance(tmp_path, "s1", image_path=image, provider="manual_upload", source_type="local_upload")
+    assert resume.slides_requiring_image_review(project) == []
+    contract.write_text(json.dumps({"slides": [{"slide_id":"s1","main_title":"Actually changed"},{"slide_id":"s2"}]}))
     assert resume.slides_requiring_images(project) == ["s1", "s2"]
 
 

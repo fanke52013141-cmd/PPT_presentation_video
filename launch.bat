@@ -3,8 +3,10 @@ chcp 65001 >nul
 title PPT Visualization Studio
 setlocal EnableExtensions
 
-REM ---- use the shortcut's configured working directory; keep this file ASCII-safe ----
-set "PROJ=%CD%"
+REM ---- use this shortcut's installation, not the caller working directory ----
+set "PROJ=%~dp0"
+if "%PROJ:~-1%"=="\" set "PROJ=%PROJ:~0,-1%"
+cd /d "%PROJ%"
 set "VENV=%PROJ%\.venv\Scripts\python.exe"
 
 REM ---- ffmpeg discovery ----
@@ -35,8 +37,9 @@ if %FF_FOUND%==1 (
   echo [warn] ffmpeg not found; video color validation / export may fail.
 )
 
-if not exist "%VENV%" (
-  echo [error] .venv not found at %VENV%. Re-run the deployment step.
+py -3.13 "%PROJ%\scripts\bootstrap_dev_environment.py"
+if errorlevel 1 (
+  echo [error] environment setup did not finish. Re-run this launcher to retry.
   pause
   exit /b 1
 )
@@ -51,15 +54,7 @@ if exist "%PROJ%\scripts\portable_install_fonts.ps1" (
 
 set "PYTHONPATH=%PROJ%"
 
-REM ---- pick a free port (avoids "Address already in use" -> window flash) ----
-set "PORT=8000"
-for /f "delims=" %%P in ('"%VENV%" "%PROJ%\pick_port.py"') do set "PORT=%%P"
-set "PPT_STUDIO_PORT=%PORT%"
-echo [server] using port %PORT%
-
-REM ---- open the browser a few seconds after boot ----
-start "" cmd /c "timeout /t 4 /nobreak >nul && start http://127.0.0.1:%PORT%"
-
+if not defined PPT_STUDIO_PORT set "PPT_STUDIO_PORT=8000"
 
 REM ---- digital human service (separate window, default :9001) ----
 if not defined PPT_DIGITAL_HUMAN_PORT set "PPT_DIGITAL_HUMAN_PORT=9001"
@@ -74,17 +69,8 @@ if exist "%PPT_DIGITAL_HUMAN_COMFYUI_WORKFLOW%" (
   if not defined PPT_DIGITAL_HUMAN_MOCK set "PPT_DIGITAL_HUMAN_MOCK=1"
   echo [digital-human] InfiniteTalk workflow not found; fallback mode=%PPT_DIGITAL_HUMAN_MOCK%
 )
-set "DH_PORT_FREE=0"
-for /f "delims=" %%F in ('"%VENV%" "%PROJ%\check_port_free.py" %PPT_DIGITAL_HUMAN_PORT%') do set "DH_PORT_FREE=%%F"
-if "%DH_PORT_FREE%"=="1" (
-  start "Digital Human Service %PPT_DIGITAL_HUMAN_PORT%" /min "%VENV%" "%PROJ%\digital_human_service.py"
-  echo [digital-human] starting on port %PPT_DIGITAL_HUMAN_PORT% ...
-) else (
-  echo [digital-human] port %PPT_DIGITAL_HUMAN_PORT% already in use - assume running, skip.
-)
-echo [server] PPT Visualization Studio starting at http://127.0.0.1:%PORT%
 echo [server] Keep this window open. Press Ctrl+C to stop the service.
-"%VENV%" "%PROJ%\start_server.py"
+"%VENV%" "%PROJ%\start_server.py" --open-browser --with-presenter
 if errorlevel 1 (
   echo [error] server exited with an error. See output above.
   pause

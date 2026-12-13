@@ -8,10 +8,11 @@ the HTTP layer exposes the stable ``credential://`` reference and metadata.
 
 from __future__ import annotations
 
+from local_configuration_lock import configuration_lock
+
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import threading
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 from account_context import get_current_account_id
@@ -41,7 +42,7 @@ class CredentialDependencies:
 
 
 _dependencies: CredentialDependencies | None = None
-_lock = threading.RLock()
+_lock = configuration_lock
 
 
 def configure_credential_dependencies(dependencies: CredentialDependencies) -> None:
@@ -153,6 +154,18 @@ def get_credential(credential_ref: str) -> dict[str, Any]:
         if item.get("state") != "active":
             raise CredentialUnavailable("凭据已停用")
         return deepcopy(item.get("secret_values") or {})
+
+
+def global_credential_is_configured(credential_ref: str) -> bool:
+    """Metadata-only readiness check for a credential used by a shared model."""
+    with _lock:
+        item = _store()["credentials"].get(credential_ref)
+        return (
+            isinstance(item, dict)
+            and _is_global(item)
+            and item.get("state") == "active"
+            and bool(item.get("secret_values"))
+        )
 
 
 def promote_credential_for_global_connection(credential_ref: str) -> None:

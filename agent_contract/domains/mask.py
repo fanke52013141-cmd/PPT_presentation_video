@@ -10,14 +10,20 @@ from agent_contract.registry import AgentCapability, CapabilityStatus
 from agent_contract.domains.freeform import FreeFormRequest, OptionalFreeFormRequest
 
 
-class MaskResultUpdateRequest(BaseModel):
-    payload: Dict[str, Any] = Field(..., description="Step 5 Manifest 载荷；由 mask_manifest_service 校验")
+class MaskDraftUpdateRequest(BaseModel):
+    payload: Dict[str, Any] = Field(..., description="完整 Step 5 Manifest，必须含当前全部页面")
+    expected_manifest_sha256: str | None = Field(..., pattern=r"^[a-f0-9]{64}$",
+        description="mask.result.get 返回的 manifest_sha256；过期写入返回 409")
+
+
+class MaskResultUpdateRequest(MaskDraftUpdateRequest):
     build_assets: bool = Field(True, description="保存后是否重建 Reveal 产物")
 
 
 class MaskAnnotateRequest(BaseModel):
     settings: Optional[Dict[str, Any]] = Field(None, description="本次 AI Mask 覆盖设置")
     slide_ids: Optional[list[str]] = Field(None, description="限定处理的页面；缺省为全部页面")
+    expected_manifest_sha256: str | None = Field(None, description="可传 mask.result.get 返回的 manifest_sha256；清单已变更则返回 409，不启动模型")
 
 
 class MaskPoint(BaseModel):
@@ -52,9 +58,9 @@ CAPABILITIES = [
         service_ref="ai_mask_config.save_ai_mask_settings",
     ),
     AgentCapability(
-        id="mask.annotate", version="1.1", behavior_version="6",
+        id="mask.annotate", version="1.2", behavior_version="7",
         status=CapabilityStatus.stable,
-        description="Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks); honors the generation governor and cooperative stop signals.",
+        description="Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. A stale supplied manifest revision is rejected before model work.",
         request_model=MaskAnnotateRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/mask/annotate",
         mcp_tool_name="ppt_mask_annotate", cli_command="mask annotate",
@@ -62,7 +68,7 @@ CAPABILITIES = [
         long_running=True,
     ),
     AgentCapability(
-        id="mask.semantic_blocks", version="1.1", behavior_version="2",
+        id="mask.semantic_blocks", version="1.1", behavior_version="3",
         status=CapabilityStatus.stable,
         description="Read or normalize the Step 5 semantic blocks derived from the Reveal Manifest.",
         request_model=OptionalFreeFormRequest, response_model=BaseModel,
@@ -71,16 +77,16 @@ CAPABILITIES = [
         service_ref="mask_manifest_service.semantic_blocks_project",
     ),
     AgentCapability(
-        id="mask.result.get", version="1.0", behavior_version="5",
+        id="mask.result.get", version="1.1", behavior_version="6",
         status=CapabilityStatus.stable,
-        description="Read the stored Step 5 reveal manifest workspace result.",
+        description="Read the stored Step 5 reveal manifest and its manifest_sha256 revision.",
         request_model=BaseModel, response_model=BaseModel,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/mask",
         mcp_tool_name="ppt_mask_result_get", cli_command="mask show",
         service_ref="mask_manifest_service.get_step5_result",
     ),
     AgentCapability(
-        id="mask.result.repair", version="1.0", behavior_version="1",
+        id="mask.result.repair", version="1.1", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Explicitly repair the stored Step 5 manifest (stale groups, missing groups) instead of mutating on read.",
         request_model=BaseModel, response_model=BaseModel,
@@ -89,18 +95,18 @@ CAPABILITIES = [
         service_ref="mask_manifest_service.repair_step5_result",
     ),
     AgentCapability(
-        id="mask.draft.update", version="1.0", behavior_version="1",
+        id="mask.draft.update", version="2.0", behavior_version="2",
         status=CapabilityStatus.stable,
-        description="Save the Step 5 draft workspace state; a content change registers the mask impact and commits.",
-        request_model=FreeFormRequest, response_model=BaseModel,
+        description="Save a complete draft against its exact manifest revision. Effective changes stale the output, not audio.",
+        request_model=MaskDraftUpdateRequest, response_model=BaseModel,
         agent_api_method="PUT", agent_api_path="/api/agent/v1/projects/{project_id}/mask/draft",
         mcp_tool_name="ppt_mask_draft_update", cli_command="mask draft --set",
         service_ref="mask_manifest_service.update_step5_draft",
     ),
     AgentCapability(
-        id="mask.result.update", version="1.1", behavior_version="2",
+        id="mask.result.update", version="2.0", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Save the final Step 5 manifest; with build_assets=true exact reveal assets are rebuilt before any render.",
+        description="Save the final Step 5 manifest against its exact revision; build_assets=true rebuilds Reveal assets before rendering.",
         request_model=MaskResultUpdateRequest, response_model=BaseModel,
         agent_api_method="PUT", agent_api_path="/api/agent/v1/projects/{project_id}/mask",
         mcp_tool_name="ppt_mask_result_update", cli_command="mask save",

@@ -1,14 +1,4 @@
 /* Second-round home QA. Keep local controls on the existing Sunny Butter tokens. */
-html body:not(.workspace-open) #page-home #project-list .stitch-video-card .stitch-video-name {
-  display: -webkit-box !important;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal !important;
-  overflow-wrap: anywhere;
-  min-block-size: 2.7em !important;
-  max-block-size: 2.7em !important;
-  line-height: 1.35 !important;
-}
 html #page-home #project-list .stitch-new-video-hint {
   display: -webkit-box;
   -webkit-box-orient: vertical;

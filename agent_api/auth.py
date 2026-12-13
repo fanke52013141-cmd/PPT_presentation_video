@@ -2,75 +2,66 @@
 
 Provides bearer-token or API-key authentication for ``/api/agent/v1`` endpoints.
 The expected token is read from the ``PPT_AGENT_API_KEY`` environment variable.
-When no token is configured (the default for local/loopback use), the middleware
-is a no-op and all requests pass through.
+Only explicitly local deployments can use anonymous requests when no process
+key is configured. Presented credentials never fall back to a different account.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import secrets
 from typing import Optional
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse
+
+from network_guard import is_loopback_host
 
 AGENT_API_KEY_ENV = "PPT_AGENT_API_KEY"
 _HEADER_AUTH = "authorization"
 _HEADER_API_KEY = "x-api-key"
 _HEADER_AGENT_TOKEN = "x-agent-token"
 
-# Paths under the agent prefix that remain public even when auth is enabled
-# (e.g. health/ping for connectivity checks).
-_PUBLIC_SUFFIXES = ("/ping", "/health")
+# Only these exact paths may skip Agent identity.
+_PUBLIC_PATH_NAMES = frozenset({"ping", "health"})
 
 
 class AgentAuthMiddleware(BaseHTTPMiddleware):
-    """Enforce bearer-token or API-key authentication on the Agent API.
-
-    Token resolution order:
-    1. ``Authorization: Bearer <token>``
-    2. ``X-API-Key: <token>``
-    3. ``X-Agent-Token: <token>``
-    4. ``?token=<token>`` query parameter (GET only)
-
-    When ``PPT_AGENT_API_KEY`` is unset or empty, the middleware passes all
-    requests through (loopback / development default).
-    """
+    """Resolve Agent auth and account separately from the application's key."""
 
     def __init__(self, app, *, prefix: str = "/api/agent/v1") -> None:
         super().__init__(app)
-        self._prefix = prefix
+        self._prefix = prefix.rstrip("/")
         self._expected_token = os.environ.get(AGENT_API_KEY_ENV, "").strip()
-
-    # ------------------------------------------------------------------
-    # internal helpers
-    # ------------------------------------------------------------------
+        self._app_token = os.environ.get("PPT_STUDIO_ACCESS_TOKEN", "").strip()
+        bind = os.environ.get("PPT_STUDIO_HOST", "127.0.0.1").strip() or "127.0.0.1"
+        allow_insecure = os.environ.get("PPT_AGENT_ALLOW_INSECURE_AGENT_API", "").strip().lower()
+        self._allow_anonymous = is_loopback_host(bind) or allow_insecure in {"1", "true", "yes"}
 
     @property
     def enabled(self) -> bool:
         return bool(self._expected_token)
 
     def _extract_token(self, request: Request) -> Optional[str]:
-        # Authorization: Bearer <token>
-        authorization = request.headers.get(_HEADER_AUTH, "")
-        if authorization.startswith("Bearer "):
-            return authorization[7:].strip()
-        # X-API-Key
-        api_key = request.headers.get(_HEADER_API_KEY)
-        if api_key:
-            return api_key.strip()
-        # X-Agent-Token
-        agent_token = request.headers.get(_HEADER_AGENT_TOKEN)
-        if agent_token:
-            return agent_token.strip()
-        # Query-string token (GET only)
-        if request.method.upper() == "GET":
-            query_token = request.query_params.get("token")
-            if query_token:
-                return query_token.strip()
+        # The dedicated Agent header can coexist with a different application key.
+        for header in (_HEADER_AGENT_TOKEN, _HEADER_API_KEY):
+            if header in request.headers:
+                return request.headers[header].strip()
+        if _HEADER_AUTH in request.headers:
+            authorization = request.headers[_HEADER_AUTH]
+            if not authorization.startswith("Bearer "):
+                return ""
+            token = authorization[7:].strip()
+            if (
+                self._app_token and self._app_token != self._expected_token
+                and secrets.compare_digest(token.encode(), self._app_token.encode())
+            ):
+                # This is an application credential, not an attempted Agent key.
+                return None
+            return token
+        if request.method.upper() == "GET" and "token" in request.query_params:
+            return request.query_params["token"].strip()
         return None
 
     # ------------------------------------------------------------------
@@ -80,88 +71,65 @@ class AgentAuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):  # type: ignore[override]
         path = request.url.path
 
-        # Only protect Agent API paths.
-        if not path.startswith(self._prefix):
+        if path != self._prefix and not path.startswith(self._prefix + "/"):
             return await call_next(request)
 
-        # Allow public sub-endpoints (ping/health).
-        if any(path.endswith(suffix) for suffix in _PUBLIC_SUFFIXES):
+        if (
+            request.method.upper() in {"GET", "HEAD"}
+            and path in {f"{self._prefix}/{name}" for name in _PUBLIC_PATH_NAMES}
+        ):
             return await call_next(request)
 
         token = self._extract_token(request)
         account_id = "default"
         authenticated = False
+        restricted = False
         scopes: set[str] = set()
-        if token and self._expected_token and secrets.compare_digest(token, self._expected_token):
+        if token and self._expected_token and secrets.compare_digest(token.encode(), self._expected_token.encode()):
             authenticated = True
-            # The legacy process token remains a deliberately local default
-            # account token until it is replaced by a per-account token.
         elif token:
             try:
                 from database import SessionLocal
                 from account_service import authenticate_agent_token
-                db = SessionLocal()
-                try:
+
+                with SessionLocal() as db:
                     account_token = authenticate_agent_token(db, token)
                     if account_token is not None:
                         account_id = account_token.account_id
                         scopes = set(filter(None, account_token.scopes.split(",")))
                         authenticated = True
-                finally:
-                    db.close()
+                        restricted = True
             except Exception:
-                # Authentication must fail closed when token storage is not
-                # available; do not turn a database error into anonymous access.
-                authenticated = False
+                return JSONResponse(
+                    {"error": {"code": "AGENT_AUTH_UNAVAILABLE", "message": "Agent authentication is unavailable."}},
+                    status_code=503,
+                )
 
-        # If neither the legacy key nor a stored account token is configured,
-        # preserve the existing loopback development behavior. A caller may
-        # select an account explicitly in local development with the header.
-        if not authenticated and self.enabled:
-            body = json.dumps(
-                {
-                    "error": {
-                        "code": "UNAUTHORIZED",
-                        "message": "Missing or invalid API key.",
-                    }
-                },
-                ensure_ascii=False,
-            )
-            return Response(
-                content=body,
-                status_code=401,
-                media_type="application/json",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        if not authenticated and not self.enabled:
+        if not authenticated:
+            if token is not None or self.enabled or not self._allow_anonymous:
+                return JSONResponse(
+                    {"error": {"code": "UNAUTHORIZED", "message": "Missing or invalid API key."}},
+                    status_code=401, headers={"WWW-Authenticate": "Bearer"},
+                )
             account_id = request.headers.get("x-ppt-account-id", "default").strip() or "default"
-        # Bootstrap authorization is capability-specific; the outer POST is
-        # also used for read-only operations. invoke checks the actual scope.
-        from agent_contract.discovery import BOOTSTRAP_PATHS
-        bootstrap = path in BOOTSTRAP_PATHS or path.startswith(self._prefix + "/capabilities/")
-        if authenticated and scopes and not bootstrap:
-            required_scope = "project:read"
-            if request.method.upper() != "GET":
-                required_scope = "project:write"
-            # 与 agent_contract.discovery.required_scope 同源的路径特判；
-            # 账号管理/令牌铸造要求账号级管理 scope（防自我提权）。
-            if "/accounts" in path and request.method.upper() != "GET":
-                required_scope = "account:manage"
-            if "/runs" in path or path.endswith("/render"):
-                required_scope = "pipeline:write"
-            if "/artifacts" in path and request.method.upper() == "GET":
-                required_scope = "artifact:read"
-            if required_scope not in scopes:
-                return Response(
-                    content=json.dumps({"error": {"code": "FORBIDDEN", "message": f"Missing scope: {required_scope}"}}, ensure_ascii=False),
+
+        # Bootstrap routes authorize the capability inside invoke. All business
+        # routes use the same required_scope() lookup on both transports.
+        if restricted:
+            from agent_contract.discovery import direct_required_scope
+
+            scope = direct_required_scope(request.method, path)
+            if scope is not None and scope not in scopes:
+                return JSONResponse(
+                    {"error": {"code": "FORBIDDEN", "message": f"Missing scope: {scope}"}},
                     status_code=403,
-                    media_type="application/json",
                 )
         from account_context import set_current_account_id, reset_current_account_id
         context_token = set_current_account_id(account_id)
         request.state.account_id = account_id
         request.state.agent_scopes = scopes
         request.state.agent_authenticated = authenticated
+        request.state.agent_scope_restricted = restricted
         try:
             return await call_next(request)
         finally:

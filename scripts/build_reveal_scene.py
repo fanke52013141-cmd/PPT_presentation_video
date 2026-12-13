@@ -245,12 +245,14 @@ def build_event(slide_id: str, group: dict[str, Any], layer_id: str, fallback_at
             if key in reveal
         },
     }
-    event["link_to_narration"] = bool(group.get("link_to_narration", bool(group.get("narration_beat_id"))))
+    event["link_to_narration"] = bool(group.get("link_to_narration", bool(
+        group.get("narration_beat_id") or group.get("narration_beat_ids") or group.get("linked_segment_id")
+    )))
     for key in ("narration_beat_id", "linked_segment_id"):
         if event["link_to_narration"] and group.get(key):
             event[key] = group[key]
     beat_ids = group.get("narration_beat_ids")
-    if isinstance(beat_ids, list) and beat_ids:
+    if event['link_to_narration'] and isinstance(beat_ids, list) and beat_ids:
         event["narration_beat_ids"] = beat_ids
     return event
 
@@ -312,6 +314,8 @@ def static_slide_outputs(
     source_sha256: str,
     normalized_background_pixel_count: int,
     warnings: list[dict[str, Any]] | None = None,
+    *,
+    build_fingerprint: str,
 ) -> None:
     assets_dir = slide_dir / "assets"
     master.save(assets_dir / "full_slide.png", format="PNG")
@@ -352,6 +356,7 @@ def static_slide_outputs(
             "normalized_pixel_count": normalized_background_pixel_count,
         },
         "source_sha256": source_sha256,
+        "build_fingerprint": build_fingerprint,
         "warnings": warnings or [],
         "input_group_count": input_group_count,
         "group_count": 0,
@@ -503,9 +508,6 @@ def compose_slide(
     if not master_path.exists():
         raise RevealBuildError(f"Missing master image: {master_path}")
 
-    slide_dir = production_slide_dir / f".reveal-build-{uuid.uuid4().hex}"
-    assets_dir = slide_dir / "assets"
-    reset_assets_dir(assets_dir)
     master = Image.open(master_path).convert("RGB")
 
     canvas = {
@@ -560,6 +562,9 @@ def compose_slide(
     )
     if _slide_reveal_cache_valid(production_slide_dir, build_fingerprint):
         return
+    slide_dir = production_slide_dir / f".reveal-build-{uuid.uuid4().hex}"
+    assets_dir = slide_dir / "assets"
+    reset_assets_dir(assets_dir)
 
     def cut_layer(painted_alpha: Image.Image) -> tuple[Image.Image, Image.Image, dict[str, Any]]:
         layer, alpha, stats = masked_outer_white_cutout(
@@ -596,6 +601,7 @@ def compose_slide(
             input_group_count=len(groups),
             source_sha256=source_sha256,
             normalized_background_pixel_count=normalized_background_pixel_count,
+            build_fingerprint=build_fingerprint,
         )
         publish_slide_outputs(slide_dir, production_slide_dir)
         return
@@ -708,6 +714,7 @@ def compose_slide(
             source_sha256=source_sha256,
             normalized_background_pixel_count=normalized_background_pixel_count,
             warnings=warnings,
+            build_fingerprint=build_fingerprint,
         )
         publish_slide_outputs(slide_dir, production_slide_dir)
         return
@@ -789,12 +796,14 @@ def _slide_reveal_cache_fingerprint(
     source_sha256: str,
     raw_source_sha256: str,
 ) -> str:
+    from mask_manifest_versions import effective_mask_slide
+
     payload = {
         "pipeline_version": PIPELINE_VERSION,
         "canvas": canvas,
         "source_sha256": source_sha256,
         "raw_source_sha256": raw_source_sha256,
-        "slide": slide,
+        "slide": effective_mask_slide(slide),
     }
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

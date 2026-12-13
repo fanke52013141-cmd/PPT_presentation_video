@@ -14,13 +14,13 @@ from pptx.util import Inches
 
 from artifact_fingerprint import presentation_input_fingerprint, sha256_file
 from pipeline_lifecycle import write_json_atomic
+from pptx_inputs import presentation_title, read_presentation_notes, read_presentation_orientation
 from project_storage import (
     UnsafeProjectPath,
     presentation_file,
     presentation_sidecar,
     presentations_dir,
     safe_identifier,
-    slide_dir,
     slide_file,
     visual_contract_path,
 )
@@ -37,20 +37,8 @@ ASPECT_RATIO = 16 / 9
 ASPECT_TOLERANCE = 0.01
 
 
-def _run_canvas_profile(run_dir: str | Path) -> dict[str, Any]:
-    """Read the persisted canvas snapshot; fall back to landscape defaults."""
-    snapshot = Path(run_dir).resolve() / "planning" / "canvas_profile.json"
-    try:
-        payload = json.loads(snapshot.read_text(encoding="utf-8-sig"))
-    except (OSError, json.JSONDecodeError):
-        return {"id": "landscape_16_9", "orientation": "landscape", "width": 1920, "height": 1080, "aspect_ratio": "16:9"}
-    if not isinstance(payload, dict):
-        return {"id": "landscape_16_9", "orientation": "landscape", "width": 1920, "height": 1080, "aspect_ratio": "16:9"}
-    return payload
-
-
-def _slide_geometry(canvas: dict[str, Any]) -> dict[str, Any]:
-    if str(canvas.get("orientation") or "").lower() == "portrait":
+def _slide_geometry(orientation: str) -> dict[str, Any]:
+    if orientation == "portrait":
         return {
             "width_inches": PORTRAIT_SLIDE_WIDTH_INCHES,
             "height_inches": PORTRAIT_SLIDE_HEIGHT_INCHES,
@@ -78,26 +66,6 @@ def _issue(code: str, message: str, slide_id: str = "") -> dict[str, str]:
     return value
 
 
-def _read_slide_notes(run_dir: str | Path, slide_id: str) -> str:
-    """读取某页演讲稿作为 PPT 备注文本。
-
-    优先取可读版 narration.txt（clean_tts_text 已去除 TTS 标记）；
-    不存在时回退到 tts_text.txt；两者都缺失则返回空串。
-    """
-    root = Path(run_dir).resolve()
-    slide_dir_path = slide_dir(root, slide_id)
-    for name in ("narration.txt", "tts_text.txt"):
-        candidate = slide_dir_path / name
-        if candidate.is_file():
-            try:
-                text = candidate.read_text(encoding="utf-8-sig").strip()
-            except OSError:
-                continue
-            if text:
-                return text
-    return ""
-
-
 def _read_contract(run_dir: str | Path) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
     path = visual_contract_path(run_dir)
     try:
@@ -115,7 +83,7 @@ def _read_contract(run_dir: str | Path) -> tuple[dict[str, Any] | None, list[dic
 
 def inspect_pptx_readiness(run_dir: str | Path) -> dict[str, Any]:
     root = Path(run_dir).resolve()
-    geometry = _slide_geometry(_run_canvas_profile(root))
+    geometry = _slide_geometry(read_presentation_orientation(root))
     target_ratio = float(geometry["aspect_ratio"])
     aspect_label = str(geometry["aspect_label"])
     contract, issues = _read_contract(root)
@@ -225,7 +193,7 @@ def build_image_only_pptx(
     readiness = inspect_pptx_readiness(root)
     if not readiness["ready"]:
         raise PptxReadinessError(readiness)
-    source_fingerprint = presentation_input_fingerprint(root)
+    source_fingerprint = presentation_input_fingerprint(root, title=title)
     progress = progress or (lambda _value, _stage: None)
     target_dir = presentations_dir(root)
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -235,11 +203,11 @@ def build_image_only_pptx(
         temporary.unlink()
 
     progress(20, "composing")
-    geometry = _slide_geometry(_run_canvas_profile(root))
+    geometry = _slide_geometry(read_presentation_orientation(root))
     presentation = Presentation()
     presentation.slide_width = Inches(float(geometry["width_inches"]))
     presentation.slide_height = Inches(float(geometry["height_inches"]))
-    presentation.core_properties.title = str(title or "PPT Studio 图片演示文稿")
+    presentation.core_properties.title = presentation_title(title, "image_only")
     presentation.core_properties.subject = "由已确认的 Slide 图片生成"
     presentation.core_properties.author = "PPT Visualization Studio"
     blank_layout = presentation.slide_layouts[6]
@@ -255,7 +223,7 @@ def build_image_only_pptx(
         # 将该页演讲稿写入演讲者备注（notes），便于放映时用演讲者视图逐页讲解。
         # 备注内容不遮挡图片：备注属于独立的 notes 区，仅演讲者可见。
         slide_id = slide_data["slide_id"]
-        notes_text = _read_slide_notes(root, slide_id)
+        notes_text = read_presentation_notes(root, slide_id)
         if notes_text:
             notes = slide.notes_slide
             notes.notes_text_frame.text = notes_text
@@ -275,7 +243,7 @@ def build_image_only_pptx(
         if temporary.exists():
             temporary.unlink()
 
-    fingerprint_after_export = presentation_input_fingerprint(root)
+    fingerprint_after_export = presentation_input_fingerprint(root, title=title)
     if fingerprint_after_export.get("digest") != source_fingerprint.get("digest"):
         if target.exists():
             target.unlink()

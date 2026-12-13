@@ -53,7 +53,7 @@ from agent_contract.domains.pipeline import (  # noqa: F401
     PipelineStatusResult, StageGetResult,
 )
 from agent_contract.domains.project import (  # noqa: F401
-    AutomationMode, CanvasProfile, ProductionMode, ProjectCreateRequest,
+    AiModeUpdateRequest, AiModeUpdateResult, AutomationMode, CanvasProfile, ProductionMode, ProjectCreateRequest,
     ProjectCreateResult, ProjectDeleteRequest, ProjectDeleteResult, ProjectGetResult,
     ProjectListRequest, ProjectListResult, ProjectSummary, ProjectUpdateRequest,
     ProjectUpdateResult, PresentationMode, ReviewPolicy,
@@ -101,3 +101,7 @@ __all__ = sorted({
     and getattr(value, "__module__", None) == _module.__name__
     and isinstance(value, type)
 })
+
+# Current list contracts use the same declared fields on HTTP and invoke.
+from agent_contract.domains.system import ConnectionsListRequest, ConnectionsListResult, CredentialsListRequest  # noqa: E402,F401
+from agent_contract.domains.workspace import ConfigListRequest  # noqa: E402,F401

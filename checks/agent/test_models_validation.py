@@ -56,8 +56,9 @@ class TestEnumValues:
     def test_automation_mode_values(self):
         assert AutomationMode.auto.value == "auto"
         assert AutomationMode.manual.value == "manual"
-        assert AutomationMode.agent.value == "agent"
-        assert len(list(AutomationMode)) == 3
+        assert len(list(AutomationMode)) == 2
+        with pytest.raises(ValidationError):
+            ProjectCreateRequest(name="Unsupported automation mode", automation_mode="agent")
 
     def test_review_policy_values(self):
         assert ReviewPolicy.none.value == "none"
@@ -83,7 +84,7 @@ class TestProjectCreateRequest:
             name="Full Project",
             description="A detailed description",
             canvas_profile=CanvasProfile.portrait_9_16,
-            automation_mode=AutomationMode.agent,
+            automation_mode=AutomationMode.manual,
             review_policy=ReviewPolicy.all_stages,
             idempotency_key="key-123",
         )
@@ -213,7 +214,8 @@ class TestSourceSetRequest:
 class TestPipelineRunRequest:
     def test_defaults(self):
         req = PipelineRunRequest()
-        assert req.start_from == "preflight"
+        assert req.start_from is None
+        assert PipelineRunRequest(start_from="preflight").start_from == "preflight"
         assert req.stop_at is None
         assert req.mode == "resume"
 
@@ -224,15 +226,28 @@ class TestPipelineRunRequest:
 
 class TestCheckpointApproveRequest:
     def test_defaults(self):
-        req = CheckpointApproveRequest(checkpoint="image_review")
+        req = CheckpointApproveRequest(checkpoint="image_review", operation_id="pipeline:run-a", review_revision=3)
         assert req.checkpoint == "image_review"
+        assert req.operation_id == "pipeline:run-a"
+        assert req.review_revision == 3
         assert req.approved is True
         assert req.notes == ""
 
     def test_rejection(self):
-        req = CheckpointApproveRequest(checkpoint="image_review", approved=False, notes="bad quality")
+        req = CheckpointApproveRequest(
+            checkpoint="image_review", operation_id="pipeline:run-a", review_revision=0,
+            approved=False, notes="bad quality",
+        )
         assert req.approved is False
         assert req.notes == "bad quality"
+
+    @pytest.mark.parametrize("missing", ["operation_id", "review_revision"])
+    def test_missing_approval_identity_is_rejected(self, missing):
+        payload = {"checkpoint": "image_review", "operation_id": "pipeline:run-a", "review_revision": 3}
+        del payload[missing]
+        with pytest.raises(ValidationError) as rejected:
+            CheckpointApproveRequest.model_validate(payload)
+        assert any(error["loc"] == (missing,) for error in rejected.value.errors())
 
 
 class TestImageRegenerateRequest:
@@ -281,8 +296,13 @@ class TestTtsSynthesizeRequest:
         assert req.slide_ids is None
 
     def test_with_slide_ids(self):
-        req = TtsSynthesizeRequest(slide_ids=["slide_001", "slide_002"])
-        assert len(req.slide_ids) == 2
+        req = TtsSynthesizeRequest(slide_ids=["slide_001"])
+        assert req.slide_ids == ["slide_001"]
+
+    def test_rejects_multi_slide_scope(self):
+        with pytest.raises(ValidationError) as exc:
+            TtsSynthesizeRequest(slide_ids=["slide_001", "slide_002"])
+        assert [error["loc"] for error in exc.value.errors()] == [("slide_ids",)]
 
 
 class TestArtifactModels:

@@ -303,4 +303,14 @@ def test_legacy_checks():
 
 
 if __name__ == "__main__":
-    test_legacy_checks()
+    from pathlib import Path
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.check_isolation import standalone_test_process
+
+    with standalone_test_process():
+        from global_image_style_service import ensure_active_image_style_storage
+
+        ensure_active_image_style_storage()
+        test_legacy_checks()

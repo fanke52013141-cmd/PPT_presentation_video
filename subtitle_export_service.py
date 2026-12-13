@@ -147,6 +147,8 @@ def build_subtitle_export(run_dir: str | Path, slide_ids: list[str]) -> Subtitle
     if not ordered_ids:
         raise SubtitleExportError("尚未生成分镜，无法导出字幕。")
 
+    from render_frame_plan import RENDER_FPS, frame_index
+
     rendered_cues: list[SubtitleCue] = []
     project_cursor_sec = 0.0
     for slide_id in ordered_ids:
@@ -201,7 +203,8 @@ def build_subtitle_export(run_dir: str | Path, slide_ids: list[str]) -> Subtitle
         audio_start_sec = _positive_number(raw_audio_start)
         if audio_start_sec is None:
             raise _fail(slide_id, "音频起始时间无效，请重新生成该页音频。")
-        offset_ms = int(round((project_cursor_sec + audio_start_sec) * 1_000))
+        audio_frame = frame_index(round(project_cursor_sec, 3)) + frame_index(audio_start_sec)
+        offset_ms = int(round(audio_frame * 1_000 / RENDER_FPS))
         rendered_cues.extend(
             SubtitleCue(
                 start_ms=cue.start_ms + offset_ms,

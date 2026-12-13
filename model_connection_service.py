@@ -9,14 +9,16 @@ without changing the public registry contract.
 
 from __future__ import annotations
 
+from local_configuration_lock import configuration_lock
+
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
-import threading
 from typing import Any, Callable, Mapping, Optional
 from urllib.parse import parse_qsl, urlsplit
 import uuid
 
+from credential_store import CredentialNotFound
 from model_connection_models import (
     ModelConnectionCopy,
     ModelConnectionCreate,
@@ -72,6 +74,7 @@ class ModelConnectionDependencies:
     # persistence implementations.
     list_references: Callable[[str], list[dict[str, Any]]] = lambda _connection_id: []
     promote_credential_ref: Callable[[str], Any] = lambda _credential_ref: None
+    credential_is_configured: Callable[[str], bool] = lambda _credential_ref: True
 
 
 @dataclass(frozen=True)
@@ -90,7 +93,7 @@ class ResolvedModelConnection:
 
 
 _dependencies: ModelConnectionDependencies | None = None
-_registry_lock = threading.RLock()
+_registry_lock = configuration_lock
 
 
 def configure_model_connection_dependencies(
@@ -191,44 +194,35 @@ def _registry() -> dict[str, Any]:
     connections = raw.get("connections")
     if not isinstance(connections, dict):
         return _new_registry()
+    # Translate the persisted metadata in memory. No read may destroy
+    # historical data or rewrite the versioned store.
     normalized = deepcopy(raw)
     normalized["version"] = REGISTRY_VERSION
-    normalized_connections: dict[str, Any] = {}
-    credential_refs: set[str] = set()
-    for connection_id, value in connections.items():
-        if not isinstance(value, dict):
-            normalized_connections[str(connection_id)] = value
-            continue
-        connection = deepcopy(value)
-        # v1 persisted request-account ownership on every connection. Global
-        # model IDs are unique, and package bindings already carry their
-        # account ownership, so retaining it would keep the old isolation.
-        connection.pop("account_id", None)
-        revisions = connection.get("revisions")
-        if isinstance(revisions, list) and revisions:
-            current_number = int(connection.get("current_revision") or 0)
-            current = next(
-                (item for item in revisions if isinstance(item, dict) and int(item.get("revision") or 0) == current_number),
-                next((item for item in reversed(revisions) if isinstance(item, dict)), None),
-            )
-            if current is not None:
-                current = deepcopy(current)
-                current["revision"] = 1
-                connection["current_revision"] = 1
-                connection["revisions"] = [current]
-                credential_ref = _credential_ref(current.get("credential_ref"))
-                if credential_ref:
-                    credential_refs.add(credential_ref)
-        normalized_connections[str(connection_id)] = connection
-    normalized["connections"] = normalized_connections
-    if normalized != raw:
-        _deps().write_registry(normalized)
-    # Credentials are never public registry data. A credential referenced by a
-    # global model becomes runtime-readable for every account, while remaining
-    # absent from normal credential lists and all model HTTP responses.
-    for credential_ref in credential_refs:
-        _deps().promote_credential_ref(credential_ref)
+    for connection in normalized["connections"].values():
+        if isinstance(connection, dict):
+            connection.pop("account_id", None)
     return normalized
+
+
+def migrate_legacy_registry() -> None:
+    """Explicitly apply shared ownership backfill, preserving version history."""
+    with _registry_lock:
+        raw = _deps().read_registry()
+        if not isinstance(raw, dict) or not isinstance(raw.get("connections"), dict):
+            return
+        normalized = _registry()
+        for connection in normalized["connections"].values():
+            if not isinstance(connection, dict):
+                continue
+            for revision in connection.get("revisions") or ():
+                if isinstance(revision, dict) and (ref := _credential_ref(revision.get("credential_ref"))):
+                    try:
+                        _deps().promote_credential_ref(ref)
+                    except CredentialNotFound:
+                        # Redacted imports intentionally lack secret values.
+                        continue
+        if normalized != raw:
+            _deps().write_registry(normalized)
 
 
 def _connection(registry: Mapping[str, Any], connection_id: str) -> dict[str, Any]:
@@ -242,10 +236,16 @@ def _revision(connection: Mapping[str, Any], revision: Optional[int] = None) -> 
     revisions = connection.get("revisions")
     if not isinstance(revisions, list) or not revisions:
         raise ValueError("模型连接版本数据损坏")
-    current = next((item for item in reversed(revisions) if isinstance(item, dict)), None)
-    if current is None:
+    saved = [item for item in revisions if isinstance(item, dict)]
+    if not saved:
         raise ValueError("模型连接数据损坏")
-    return current
+    requested = connection.get("current_revision") if revision is None else revision
+    if requested is None:
+        return saved[-1]
+    selected = next((item for item in saved if item.get("revision") == requested), None)
+    if selected is None:
+        raise ModelConnectionNotFoundError("未找到指定的模型连接版本")
+    return selected
 
 
 def _public_endpoint(endpoint: Optional[str]) -> Optional[str]:
@@ -278,6 +278,7 @@ def _public_connection(connection: Mapping[str, Any]) -> dict[str, Any]:
     state = str(connection.get("state") or "active")
     if kind not in CONNECTION_KINDS or state not in CONNECTION_STATES:
         raise ValueError("模型连接数据损坏")
+    credential_ref = _credential_ref(revision.get("credential_ref"))
     return {
         "id": str(connection.get("id") or ""),
         "name": str(connection.get("name") or ""),
@@ -293,7 +294,9 @@ def _public_connection(connection: Mapping[str, Any]) -> dict[str, Any]:
             "model": str(revision.get("model") or ""),
             "endpoint": _public_endpoint(revision.get("endpoint")),
             "public_config": _redact_public_config(revision.get("public_config") or {}),
-            "credential_configured": bool(revision.get("credential_ref")),
+            "credential_configured": bool(
+                credential_ref and _deps().credential_is_configured(credential_ref)
+            ),
             "created_at": str(revision.get("created_at") or ""),
         },
     }
@@ -438,7 +441,7 @@ def update_model_connection(
         if "name" in updates:
             connection["name"] = _clean_text(updates["name"], "name", 120)
         next_revision = _new_revision(
-            revision=1,
+            revision=int(current["revision"]),
             provider=updates.get("provider", current.get("provider")),
             model=updates.get("model", current.get("model")),
             endpoint=updates.get("endpoint", current.get("endpoint")),
@@ -446,10 +449,12 @@ def update_model_connection(
             public_config=updates.get("public_config", current.get("public_config")),
             created_at=now,
         )
-        connection["revisions"] = [next_revision]
-        connection["current_revision"] = 1
+        connection["revisions"] = [
+            next_revision if item is current else item for item in connection["revisions"]
+        ]
+        connection["current_revision"] = next_revision["revision"]
         connection["updated_at"] = now
-        if next_revision["credential_ref"]:
+        if "credential_ref" in updates and next_revision["credential_ref"]:
             _deps().promote_credential_ref(next_revision["credential_ref"])
         _deps().write_registry(registry)
         return _public_connection(connection)

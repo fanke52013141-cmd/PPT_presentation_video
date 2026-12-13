@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import tempfile
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import HTTPException
@@ -290,12 +291,33 @@ def tts_text_parts_with_pauses(
     return parts
 
 
+def _identified_beats(slide: dict[str, Any], beats: Any) -> list[dict[str, Any]]:
+    """Keep one record per explicit ID, never dedupe authored text."""
+    rows = [dict(beat) for beat in beats if isinstance(beat, dict)] if isinstance(beats, list) else []
+    reserved = {str(row.get("id") or "").strip() for row in rows}
+    identified = []
+    seen: set[str] = set()
+    for index, beat in enumerate(rows, start=1):
+        beat_id = str(beat.get("id") or "").strip()
+        if not beat_id:
+            beat_id = f"{slide.get('slide_id', 'slide')}_beat_{index:03d}"
+            while beat_id in reserved or beat_id in seen:
+                beat_id += "_new"
+        if beat_id in seen:
+            raise HTTPException(status_code=422, detail=f"同一页的旁白 ID 重复：{beat_id}")
+        beat["id"] = beat_id
+        seen.add(beat_id)
+        identified.append(beat)
+    return identified
+
+
 def prepare_narration_payload(
     project: Any,
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
     dependencies = _deps()
-    payload = dict(payload or {})
+    payload = copy.deepcopy(payload or {})
+    payload.pop("expected_narration_sha256", None)
     slides = (
         payload.get("slides")
         if isinstance(payload.get("slides"), list)
@@ -324,16 +346,10 @@ def prepare_narration_payload(
         if not isinstance(slide_beats, list):
             slide_beats = []
             slide_data["beats"] = slide_beats
-        for index, beat in enumerate(slide_beats, start=1):
-            if not isinstance(beat, dict):
-                continue
-            beat.setdefault(
-                "id",
-                (
-                    f"{slide_data.get('slide_id', 'slide')}"
-                    f"_beat_{index:03d}"
-                ),
-            )
+        # Once a beat has an ID it is authored data, not a discovery
+        # candidate. Equal text may belong to distinct narration anchors.
+        slide_beats = _identified_beats(slide_data, slide_beats)
+        for beat in slide_beats:
             source = str(
                 beat.get("source_text")
                 or beat.get("spoken_text")
@@ -348,45 +364,72 @@ def prepare_narration_payload(
                 beat.get("tts_text"),
                 beat["spoken_text"],
             )
-        slide_data["beats"] = (
-            dependencies.dedupe_narration_beats(slide_beats)
-        )
+        slide_data["beats"] = slide_beats
     payload["slides"] = slides
     return payload
 
 
-def _write_text_if_changed(path: str, content: str) -> bool:
-    """幂等写入文本：内容一致时保留原文件与 mtime。
-
-    Step 7 以 tts_text.txt 的 mtime 判定音频是否过期（晚于音频即删除
-    重合成）。演讲稿内容没有变化时必须跳过重写，否则一次恢复重试会把
-    全部已生成音频判为过期并从头重造。
-    """
+def _write_bytes_atomic(path: Path, content: bytes) -> None:
+    # Match timeline/JSON writers: never expose truncated text to TTS.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        except BaseException:
+            file.close()
+            temporary.unlink(missing_ok=True)
+            raise
     try:
-        with open(path, "r", encoding="utf-8") as file:
-            if file.read() == content:
-                return False
-    except OSError:
-        pass
-    with open(path, "w", encoding="utf-8") as file:
-        file.write(content)
-    return True
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
-def _write_json_if_changed(
-    write_json_atomic: Callable[..., Any],
-    path: str,
-    payload: Dict[str, Any],
-) -> bool:
-    """幂等写入 JSON：语义内容一致时跳过原子重写。"""
-    try:
-        with open(path, "r", encoding="utf-8") as file:
-            if json.load(file) == payload:
-                return False
-    except (OSError, json.JSONDecodeError):
-        pass
-    write_json_atomic(path, payload)
-    return True
+class _NarrationWrites:
+    """Rollback ordinary per-page write failures; caller holds the project lock."""
+
+    def __init__(self, write_json_atomic):
+        self.write_json_atomic = write_json_atomic
+        self.originals = {}
+
+    def _remember(self, path: Path) -> None:
+        if not path.exists():
+            self.originals[path] = None
+        else:
+            stat = path.stat()
+            self.originals[path] = (path.read_bytes(), stat.st_atime_ns, stat.st_mtime_ns)
+
+    def text(self, path: Path, content: str) -> None:
+        if path.exists() and path.read_text(encoding="utf-8") == content:
+            return
+        self._remember(path)
+        _write_bytes_atomic(path, content.encode("utf-8"))
+
+    def json(self, path: Path, payload, *, force: bool = False) -> None:
+        if not force:
+            try:
+                if json.loads(path.read_text(encoding="utf-8")) == payload:
+                    return
+            except (FileNotFoundError, json.JSONDecodeError):
+                pass
+        self._remember(path)
+        self.write_json_atomic(path, payload)
+
+    def rollback(self) -> None:
+        for path, record in reversed(tuple(self.originals.items())):
+            try:
+                if record is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    content, atime, mtime = record
+                    if not path.exists() or path.read_bytes() != content:
+                        _write_bytes_atomic(path, content)
+                    os.utime(path, ns=(atime, mtime))
+            except OSError:
+                logger.exception("Narration rollback failed for %s", path.name)
 
 
 def persist_narration_beats(
@@ -394,119 +437,68 @@ def persist_narration_beats(
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
     dependencies = _deps()
-    payload = prepare_narration_payload(project, payload)
-    planning_dir = os.path.join(project.run_dir, "planning")
-    beats_path = os.path.join(
-        planning_dir,
-        "narration_beats.json",
-    )
-    previous = dependencies.read_json_file(beats_path, {})
-    previous_slides = {
-        str(slide.get("slide_id")): slide.get("beats")
-        for slide in previous.get("slides", [])
-        if isinstance(slide, dict) and slide.get("slide_id")
-    } if isinstance(previous, dict) else {}
-    os.makedirs(os.path.dirname(beats_path), exist_ok=True)
-    # planning/narration_beats.json 保持无条件写入：其 mtime 是
-    # has_fresh_narration 判定演讲稿新鲜的依据，重写可让下一轮恢复直接
-    # 复用演讲稿，避免重复执行 AI 标注。
-    dependencies.write_json_atomic(beats_path, payload)
-
-    narration_lines = []
-    tts_text_lines = []
-
-    for slide_data in payload.get("slides", []):
-        if not isinstance(slide_data, dict):
-            continue
-        slide_id = str(
-            slide_data.get("slide_id") or ""
-        ).strip()
-        if not slide_id:
-            continue
-        # 使用带 safe_identifier 校验的 slide_dir() 构造路径，防止路径穿越
+    planning_dir = Path(project.run_dir) / "planning"
+    beats_path = planning_dir / "narration_beats.json"
+    with project_artifact_lock(project.run_dir):
+        payload = prepare_narration_payload(project, payload)
+        previous = dependencies.read_json_file(str(beats_path), {})
+        previous_slides = {
+            str(slide.get("slide_id")): slide.get("beats")
+            for slide in previous.get("slides", [])
+            if isinstance(slide, dict) and slide.get("slide_id")
+        } if isinstance(previous, dict) else {}
+        writes = _NarrationWrites(dependencies.write_json_atomic)
+        narration_lines, tts_text_lines, changed_slides = [], [], []
         try:
-            slide_dir = storage_slide_dir(
-                project.run_dir,
-                slide_id,
-            )
-        except UnsafeProjectPath as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=f"slide_id 含非法字符，已拒绝写入：{slide_id!r}",
-            ) from exc
-        os.makedirs(slide_dir, exist_ok=True)
-        slide_beats = (
-            slide_data.get("beats", [])
-            if isinstance(slide_data.get("beats"), list)
-            else []
-        )
-        slide_narration = "\n".join(
-            clean_tts_text(beat_tts_text(beat))
-            for beat in slide_beats
-        )
-        slide_tts_text = "\n".join(
-            beat_tts_text(beat)
-            for beat in slide_beats
-        )
+            for slide_data in payload["slides"]:
+                slide_id = str(slide_data.get("slide_id") or "").strip()
+                if not slide_id:
+                    continue
+                try:
+                    directory = storage_slide_dir(project.run_dir, slide_id)
+                except UnsafeProjectPath as exc:
+                    raise HTTPException(status_code=400, detail="无效的旁白页面 ID") from exc
+                beats = slide_data["beats"]
+                plain = [clean_tts_text(beat_tts_text(beat)) for beat in beats]
+                marked = [beat_tts_text(beat) for beat in beats]
+                writes.text(directory / "narration.txt", "\n".join(plain) + "\n")
+                writes.text(directory / "tts_text.txt", "\n".join(marked) + "\n")
+                writes.json(directory / "narration_beats.json", {"slide_id": slide_id, "beats": beats})
+                if previous_slides.get(slide_id) != beats:
+                    changed_slides.append(slide_id)
+                narration_lines.append(f"=== {slide_id} ===")
+                tts_text_lines.append(f"=== {slide_id} ===")
+                for beat, text, tts_text in zip(beats, plain, marked):
+                    group_id = beat.get("group_id") or beat.get("id") or "sentence"
+                    narration_lines.append(f"[{group_id}] {text}")
+                    tts_text_lines.append(tts_text)
 
-        _write_text_if_changed(
-            os.path.join(slide_dir, "narration.txt"),
-            slide_narration + "\n",
-        )
-        _write_text_if_changed(
-            os.path.join(slide_dir, "tts_text.txt"),
-            slide_tts_text + "\n",
-        )
-        _write_json_if_changed(
-            dependencies.write_json_atomic,
-            os.path.join(slide_dir, "narration_beats.json"),
-            {"slide_id": slide_id, "beats": slide_beats},
-        )
-        # 勾画标注(可选模块):讲稿变化使锚定条目的确认与时间失效。
-        # 失败不阻塞旁白持久化;store 未配置时静默跳过。
-        # 页面写入与编辑器 patch/confirm 共用项目工件锁,避免并发覆盖。
-        if previous_slides.get(slide_id) != slide_beats:
+            writes.text(planning_dir / "narration.txt", "\n".join(narration_lines) + "\n")
+            writes.text(planning_dir / "tts_text.txt", "\n".join(tts_text_lines) + "\n")
+            # The global file is the commit marker and freshness reference.
+            writes.json(beats_path, payload, force=True)
+        except BaseException:
+            writes.rollback()
+            raise
+
+        for slide_id in changed_slides:
             try:
                 from annotation_invalidation import invalidate_for_narration_change
-
-                with project_artifact_lock(project.run_dir):
-                    invalidate_for_narration_change(project, slide_id)
-            except Exception:  # noqa: BLE001 - 失效链路的兜底保护
-                logger.debug(
-                    "annotation narration invalidation skipped for %s/%s",
-                    project.run_dir,
-                    slide_id,
-                )
-
-        narration_lines.append(f"=== {slide_id} ===")
-        tts_text_lines.append(f"=== {slide_id} ===")
-        for beat in slide_beats:
-            if not isinstance(beat, dict):
-                continue
-            group_id = (
-                beat.get("group_id")
-                or beat.get("id")
-                or "sentence"
-            )
-            text = clean_tts_text(beat_tts_text(beat))
-            narration_lines.append(f"[{group_id}] {text}")
-            tts_text_lines.append(beat_tts_text(beat))
-
-    _write_text_if_changed(
-        os.path.join(planning_dir, "narration.txt"),
-        "\n".join(narration_lines) + "\n",
-    )
-    _write_text_if_changed(
-        os.path.join(planning_dir, "tts_text.txt"),
-        "\n".join(tts_text_lines) + "\n",
-    )
-    return payload
+                invalidate_for_narration_change(project, slide_id)
+            except Exception:  # noqa: BLE001 - narration remains usable
+                logger.warning("Could not invalidate annotation on %s", slide_id, exc_info=True)
+        return payload
 
 
 def sync_narration_beats_to_contract(
     project: Any,
     slide_ids: Optional[List[str]] = None,
 ) -> bool:
+    with project_artifact_lock(project.run_dir):
+        return _sync_narration_beats_to_contract(project, slide_ids)
+
+
+def _sync_narration_beats_to_contract(project: Any, slide_ids: Optional[List[str]]) -> bool:
     dependencies = _deps()
     explicit_slide_ids = slide_ids is not None
     current_slide_ids = (
@@ -565,18 +557,12 @@ def sync_narration_beats_to_contract(
         contract_slide = contract_by_id.get(slide_id, {})
         return {
             "slide_id": slide_id,
-            "beats": copy.deepcopy(
-                contract_slide.get("narration_beats", [])
-            ),
+            "beats": copy.deepcopy(dependencies.dedupe_narration_beats(contract_slide.get("narration_beats", []))),
         }
 
     def _normalized(slide: Dict[str, Any]) -> Dict[str, Any]:
         normalized = dict(slide)
-        normalized["beats"] = (
-            dependencies.dedupe_narration_beats(
-                slide.get("beats")
-            )
-        )
+        normalized["beats"] = _identified_beats(slide, slide.get("beats"))
         return normalized
 
     if explicit_slide_ids and current_slide_ids:
@@ -640,6 +626,13 @@ def sync_narration_sources_from_contract(
     current_contract: Dict[str, Any],
 ) -> bool:
     """Propagate source edits without replacing unchanged TTS markup."""
+    with project_artifact_lock(project.run_dir):
+        return _sync_narration_sources_from_contract(project, previous_contract, current_contract)
+
+
+def _sync_narration_sources_from_contract(
+    project: Any, previous_contract: Dict[str, Any], current_contract: Dict[str, Any],
+) -> bool:
     dependencies = _deps()
     beats_path = os.path.join(
         project.run_dir,

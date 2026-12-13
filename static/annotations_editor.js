@@ -222,7 +222,8 @@ function beginAnnotationRepair(mode) {
   ANNOTATIONS_ED.groupId = null;
   setAnnotationDrawMode(mode);
   ANNOTATIONS_ED.repair = {projectId: ANNOTATIONS_WS.projectId,
-    slideId: ANNOTATIONS_WS.page.slide_id, annotationId: item.annotation_id};
+    slideId: ANNOTATIONS_WS.page.slide_id, annotationId: item.annotation_id,
+    imageHash: ANNOTATIONS_WS.page.image?.hash};
   renderAnnotationItemEditor();
   window.AnnotationTimeline?.render();
   document.getElementById('annotation-canvas-frame')?.scrollIntoView?.({block: 'center', behavior: 'auto'});
@@ -233,7 +234,8 @@ function commitAnnotationRepair(target) {
   const repair = ANNOTATIONS_ED.repair;
   if (!repair) return false;
   const item = ANNOTATIONS_WS.page.items.find(entry => entry.annotation_id === repair.annotationId);
-  if (repair.projectId !== ANNOTATIONS_WS.projectId || repair.slideId !== ANNOTATIONS_WS.page.slide_id || !item) {
+  if (repair.projectId !== ANNOTATIONS_WS.projectId || repair.slideId !== ANNOTATIONS_WS.page.slide_id
+      || repair.imageHash !== ANNOTATIONS_WS.page.image?.hash || !item) {
     cancelAnnotationRepair();
     setAnnotationDrawMode(null);
     showToast('当前标注已变化，请重新选择后修改。');
@@ -244,7 +246,8 @@ function commitAnnotationRepair(target) {
     if (error) { showToast(error); return false; }
   }
   pushAnnotationHistory();
-  queueAnnotationItemPatch(item.annotation_id, {target: {...target, mask_group_ids: item.target?.mask_group_ids || []}});
+  queueAnnotationItemPatch(item.annotation_id, {target: {...target, mask_group_ids: item.target?.mask_group_ids || []}},
+    { expectedImageHash: repair.imageHash });
   ANNOTATIONS_ED.repair = null;
   setAnnotationDrawMode(null);
   renderAnnotationItemEditor();
@@ -729,7 +732,7 @@ function renderAnnotationItemEditor() {
   bindAnnotationEditorEvents(item.annotation_id);
 }
 
-function queueAnnotationItemPatch(annotationId, patchOrCollector) {
+function queueAnnotationItemPatch(annotationId, patchOrCollector, { expectedImageHash } = {}) {
   const item = (ANNOTATIONS_WS.page.items || []).find(entry => entry.annotation_id === annotationId);
   if (!item) return;
   // patch 允许是对象或 (item) => patch 的收集函数(依赖编辑时条目现状)
@@ -747,7 +750,9 @@ function queueAnnotationItemPatch(annotationId, patchOrCollector) {
   if (String(annotationId).startsWith('local_') && ANNOTATIONS_WS.page.items[index].__deferredAdd) {
     // 延迟提交的本地条目:仅更新本地状态,最终随 add 一并提交
   } else {
-    queueAnnotationSave(AnnotationsCore.buildUpdateOperation(annotationId, patch));
+    const operation = AnnotationsCore.buildUpdateOperation(annotationId, patch);
+    if (expectedImageHash) operation.expected_image_hash = expectedImageHash;
+    queueAnnotationSave(operation);
   }
   renderAnnotationItems();
   renderAnnotationOverlay();

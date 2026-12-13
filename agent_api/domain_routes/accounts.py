@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from agent_contract.domains.accounts import (
@@ -30,7 +30,7 @@ from account_service import (
     get_account,
     list_accounts,
     rename_account,
-    set_default_creation_config,
+    validate_and_set_default_creation_config,
 )
 
 router = APIRouter()
@@ -94,20 +94,14 @@ def agent_set_default_config(
     payload: AccountDefaultConfigRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    from agent_api.domain_routes.common import agent_http_error
+    from agent_api.domain_routes.common import raise_typed_http_error
 
-    if payload.package_id:
-        import creation_config_service
-        from account_service import account_scope
-
-        try:
-            with account_scope(account_id):
-                creation_config_service.resolve_creation_config(
-                    payload.package_id, version=payload.version, overrides={}
-                )
-        except Exception as exc:
-            raise agent_http_error(422, f"默认创作配置不可用: {exc}") from exc
-    return {"account": set_default_creation_config(db, account_id, payload.package_id, payload.version)}
+    try:
+        return {"account": validate_and_set_default_creation_config(
+            db, account_id, payload.package_id, payload.version,
+        )}
+    except HTTPException as exc:
+        raise_typed_http_error(exc)
 
 
 @router.post("/accounts/{account_id}/agent-tokens")

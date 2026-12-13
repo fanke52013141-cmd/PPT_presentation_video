@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Type
+from typing import Literal, Optional, Type
 
 from pydantic import BaseModel
 
@@ -49,3 +49,4 @@ class AgentCapability:
     # "event_stream" (SSE), "file_upload" (multipart request, JSON reply).
     # Non-json transports are HTTP-only; discovery reports invocable=false.
     transport: str = "json"
+    request_binding: Literal["query", "body"] | None = None

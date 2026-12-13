@@ -20,7 +20,7 @@ class DigitalHumanCircle(BaseModel):
 
     cx: float = Field(0.85, description="窗口圆心横向位置（0-1 页面比例）")
     cy: float = Field(0.76, description="窗口圆心纵向位置（0-1 页面比例）")
-    r: float = Field(0.12, description="窗口半径（相对页面宽度）")
+    r: float = Field(0.12, description="窗口半径（相对页面短边）")
 
 
 class DigitalHumanVideoLayout(BaseModel):
@@ -28,7 +28,7 @@ class DigitalHumanVideoLayout(BaseModel):
 
     ox: float = Field(0.5, description="视频横向偏移")
     oy: float = Field(0.5, description="视频纵向偏移")
-    zoom: float = Field(1.0, description="视频缩放")
+    zoom: float = Field(1.0, description="填满窗口后的放大倍数，生效范围 1–4")
 
 
 class DigitalHumanConfigPatch(BaseModel):
@@ -108,6 +108,13 @@ class DigitalHumanConfigUpdateRequest(BaseModel):
     )
 
 
+class DigitalHumanOutputReadiness(BaseModel):
+    enabled: bool = False
+    ready: bool = True
+    issues: list[str] = Field(default_factory=list)
+    message: str | None = None
+
+
 class DigitalHumanConfigResult(BaseModel):
     config: DigitalHumanConfigView = Field(default_factory=DigitalHumanConfigView)
     slides: dict[str, dict[str, Any]] = Field(default_factory=dict)
@@ -115,6 +122,7 @@ class DigitalHumanConfigResult(BaseModel):
     audio_ready_count: int = 0
     total_slides: int = 0
     upload_video_exists: bool = False
+    output_readiness: DigitalHumanOutputReadiness | None = None
 
 
 class DigitalHumanHealthResult(BaseModel):
@@ -145,7 +153,7 @@ CAPABILITIES = [
     _cap(
         id="digital_human.slide.generate",
         version="1.1",
-        behavior_version="7",
+        behavior_version="9",
         description="Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.",
         request_model=OptionalFreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/generate",
@@ -156,10 +164,10 @@ CAPABILITIES = [
     _cap(
         id="digital_human.jobs.get",
         version="1.3",
-        behavior_version="7",
+        behavior_version="8",
         description=(
             "Read one digital-human generation job by id. waiting_external, "
-            "publishing, publication_failed and submission_unknown are non-terminal; stale marks a "
+            "publishing, publication_failed and submission_unknown are non-terminal. done requires a published media file; awaiting_retry allows explicit same-key retry. stale marks a "
             "result built from changed footage, quality or audio inputs."
         ),
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/jobs/{job_id}",
@@ -194,7 +202,7 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="digital_human.audio.export", version="1.1", behavior_version="3",
+        id="digital_human.audio.export", version="1.1", behavior_version="4",
         description="Export full narration aligned to the final video timeline by default; align_to_video=false exports legacy gap-based audio unsuitable for presenter generation.",
         request_model=OptionalFreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/export-audio",
@@ -212,7 +220,7 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="digital_human.video.upload", version="1.1", behavior_version="2",
+        id="digital_human.video.upload", version="1.1", behavior_version="3",
         description="Upload one digital-human presenter video (multipart/form-data).",
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/upload",
         cli_command="digital-human upload-video",

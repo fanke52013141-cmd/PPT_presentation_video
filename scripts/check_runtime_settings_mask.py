@@ -12,11 +12,13 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import server  # noqa: E402, F401
-import settings_service  # noqa: E402
+from scripts.check_isolation import standalone_test_process  # noqa: E402
 
 
 def main() -> int:
+    import server  # noqa: F401  (configure production settings dependencies)
+    import settings_service
+
     stored = {
         key: f"test-secret-{index}"
         for index, key in enumerate(sorted(settings_service.SETTINGS_SECRET_KEYS))
@@ -93,4 +95,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with standalone_test_process():
+        raise SystemExit(main())

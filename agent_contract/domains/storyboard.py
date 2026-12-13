@@ -79,6 +79,7 @@ class StoryboardVisualPlanResult(BaseModel):
 class StoryboardComposeResult(BaseModel):
     success: bool
     contract: Dict[str, Any]
+    contract_sha256: Optional[str] = None
     target_duration: Optional[Dict[str, Any]] = None
 
 
@@ -101,6 +102,9 @@ class StoryboardContractUpdateRequest(BaseModel):
     contract: Dict[str, Any] = Field(..., description="完整 Visual Contract 载荷；由业务规划层归一化校验")
     expected_contract_sha256: Optional[str] = Field(
         None, description="读取时返回的 CAS 基线；不匹配返回 409 且零副作用"
+    )
+    require_valid_contract: bool = Field(
+        False, description="仅在候选合约通过校验时提交；不合格返回 422，保留已存分镜"
     )
 
 

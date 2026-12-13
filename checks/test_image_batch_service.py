@@ -25,8 +25,8 @@ def queued_project(tmp_path, monkeypatch):
     with SessionLocal() as db:
         db.add(Project(id=project_id, run_dir=str(tmp_path), name="Image batch"))
         db.commit()
-    monkeypatch.setattr(batch.images, "get_slide_prompts", lambda *_: {
-        "prompts": [{"slide_id": sid, "prompt": f"prompt-{sid}"} for sid in slide_ids],
+    monkeypatch.setattr(batch.images, "get_slide_prompts", lambda *_, **_kw: {
+        "prompts": [{"slide_id": sid, "prompt": f"prompt-{sid}", "input_version": f"snapshot-{sid}"} for sid in slide_ids],
     })
     monkeypatch.setattr(batch.images, "step3_image_batch_plan", lambda *_a, **_kw: (2, slide_ids[0]))
     return project_id, slide_ids
@@ -50,8 +50,8 @@ def test_batch_reconnect_replay_anchor_and_parallel_pages(queued_project, monkey
     lock = threading.Lock()
     calls = []
 
-    def generate(_project_id, slide_id, prompt, preview, db, *, expected_version):
-        assert not preview and expected_version and get_current_account_id() == "default"
+    def generate(_project_id, slide_id, prompt, preview, db, *, expected_input_version):
+        assert not preview and expected_input_version == f"snapshot-{slide_id}" and get_current_account_id() == "default"
         assert prompt == f"prompt-{slide_id}"
         with lock:
             calls.append(slide_id)

@@ -3,9 +3,9 @@ storyboard background settings."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -28,6 +28,8 @@ from creation_config_models import (
 
 import creation_config_routes
 import storyboard_background
+
+from agent_contract.domains.workspace import ConfigListRequest
 
 router = APIRouter()
 
@@ -161,13 +163,13 @@ def agent_reorder_projects(payload: FreeFormRequest, db: Session = Depends(get_d
 # ---- 创作配置包 ----
 
 @router.get("/creation-configs")
-def agent_list_configs(include_archived: bool = False) -> dict[str, Any]:
+def agent_list_configs(payload: Annotated[ConfigListRequest, Query()]) -> dict[str, Any]:
     import creation_config_service
 
     return {
         "success": True,
         "packages": creation_config_service.list_creation_configs(
-            include_archived=include_archived
+            include_archived=payload.include_archived
         ),
     }
 
@@ -204,7 +206,7 @@ def agent_update_config(package_id: str, payload: FreeFormRequest) -> dict[str, 
 
 
 @router.get("/creation-configs/{package_id}/versions/{version}")
-def agent_get_config_version(package_id: str, version: str) -> dict[str, Any]:
+def agent_get_config_version(package_id: str, version: int) -> dict[str, Any]:
     return creation_config_routes.get_creation_config_version(package_id, version)
 
 
@@ -223,9 +225,11 @@ def agent_create_config_version(package_id: str, payload: FreeFormRequest) -> di
 
 
 @router.put("/creation-configs/{package_id}/archive")
-def agent_archive_config(package_id: str, payload: FreeFormRequest) -> dict[str, Any]:
+def agent_archive_config(
+    package_id: str, payload: FreeFormRequest, db: Session = Depends(get_db),
+) -> dict[str, Any]:
     return creation_config_routes.archive_creation_config(
-        package_id, CreationConfigArchive.model_validate(payload.payload)
+        package_id, CreationConfigArchive.model_validate(payload.payload), db=db,
     )
 
 

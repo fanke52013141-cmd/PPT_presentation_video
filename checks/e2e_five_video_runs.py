@@ -412,7 +412,8 @@ def run_case(api: Api, case: dict[str, str], case_index: int, state: dict[str, A
         manifest = manifest_payload.get("manifest")
         if not isinstance(manifest, dict):
             raise RuntimeError("Mask manifest is missing")
-        api.put(f"/api/projects/{project_id}/steps/5/result", "build exact Mask assets", json=manifest)
+        api.put(f"/api/projects/{project_id}/steps/5/result", "build exact Mask assets",
+                json={**manifest, "expected_manifest_sha256": manifest_payload["manifest_sha256"]})
         set_stage(state_path, state, case_state, "mask_assets")
 
     if not stage_done(case_state, "narration"):

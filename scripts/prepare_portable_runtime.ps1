@@ -24,7 +24,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$PythonVersion = '3.13.0',
+    [string]$PythonVersion = '',
     [string]$NodeVersion = '22.22.2',
     # 'full' is the build the previous package shipped (known good, ~141 MB per exe).
     # 'essentials' is much smaller but MUST be re-verified: remotion_runner probes
@@ -45,7 +45,9 @@ $runtimeDir = Join-Path $repoRoot 'runtime'
 $pythonDir = Join-Path $runtimeDir 'python'
 $nodeDir = Join-Path $runtimeDir 'node'
 $ffmpegDir = Join-Path $repoRoot 'tools\ffmpeg\bin'
-$downloadDir = Join-Path $runtimeDir '_download'
+$downloadDir = Join-Path ([System.IO.Path]::GetTempPath()) 'ppt-studio-portable-downloads'
+if (-not $PythonVersion) { $PythonVersion = (Get-Content -LiteralPath (Join-Path $repoRoot '.python-version') -Raw).Trim() }
+$builder = Join-Path $PSScriptRoot 'portable_release.py'
 
 $ffmpegZipName = if ($FfmpegFlavor -eq 'essentials') { 'ffmpeg-release-essentials.zip' } else { 'ffmpeg-release-full.zip' }
 
@@ -68,7 +70,9 @@ if ($DryRun) {
         Url       = "https://www.gyan.dev/ffmpeg/builds/$ffmpegZipName"
         Target    = $ffmpegDir
     } | Format-Table -AutoSize | Out-Host
-    Write-Host "Requirements to install into the embedded Python: $(Join-Path $repoRoot 'requirements.txt')"
+    Write-Host "Locked dependencies: $(Join-Path $repoRoot 'requirements.lock')"
+    Write-Host "Cache (never packaged): $downloadDir"
+    Write-Host 'Also required: npm ci under scripts/remotion, Remotion offline win64 Chromium, and licensed CJK .ttf in static/fonts/portable. Use the builder --preflight for the exact paths.'
     exit 0
 }
 
@@ -113,24 +117,35 @@ if (-not (Test-Path (Join-Path $pythonDir 'python.exe')) -or $Force) {
     Copy-Item -Path (Join-Path $staging '*') -Destination $pythonDir -Recurse -Force
 
     # Enable site-packages so pip-installed dependencies are importable.
-    $pth = Get-ChildItem -LiteralPath $pythonDir -Filter 'python*._pth' | Select-Object -First 1
-    if ($pth) {
-        $content = Get-Content -LiteralPath $pth.FullName
-        $content = $content -replace '^#\s*import site', 'import site'
-        if (-not ($content -match '^import site')) { $content += 'import site' }
-        Set-Content -LiteralPath $pth.FullName -Value $content -Encoding ASCII
-        Write-Host "[ok  ] enabled site-packages in $($pth.Name)"
-    }
-
-    # Bootstrap pip, then install the project requirements.
-    $getPip = Get-RemoteFile -Url 'https://bootstrap.pypa.io/get-pip.py' -Destination (Join-Path $downloadDir 'get-pip.py')
-    & (Join-Path $pythonDir 'python.exe') $getPip --no-warn-script-location
-    if ($LASTEXITCODE -ne 0) { throw 'failed to bootstrap pip into the embedded Python' }
-    & (Join-Path $pythonDir 'python.exe') -m pip install --no-warn-script-location -r (Join-Path $repoRoot 'requirements.txt')
-    if ($LASTEXITCODE -ne 0) { throw 'failed to install requirements.txt into the embedded Python' }
-    Write-Host '[ok  ] embedded Python prepared'
+    Write-Host '[ok  ] embedded Python extracted'
 } else {
     Write-Host '[skip] runtime\python already present'
+}
+
+$embedded = Join-Path $pythonDir 'python.exe'
+$actualVersion = (& $embedded -c "import platform; print(platform.python_version())").Trim()
+if ($LASTEXITCODE -ne 0 -or $actualVersion -ne $PythonVersion) {
+    throw "Embedded Python version $actualVersion does not match $PythonVersion; rerun preparation with -Force."
+}
+& $embedded $builder $repoRoot --configure-runtime
+if ($LASTEXITCODE -ne 0) { throw 'Failed to configure the application path in the embedded Python ._pth file' }
+
+$lock = Join-Path $repoRoot 'requirements.lock'
+$fingerprint = (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash
+$marker = Join-Path $pythonDir '.ppt-studio-requirements.sha256'
+if ($Force -or -not (Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw).Trim() -ne $fingerprint) {
+    & $embedded -c 'import pip' 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        $getPip = Get-RemoteFile -Url 'https://bootstrap.pypa.io/get-pip.py' -Destination (Join-Path $downloadDir 'get-pip.py')
+        & $embedded $getPip --no-warn-script-location
+        if ($LASTEXITCODE -ne 0) { throw 'failed to bootstrap pip into the embedded Python' }
+    }
+    & $embedded -m pip install --no-warn-script-location -r $lock
+    if ($LASTEXITCODE -ne 0) { throw 'failed to install requirements.lock into the embedded Python' }
+    & $embedded -m pip check
+    if ($LASTEXITCODE -ne 0) { throw 'embedded Python dependency consistency check failed' }
+    Set-Content -LiteralPath $marker -Value $fingerprint -Encoding ASCII
+    Write-Host '[ok  ] locked Python environment prepared'
 }
 
 # ------------------------------------------------------------------ embedded Node
@@ -203,4 +218,10 @@ foreach ($encoder in 'h264_nvenc', 'h264_qsv', 'h264_amf') {
 if ($encoders -notmatch 'libx264') { throw 'ffmpeg does not advertise libx264; rendering will fail' }
 
 Write-Host ''
-Write-Host 'Runtime ready. Next: scripts\build_portable_package.ps1' -ForegroundColor Green
+Write-Host 'Runtime prepared. Preflight remaining offline assets:' -ForegroundColor Green
+& $embedded $builder $repoRoot --preflight
+if ($LASTEXITCODE -ne 0) {
+    Write-Warning 'Rendering assets still missing. Supply the exact Chromium and font paths shown; the package builder will refuse incomplete inputs.'
+    exit 1
+}
+Write-Host 'Ready: scripts\build_portable_package.ps1' -ForegroundColor Green

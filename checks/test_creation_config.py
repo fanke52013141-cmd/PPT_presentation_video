@@ -361,3 +361,29 @@ def test_step_contract_rejects_invalid_schema_before_it_can_reach_a_project() ->
     }
     with pytest.raises(service.CreationConfigValidationError, match="required"):
         service.create_creation_config(name="错误契约", payload=configured)
+
+
+def test_historical_package_versions_are_read_exactly_and_not_destroyed():
+    created = service.create_creation_config(name="History", payload=payload())
+    store = service._deps().store
+    contents = store.read()
+    item = contents["packages"][created["id"]]
+    first = item["versions"]["1"]
+    newer_payload = payload(subtitles=False)
+    item["versions"]["2"] = {
+        "version": 2, "payload": newer_payload,
+        "content_hash": service.content_hash(newer_payload),
+        "created_at": first["created_at"],
+    }
+    item["latest_version"] = 2
+    store.write(contents)
+    assert service.get_creation_config_version(created["id"], 1)["payload"] == first["payload"]
+    assert service.get_creation_config_version(created["id"])["version"] == 2
+    assert store.read() == contents
+    with pytest.raises(service.CreationConfigNotFound):
+        service.get_creation_config_version(created["id"], 99)
+    result = service.create_creation_config_version(created["id"], payload=payload())
+    assert result["version"] == 2
+    saved = store.read()["packages"][created["id"]]
+    assert saved["versions"]["1"] == first
+    assert set(saved["versions"]) == {"1", "2"}

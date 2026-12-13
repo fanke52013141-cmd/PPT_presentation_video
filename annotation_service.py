@@ -236,18 +236,23 @@ class AnnotationService:
             pages = {sid: self._store.read_page(run_dir, sid, canvas=canvas) for sid in slide_ids}
         except AnnotationStoreError as exc:
             raise self._store_error_to_http(exc) from exc
-        from annotation_build import AnnotationBuildError, validate_timeline
+        from annotation_build import AnnotationBuildError, file_hash, stale_spatial_issues, validate_timeline
         blocking = []
         for slide_id, page in pages.items():
             active = [i for i in page.items if i.status.content != "disabled"] if page else []
             if not active:
+                continue
+            directory = Path(slide_file(run_dir, slide_id, "annotations.json")).parent
+            stale = stale_spatial_issues(active, file_hash(directory / "visual_draft.png"))
+            if stale:
+                blocking.extend({"slide_id": slide_id, **issue} for issue in stale)
                 continue
             drafts = [i for i in active if i.status.content != "confirmed"]
             if drafts:
                 blocking.extend({"slide_id": slide_id, "annotation_id": i.annotation_id, "reason": "unconfirmed"} for i in drafts)
                 continue
             try:
-                validate_timeline(Path(slide_file(run_dir, slide_id, "annotations.json")).parent, page, canvas=canvas)
+                validate_timeline(directory, page, canvas=canvas)
             except AnnotationBuildError as exc:
                 blocking.extend({"slide_id": slide_id, **issue} for issue in exc.issues)
         reason = "unconfirmed_items" if any(i["reason"] == "unconfirmed" for i in blocking) else "annotation_not_ready" if blocking else ""
@@ -565,7 +570,8 @@ class AnnotationService:
         if op == "add":
             self._op_add(operation, items, beats, image_hash, narration_hash, issues, path=path, canvas=canvas)
         elif op == "update":
-            self._op_update(operation, items, beats, issues, path=path, canvas=canvas, events=events)
+            self._op_update(operation, items, beats, issues, path=path, canvas=canvas,
+                            image_hash=image_hash, events=events)
         elif op == "delete":
             self._op_delete(operation, items, issues, path=path, events=events)
         elif op == "restore":
@@ -659,6 +665,7 @@ class AnnotationService:
         *,
         path: str,
         canvas: Tuple[int, int],
+        image_hash: Optional[str],
         events: Optional[Dict[str, Any]] = None,
     ) -> None:
         from annotation_contracts import AnnotationProtection, AnnotationStatus, AnnotationTarget, AnnotationStyle, AnnotationTiming
@@ -764,6 +771,21 @@ class AnnotationService:
             return
         index = items.index(target_item)
         updated = replace(target_item, **replacements)
+        from annotation_build import stale_spatial_issues
+        if "target" in replacements and stale_spatial_issues((target_item,), image_hash):
+            if operation.get("expected_image_hash") != image_hash:
+                issues.append(Issue(f"{path}.expected_image_hash", "stale_target",
+                    "画面已换，请在当前图片上重新框选或重画"))
+                return
+            if "target" not in modified:
+                modified.append("target")  # Identical coordinates deliberately redrawn on a new image.
+            retained_issues = () if updated.target.kind == "region" else updated.review_issues
+            spatial = "needs_review" if updated.target.granularity == "line" or retained_issues else "valid"
+            updated = replace(updated,
+                status=replace(updated.status, content="disabled" if updated.status.content == "disabled" else "draft", spatial=spatial),
+                inputs=replace(updated.inputs, image_hash=image_hash), confirmed_inputs=None, review_issues=retained_issues)
+            if events is not None:
+                events["confirmed_reset"] = True
         # R4-004: 已确认条目的内容(target/anchor/style/timing)真实变化时,
         # 重置为 draft 并由调用方删除派生时间轴——旧笔迹不得通过导出门禁。
         # 相同值的保存不产生 modified,不触发重置;locked 等非像素变化同样豁免。
@@ -822,10 +844,6 @@ class AnnotationService:
         project = self._project_or_404(db, project_id)
         if slide_id not in self._slide_ids_or_404(project):
             raise HTTPException(status_code=404, detail="Slide 不存在")
-        if self._prepare_playback:
-            if progress:
-                progress(10, "reveal")
-            self._prepare_playback(project, slide_id)
         canvas = self._canvas_for(project)
         directory = self._slide_file(project, slide_id, "annotations.json").parent
         with self._lock_for(project):
@@ -836,6 +854,12 @@ class AnnotationService:
                 raise HTTPException(status_code=409, detail={"code": "revision_conflict", "current_revision": revision})
             if not page:
                 raise HTTPException(status_code=422, detail={"code": "no_annotations"})
+            if cancel_event and cancel_event.is_set():
+                raise HTTPException(status_code=409, detail={"code": "cancelled"})
+            if self._prepare_playback:
+                if progress:
+                    progress(10, "reveal")
+                self._prepare_playback(project, slide_id)
             before = input_snapshot(directory, page.items, canvas)
         try:
             if progress:
@@ -888,7 +912,7 @@ class AnnotationService:
 
     def confirm_slide(self, db, project_id, slide_id, payload):
         from dataclasses import replace
-        from annotation_build import input_snapshot, read_json
+        from annotation_build import file_hash, input_snapshot, read_json, stale_spatial_issues
         from pipeline_lifecycle import write_json_atomic
         from project_impact_service import resolve_impacts, snapshot_impacts
         project = self._project_or_404(db, project_id)
@@ -909,6 +933,9 @@ class AnnotationService:
                 raise HTTPException(status_code=409, detail={"code": "revision_conflict", "current_revision": revision})
             if not page or not page.items:
                 raise HTTPException(status_code=422, detail={"code": "no_annotations"})
+            stale = stale_spatial_issues(page.items, file_hash(directory / "visual_draft.png"))
+            if stale:
+                raise HTTPException(status_code=422, detail={"code": "spatial_review_required", "items": stale})
             blocked = [{"annotation_id": item.annotation_id, "reason": "review_required"}
                        for item in page.items if item.status.content != "disabled"
                        and (item.status.spatial == "needs_review" or item.review_issues)
@@ -1036,6 +1063,10 @@ class AnnotationService:
             )
             if draft is None:
                 continue
+            if draft.inputs.image_hash and draft.inputs.image_hash != image_hash:
+                issues.append(Issue(f"{path}.items[{snapshot_index}].inputs.image_hash", "stale_target",
+                    "旧图片的 AI 建议不可恢复为当前图片上的标注"))
+                continue
             anchor = None
             if draft.anchor is not None:
                 anchor = self._validate_anchor(draft.anchor.to_dict(), beats, issues, path=f"{path}.items[{snapshot_index}].anchor")
@@ -1156,12 +1187,13 @@ class AnnotationService:
         if operation == "plan" and getattr(self._job_manager, "_deps", None) is not None and self._job_manager._deps.planner is None:
             raise HTTPException(status_code=503, detail="AI 规划依赖未配置")
         slide_ids = self._slide_ids_or_404(project)
-        requested = payload.get("slide_ids") or slide_ids
-        if not isinstance(requested, list) or not requested:
-            raise HTTPException(status_code=422, detail="slide_ids 必须是非空数组")
+        requested = payload["slide_ids"] if "slide_ids" in payload else slide_ids
+        if not isinstance(requested, list) or not requested or not all(isinstance(sid, str) and sid for sid in requested):
+            raise HTTPException(status_code=422, detail="slide_ids 必须是包含页面 ID 的非空数组")
         if len(requested) > 40:
             raise HTTPException(status_code=413, detail="单次任务页数超过上限 40")
-        requested = [str(sid) for sid in requested]
+        if len(set(requested)) != len(requested):
+            raise HTTPException(status_code=422, detail="slide_ids 不得包含重复页面")
         for slide_id in requested:
             if slide_id not in slide_ids:
                 raise HTTPException(status_code=404, detail=f"Slide {slide_id} 不存在")

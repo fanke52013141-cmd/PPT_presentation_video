@@ -4,11 +4,13 @@
 
 let manifestData = null;
 let manifestProjectId = '';
+let manifestVersion = null;
 let step5SourceCanvas = null;
 
 let step2Contract = null; // 用于缓存步骤 2 分镜规划数据
 
 function resetStep5ProjectState() {
+  cancelSmartSelection();
   renderPageTaskState(document.getElementById('step-panel-5'), 'mask', null, '');
   const taskStatus = document.getElementById('step5-task-status');
   if (taskStatus) { taskStatus.hidden = true; taskStatus.textContent = ''; taskStatus.setAttribute('aria-busy', 'false'); }
@@ -16,10 +18,16 @@ function resetStep5ProjectState() {
     clearTimeout(state.step5AutoSaveTimer);
     state.step5AutoSaveTimer = null;
   }
+  state.step5DraftRevision = 0;
+  state.step5SavedRevision = 0;
+  state.canvasState.confirmingMasks = false;
+  step5ConfirmOperation = null;
+  state.canvasState.semanticLoading = false;
   state.step5AutoSavePromise = null;
   state.step5AutoSaveInFlight = false;
   manifestData = null;
   manifestProjectId = '';
+  manifestVersion = null;
   step2Contract = null;
   step5SourceCanvas = null;
   state.canvasState.boxes = [];
@@ -235,6 +243,13 @@ function normalizeMaskBoxNarrationFragments(maskBox, step2Slide) {
   }
 
   let selected = [];
+  if (maskBox.narration_binding_mode === 'manual') {
+    // The explicit fragment IDs, including an empty list, outrank legacy
+    // automatic fallback by beat or visual group.
+    const ids = new Set((maskBox.narration_fragments || []).map(fragment => fragment.id));
+    setMaskBoxNarrationFragments(maskBox, fragments.filter(fragment => ids.has(fragment.id)));
+    return;
+  }
   if (beatIds.length) {
     selected = fragments.filter(fragment => beatIds.includes(fragment.beat_id));
   } else if (maskBox.narration_group_id) {
@@ -272,7 +287,7 @@ function normalizeManifestNarrationFragments() {
 
 function getNarrationBeatForBox(maskBox, step2Slide = getStep2SlideForManifestSlide()) {
   const beats = step2Slide?.narration_beats || [];
-  if (!beats.length || !maskBox) return null;
+  if (!beats.length || !maskBox || maskBox.link_to_narration === false) return null;
   if (Array.isArray(maskBox.narration_beat_ids) && maskBox.narration_beat_ids.length > 0) {
     const byFirstId = beats.find(beat => beat.id === maskBox.narration_beat_ids[0]);
     if (byFirstId) return byFirstId;
@@ -345,6 +360,8 @@ function groupToMaskBox(group) {
     role: group.role || 'content_body',
     text_label: group.visible_text || group.text_label || '',
     visual_anchor: group.visual_anchor || '',
+    narration_binding_mode: group.narration_binding_mode,
+    link_to_narration: group.link_to_narration,
     narration_beat_id: group.narration_beat_id || group.linked_segment_id || '',
     narration_beat_ids: Array.isArray(group.narration_beat_ids) ? [...group.narration_beat_ids] : [],
     narration_group_id: group.narration_group_id || '',
@@ -388,6 +405,7 @@ function isManualUserMaskBox(box) {
 }
 
 function hasLinkedNarration(box) {
+  if (box?.link_to_narration === false) return false;
   if (String(box?.spoken_text || '').trim()) return true;
   if (String(box?.narration_beat_id || '').trim()) return true;
   if (Array.isArray(box?.narration_beat_ids) && box.narration_beat_ids.some(Boolean)) return true;
@@ -396,19 +414,17 @@ function hasLinkedNarration(box) {
 }
 
 function isDisplayableMaskBox(box) {
-  return isManualUserMaskBox(box) || hasLinkedNarration(box);
+  return isManualUserMaskBox(box) || box?.narration_binding_mode === 'manual' || hasLinkedNarration(box);
 }
 
 function clearMaskBoxNarration(maskBox) {
-  maskBox.narration_fragments = [];
-  maskBox.narration_beat_ids = [];
-  maskBox.narration_beat_id = '';
-  maskBox.narration_group_id = '';
-  maskBox.spoken_text = '';
+  setMaskBoxNarrationFragments(maskBox, []);
 }
 
 function setMaskBoxNarrationFragments(maskBox, fragments) {
   const normalized = Array.isArray(fragments) ? fragments : [];
+  maskBox.narration_binding_mode = 'manual';
+  maskBox.link_to_narration = normalized.some(item => item.beat_id);
   maskBox.narration_fragments = normalized;
   maskBox.narration_beat_ids = [...new Set(normalized.map(item => item.beat_id).filter(Boolean))];
   maskBox.narration_beat_id = maskBox.narration_beat_ids[0] || '';
@@ -497,7 +513,7 @@ function syncMaskBoxesToSlide(slide, boxes) {
   const readyBoxes = boxes.filter(maskBox => !isDraftMaskBox(maskBox));
   const semanticBoxes = boxes
     .filter(maskBox => String(maskBox?.source || '') === 'ai_semantic')
-    .filter(hasLinkedNarration)
+    .filter(isDisplayableMaskBox)
     .map((maskBox, idx) => ({
       ...maskBox,
       manual_mask: {
@@ -551,7 +567,14 @@ function syncMaskBoxesToSlide(slide, boxes) {
     if (maskBox.visual_description) group.visual_description = maskBox.visual_description;
     if (maskBox.semantic_note) group.semantic_note = maskBox.semantic_note;
     if (maskBox.semantic_confidence) group.semantic_confidence = maskBox.semantic_confidence;
-    if (maskBox.narration_beat_id) group.narration_beat_id = maskBox.narration_beat_id;
+    if (maskBox.narration_binding_mode === 'manual') {
+      group.narration_binding_mode = 'manual';
+      group.link_to_narration = !!maskBox.link_to_narration;
+      group.narration_beat_id = maskBox.narration_beat_id || '';
+      group.narration_group_id = maskBox.narration_group_id || '';
+      group.spoken_text = maskBox.spoken_text || '';
+      delete group.linked_segment_id;
+    } else if (maskBox.narration_beat_id) group.narration_beat_id = maskBox.narration_beat_id;
     group.narration_beat_ids = Array.isArray(maskBox.narration_beat_ids) ? [...maskBox.narration_beat_ids] : [];
     if (maskBox.narration_group_id) group.narration_group_id = maskBox.narration_group_id;
     group.narration_fragments = Array.isArray(maskBox.narration_fragments) ? JSON.parse(JSON.stringify(maskBox.narration_fragments)) : [];
@@ -572,21 +595,27 @@ function syncMaskBoxesToSlide(slide, boxes) {
 
 async function loadStep5Data() {
   const projectId = state.currentProject?.id;
-  if (!projectId) return;
+  if (!projectId) return false;
+  const sessionVersion = workspaceNavigationVersion;
+  const revision = state.step5DraftRevision || 0;
+  const stillOwnsLoad = () => isCurrentWorkspaceProject(projectId, sessionVersion)
+    && (state.step5DraftRevision || 0) === revision
+    && !hasStep5PendingEdits();
   await loadStep3VisualSettings();
   try {
     const contractRes = await API.getOptional(`/api/projects/${projectId}/steps/2/result`);
-    if (state.currentProject?.id !== projectId) return;
+    if (!stillOwnsLoad()) return false;
     if (contractRes.success && contractRes.contract) {
       step2Contract = contractRes.contract;
     }
   } catch (e) {}
 
   const res = await API.getOptional(`/api/projects/${projectId}/steps/5/result`);
-  if (state.currentProject?.id !== projectId) return;
+  if (!stillOwnsLoad()) return false;
   if (res.success && res.manifest) {
     manifestData = res.manifest;
     manifestProjectId = projectId;
+    manifestVersion = res.manifest_sha256;
     // 智能初始化每一页 slide 的状态并向下兼容
     manifestData.slides.forEach(s => {
       if (!s.status) {
@@ -602,7 +631,9 @@ async function loadStep5Data() {
     normalizeManifestNarrationFragments();
     renderStep5Workspace();
     void offerArtifactRepair(res, 'Mask 数据', loadStep5Data);
+    return true;
   }
+  return false;
 }
 
 // Keep a clearly labelled keyboard/mouse scroll region where a long toolstrip
@@ -706,6 +737,8 @@ function renderStep5Workspace() {
     };
     backgroundImage.src = imgUrl;
     
+    // Replacing the page/box collection retires the pending selection.
+    cancelSmartSelection();
     // 初始化 canvas 标注框数据并重绘
     state.canvasState.boxes = getSlideMaskBoxes(slide);
     state.canvasState.selectedBoxIndex = -1;
@@ -1012,13 +1045,7 @@ function toggleStep5FragmentLink(fragmentId) {
 // narration_group_id / spoken_text，保持字段一致性
 function recomputeMaskBoxNarrationLinks(maskBox) {
   if (!maskBox) return;
-  const frags = Array.isArray(maskBox.narration_fragments) ? maskBox.narration_fragments : [];
-  const beatIds = [...new Set(frags.map(item => item.beat_id).filter(Boolean))];
-  const groupIds = [...new Set(frags.map(item => item.group_id).filter(Boolean))];
-  maskBox.narration_beat_ids = beatIds;
-  maskBox.narration_beat_id = beatIds[0] || '';
-  maskBox.narration_group_id = groupIds[0] || maskBox.narration_group_id || maskBox.visual_group_id || '';
-  maskBox.spoken_text = frags.map(item => item.text).join('');
+  setMaskBoxNarrationFragments(maskBox, maskBox.narration_fragments);
 }
 
 function updateStep5SemanticButton() {

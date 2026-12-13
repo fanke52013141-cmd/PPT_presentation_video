@@ -290,3 +290,38 @@ def test_enabled_digital_human_missing_composite_output_fails_and_removes_base(
         )
 
     assert not base.exists()
+
+
+@pytest.mark.parametrize(("size", "params", "expected"), [
+    ((200, 100), {"ox": 0, "oy": 1, "zoom": .65}, (200, 100, 0, 0)),
+    ((100, 200), {"ox": 1, "oy": 0, "zoom": .65}, (100, 200, 0, 0)),
+    ((200, 100), {"ox": 1, "oy": 0, "zoom": 1}, (200, 100, 100, 0)),
+    ((100, 100), {"ox": .5, "oy": 1, "zoom": 1.5}, (150, 150, 25, 50)),
+])
+def test_backend_crop_matches_cover_geometry_and_respects_zero(size, params, expected):
+    from digital_human_geometry import cover_crop_pixels
+    assert cover_crop_pixels(100, size, params) == expected
+
+
+def test_legacy_layout_fields_are_normalized_without_rewriting_the_file(tmp_path):
+    from digital_human_contracts import config_path, load_config
+    raw = '{"mode":"portrait","avatar_id":"historical","video":{"ox":0,"oy":1,"zoom":0.65}}'
+    _write(config_path(tmp_path), raw)
+    actual = load_config(tmp_path, strict=True)
+    assert actual["mode"] == "latentsync" and not actual["avatar_id"]
+    assert actual["video"] == {"ox": 0, "oy": 1, "zoom": 1}
+    assert config_path(tmp_path).read_text() == raw
+
+
+def test_noop_legacy_crop_and_unused_border_do_not_change_render_identity(tmp_path):
+    config = tmp_path / "planning/digital_human.json"
+    original = {"enabled": True, "mode": "upload", "video": {"zoom": .65, "ox": 0, "oy": 1}, "border": {"width": 2}}
+    _write(config, json.dumps(original))
+    before = _fingerprint(tmp_path)
+    original["video"]["zoom"] = 1
+    original["border"]["width"] = 5
+    _write(config, json.dumps(original))
+    assert _fingerprint(tmp_path)["digest"] == before["digest"]
+    original["video"]["ox"] = 1
+    _write(config, json.dumps(original))
+    assert _fingerprint(tmp_path)["digest"] != before["digest"]

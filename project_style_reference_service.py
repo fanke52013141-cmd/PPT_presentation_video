@@ -9,7 +9,6 @@ The explicit router keeps legacy URLs as compatibility aliases.
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +17,7 @@ from typing import Any
 from ai_provider_service import normalize_image_size
 from canvas_profile_service import canvas_prompt_instructions, get_project_canvas
 from project_style_context import ProjectStyleDependencies
+from project_style_reference_store import read_reference_json
 
 REFERENCE_DIRNAME = "style_references"
 REFERENCE_MANIFEST = "project_style_references.json"
@@ -36,15 +36,6 @@ DEFAULT_REFERENCE_SCENE_BRIEFS = [
     "A concise process explanation using clear symbols, labels, and directional relationships.",
     "A comparison page with two clearly differentiated ideas and one closing takeaway.",
 ]
-
-
-def _read_json(path: Path, fallback: Any) -> Any:
-    if not path.exists():
-        return fallback
-    try:
-        return json.loads(path.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return fallback
 
 
 def _write_json(path: Path, value: Any) -> None:
@@ -177,7 +168,7 @@ def _image_url(project_id: str, index: int) -> str:
 
 
 def _load_manifest(project: Any, project_id: str) -> dict[str, Any]:
-    manifest = _read_json(_manifest_path(project), {})
+    manifest = read_reference_json(_manifest_path(project), {})
     if not isinstance(manifest, dict):
         manifest = {}
     images = manifest.get("images") if isinstance(manifest.get("images"), list) else []
@@ -212,7 +203,7 @@ def _load_manifest(project: Any, project_id: str) -> dict[str, Any]:
 
 
 def _project_reference_paths(project: Any) -> list[str]:
-    manifest = _read_json(_manifest_path(project), {})
+    manifest = read_reference_json(_manifest_path(project), {})
     refs_dir = _references_dir(project)
     candidates: list[Path] = []
     if isinstance(manifest, dict) and isinstance(manifest.get("images"), list):

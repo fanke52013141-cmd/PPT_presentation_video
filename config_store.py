@@ -1,3 +1,4 @@
+from local_configuration_lock import synchronized_configuration
 from database import SessionLocal, Setting
 
 def get_setting(key: str, default: str = "") -> str:
@@ -16,6 +17,7 @@ def get_all_settings() -> dict:
     finally:
         db.close()
 
+@synchronized_configuration
 def update_settings(settings_dict: dict):
     db = SessionLocal()
     try:

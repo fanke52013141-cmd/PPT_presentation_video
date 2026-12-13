@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import hashlib
 import logging
@@ -1241,3 +1242,17 @@ def _step2_script_plan_fingerprint(plan: Dict[str, Any]) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+
+
+def stamp_step2_contract_topic(
+    contract: Dict[str, Any], project_id: str, project_title: str, article_summary: str,
+) -> Dict[str, Any]:
+    """Prepare a candidate without mutating the original model response."""
+    contract = deepcopy(contract)
+    contract["version"] = "visual_contract_v1"
+    contract["topic"] = {
+        "topic_id": "topic_" + project_id,
+        "topic_name": project_title,
+        "topic_summary": article_summary,
+    }
+    return contract

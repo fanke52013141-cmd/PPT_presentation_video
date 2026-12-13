@@ -94,7 +94,9 @@ function createSandbox() {
   // ---- DOM 桩 ----
   const elements = new Map();
   const audioSlots = [];
+  sandbox.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
   sandbox.document = {
+    dispatchEvent() {},
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, makeElement(id));
       return elements.get(id);
@@ -132,6 +134,8 @@ function createSandbox() {
     currentStep: 6,
     activeSlideIndex: 0,
     step6AutoSaveTimer: null,
+    step6DraftRevision: 0,
+    step6SavedRevision: 0,
     step6AutoSavePromise: null,
     articleInputMode: 'article',
   };
@@ -296,9 +300,12 @@ async function scenarioRetryStaysOnOriginalProject() {
 
   // 等待重试期间切到 B。
   routeProjectB(box);
-  await box.enterWorkspace('proj-B');
-
+  const switching = box.enterWorkspace('proj-B');
+  await Promise.resolve();
+  assert.equal(box.state.currentProject.id, 'proj-A', 'keep original editor live while saving');
+  await new Promise(resolve => setImmediate(resolve));
   box.drainTimers(); // 释放 500ms 重试等待
+  await switching;
   const saved = await saving;
   assert.equal(saved, true);
 
@@ -448,11 +455,68 @@ async function scenarioArticleImportScope() {
   assert.equal(closed.apiLog.post.length, 0);
 }
 
+async function scenarioPreserveAuthoredBeatsAndLocalEdit() {
+  const box = createSandbox();
+  box.state.currentProject = projectFixture('proj-A');
+  box.openWorkspace();
+  const initial = {
+    slides: [{ slide_id: 'slide_001', beats: [
+      { id: 'b1', spoken_text: '增长3.5%' }, { id: 'b2', spoken_text: '增长35%' },
+      { id: 'b3', spoken_text: '甲' }, { id: 'b4', spoken_text: '甲' },
+    ] }],
+  };
+  box.narrationDedupeKey = text => text.replace(/[^\p{L}\p{N}]/gu, '');
+  box.route('/api/projects/proj-A/steps/6/result', () => ({ success: true, beats: initial, narration_sha256: 'before' }));
+  await box.loadStep6Data();
+  const pending = deferred();
+  box.route('/api/projects/proj-A/steps/6/annotate', () => pending.promise);
+  const annotating = box.annotateStep6Narration();
+  const request = box.apiLog.post.find(call => call.url.endsWith('/annotate'));
+  assert.equal(request.body.expected_narration_sha256, 'before');
+  assert.equal(request.body.slides[0].beats.length, 4);
+  box.updateNarrationBeatText('slide_001', 'b2', '增长36%');
+  pending.resolve({ success: true, beats: { slides: [{ slide_id: 'slide_001', beats: [{ id: 'b2', spoken_text: '旧稿' }] }] },
+    narration_sha256: 'after' });
+  await annotating;
+  const saving = await snapshotNarrationState(box);
+  assert.equal(saving.payload.expected_narration_sha256, 'after');
+  const beats = saving.payload.slides[0].beats;
+  assert.deepEqual(beats.map(b => b.id), ['b1', 'b2', 'b3', 'b4']);
+  assert.equal(beats[1].spoken_text, '增长36%');
+}
+
+async function scenarioTtsReconfirmationAndFailedInitialStatus() {
+  const box = createSandbox();
+  box.state.currentProject = projectFixture('proj-A');
+  box.state.currentProject.step_status['7'] = 'pending_reconfirmation';
+  box.openWorkspace();
+  box.route('/api/projects/proj-A', () => box.state.currentProject);
+  box.route('/api/projects/proj-A/steps/6/result', () => ({ success: true, beats: beatsFor('新配音') }));
+  box.route('/api/projects/proj-A/steps/3/images', () => ({ success: true, images: [{ slide_id: 'slide_001' }] }));
+  box.route('/api/projects/proj-A/steps/7/audio-status', () => ({
+    slides: [{ slide_id: 'slide_001', audio_exists: true, complete: true }],
+    complete: true,
+  }));
+  box.route('/api/projects/proj-A/steps/7/confirm', () => ({ success: true }));
+  await box.loadStep6Data();
+  await box.loadStep7Data();
+  assert.equal(box.element('step6-btn-audio-confirm-next').disabled, false);
+  assert.equal(await box.confirmStep7Audio(), true);
+
+  box.route('/api/projects/proj-A/steps/7/audio-status', () => { throw new Error('initial read failed'); });
+  box.route('/api/projects/proj-A/steps/7/synthesize-async', () => { throw new Error('offline synthesis submit failed'); });
+  assert.equal(await box.runStep7TTS({ alreadySaved: true }), false);
+  assert.equal(box.element('step7-btn-synthesize').disabled, false);
+  assert.equal(box.element('step6-btn-audio-confirm-next').disabled, false);
+}
+
 (async () => {
   await scenarioSwitchWithinDebounce();
   await scenarioRetryStaysOnOriginalProject();
   await scenarioStaleResponsesDoNotOverwrite();
   await scenarioHappyPathUnchanged();
+  await scenarioPreserveAuthoredBeatsAndLocalEdit();
+  await scenarioTtsReconfirmationAndFailedInitialStatus();
   await scenarioArticleImportScope();
   console.log('narration project scope checks passed');
 })().catch(error => {

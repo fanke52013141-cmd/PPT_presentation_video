@@ -37,7 +37,9 @@ AGENT_RATE_LIMIT_DB_PATH = os.path.abspath(
     os.environ.get("PPT_STUDIO_AGENT_RATE_LIMIT_DB_PATH") or os.path.join(DATA_DIR, "agent_rate_limit.db")
 )
 MODEL_VOICE_REFERENCES_DIR = os.path.join(DATA_DIR, "model_voice_references")
-LOGS_DIR = os.path.join(REPO_ROOT, "logs")
+LOGS_DIR = os.path.abspath(
+    os.environ.get("PPT_STUDIO_LOGS_DIR") or os.path.join(REPO_ROOT, "logs")
+)
 ANNOTATION_WORKER_PYTHON = os.environ.get("PPT_ANNOTATION_ALIGN_PYTHON") or os.path.join(
     REPO_ROOT, "runtime", "annotation_worker", "Scripts", "python.exe"
 )

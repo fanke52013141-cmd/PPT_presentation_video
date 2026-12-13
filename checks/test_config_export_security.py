@@ -102,6 +102,7 @@ def test_imported_mask_placeholder_preserves_existing_secret() -> None:
         configured_config_dependencies(
             get_all_settings=lambda: {"llm_api_key": "existing"},
             update_settings=capture_update,
+            import_database_transaction=None,
         )
     )
     try:

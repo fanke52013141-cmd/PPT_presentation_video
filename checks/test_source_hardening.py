@@ -191,7 +191,7 @@ def test_legacy_checks():
         step5_source = mask_manifest_service[step5_start:]
         assert "built_assets = False" in step5_source
         assert "if build_assets:" in step5_source
-        assert 'return {"success": True, "built_assets": built_assets, "changed": changed}' in step5_source
+        assert '"built_assets": built_assets, "changed": changed' in step5_source
         assert "def update_step5_result(" not in server
 
         assert 'def synthesize_tts(project_id: str' not in server
@@ -205,9 +205,10 @@ def test_legacy_checks():
         assert "async function runStep7TTS(" not in app_js
 
         assert "python scripts/run_checks.py --level full" in ci
-        assert 'python_check(ROOT / "checks" / "test_source_hardening.py")' in read_text("scripts/run_checks.py")
+        assert 'ROOT / "checks" / "test_source_hardening.py"' in read_text("scripts/run_checks.py")
         assert "npm ci" in ci
-        assert "npx tsc --noEmit -p tsconfig.json" in ci
+        assert "python scripts/run_checks.py --level full --with-remotion" in ci
+        assert '[npx, "--no-install", "tsc", "--noEmit", "-p", "tsconfig.json"]' in read_text("scripts/run_checks.py")
 
         print("source hardening checks passed")
 

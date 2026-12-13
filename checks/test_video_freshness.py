@@ -1,3 +1,4 @@
+from dataclasses import replace
 import json
 import sys
 import tempfile
@@ -18,7 +19,7 @@ def _write(path: Path, value: str) -> None:
 
 def test_video_state_tracks_complete_render_inputs() -> None:
     with tempfile.TemporaryDirectory() as value:
-        run_dir = Path(value)
+        run_dir = Path(value) / "freshness"
         project = SimpleNamespace(id="freshness", run_dir=str(run_dir))
         _write(
             run_dir / "planning" / "visual_contract.json",
@@ -44,10 +45,11 @@ def test_video_state_tracks_complete_render_inputs() -> None:
 
         video = run_dir / "videos" / "render.mp4"
         _write(video, "video")
-        service = server.video_render_service
+        from video_artifact_service import VideoArtifactService
+        service = VideoArtifactService(replace(server.video_render_service.artifacts.dependencies, runs_root=run_dir.parent))
         fingerprint = service.current_render_input_fingerprint(project)
         metadata = {
-            "reveal_pipeline_version": service.config.pipeline_version,
+            "reveal_pipeline_version": service.dependencies.pipeline_version,
             "video_background": server.DEFAULT_VIDEO_BACKGROUND,
             "subtitle_style": server.DEFAULT_SUBTITLE_STYLE,
             "input_fingerprint": fingerprint,

@@ -259,10 +259,16 @@ def _run_tts_with_stub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, behavior
 
     def fake_run_tts(project_arg, slide_id, args, env, **kwargs):
         mode = behavior[slide_id]
-        if mode == "ok":
-            for key in ("out_audio", "out_meta", "out_srt", "out_timeline"):
-                Path(args[key]).write_bytes(b"audio")
-            synthesized.add(slide_id)
+        if mode in {"ok", "malformed_timeline"}:
+            Path(args["out_audio"]).write_bytes(b"new audio")
+            Path(args["out_meta"]).write_text(json.dumps({"provider": "minimax", "request": {}}), encoding="utf-8")
+            Path(args["out_srt"]).write_text("1\n00:00:00,000 --> 00:00:01,000\n旁白\n", encoding="utf-8")
+            timeline = {"duration_sec": 1.0, "segments": [{"id": "b1", "start": 0.0, "end": 1.0}]}
+            Path(args["out_timeline"]).write_text(
+                json.dumps(timeline) if mode == "ok" else "not JSON", encoding="utf-8",
+            )
+            if mode == "ok":
+                synthesized.add(slide_id)
             return {"ok": True, "returncode": 0, "stdout": "", "stderr": "", "attempts": 1}
         if mode == "queue_timeout":
             raise generation_governor.GovernorTimeout("tts 网关排队超过 600 秒")
@@ -332,6 +338,22 @@ def test_tts_worker_crash_is_contained_per_slide(
     failed = result["failed"]
     assert [item["slide_id"] for item in failed] == ["slide_002"]
     assert "RuntimeError" in failed[0]["error"]
+
+
+def test_malformed_tts_timeline_preserves_previously_published_page(tmp_path, monkeypatch):
+    from artifact_fingerprint import sha256_file
+
+    old = tmp_path / "slide_002.mp3"
+    old.write_bytes(b"preserve old audio")
+    result, _rewritten, retry_marked = _run_tts_with_stub(monkeypatch, tmp_path,
+        {"slide_001": "ok", "slide_002": "malformed_timeline", "slide_003": "ok"})
+    assert result["success"] is False and retry_marked == [7]
+    assert sorted(result["generated"]) == ["slide_001", "slide_003"]
+    assert [row["slide_id"] for row in result["failed"]] == ["slide_002"]
+    assert old.read_bytes() == b"preserve old audio"
+    for sid in ("slide_001", "slide_003"):
+        assert (tmp_path / f"{sid}.mp3").read_bytes() == b"new audio"
+        assert json.loads((tmp_path / f"{sid}.json").read_text())["synthesis_input_sha256"] == sha256_file(tmp_path / "text.txt")
 
 
 # ── 一键任务启动竞态 ──────────────────────────────────────────────────────

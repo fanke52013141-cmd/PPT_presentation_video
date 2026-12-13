@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from local_configuration_lock import configuration_lock
+
 from dataclasses import dataclass
 import os
 import subprocess
 import tempfile
-import threading
 from typing import Any, Callable, Dict, Mapping, Optional
 
 from pydantic import BaseModel, Field
@@ -14,7 +15,7 @@ from runtime_support import run_subprocess_bounded
 
 
 MASKED_SETTINGS_VALUE = "__PPT_STUDIO_MASKED_VALUE__"
-_SETTINGS_UPDATE_LOCK = threading.Lock()
+_SETTINGS_UPDATE_LOCK = configuration_lock
 SETTINGS_SECRET_KEYS = {
     "llm_api_key",
     "image_api_key",

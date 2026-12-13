@@ -8,11 +8,20 @@ from checks.agent.test_full_workflow_mocked import api, invoke  # noqa: F401
 
 
 def test_ocr_plan_manual_review_confirm_and_replan_protection(api, monkeypatch):
+    from PIL import Image, ImageDraw
     from annotation_service import get_annotation_service
     from annotation_ocr_baidu import BaiduOcrChar, BaiduOcrLine, BaiduOcrResult
     from checks.test_annotation_routes import _make_project, _make_audio
 
     pid, root = _make_project()
+    # Real PNG pixels fit the controlled OCR boxes. Production planning may
+    # tighten geometry from the source bitmap; placeholder magic bytes do not
+    # exercise that path.
+    image = Image.new("RGB", (1920, 1080), "white")
+    ink = ImageDraw.Draw(image)
+    ink.rectangle((105, 208, 138, 232), fill="#232323")
+    ink.rectangle((155, 208, 190, 232), fill="#232323")
+    image.save(root / "slides/slide_001/visual_draft.png")
     _make_audio(root)
     service = get_annotation_service()
     manager = service._job_manager
@@ -21,7 +30,8 @@ def test_ocr_plan_manual_review_confirm_and_replan_protection(api, monkeypatch):
     ocr = BaiduOcrResult(lines=(BaiduOcrLine("报名", 100, 200, 100, 40,
         (BaiduOcrChar("报", 100, 200, 45, 40), BaiduOcrChar("名", 150, 200, 45, 40))),),
         direction=0, log_id=1, granularity="char")
-    monkeypatch.setattr(manager, "_deps", replace(manager._deps, recognize=lambda *_: ocr))
+    monkeypatch.setattr(manager, "_deps", replace(manager._deps, recognize=lambda *_: ocr,
+        recognize_fallback=None, ocr_fallback_ready=lambda: False))
 
     def plan(**kwargs):
         user = json.loads(kwargs["user_prompt"])

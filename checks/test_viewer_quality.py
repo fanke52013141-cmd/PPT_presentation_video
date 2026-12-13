@@ -154,3 +154,12 @@ def test_numeric_identity_and_ocr_labels():
         result = audit_step3_ocr_text_fidelity(
             [dict(text=actual, probability_average=.99)], dict(main_title=expected))
         assert result["quantity_conflicts"] == [expected]
+
+
+def test_body_text_mismatch_penalizes_candidate_without_breaking_hard_defect_check():
+    from image_layout_service import detect_severe_step3_image_defects, step3_image_qa_score
+
+    baseline = {"border_pure_white_ratio": 1.0, "body_check": {"expected": ["body"], "matched": True}}
+    mismatch = {**baseline, "body_check": {"expected": ["body"], "matched": False}}
+    assert detect_severe_step3_image_defects(mismatch) == []
+    assert step3_image_qa_score(baseline) - step3_image_qa_score(mismatch) == 0.25

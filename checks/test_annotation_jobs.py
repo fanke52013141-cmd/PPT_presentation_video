@@ -158,7 +158,9 @@ def test_detect_does_not_publish_after_inputs_change(store, manager, clean_jobs,
         builder.save(run_dir, "slide_001", {"schema_version": 1, "layout_revision": 7})
     release.set()
     final = _wait_terminal(store, job.id)
-    assert final.status == ("cancelled" if action == "cancel" else "succeeded")
+    assert final.status == ("cancelled" if action == "cancel" else "failed")
+    if action != "cancel":
+        assert "重新识别" in final.error
     if action != "correct":
         assert builder.load(run_dir, "slide_001") is None
     else:
@@ -189,9 +191,10 @@ def test_stale_input_detected_not_published(store, manager, clean_jobs):
     targets = [("slide_001", hashlib.sha256(b"different-image").hexdigest(), (1920, 1080), image)]
     job, _ = manager.submit_detect("annojobtest1", targets)
     final = _wait_terminal(store, job.id)
-    assert final.status == "succeeded"
-    result = final.get_payload().get("result", {})
-    assert result["slides"][0]["status"] == "stale_input"
+    assert final.status == "failed"
+    payload = final.get_payload()
+    assert payload["retryable"] is True
+    assert payload["error_detail"]["items"] == [{"slide_id": "slide_001", "reason": "stale_input"}]
 
 
 def test_cancel_before_start_marks_cancelled(store, manager, clean_jobs):
@@ -266,7 +269,8 @@ def test_partial_failure_keeps_job_succeeded(store, manager, clean_jobs):
     assert "ALTAK-secret-key" not in (result["slides"][1].get("error") or "")
 
 
-def test_plan_job_merges_suggestions_and_snapshots(store, manager, clean_jobs, tmp_path, monkeypatch):
+@pytest.mark.parametrize("changed_input", [None, "ocr_correction", "mask", "other_slide"])
+def test_plan_job_merges_suggestions_and_snapshots(store, manager, clean_jobs, tmp_path, monkeypatch, changed_input):
     """plan 任务:短锁读→stub LLM→发布合并,AI 条目入页且快照可恢复。"""
     import json as _json
 
@@ -325,6 +329,13 @@ def test_plan_job_merges_suggestions_and_snapshots(store, manager, clean_jobs, t
 
     def mixed_plan(*args, **kwargs):
         items, snapshot, issues = plan_slide(*args, **kwargs)
+        if changed_input == "ocr_correction":
+            corrected = {**layout_payload, "corrections": {"tok_001_0000": {"text": "8"}}}
+            manager._deps.text_layout_builder.save(str(run_dir), "slide_001", corrected)
+        elif changed_input in {"mask", "other_slide"}:
+            mask_path = run_dir / "reveal_manifest.json"
+            sid = "slide_001" if changed_input == "mask" else "slide_002"
+            _wja(mask_path, {"slides": [{"slide_id": sid, "groups": [{"id": "g1", "role": "title"}]}]})
         invalid_target = _dc_replace(items[0].target, polygons=(((1, 1),) * 4,))
         return [*items, _dc_replace(items[0], target=invalid_target)], snapshot, issues
 
@@ -335,6 +346,10 @@ def test_plan_job_merges_suggestions_and_snapshots(store, manager, clean_jobs, t
     assert final.status == "succeeded", final.error
     result = final.get_payload().get("result", {})
     page = result["slides"][0]
+    if changed_input in {"ocr_correction", "mask"}:
+        assert page["status"] == "stale_input"
+        assert manager._deps.annotation_store.read_page(str(run_dir), "slide_001", canvas=(1920, 1080)) is None
+        return
     assert page["status"] == "planned" and page["added"] == 1
     assert page["review_issues"] == ["degenerate"]
 

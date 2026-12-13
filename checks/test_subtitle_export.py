@@ -54,12 +54,12 @@ def test_subtitle_export_merges_contract_order_offsets_and_reindexes(
 
     assert result.slide_count == 2
     assert result.cue_count == 3
-    # 页游标推进量 = Remotion 页长（audio_end 2.25 + 0.4s 尾帧 = 2.65），
-    # 第二页字幕随之右移到 2.65 + audio_start 0.5 = 3.15。
+    # Remotion rounds each start and offset separately. The first offset
+    # becomes frame 8; the second begins at frame 80 + 15, not 3.15s.
     assert result.content == (
-        "1\n00:00:00,250 --> 00:00:01,250\n第一页甲\n\n"
-        "2\n00:00:01,350 --> 00:00:02,250\n第一页乙\n\n"
-        "3\n00:00:03,150 --> 00:00:04,150\n第二页\n"
+        "1\n00:00:00,267 --> 00:00:01,267\n第一页甲\n\n"
+        "2\n00:00:01,367 --> 00:00:02,267\n第一页乙\n\n"
+        "3\n00:00:03,167 --> 00:00:04,167\n第二页\n"
     )
 
 

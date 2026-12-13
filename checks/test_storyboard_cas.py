@@ -184,3 +184,34 @@ def test_save_without_hash_stays_compatible(tmp_path: Path, monkeypatch) -> None
     result = _service_call(tmp_path, monkeypatch, changed)
     assert result["changed"] is True
     assert json.loads(contract_path.read_text(encoding="utf-8"))["slides"][0]["main_title"] == "A3"
+
+
+def test_first_save_has_a_real_absent_contract_baseline(tmp_path, monkeypatch):
+    project = _project(tmp_path)
+    monkeypatch.setattr(storyboard_service, "project_or_404", lambda *_: project)
+    monkeypatch.setattr(storyboard_service, "read_project_pipeline_profile", lambda *_: None)
+    _wire_real_dependencies(monkeypatch)
+    baseline = storyboard_service.get_step2_result("p", None)
+    assert not baseline["success"] and baseline["contract_sha256"]
+    first = _service_call(tmp_path, monkeypatch, {**CONTRACT, "expected_contract_sha256": baseline["contract_sha256"]})
+    assert first["success"]
+    with pytest.raises(HTTPException) as exc:
+        _service_call(tmp_path, monkeypatch, {**CONTRACT, "expected_contract_sha256": baseline["contract_sha256"]})
+    assert exc.value.status_code == 409
+
+
+def test_validated_import_cannot_replace_existing_pages_on_validation_failure(tmp_path, monkeypatch):
+    path = _setup(tmp_path)
+    old = path.read_bytes()
+    (tmp_path / "slides" / "slide_002").mkdir(parents=True)
+    (tmp_path / "slides" / "slide_002" / "visual_draft.png").write_bytes(b"existing")
+    monkeypatch.setattr(storyboard_service, "_validate_staged_contract", lambda *args, **kw: {"valid": False, "stderr": "fixture fail"})
+    with pytest.raises(HTTPException) as exc:
+        _service_call(tmp_path, monkeypatch, {
+            **CONTRACT, "slides": [CONTRACT["slides"][0]],
+            "expected_contract_sha256": _baseline_sha(path), "require_valid_contract": True,
+        })
+    assert exc.value.status_code == 422
+    assert path.read_bytes() == old
+    assert (tmp_path / "slides/slide_002/visual_draft.png").read_bytes() == b"existing"
+    assert not (tmp_path / "archived_slides").exists()

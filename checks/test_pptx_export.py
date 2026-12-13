@@ -108,13 +108,13 @@ def test_presentation_fingerprint_changes_when_a_slide_changes(tmp_path: Path) -
 
 def test_presentation_fingerprint_changes_when_reveal_manifest_changes(tmp_path: Path) -> None:
     run_dir = _prepared_run(tmp_path, ("slide_001",))
-    before = presentation_input_fingerprint(run_dir)
+    before = presentation_input_fingerprint(run_dir, mode="reveal")
     manifest_path = run_dir / "reveal_manifest.json"
     manifest_path.write_text(
         json.dumps({"slides": [{"slide_id": "slide_001", "groups": [{"id": "edited"}]}]}),
         encoding="utf-8",
     )
-    after = presentation_input_fingerprint(run_dir)
+    after = presentation_input_fingerprint(run_dir, mode="reveal")
 
     assert before["digest"] != after["digest"]
 
@@ -154,3 +154,40 @@ def test_reveal_readiness_blocks_stale_provenance(tmp_path: Path) -> None:
     stale = [issue for issue in readiness["issues"] if issue["code"] == "stale_or_unconfirmed_image"]
     assert [issue["slide_id"] for issue in stale] == ["slide_001"]
     assert readiness["ready"] is False
+
+
+def test_pptx_fingerprint_is_mode_specific_and_tracks_raw_notes_geometry(tmp_path: Path) -> None:
+    from ai_mask_contracts import mask_source_raw_path, seal_mask_source_pair
+
+    run = _reveal_manifest_run(tmp_path)
+    def images():
+        return presentation_input_fingerprint(run, mode="image_only")["digest"]
+    def reveal():
+        return presentation_input_fingerprint(run, mode="reveal", background_override="#112233")["digest"]
+
+    image_original, reveal_original = images(), reveal()
+    manifest = run / "reveal_manifest.json"
+    payload = json.loads(manifest.read_text())
+    payload["background_settings"] = {"derived": True}
+    payload["canvas"]["background"] = "#FFFFFF"
+    manifest.write_text(json.dumps(payload))
+    assert images() == image_original
+    assert reveal() == reveal_original
+
+    profile = run / "planning" / "canvas_profile.json"
+    profile.write_text('{"orientation":"portrait"}')
+    assert images() != image_original
+    assert reveal() == reveal_original
+
+    master = run / "slides" / "slide_001" / "visual_draft.png"
+    raw = mask_source_raw_path(master)
+    Image.new("RGB", (640, 360), "gray").save(raw)
+    seal_mask_source_pair(master)
+    reveal_sealed = reveal()
+    assert reveal_sealed != reveal_original
+
+    image_current = images()
+    (master.parent / "narration.txt").write_text("讲者备注", encoding="utf-8")
+    assert images() != image_current
+    assert reveal() != reveal_sealed
+    assert presentation_input_fingerprint(run, title="Renamed")["digest"] != images()

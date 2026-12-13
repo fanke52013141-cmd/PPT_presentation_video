@@ -45,7 +45,7 @@ def test_applying_identical_candidate_keeps_downstream_state(tmp_path: Path, mon
     monkeypatch.setattr(workflow, "reveal_lock_for", lambda _project: workflow.invalidation_service.project_artifact_lock(tmp_path))
 
     result = workflow.apply_slide_candidate(
-        "project", {"slide_id": "slide_001"}, object()
+        "project", {"slide_id": "slide_001", "expected_candidate_sha256": workflow.sha256_file(slide / "visual_candidate.png")}, object()
     )
 
     assert result["success"] is True
@@ -132,6 +132,7 @@ def test_upload_with_same_normalized_canvas_preserves_downstream_state(
     project, image_path, invalidations, provenance_writes = _prepare_upload_test(
         tmp_path, monkeypatch, _png("white")
     )
+    monkeypatch.setattr(workflow,"visual_provenance_status",lambda *_:{"valid":True})
     original_master = image_path.read_bytes()
     original_raw = workflow.mask_source_raw_path(image_path).read_bytes()
 
@@ -146,6 +147,22 @@ def test_upload_with_same_normalized_canvas_preserves_downstream_state(
     assert invalidations == []
     assert provenance_writes == []
     assert not (Path(project.run_dir) / "recovery" / "images").exists()
+
+
+def test_explicit_identical_upload_verifies_legacy_image_without_replacing_it(tmp_path, monkeypatch):
+    from visual_provenance import write_visual_provenance, visual_provenance_status
+    from pipeline_lifecycle import write_json_atomic
+
+    project, image_path, invalidations, _ = _prepare_upload_test(tmp_path, monkeypatch, _png("white"))
+    write_json_atomic(tmp_path/"planning/visual_contract.json",{"slides":[{"slide_id":"slide_001","main_title":"Existing"}]})
+    assert not visual_provenance_status(tmp_path,"slide_001")["valid"]
+    monkeypatch.setattr(workflow,"write_visual_provenance",write_visual_provenance)
+    before = (image_path.read_bytes(), image_path.stat().st_mtime_ns)
+    result = workflow.upload_slide_image("project","slide_001",_upload(_png("white")),object())
+    assert result["source_verified"] and result["unchanged"]
+    assert visual_provenance_status(tmp_path,"slide_001")["valid"]
+    assert (image_path.read_bytes(), image_path.stat().st_mtime_ns) == before
+    assert not invalidations and not (Path(project.run_dir)/"recovery"/"images").exists()
 
 
 def test_upload_with_changed_normalized_canvas_archives_and_invalidates(

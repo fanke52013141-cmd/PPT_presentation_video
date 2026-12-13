@@ -783,7 +783,8 @@ function resetGlobalAnimationSettings() {
 async function saveGlobalAnimationSettings() {
   const reveal = applyGlobalMaskReveal(readGlobalAnimationSettingsForm(), { save: false });
   saveStep5CurrentState();
-  await saveStep5Draft();
+  scheduleStep5Autosave();
+  if (!(await flushStep5PendingEdits())) return;
   closeAnimationSettingsModal();
   showToast(`已将“${revealPreset(reveal.type).label}”应用到全部 Slide 的全部语块。`);
 }
@@ -917,46 +918,79 @@ function updateStep5DraftStatus(text) {
   if (el) el.innerText = text || '';
 }
 
+function hasStep5PendingEdits() {
+  return (state.step5SavedRevision || 0) < (state.step5DraftRevision || 0)
+    || Boolean(state.step5AutoSaveTimer || state.step5AutoSavePromise);
+}
+
+function maskManifestPayload() {
+  return { ...JSON.parse(JSON.stringify(manifestData)), expected_manifest_sha256: manifestVersion };
+}
+
 function scheduleStep5Autosave() {
-  if (!manifestData?.slides?.length || state.canvasState.semanticLoading) return;
+  if (!manifestData?.slides?.length) return;
+  state.step5DraftRevision = (state.step5DraftRevision || 0) + 1;
   updateStep5DraftStatus('自动保存中...');
   clearTimeout(state.step5AutoSaveTimer);
   state.step5AutoSaveTimer = setTimeout(() => {
-    saveStep5Draft();
+    state.step5AutoSaveTimer = null;
+    void flushStep5PendingEdits();
   }, 700);
 }
 
 async function saveStep5Draft() {
   const projectId = state.currentProject?.id;
-  if (!projectId || manifestProjectId !== projectId || !manifestData?.slides?.length) {
+  const scope = manifestData;
+  const ownsDraft = () => projectId && manifestProjectId === projectId
+    && state.currentProject?.id === projectId && manifestData === scope;
+  if (!ownsDraft() || !scope?.slides?.length) {
     return { success: false, reason: 'stale_or_empty_step5_manifest' };
   }
-  saveStep5CurrentState();
-  if (state.step5AutoSavePromise) {
-    try {
-      await state.step5AutoSavePromise;
-    } catch (error) {
-      // The save below retries with the latest manifest state.
-    }
-    saveStep5CurrentState();
+  while (state.step5AutoSavePromise && ownsDraft()) {
+    await state.step5AutoSavePromise;
   }
-  const payload = JSON.parse(JSON.stringify(manifestData));
+  if (!ownsDraft()) return { success: false, reason: 'stale_step5_manifest' };
+  saveStep5CurrentState();
+  const revision = state.step5DraftRevision || 0;
+  const payload = maskManifestPayload();
   state.step5AutoSaveInFlight = true;
-  const savePromise = API.put(`/api/projects/${projectId}/steps/5/draft`, payload);
+  const savePromise = (async () => {
+    try {
+      const res = await API.put(`/api/projects/${projectId}/steps/5/draft`, payload, { silent: true });
+      if (res.success && ownsDraft()) {
+        manifestVersion = res.manifest_sha256;
+        state.step5SavedRevision = revision;
+        if ((state.step5DraftRevision || 0) === revision) updateStep5DraftStatus('已自动保存');
+      }
+      return res;
+    } catch (error) {
+      if (ownsDraft()) {
+        updateStep5DraftStatus(error.status === 409 ? 'Mask 版本冲突，已保留您的修改' : '保存失败，已保留您的修改');
+        if (error.status === 409) showToast(error.message);
+      }
+      return { success: false, reason: error?.message };
+    }
+  })();
   state.step5AutoSavePromise = savePromise;
   try {
-    const res = await savePromise;
-    if (res.success) {
-      updateStep5DraftStatus('已自动保存');
-      setTimeout(() => updateStep5DraftStatus(''), 1200);
-    }
-    return res;
+    return await savePromise;
   } finally {
-    state.step5AutoSaveInFlight = false;
     if (state.step5AutoSavePromise === savePromise) {
+      state.step5AutoSaveInFlight = false;
       state.step5AutoSavePromise = null;
     }
   }
+}
+
+async function flushStep5PendingEdits() {
+  while (hasStep5PendingEdits()) {
+    if (state.step5AutoSavePromise) {
+      if (!(await state.step5AutoSavePromise)?.success) return false;
+    } else if (!(await flushStep5Draft())?.success) {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function flushStep5Draft() {
@@ -964,115 +998,97 @@ async function flushStep5Draft() {
     clearTimeout(state.step5AutoSaveTimer);
     state.step5AutoSaveTimer = null;
   }
-  if (state.step5AutoSavePromise) {
-    try {
-      await state.step5AutoSavePromise;
-    } catch (error) {
-      // Save the newest editor state below.
-    }
-  }
   if (!manifestData?.slides?.length) return { success: false, reason: 'no_step5_manifest' };
-  saveStep5CurrentState();
   return saveStep5Draft();
 }
 
 async function runStep5SemanticBlocks() {
-  if (state.canvasState.semanticLoading) return;
-  if (!manifestData?.slides?.length) return;
-  saveStep5CurrentState();
+  const projectId = state.currentProject?.id;
+  const sessionVersion = workspaceNavigationVersion;
   const currentSlide = getCurrentManifestSlide();
-  if (!currentSlide?.slide_id) return;
+  if (state.canvasState.semanticLoading || !projectId || !currentSlide?.slide_id) return;
+  const ownsWorkspace = () => isCurrentWorkspaceProject(projectId, sessionVersion);
   state.canvasState.semanticLoading = true;
   updateStep5SemanticButton();
-  renderStep5Workspace();
-  showToast(`🤖 正在为 ${currentSlide.slide_id} 预识别语义块、旁白和画面内容，不会自动绘制 Mask...`);
+  showToast(`正在为 ${currentSlide.slide_id} 识别语义块，不会自动绘制 Mask…`);
 
   try {
-    await API.put(`/api/projects/${state.currentProject.id}/steps/5/draft`, manifestData);
-    const res = await API.post(`/api/projects/${state.currentProject.id}/steps/5/semantic-blocks`, { slide_id: currentSlide.slide_id });
-    if (res.success) {
-      showToast(`✅ ${res.message || '已用分镜合约生成语义分块'}`);
+    if (!(await flushStep5PendingEdits()) || !ownsWorkspace()) return;
+    const res = await API.post(`/api/projects/${projectId}/steps/5/semantic-blocks`, {
+      slide_id: currentSlide.slide_id, expected_manifest_sha256: manifestVersion,
+    });
+    if (res.success && ownsWorkspace()) {
+      showToast(res.message || '已用分镜合约生成语义分块');
       await loadStep5Data();
     }
   } finally {
-    state.canvasState.semanticLoading = false;
-    updateStep5SemanticButton();
-    renderStep5Workspace();
+    if (state.currentProject?.id === projectId) {
+      state.canvasState.semanticLoading = false;
+      updateStep5SemanticButton();
+      updateStep5ConfirmButton();
+    }
   }
 }
 
+let step5ConfirmOperation = null;
+
 async function saveStep5Masks() {
-  if (state.canvasState.confirmingMasks) {
-    return false;
-  }
-  if (state.canvasState.semanticLoading) {
-    showToast('AI 标注相关任务仍在处理中，请稍候再确认。', 3000);
-    updateStep5ConfirmButton('AI 标注相关任务仍在处理中，请稍候。');
-    return false;
-  }
-  // 最终确认标注会让后端清除 audio_confirmed.json，已确认的音频状态不可自动恢复。
-  if (state.currentProject?.audio_confirmed === true) {
-    const confirmed = await new Promise(resolve => {
-      showCustomConfirm(
-        '确认标注会清除已确认音频',
-        '确认 Mask 标注会清除已确认的音频状态，需要重新试听并确认音频后才能渲染视频。',
-        () => resolve(true),
-        () => resolve(false),
-      );
-    });
-    if (!confirmed) {
-      showToast('已取消确认标注，音频确认状态保持不变。', 3000);
-      return false;
-    }
-  }
+  const projectId = state.currentProject?.id;
+  const sessionVersion = workspaceNavigationVersion;
+  const scope = manifestData;
+  if (!projectId || !scope?.slides?.length
+    || state.canvasState.confirmingMasks || state.canvasState.semanticLoading) return false;
+  const operation = { projectId, sessionVersion, scope };
+  step5ConfirmOperation = operation;
+  const ownsWorkspace = () => step5ConfirmOperation === operation
+    && isCurrentWorkspaceProject(projectId, sessionVersion) && manifestData === scope;
   state.canvasState.confirmingMasks = true;
   updateStep5ConfirmButton('处理中：正在保存当前标注草稿...');
   updateStep5SemanticButton();
-
-  const previousStatuses = (manifestData?.slides || []).map(slide => slide.status);
   let failureMessage = '';
-
-  if (state.step5AutoSaveTimer) {
-    clearTimeout(state.step5AutoSaveTimer);
-    state.step5AutoSaveTimer = null;
-  }
   try {
-    await saveStep5Draft();
-    saveStep5CurrentState();
-
-    // 点击下一步时统一确认全部 Slide，并一次性构建所有切层。
-    manifestData.slides.forEach(slide => {
-      slide.status = "completed";
-    });
-
-    updateStep5ConfirmButton('处理中：正在确认全部标注并构建切层...');
-    showToast('正在确认全部标注并构建切层...');
-    const res = await API.put(`/api/projects/${state.currentProject.id}/steps/5/result`, manifestData);
-    if (res.success) {
-      showToast('全部标注已确认，切层构建完成');
-      renderStep5Workspace(); // 重新绘制切换栏以更新已标注绿色状态
-      refreshCurrentProjectStatus(5).catch(() => {});
-      return true;
+    if (state.currentProject?.audio_confirmed === true) {
+      const choice = await new Promise(resolve => {
+        showCustomConfirm(
+          '重新确认 Mask 并构建画面？',
+          '已确认音频和已有成片会保留。如果画面有变化，需要重新输出视频。',
+          () => resolve(true),
+          () => resolve(false),
+        );
+      });
+      if (!choice || !ownsWorkspace()) return false;
     }
-    manifestData.slides.forEach((slide, index) => {
-      slide.status = previousStatuses[index] || 'pending';
-    });
-    failureMessage = `确认失败：${res.error || res.message || '请检查 Mask 数据后重试'}`;
-    showToast(failureMessage, 7000);
+    if (!(await flushStep5PendingEdits()) || !ownsWorkspace()) {
+      failureMessage = '草稿尚未保存，当前修改已保留。';
+      return false;
+    }
+    saveStep5CurrentState();
+    const payload = maskManifestPayload();
+    payload.slides.forEach(slide => { slide.status = 'completed'; });
+    updateStep5ConfirmButton('处理中：正在确认全部标注并构建切层...');
+    const res = await API.put(`/api/projects/${projectId}/steps/5/result`, payload, { silent: true });
+    if (!ownsWorkspace()) return false;
+    if (!res.success) throw new Error(res.error || res.message || '请检查 Mask 数据后重试');
+    showToast('全部标注已确认，切层构建完成');
+    manifestVersion = res.manifest_sha256;
+    manifestData.slides.forEach(slide => { slide.status = 'completed'; });
     renderStep5Workspace();
-  } catch (e) {
-    (manifestData?.slides || []).forEach((slide, index) => {
-      slide.status = previousStatuses[index] || 'pending';
-    });
-    failureMessage = `确认失败：${e.message || '请检查 Mask 数据后重试'}`;
-    showToast(failureMessage, 7000);
-    renderStep5Workspace();
+    refreshCurrentProjectStatus(5).catch(() => {});
+    return true;
+  } catch (error) {
+    if (ownsWorkspace()) {
+      failureMessage = `确认失败：${error.message || '请检查 Mask 数据后重试'}`;
+      showToast(failureMessage, 7000);
+    }
+    return false;
   } finally {
-    state.canvasState.confirmingMasks = false;
-    updateStep5SemanticButton();
-    updateStep5ConfirmButton(failureMessage);
+    if (step5ConfirmOperation === operation) {
+      step5ConfirmOperation = null;
+      state.canvasState.confirmingMasks = false;
+      updateStep5SemanticButton();
+      updateStep5ConfirmButton(failureMessage);
+    }
   }
-  return false;
 }
 
 window.saveStep5Draft = saveStep5Draft;
@@ -1082,6 +1098,8 @@ window.setStep5MaskPreviewMode = setStep5MaskPreviewMode;
 window.PPTStudio = Object.assign(window.PPTStudio || {}, {
   getCurrentProject: () => state.currentProject,
   flushStep5Draft,
+  flushStep5PendingEdits,
+  getMaskManifestVersion: () => manifestVersion,
 });
 
 // ---------------------------------------------------------------------------
@@ -1095,6 +1113,7 @@ function smartSelectState() {
 function startSmartSelection(idx) {
   const box = state.canvasState.boxes[idx];
   if (!box) return;
+  cancelSmartSelection();
   state.canvasState.isPainting = false;
   state.canvasState.paintMode = false;
   state.canvasState.eraserMode = false;
@@ -1120,6 +1139,9 @@ function startSmartSelection(idx) {
 
 function cancelSmartSelection() {
   const smart = smartSelectState();
+  if (!smart?.active && !smart?.loading) return;
+  smart.request?.abort();
+  smart.request = null;
   smart.active = false;
   smart.boxIndex = -1;
   smart.positive = [];
@@ -1230,6 +1252,18 @@ async function generateSmartSelection() {
     showToast('当前项目或页面信息缺失', 4800);
     return;
   }
+  const sessionVersion = workspaceNavigationVersion;
+  const box = state.canvasState.boxes[smart.boxIndex];
+  if (!box) return;
+  const request = new AbortController();
+  smart.request = request;
+  const ownsResult = () => (
+    isCurrentWorkspaceProject(project.id, sessionVersion)
+    && getCurrentManifestSlide() === slide
+    && smartSelectState() === smart
+    && smart.request === request
+    && state.canvasState.boxes.includes(box)
+  );
   smart.loading = true;
   updateSmartActionBar();
   try {
@@ -1245,12 +1279,16 @@ async function generateSmartSelection() {
     }
     const result = await API.post(
       `/api/projects/${project.id}/steps/5/slides/${slide.slide_id}/smart-selection`,
-      body
+      body,
+      { signal: request.signal, silent: true }
     );
-    const idx = smart.boxIndex;
-    const box = state.canvasState.boxes[idx];
-    if (box && result?.rle) {
-      ensureManualMask(box, idx).rle = result.rle;
+    if (!ownsResult()) return;
+    const idx = state.canvasState.boxes.indexOf(box);
+    if (result?.rle) {
+      const mask = ensureManualMask(box, idx);
+      mask.rle = result.rle;
+      // An interactive selection belongs to the person, even without strokes.
+      mask.source = 'manual_smart_selection';
       updateMaskBoxFromManualMask(idx);
       invalidateStep5ExactPreview();
       cancelSmartSelection();
@@ -1264,9 +1302,14 @@ async function generateSmartSelection() {
       showToast('选区数据异常，请重试', 4800);
     }
   } catch (error) {
-    smart.loading = false;
-    updateSmartActionBar();
+    if (!ownsResult()) return;
     showToast(error?.message || '智能选区失败，请确认 GPU 机器 ComfyUI 已启动', 4800);
+  } finally {
+    if (smartSelectState() === smart && smart.request === request) {
+      smart.request = null;
+      smart.loading = false;
+      updateSmartActionBar();
+    }
   }
 }
 

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
+from model_connection_models import ConnectionKind, ModelConnectionResponse
+
+from error_log_contract import ERROR_LOG_DEFAULT_LIMIT, ERROR_LOG_MAX_LIMIT
 
 
 GenerationKind = Literal['storyboard_script', 'storyboard_visual', 'mask', 'tts', 'video']
@@ -53,13 +56,29 @@ class CredentialUpdateRequest(BaseModel):
     payload: dict[str, Any] = Field(..., description="凭据更新载荷；凭据值只写不读")
 
 
+class CredentialsListRequest(BaseModel):
+    include_disabled: bool = False
+
+
 class ConnectionsListRequest(BaseModel):
-    kind: Optional[str] = None
+    kind: Optional[ConnectionKind] = None
     include_archived: bool = False
 
 
+class ConnectionsListResult(BaseModel):
+    connections: list[ModelConnectionResponse]
+
+
 class ErrorLogRequest(BaseModel):
-    limit: int = Field(50, ge=1, le=500)
+    limit: int = Field(ERROR_LOG_DEFAULT_LIMIT, ge=1, le=ERROR_LOG_MAX_LIMIT)
+
+
+class ErrorLogResponse(BaseModel):
+    success: bool
+    entries: list[dict[str, Any]]
+    total: int = Field(ge=0)
+    skipped_invalid_lines: int = Field(ge=0)
+    log_dir: str
 
 
 def _cap(**kwargs) -> AgentCapability:
@@ -125,16 +144,16 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="settings.config.import",
-        description="Import a configuration package; every image reference is validated before any write.",
+        id="settings.config.import", behavior_version="3",
+        description="Import a byte-limited configuration package; reports missing model credentials.",
         request_model=FreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/config/import",
         cli_command="settings config-import",
         service_ref="settings_routes.import_full_config",
     ),
     _cap(
-        id="settings.config.import.zip",
-        description="Import a configuration package from an uploaded ZIP (multipart/form-data).",
+        id="settings.config.import.zip", behavior_version="3",
+        description="Import a bounded ZIP configuration package as multipart/form-data.",
         agent_api_method="POST", agent_api_path="/api/agent/v1/config/import-zip",
         cli_command="settings config-import-zip",
         service_ref="settings_routes.import_full_config_zip",
@@ -182,16 +201,16 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="credentials.list",
+        id="credentials.list", version="1.1", behavior_version="2",
         description="List credential references (query: include_disabled); secret values stay masked.",
-        request_model=BaseModel,
+        request_model=CredentialsListRequest,
         agent_api_method="GET", agent_api_path="/api/agent/v1/credentials",
         cli_command="credentials list",
         service_ref="credential_routes.list_credentials",
     ),
     _cap(
-        id="credentials.create",
-        description="Create a credential reference; the secret travels once and is stored hashed.",
+        id="credentials.create", behavior_version="2",
+        description="Create a write-only provider credential reference; the local service stores a recoverable value and returns only metadata.",
         request_model=FreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/credentials",
         cli_command="credentials create",
@@ -206,9 +225,9 @@ CAPABILITIES = [
         service_ref="credential_routes.update_credential",
     ),
     _cap(
-        id="connections.list",
+        id="connections.list", version="1.1", behavior_version="3",
         description="List saved model connections (query: kind, include_archived).",
-        request_model=ConnectionsListRequest,
+        request_model=ConnectionsListRequest, response_model=ConnectionsListResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/model-connections",
         cli_command="connections list",
         service_ref="model_connection_routes.list_model_connections",
@@ -278,7 +297,7 @@ CAPABILITIES = [
         service_ref="model_connection_routes.delete_model_connection",
     ),
     _cap(
-        id="diagnostics.runtime",
+        id="diagnostics.runtime", behavior_version="2",
         description="Read runtime diagnostics for the current process.",
         agent_api_method="GET", agent_api_path="/api/agent/v1/runtime/diagnostics",
         cli_command="diagnostics runtime",
@@ -286,15 +305,16 @@ CAPABILITIES = [
     ),
     _cap(
         id="diagnostics.governor",
-        description="Read the generation governor snapshot (gateway quotas and queues).",
+        behavior_version="2",
+        description="Read the gateway quota and queue snapshot. Waiters recompute requests against the current budget after a configuration change.",
         agent_api_method="GET", agent_api_path="/api/agent/v1/diagnostics/generation-governor",
         cli_command="diagnostics governor",
         service_ref="diagnostics_routes.generation_governor_snapshot",
     ),
     _cap(
-        id="diagnostics.error_log",
-        description="Read recent pipeline error log entries (query: limit).",
-        request_model=ErrorLogRequest,
+        id="diagnostics.error_log", version="1.1", behavior_version="2",
+        description="Read newest pipeline error events first across dates; report skipped invalid lines in scanned files.",
+        request_model=ErrorLogRequest, response_model=ErrorLogResponse,
         agent_api_method="GET", agent_api_path="/api/agent/v1/error-log",
         cli_command="diagnostics error-log",
         service_ref="diagnostics_routes.get_error_log",

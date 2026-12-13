@@ -6,6 +6,17 @@
 // ==================== 工作区视图控制逻辑 ====================
 
 let workspaceNavigationVersion = 0;
+let workspaceTransitionIntent = 0;
+let workspaceEntryGeneration = 0;
+
+function notifyWorkspaceLifecycle(type, project) {
+  if (project?.id) document.dispatchEvent(new CustomEvent(`ppt:workspace-${type}`, {
+    detail: { projectId: String(project.id) },
+  }));
+}
+
+let aiModeWorkspaceSession = 0;
+let aiModeWrite = null;
 
 function isCurrentWorkspaceProject(projectId, sessionVersion = workspaceNavigationVersion) {
   return Boolean(
@@ -16,24 +27,29 @@ function isCurrentWorkspaceProject(projectId, sessionVersion = workspaceNavigati
   );
 }
 
-// 切换/退出项目前,把各步骤防抖窗口(约 700ms)内尚未落盘的编辑冲刷到
-// 服务端。必须在 workspace 复位清空 state/模块数据之前调用;各冲刷函数
-// 均在入口同步捕获项目上下文,后续 await 不依赖已复位的状态。
-async function flushProjectPendingEdits() {
-  const flushes = [];
-  if (state.step2AutoSaveTimer && typeof window.flushStep2PendingSaves === 'function') {
-    flushes.push(window.flushStep2PendingSaves().catch(() => {}));
+// Each editor decides whether it owns pending work. Save before mutating
+// navigation state; on failure the editor and its draft must stay available.
+async function flushProjectPendingEdits({ allowDiscard = false, skipStep2 = false } = {}) {
+  if (!state.currentProject) return true;
+  const flushers = [
+    skipStep2 ? null : window.flushStep2PendingSaves,
+    window.PPTStudio?.flushStep5PendingEdits,
+    window.flushStep6PendingEdits,
+  ];
+  for (const flush of flushers) {
+    if (typeof flush !== 'function') continue;
+    try {
+      if ((await flush()) === true) continue;
+    } catch (error) {
+      console.warn('Cannot save current workspace draft:', error);
+    }
+    showToast('当前修改保存失败，已保留草稿。请重试保存后再离开。');
+    if (!allowDiscard) return false;
+    return (await window.confirmAction?.('放弃未保存的修改？',
+      '保存未完成。你可以留在这里重试；继续离开只放弃当前工作区尚未保存的修改。',
+      { confirm: '放弃并离开', cancel: '继续编辑', danger: true })) === true;
   }
-  if (state.step5AutoSaveTimer && window.PPTStudio?.flushStep5Draft) {
-    flushes.push(window.PPTStudio.flushStep5Draft().catch(() => {}));
-  }
-  if (state.step6AutoSaveTimer && typeof window.flushStep6Autosave === 'function') {
-    flushes.push(window.flushStep6Autosave({ userInitiated: false }).catch(() => {}));
-  }
-  if (typeof window.flushAnnotationsSave === 'function') {
-    flushes.push(window.flushAnnotationsSave().catch(() => {}));
-  }
-  if (flushes.length) await Promise.allSettled(flushes);
+  return true;
 }
 
 function resetProjectScopedAsyncUi() {
@@ -44,12 +60,9 @@ function resetProjectScopedAsyncUi() {
   if (typeof resetStep2ScriptState === 'function') resetStep2ScriptState();
   if (typeof stopStep8RenderPolling === 'function') stopStep8RenderPolling();
   if (typeof stopStep8PptxPolling === 'function') stopStep8PptxPolling();
+  window.DigitalHumanPanel?.resetProjectState?.();
   if (typeof resetStep3ProjectState === 'function') resetStep3ProjectState();
   if (typeof resetStep6ProjectState === 'function') resetStep6ProjectState();
-  // 勾画标注(可选步骤 10)的项目级状态复位;在途保存由 flush 兜底
-  if (typeof window.flushAnnotationsSave === 'function') {
-    window.flushAnnotationsSave().catch(() => {});
-  }
   if (typeof window.resetAnnotationsProjectState === 'function') resetAnnotationsProjectState();
   const scriptButton = document.getElementById('step2-btn-generate-script');
   if (scriptButton) scriptButton.disabled = false;
@@ -92,6 +105,11 @@ function syncProjectCanvasCssVars(project = state.currentProject) {
 
 // 离开勾画页前完成可保存的笔迹；任何仍失败/冲突的草稿留在原页，
 // 避免项目切换时由 resetAnnotationsProjectState() 清空未保存内容。
+async function guardArticleNavigation() {
+  if (normalizeVisibleStep(state.currentStep) !== 1 || !state.currentProject) return true;
+  return (await window.guardStep1DraftBeforeLeaving?.()) !== false;
+}
+
 async function guardAnnotationNavigation() {
   if (!document.body.classList.contains('workspace-open')
       || normalizeVisibleStep(state.currentStep) !== 10) return true;
@@ -110,29 +128,35 @@ async function guardAnnotationNavigation() {
 }
 
 async function enterWorkspace(projectId) {
-  if (!(await guardAnnotationNavigation())) return;
-  // 先冲刷旧项目防抖窗口内的编辑,再切版本号与复位(冲刷依赖旧项目上下文)。
-  await flushProjectPendingEdits();
-  const entryVersion = ++workspaceNavigationVersion;
-  resetProjectScopedAsyncUi();
-  resetStep5ProjectState();
-  // In-flight work from the old project must fail its ownership guard while
-  // the new project's metadata is being fetched.
-  state.currentProject = null;
+  const intent = ++workspaceTransitionIntent;
+  if (!(await guardAnnotationNavigation()) || intent !== workspaceTransitionIntent) return false;
+  // Keep the original workspace intact until the new project's metadata is
+  // available and edits made while fetching it have also been saved.
   let project;
   try {
     project = await API.get(`/api/projects/${projectId}`);
   } catch (error) {
     // 独立视频与课程内视频使用同一项目接口。网络中断或项目已在其他
     // 窗口删除时，不让未捕获异常叠在目录上；重新拉取目录清除陈旧项。
-    if (entryVersion !== workspaceNavigationVersion) return;
+    if (intent !== workspaceTransitionIntent) return false;
     if (typeof window.showToast === 'function') {
       window.showToast('无法打开该视频，已刷新项目列表。');
     }
     if (typeof window.loadProjects === 'function') window.loadProjects();
-    return;
+    return false;
   }
-  if (entryVersion !== workspaceNavigationVersion) return;
+  if (intent !== workspaceTransitionIntent || !(await guardArticleNavigation())
+      || !(await guardAnnotationNavigation()) || !(await flushProjectPendingEdits({ allowDiscard: true }))
+      || intent !== workspaceTransitionIntent) return false;
+  const entryVersion = ++workspaceNavigationVersion;
+  ++aiModeWorkspaceSession;
+  const entryGeneration = ++workspaceEntryGeneration;
+  const ownsEntry = () => workspaceEntryGeneration === entryGeneration && isCurrentWorkspaceProject(String(project.id));
+  const previousProject = state.currentProject;
+  state.currentProject = null;
+  notifyWorkspaceLifecycle('closed', previousProject);
+  resetProjectScopedAsyncUi();
+  resetStep5ProjectState();
   state.currentProject = project;
   syncProjectCanvasCssVars(project);
   const visibleStep = resolveProjectVisibleStep(project);
@@ -147,27 +171,53 @@ async function enterWorkspace(projectId) {
 
   // 页面切换
   document.getElementById('page-home').style.display = 'none';
-  document.getElementById('page-workspace').style.display = 'flex';
+  const workspace = document.getElementById('page-workspace');
+  workspace.style.display = 'flex';
+  // Panels are shared DOM nodes. The previous project's inputs must not
+  // accept a keystroke while the new project's editor owns no loaded plan.
+  workspace.inert = true;
+  workspace.setAttribute('aria-busy', 'true');
   document.body.classList.add('workspace-open');
 
-  // 加载步骤状态并导航至当前步骤
-  if (typeof window.loadAnnotationWorkflowState === 'function') {
-    try {
-      await window.loadAnnotationWorkflowState(projectId);
-    } catch (error) {
-      console.error('annotation workflow state restore failed:', error);
+  try {
+    if (typeof window.loadAnnotationWorkflowState === 'function') {
+      try {
+        await window.loadAnnotationWorkflowState(projectId);
+      } catch (error) {
+        console.error('annotation workflow state restore failed:', error);
+      }
     }
-    if (entryVersion !== workspaceNavigationVersion) return;
+    if (!ownsEntry()) return false;
+    if (entryVersion === workspaceNavigationVersion) {
+      updateStepperUI(visibleStep, project.step_status);
+      await navigateToStep(visibleStep, { initial: true });
+    }
+  } catch (error) {
+    if (!ownsEntry()) return false;
+    showToast(`工作区内容加载失败：${error.message || error}`);
+    return false;
+  } finally {
+    if (ownsEntry()) {
+      workspace.inert = false;
+      workspace.removeAttribute('aria-busy');
+    }
   }
-  updateStepperUI(visibleStep, project.step_status);
-  await navigateToStep(visibleStep);
+  if (!ownsEntry()) return false;
+  notifyWorkspaceLifecycle('opened', project);
+  return true;
 }
 
 async function exitWorkspace() {
-  if (!(await guardAnnotationNavigation())) return;
+  const intent = ++workspaceTransitionIntent;
+  if (!(await guardArticleNavigation()) || !(await guardAnnotationNavigation())
+      || !(await flushProjectPendingEdits({ allowDiscard: true })) || intent !== workspaceTransitionIntent) return false;
   document.querySelector('#annotation-range audio')?.pause();
-  await flushProjectPendingEdits();
+  const previousProject = state.currentProject;
   ++workspaceNavigationVersion;
+  ++aiModeWorkspaceSession;
+  ++workspaceEntryGeneration;
+  state.currentProject = null;
+  notifyWorkspaceLifecycle('closed', previousProject);
   resetProjectScopedAsyncUi();
   resetStep5ProjectState();
   document.getElementById('project-info-header').style.display = 'none';
@@ -175,18 +225,31 @@ async function exitWorkspace() {
   if (btnBackHome) btnBackHome.hidden = true;
   document.getElementById('ai-mode-segment').style.display = 'none';
   document.getElementById('project-production-mode')?.remove();
-  document.getElementById('page-workspace').style.display = 'none';
+  const workspace = document.getElementById('page-workspace');
+  workspace.style.display = 'none';
+  workspace.inert = false;
+  workspace.removeAttribute('aria-busy');
   document.body.classList.remove('workspace-open');
   document.body.classList.remove('mode-manual');
   document.body.classList.remove('mode-auto');
   document.getElementById('page-home').style.display = 'block';
 
-  state.currentProject = null;
   syncProjectCanvasCssVars(null);
   loadProjects();
+  return true;
+}
+
+function syncAiModeButtons() {
+  const pendingHere = aiModeWrite?.projectId === state.currentProject?.id
+    && aiModeWrite?.session === aiModeWorkspaceSession;
+  for (const id of ['btn-ai-mode-auto', 'btn-ai-mode-manual']) {
+    const button = document.getElementById(id);
+    if (button) button.disabled = pendingHere;
+  }
 }
 
 function applyProjectAiMode(aiMode) {
+  syncAiModeButtons();
   const mode = (aiMode || 'auto').toLowerCase() === 'manual' ? 'manual' : 'auto';
   document.body.classList.remove('mode-manual', 'mode-auto');
   document.body.classList.add(mode === 'manual' ? 'mode-manual' : 'mode-auto');
@@ -208,71 +271,37 @@ function applyProjectAiMode(aiMode) {
   }
 }
 
-async function toggleProjectAiMode() {
-  if (!state.currentProject) return;
-  const current = (state.currentProject.ai_mode || 'auto').toLowerCase();
-  const next = current === 'manual' ? 'auto' : 'manual';
-  const toggleBtn = document.getElementById('btn-toggle-ai-mode');
-  if (toggleBtn) toggleBtn.disabled = true;
-  const segmentBtns = ['btn-ai-mode-auto', 'btn-ai-mode-manual']
-    .map(id => document.getElementById(id))
-    .filter(Boolean);
-  segmentBtns.forEach(btn => { btn.disabled = true; });
-  try {
-    const res = await API.put(`/api/projects/${state.currentProject.id}/ai-mode`, { ai_mode: next });
-    if (res && res.success) {
-      applyProjectAiMode(res.ai_mode);
-      showToast(`已切换为${next === 'manual' ? '手动' : '自动'}模式`);
-      // 重新刷新可选元素动画区的状态。
-      if (typeof window.__aiMaskResetAutoAttempted === 'function') {
-        window.__aiMaskResetAutoAttempted();
-      }
-      // 重新加载当前步骤以应用模式变化（如 Step 2 UI 切换）
-      if (typeof navigateToStep === 'function' && state.currentProject) {
-        const visibleStep = normalizeVisibleStep(state.currentStep);
-        await navigateToStep(visibleStep);
-      }
-    }
-  } finally {
-    if (toggleBtn) toggleBtn.disabled = false;
-    ['btn-ai-mode-auto', 'btn-ai-mode-manual'].forEach(id => {
-      const btn = document.getElementById(id);
-      if (btn) btn.disabled = false;
-    });
-  }
-}
-
-// 指定模式切换（分段控件按钮入口）：复用既有 AI 模式切换 API。
+// The current segmented control is the single entry. A reply may only
+// update the accepted workspace session which submitted it.
 async function setProjectAiMode(mode) {
-  if (!state.currentProject) return;
+  const projectId = state.currentProject?.id;
+  const session = aiModeWorkspaceSession;
+  const stillHere = () => session === aiModeWorkspaceSession
+    && isCurrentWorkspaceProject(projectId);
+  if (!stillHere()) return;
   const target = (mode || 'auto').toLowerCase() === 'manual' ? 'manual' : 'auto';
   const current = (state.currentProject.ai_mode || 'auto').toLowerCase();
-  if (current === target) return;
-  const toggleBtn = document.getElementById('btn-toggle-ai-mode');
-  if (toggleBtn) toggleBtn.disabled = true;
-  ['btn-ai-mode-auto', 'btn-ai-mode-manual'].forEach(id => {
-    const btn = document.getElementById(id);
-    if (btn) btn.disabled = true;
-  });
+  if (current === target || (aiModeWrite?.projectId === projectId && aiModeWrite?.session === session)) return;
+  const action = { projectId, session };
+  const step = normalizeVisibleStep(state.currentStep);
+  aiModeWrite = action;
+  syncAiModeButtons();
   try {
-    const res = await API.put(`/api/projects/${state.currentProject.id}/ai-mode`, { ai_mode: target });
-    if (res && res.success) {
-      applyProjectAiMode(res.ai_mode);
-      showToast(`已切换为${target === 'manual' ? '手动' : '自动'}模式`);
-      if (typeof window.__aiMaskResetAutoAttempted === 'function') {
-        window.__aiMaskResetAutoAttempted();
-      }
-      if (typeof navigateToStep === 'function' && state.currentProject) {
-        const visibleStep = normalizeVisibleStep(state.currentStep);
-        await navigateToStep(visibleStep);
-      }
+    const res = await API.put(`/api/projects/${projectId}/ai-mode`, { ai_mode: target }, { silent: true });
+    if (aiModeWrite !== action || !stillHere()) return;
+    if (!res?.success) throw new Error(res?.message || '没有收到保存确认');
+    applyProjectAiMode(res.ai_mode || target);
+    showToast(`已切换为${target === 'manual' ? '手动' : '自动'}模式`);
+    if (step === normalizeVisibleStep(state.currentStep)) await navigateToStep(step);
+  } catch (error) {
+    if (aiModeWrite === action && stillHere()) {
+      showToast(`切换 AI 模式失败：${error.message || '请重试'}`);
     }
   } finally {
-    if (toggleBtn) toggleBtn.disabled = false;
-    ['btn-ai-mode-auto', 'btn-ai-mode-manual'].forEach(id => {
-      const btn = document.getElementById(id);
-      if (btn) btn.disabled = false;
-    });
+    if (aiModeWrite === action) {
+      aiModeWrite = null;
+      if (stillHere()) syncAiModeButtons();
+    }
   }
 }
 window.setProjectAiMode = setProjectAiMode;
@@ -365,9 +394,14 @@ async function refreshCurrentProjectStatus(activeStep = state.currentStep) {
 }
 
 // 步骤面板切换
-async function navigateToStep(step) {
+async function navigateToStep(step, { initial = false } = {}) {
   step = normalizeVisibleStep(step);
-  if (!(await guardAnnotationNavigation())) return;
+  const priorVersion = workspaceNavigationVersion;
+  const projectId = state.currentProject?.id;
+  const reloadStep2 = step === 2 && normalizeVisibleStep(state.currentStep) === 2;
+  if (!initial && (!(await guardArticleNavigation()) || !(await guardAnnotationNavigation())
+      || !(await flushProjectPendingEdits({ skipStep2: reloadStep2 })))) return false;
+  if (!isCurrentWorkspaceProject(projectId, priorVersion)) return false;
   const navigationVersion = ++workspaceNavigationVersion;
   // 目标面板不存在时就近兜底：数字人未启用时没有 step-panel-9，回退到
   // 作品输出；其余异常目标保持当前面板，避免所有面板被隐藏后工作区空白。
@@ -378,8 +412,6 @@ async function navigateToStep(step) {
   }
   if (step !== 10) document.querySelector('#annotation-range audio')?.pause();
   state.currentStep = step;
-  const modeButton = document.getElementById('btn-toggle-ai-mode');
-  if (modeButton) modeButton.style.display = step === 2 ? 'inline-block' : 'none';
   if (state.currentProject) applyProjectAiMode(state.currentProject.ai_mode || 'auto');
   
   // 隐藏所有面板

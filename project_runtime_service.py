@@ -241,6 +241,8 @@ def handle_step_navigation(
     project: Any,
     target_step: int,
     db: Any,
+    *,
+    impact_snapshot: list[dict[str, Any]] | None = None,
 ) -> None:
     invalidation_service.complete_stage(project, target_step)
     from project_impact_service import resolve_impacts
@@ -252,7 +254,10 @@ def handle_step_navigation(
         7: ("audio", "audio confirmation"),
     }.get(target_step)
     if completed_effects:
-        resolve_impacts(project.run_dir, affected=completed_effects)
+        if impact_snapshot is None:
+            resolve_impacts(project.run_dir, affected=completed_effects)
+        else:
+            resolve_impacts(project.run_dir, affected=completed_effects, snapshot=impact_snapshot)
     db.commit()
 
 

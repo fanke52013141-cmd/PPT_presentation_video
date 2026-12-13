@@ -49,19 +49,14 @@ echo Using ffmpeg tools: %PPT_STUDIO_FFMPEG_DIR%
 :ffmpeg_done
 echo.
 
-echo [2/4] Checking Python dependencies...
-py -m pip install -r requirements.txt
-if %ERRORLEVEL% neq 0 (
-    echo.
-    echo [ERROR] Failed to install python dependencies. Please make sure Python is installed.
-    pause
-    exit /b %ERRORLEVEL%
+echo [2/4] Checking locked Python dependencies...
+py -3.13 "%~dp0scripts\bootstrap_dev_environment.py"
+if errorlevel 1 (
+  pause
+  exit /b 1
 )
 
-echo.
 echo [3/4] Starting backend FastAPI server...
-start "" http://localhost:8000
 set "PYTHONPATH=%~dp0;%PYTHONPATH%"
-py start_server.py
-
-pause
+"%~dp0.venv\Scripts\python.exe" "%~dp0start_server.py" --open-browser
+exit /b %errorlevel%

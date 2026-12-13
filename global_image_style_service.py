@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from local_configuration_lock import synchronized_configuration
+
 import copy
 from dataclasses import dataclass
 import hashlib
@@ -93,6 +95,7 @@ def configure_global_image_style_dependencies(
     template_timestamp = dependencies.template_timestamp
 
 
+@synchronized_configuration
 def ensure_active_image_style_storage() -> None:
     os.makedirs(IMAGE_STYLE_TEMPLATES_DIR, exist_ok=True)
     if not os.path.exists(STYLE_TOKENS_PATH):
@@ -394,6 +397,7 @@ def get_image_style():
     }
 
 
+@synchronized_configuration
 def update_image_style(payload: Dict[str, Any]):
     _, merged = parse_image_style_payload(payload)
     # 原子写入（审查 L-10）：同目录临时文件 + os.replace，避免断电截断
@@ -538,6 +542,7 @@ def get_image_style_template(template_id: str):
     return {"success": True, "template": image_style_template_detail(template_id)}
 
 
+@synchronized_configuration
 def save_image_style_template(payload: Dict[str, Any]):
     ensure_active_image_style_storage()
     name = normalized_template_name(payload.get("name"))
@@ -582,6 +587,7 @@ def save_image_style_template(payload: Dict[str, Any]):
     }
 
 
+@synchronized_configuration
 def delete_image_style_template(template_id: str):
     if template_id == "default":
         raise HTTPException(status_code=400, detail="内置图片风格模板不能删除")
@@ -605,6 +611,7 @@ def delete_image_style_template(template_id: str):
     return {"success": True, "templates": list_image_style_templates()}
 
 
+@synchronized_configuration
 def apply_image_style_template_references(template_id: str):
     ensure_active_image_style_storage()
     _, source_dir = image_style_template_source(template_id)
@@ -652,6 +659,7 @@ def get_image_style_reference(kind: str):
     return FileResponse(path, media_type="image/png")
 
 
+@synchronized_configuration
 def update_image_style_reference(kind: str, file: UploadFile):
     ensure_active_image_style_storage()
     filename = STYLE_REFERENCE_FILES.get(kind)

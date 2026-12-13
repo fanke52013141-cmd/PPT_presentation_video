@@ -473,9 +473,15 @@ def test_only_known_previous_builtin_is_migrated():
 
 def test_uncertain_screen_text_is_distinct_from_narration_and_blocks_ink(tmp_path):
     from copy import deepcopy
-    from annotation_build import item_strokes, compile_slide, AnnotationBuildError
+    from PIL import Image
+    from annotation_build import item_strokes, compile_slide, file_hash, AnnotationBuildError
     from annotation_contracts import AnnotationPage
 
+    directory = tmp_path / "slide"
+    directory.mkdir()
+    image = directory / "visual_draft.png"
+    Image.new("RGB", (1920, 1080), "white").save(image)
+    image_hash = file_hash(image)
     candidates = deepcopy(CANDIDATES)
     candidates[0]["text"] = "▣"
     store, _ = _store()
@@ -484,15 +490,13 @@ def test_uncertain_screen_text_is_distinct_from_narration_and_blocks_ink(tmp_pat
         "target_candidate_ids": [c["token_id"] for c in candidates], "style": "ellipse",
     }]})
     items, _, _ = planner.plan_slide(str(tmp_path), "slide_001", BEATS, candidates, None,
-        emphasis="moderate", image_hash="a", narration_hash="b", now_iso="t0")
+        emphasis="moderate", image_hash=image_hash, narration_hash="b", now_iso="t0")
     item = items[0]
     assert item.target.quote == "▣月30日" and item.anchor.quote == "9月30日"
     assert item.status.spatial == "needs_review"
     assert {issue["code"] for issue in item.review_issues} == {"ocr_text_uncertain", "screen_narration_mismatch"}
     layout = {"schema_version": 1, "layout_revision": 1, "lines": [{"line_id": "line", "text": "▣月30日",
         "tokens": [{"token_id": c["token_id"], "char": c["text"], "polygon": c["polygon"]} for c in candidates]}]}
-    directory = tmp_path / "slide"
-    directory.mkdir()
     (directory / "text_layout.json").write_text(json.dumps(layout), encoding="utf-8")
     assert item_strokes(item, layout)  # Editor remains usable to correct the OCR.
     with pytest.raises(AnnotationBuildError) as caught:

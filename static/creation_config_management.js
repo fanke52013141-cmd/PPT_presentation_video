@@ -891,24 +891,6 @@
     target.append(grid);
   }
 
-  async function setDefaultPackage(packageItem) {
-    if (!packageItem?.id || !state.currentAccountId) {
-      toast('无法识别当前账号，请刷新后重试');
-      return;
-    }
-    try {
-      await window.API.put(`/api/accounts/${encodeURIComponent(state.currentAccountId)}/default-config`, {
-        package_id: packageItem.id,
-        version: null,
-      });
-      toast(`已将“${packageItem.name || '此配置包'}”设为当前账号默认配置`);
-      await refreshCreationConfigManagement();
-      if (typeof window.loadCreationConfigs === 'function') window.loadCreationConfigs();
-    } catch (error) {
-      requestError('设置默认创作配置失败', error);
-    }
-  }
-
   function renderConnections() {
     const target = element('model-library-list');
     if (!target) return;
@@ -1282,19 +1264,6 @@
       requestError('另存为新配置失败', error);
     } finally {
       if (saveAs) saveAs.disabled = false;
-    }
-  }
-
-  async function archivePackage(packageItem) {
-    const confirmed = await window.confirmAction('归档创作配置包', `归档“${packageItem.name || '此配置包'}”后将不能用于新建项目，已有项目保留配置快照。是否继续？`);
-    if (!confirmed) return;
-    try {
-      await window.API.put(`/api/creation-configs/${encodeURIComponent(packageItem.id)}/archive`, { archived: true });
-      toast('已归档创作配置包');
-      await refreshCreationConfigManagement();
-      if (typeof window.loadCreationConfigs === 'function') window.loadCreationConfigs();
-    } catch (error) {
-      requestError('归档配置包失败', error);
     }
   }
 

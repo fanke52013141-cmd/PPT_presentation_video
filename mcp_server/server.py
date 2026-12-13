@@ -9,7 +9,7 @@ Usage:
 Environment variables:
     PPT_AGENT_API_URL        — Base URL of the Agent API (default: http://127.0.0.1:8000)
     PPT_AGENT_API_KEY        — Agent API key for authentication (preferred)
-    PPT_APP_TOKEN            — Legacy authentication fallback (default: empty)
+    PPT_STUDIO_ACCESS_TOKEN  — Separate application access token (PPT_APP_TOKEN fallback)
 
 The server:
 1. Reads JSON-RPC requests from stdin (one per line)
@@ -39,7 +39,7 @@ MCP_PROTOCOL_VERSION = "2024-11-05"
 
 # Server info
 SERVER_NAME = "ppt-studio-mcp"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 
 # Short timeout (seconds) for the API meta call during contract negotiation.
 _NEGOTIATE_TIMEOUT = 5
@@ -52,13 +52,13 @@ class ContractMismatchError(Exception):
 class MCPServer:
     """Lightweight MCP server processing JSON-RPC 2.0 over stdio."""
 
-    def __init__(self, base_url: Optional[str] = None, app_token: Optional[str] = None) -> None:
+    def __init__(
+        self, base_url: Optional[str] = None, app_token: Optional[str] = None,
+        *, agent_token: Optional[str] = None,
+    ) -> None:
         self.base_url = base_url or os.environ.get("PPT_AGENT_API_URL", "http://127.0.0.1:8000")
-        self.app_token = (
-            app_token
-            or os.environ.get("PPT_AGENT_API_KEY")
-            or os.environ.get("PPT_APP_TOKEN", "")
-        )
+        self.app_token = app_token
+        self.agent_token = agent_token
         self._client: Optional[AgentClient] = None
         self._initialized = False
         # Fail closed for state-changing tools until initialize negotiates the
@@ -75,7 +75,7 @@ class MCPServer:
     def client(self) -> AgentClient:
         """Lazy-init the AgentClient."""
         if self._client is None:
-            self._client = AgentClient(base_url=self.base_url, app_token=self.app_token)
+            self._client = AgentClient(base_url=self.base_url, app_token=self.app_token, agent_token=self.agent_token)
         return self._client
 
     # ---- Message processing ----

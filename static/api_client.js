@@ -13,7 +13,9 @@ const API = {
     else options.signal?.addEventListener('abort', externalAbort, { once: true });
     let timedOut = false;
     const timeoutId = setTimeout(
-      () => { timedOut = true; controller.abort(); },
+      () => {
+        if (!controller.signal.aborted) { timedOut = true; controller.abort(); }
+      },
       options.timeoutMs || this.REQUEST_TIMEOUT_MS
     );
     try {
@@ -28,7 +30,7 @@ const API = {
         signal: controller.signal
       });
       if (options.responseType === 'blob') {
-        if (response.ok) return response.blob();
+        if (response.ok) return await response.blob();
         const rawText = await response.text();
         let detail = response.statusText || '请求失败';
         let body = {};
@@ -79,11 +81,18 @@ const API = {
       }
       return data;
     } catch (error) {
-      if (error && error.name === 'AbortError') {
-        if (!options.silent && timedOut) {
+      if (timedOut) {
+        if (!options.silent) {
           showToast(`❌ 请求超时（${Math.round((options.timeoutMs || this.REQUEST_TIMEOUT_MS) / 1000)}秒），请重试`);
         }
-        throw new Error('请求超时');
+        const timeoutError = new Error('请求超时', { cause: error });
+        timeoutError.name = 'TimeoutError';
+        throw timeoutError;
+      }
+      if (controller.signal.aborted || error?.name === 'AbortError') {
+        const cancelError = new Error('请求已取消', { cause: error });
+        cancelError.name = 'AbortError';
+        throw cancelError;
       }
       if (!options.silent) showToast(`❌ 错误: ${error.message}`);
       throw error;
@@ -108,8 +117,8 @@ const API = {
   },
 
   // [配置包压缩包 20260908] 下载二进制资源（如 ZIP 配置包），返回 Blob。
-  async getBinary(url) {
-    return this.fetch(url, { responseType: 'blob' });
+  async getBinary(url, extra = {}) {
+    return this.fetch(url, { ...extra, responseType: 'blob' });
   },
 
   // Binary POST response for protected configuration exports.  The request

@@ -2,7 +2,6 @@
   'use strict';
 
   const MODAL_ID = 'modal-ai-mask-settings';
-  const AUTO_STATE = window.createAiMaskAutoState?.();
   const USER_SETTING_KEYS = new Set([
     'grounding_mode',
     'segmentation_device_mode',
@@ -176,10 +175,6 @@
 
   // Kept as the persisted rendering preference used by the opt-in policy.
   // It deliberately does not add a visible switch or hide the Mask workspace.
-  function presentationMode() {
-    return window.state?.currentProject?.presentation_mode === 'reveal' ? 'reveal' : 'full_frame';
-  }
-
   function ensurePreviewControls() {
     let controls = document.getElementById('ai-mask-preview-modes');
     if (controls) return controls;
@@ -555,16 +550,8 @@
   }
 
   async function flushStep5DraftBeforeAiMask() {
-    if (window.PPTStudio && typeof window.PPTStudio.flushStep5Draft === 'function') {
-      await window.PPTStudio.flushStep5Draft();
-      return;
-    }
-    if (typeof window.saveStep5CurrentState === 'function') {
-      window.saveStep5CurrentState();
-    }
-    if (typeof window.saveStep5Draft === 'function') {
-      await window.saveStep5Draft();
-    }
+    const flush = window.PPTStudio?.flushStep5PendingEdits;
+    return typeof flush === 'function' ? flush() : false;
   }
 
   async function runAnnotation(options = {}) {
@@ -582,10 +569,14 @@
     if (settingsBtn) settingsBtn.disabled = true;
     setInlineStatus('正在准备 AI 标注...', true, true);
     try {
-      await flushStep5DraftBeforeAiMask();
+      if (!(await flushStep5DraftBeforeAiMask())) {
+        throw new Error('Mask 草稿尚未保存，请先核对当前修改。');
+      }
+      if (projectId() !== id) return false;
       setInlineStatus('AI 正在关联画面元素与演讲稿...', true, true);
       const result = await apiPost(`/api/projects/${encodeURIComponent(id)}/steps/5/ai-mask/annotate`, {
         scope: 'all_slides',
+        expected_manifest_sha256: window.PPTStudio.getMaskManifestVersion?.(),
         settings: {
           overwrite_existing_manual_mask: false,
           skip_locked_groups: true,
@@ -604,8 +595,10 @@
       }
       setInlineStatus(summarizeAnnotationRun(result), true, false);
       const qualityStatus = String(result.quality_status || 'passed');
-      if (typeof window.loadStep5Data === 'function') await window.loadStep5Data();
-      else if (typeof loadStep5Data === 'function') await loadStep5Data();
+      if (!(await window.loadStep5Data?.())) {
+        setInlineStatus('AI 标注已保存；当前未保存的人工修改仍保留在编辑器中。', true, false);
+        return true;
+      }
       setReviewIssues(result.review_issues || [], qualityStatus);
       if (reviewIssues.length > 0) {
         focusReviewIssue(0);
@@ -629,39 +622,11 @@
     }
   }
 
-  async function maybeAutoAnnotate() {
-    const panel = document.getElementById('step-panel-5');
-    if (!panel || window.getComputedStyle(panel).display === 'none') return;
-    if (presentationMode() !== 'reveal') return;
-    // AI Mask is deliberately opt-in. Entering this step alone does not run
-    // a model request or leave a persistent instructional banner behind.
-  }
-
-  function installAutoAnnotationWatch() {
-    if (window.__aiMaskAutoAnnotationWatch) return;
-    window.__aiMaskAutoAnnotationWatch = true;
-    const panel = document.getElementById('step-panel-5');
-    if (!panel) return;
-    const observer = new MutationObserver(() => {
-      if (window.getComputedStyle(panel).display !== 'none') maybeAutoAnnotate();
-    });
-    observer.observe(panel, { attributes: true, attributeFilter: ['style', 'class'] });
-    maybeAutoAnnotate();
-  }
-
-  // 暴露重置函数：切换 ai_mode 后调用，让自动标注在新模式下重新尝试
-  window.__aiMaskResetAutoAttempted = function resetAutoAttempted() {
-    AUTO_STATE?.reset();
-    // 切换后立即尝试一次，自动模式下会触发，手动模式下会显示提示
-    maybeAutoAnnotate();
-  };
-
   function boot() {
     installFullscreenFitWatch();
     installPreviewEvents();
     fitFullscreenCanvas();
     injectButtons();
-    installAutoAnnotationWatch();
   }
 
   document.addEventListener('DOMContentLoaded', boot, { once: true });

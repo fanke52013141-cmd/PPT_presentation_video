@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
-"""勾画标注模块的有界任务执行(W3:detect_text;plan/align 随 W3/W4 落地)。
+"""有界执行文字识别、AI 建议、语音定位和同步预览。
 
 - 并发有界:进程内信号量限制同时执行的任务数;任务线程不持有 HTTP 请求
   对象或数据库会话(会话按需短开短关)。
 - 取消:取消标志由执行线程在阶段间检查;取消后结果不发布。
-- 输入版本:执行前读取输入快照,发布前复核图像/讲稿哈希;变化则丢弃
-  结果并标记 stale_input,不覆盖正式数据。
+- 输入版本：提交前保证图像、讲稿、布局与相关 Mask 和设置仍对应同一页。
 - 服务端从不静默吞错:失败写入 job.error(脱敏)。
 """
 from __future__ import annotations
@@ -292,6 +291,11 @@ class AnnotationJobManager:
                         recognize=lambda image, config: self._recognize_with_retry(job_id, cancel_event, image, config),
                         publish=publish_layout,
                     )
+                    with self._deps.lock_for(self._project(project_id)):
+                        current = self._read_image(run_dir, slide_id)
+                        if (not current or hashlib.sha256(current).hexdigest() != expected_hash
+                                or self._deps.text_layout_builder.load(run_dir, slide_id) != layout):
+                            raise ValueError("stale_input")
                     return {
                         "slide_id": slide_id,
                         "status": "detected" if detected else "cached",
@@ -333,6 +337,10 @@ class AnnotationJobManager:
         failed = [result for result in results if result.get("status") == "failed"]
         if failed and len(failed) == len(results):
             store.mark_failed(job_id, str(failed[0].get("error") or "detect failed"))
+            return
+        if results and all(result.get("status") == "stale_input" for result in results):
+            store.mark_failed(job_id, "图片或文字布局已更新，请重新识别。", retryable=True,
+                detail={"items": [{"slide_id": item["slide_id"], "reason": "stale_input"} for item in results]})
             return
         store.mark_succeeded(job_id, "done", {"slides": results})
 
@@ -452,34 +460,43 @@ class AnnotationJobManager:
                     return {"slide_id": slide_id, "status": "cancelled"}
                 project = self._project(project_id)
                 canvas = self._canvas_for(project)
+                from annotation_spatial import annotation_planning_context_digest, enrich_candidates_with_mask_groups
+                from annotation_text_layout import candidate_tokens
+
+                def current_emphasis():
+                    settings = annotation_store.read_settings(run_dir)
+                    configured = settings.defaults.get("emphasis") if settings else None
+                    return configured if configured in EMPHASIS_LEVELS else "moderate"
+
                 with self._deps.lock_for(project):
                     page = annotation_store.read_page(run_dir, slide_id, canvas=canvas)
                     page_revision = page.revision if page else 0
                     image_bytes = self._read_image(run_dir, slide_id)
                     image_hash = hashlib.sha256(image_bytes).hexdigest() if image_bytes else None
                     narration_hash = self._file_hash(run_dir, slide_id, "narration_beats.json")
-                    layout = self._deps.text_layout_builder.load(run_dir, slide_id)
-                if image_hash is None or narration_hash is None:
-                    return {"slide_id": slide_id, "status": "skipped", "reason": "missing_inputs"}
-                if layout is None:
-                    return {"slide_id": slide_id, "status": "skipped", "reason": "no_text_layout"}
-                beats = [
-                    {
-                        "beat_id": str(b.get("id")),
-                        "spoken_text": str(b.get("spoken_text") or ""),
-                        **({"group_id": str(b.get("group_id"))} if b.get("group_id") else {}),
-                    }
-                    for b in self._read_beats(run_dir, slide_id)
-                ]
-                from annotation_spatial import enrich_candidates_with_mask_groups
-                from annotation_text_layout import candidate_tokens
-
-                enriched_beats, enriched_candidates = enrich_candidates_with_mask_groups(
-                    run_dir, slide_id, candidate_tokens(layout), beats
-                )
-                settings = annotation_store.read_settings(run_dir)
-                configured_emphasis = settings.defaults.get("emphasis") if settings else None
-                emphasis = configured_emphasis if configured_emphasis in EMPHASIS_LEVELS else "moderate"
+                    try:
+                        layout = self._deps.text_layout_builder.load(run_dir, slide_id)
+                    except ValueError:
+                        return {"slide_id": slide_id, "status": "failed", "error": "文字布局已损坏，请重新识别"}
+                    if image_hash is None or narration_hash is None:
+                        return {"slide_id": slide_id, "status": "skipped", "reason": "missing_inputs"}
+                    if layout is None:
+                        return {"slide_id": slide_id, "status": "skipped", "reason": "no_text_layout"}
+                    if layout.get("image_hash") not in (None, image_hash):
+                        return {"slide_id": slide_id, "status": "stale_input"}
+                    beats = [
+                        {
+                            "beat_id": str(b.get("id")),
+                            "spoken_text": str(b.get("spoken_text") or ""),
+                            **({"group_id": str(b.get("group_id"))} if b.get("group_id") else {}),
+                        }
+                        for b in self._read_beats(run_dir, slide_id)
+                    ]
+                    enriched_beats, enriched_candidates = enrich_candidates_with_mask_groups(
+                        run_dir, slide_id, candidate_tokens(layout), beats,
+                    )
+                    context_digest = annotation_planning_context_digest(run_dir, slide_id)
+                    emphasis = current_emphasis()
                 try:
                     items, snapshot, issues = planner.plan_slide(
                         run_dir,
@@ -504,10 +521,17 @@ class AnnotationJobManager:
                     current_revision = current_page.revision if current_page else 0
                     current_image = self._read_image(run_dir, slide_id)
                     current_image_hash = hashlib.sha256(current_image).hexdigest() if current_image else None
+                    try:
+                        latest_layout = self._deps.text_layout_builder.load(run_dir, slide_id)
+                    except ValueError:
+                        latest_layout = None
                     if (
                         current_revision != page_revision
                         or current_image_hash != image_hash
                         or self._file_hash(run_dir, slide_id, "narration_beats.json") != narration_hash
+                        or latest_layout != layout
+                        or annotation_planning_context_digest(run_dir, slide_id) != context_digest
+                        or current_emphasis() != emphasis
                     ):
                         return {"slide_id": slide_id, "status": "stale_input"}
                     merged = list(current_page.items) if current_page else []

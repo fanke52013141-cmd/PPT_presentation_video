@@ -200,3 +200,26 @@ def test_invalidation_service_image_hook(tmp_path):
     assert not (run_dir / "slides" / "slide_001" / "text_layout.json").exists()
     page = _store().read_page(str(run_dir), "slide_001", canvas=CANVAS)
     assert page.items[0].status.spatial == "stale"
+
+
+def test_implicit_canvas_uses_portrait_geometry_for_every_upstream_change(tmp_path):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    run_dir = _run_dir(tmp_path)
+    _confirmed_page(run_dir, anchored=True)
+    store = _store()
+    canvas = (1080, 1920)
+    page = store.read_page(str(run_dir), "slide_001", canvas=CANVAS)
+    item = page.items[0]
+    portrait_target = replace(item.target, polygons=(((100, 1350), (400, 1350), (400, 1430), (100, 1430)),))
+    portrait = replace(page, items=(replace(item, target=portrait_target),))
+    project = SimpleNamespace(run_dir=str(run_dir), canvas_profile="portrait_9_16")
+    for invalidate in (invalidate_for_audio_change, invalidate_for_image_change, invalidate_for_narration_change):
+        store.write_page(str(run_dir), "slide_001", portrait, canvas=canvas)
+        invalidate(project, "slide_001", store=store)
+        updated = store.read_page(str(run_dir), "slide_001", canvas=canvas)
+        assert updated.revision == portrait.revision + 1
+        [saved] = updated.items
+        assert saved.status.content == "draft" and saved.target.polygons == portrait_target.polygons
+        assert saved.confirmed_inputs is None

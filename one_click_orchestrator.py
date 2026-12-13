@@ -16,6 +16,7 @@ keeps the user-facing workflow simple while preserving manual recovery paths.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from copy import deepcopy
 from dataclasses import dataclass
 import json
 import logging
@@ -29,23 +30,33 @@ from pathlib import Path
 from typing import Any, Callable
 
 from one_click_resume_policy import (
+    STAGE_INTERNAL_STEP,
+    automatic_ai_mask_enabled,
     build_resume_plan,
     has_article as _has_article,
     has_fresh_narration as _has_fresh_narration,
-    has_script_plan as _has_script_plan,
+    storyboard_script_resume_action,
     run_dir as _run_dir,
     slide_ids as _slide_ids,
     slides_requiring_images as _slides_requiring_images,
+    slides_requiring_image_review,
     storyboard_rebuild_reasons as _storyboard_rebuild_reasons,
 )
 from project_profile_store import DEFAULT_QUALITY_GATES, load_profile  # noqa: F401  (source guard asserts the gate wiring import)
+from pipeline_lifecycle import project_artifact_lock
 from pipeline_state import current_step_after_completion
 from one_click_run_store import run_path as _run_status_path, read_run as _read_run, list_run_ids as _list_run_ids
 from tts_provider_service import normalize_tts_provider
 from video_render_service import RENDER_STAGE_PROGRESS
 from one_click_annotation_stage import _run_auto_annotation_stage
 from project_config_runtime import get_config_value, load_project_config
+from project_execution_guard import project_execution_guard
+from project_storage import safe_child, safe_identifier
+from artifact_fingerprint import sha256_file, sha256_json
+from sqlalchemy.exc import InvalidRequestError
 from account_context import get_current_account_id, reset_current_account_id, set_current_account_id
+from agent_idempotency_service import AgentIdempotencyService, IdempotencyConflictError
+import generation_control
 import generation_governor
 
 STATUS_FILENAME = "one_click_status.json"
@@ -104,20 +115,7 @@ def _next_stop_at_from_policy(policy: str, after_checkpoint: str) -> str:
     return ""
 
 
-# [同步 step_status 20260814] 一键生成 stage -> 前端步骤映射。
-# confirm_images 完成内部 Step 4(图片确认),tts 完成内部 Step 7(音频确认);
-# 此前映射到 3/6 会让完成同步把真实完成的 4/7 漏标。
-_STAGE_TO_STEP = {
-    "preflight": "1",
-    "storyboard": "2",
-    "images": "3",
-    "confirm_images": "4",
-    "ai_mask": "5",
-    "narration": "6",
-    "tts": "7",
-    "annotation": "10",
-    "render": "8",
-}
+_STAGE_TO_STEP = {stage_id: str(step) for stage_id, step in STAGE_INTERNAL_STEP.items()}
 STAGES = [
     ("preflight", "预检查"),
     ("storyboard", "生成分镜"),
@@ -130,7 +128,7 @@ STAGES = [
     ("render", "渲染视频"),
 ]
 
-_RUNNING_LOCK = threading.Lock()
+_RUNNING_LOCK = threading.RLock()
 _STATUS_IO_LOCK = threading.RLock()
 _RUNNING: dict[str, threading.Thread] = {}
 _PAUSE_REQUESTS: set[str] = set()
@@ -174,6 +172,10 @@ class QualityGateFailure(RuntimeError):
 
 class ManualModeOneClickError(ValueError):
     """Raised when a manual project is sent to the unattended pipeline."""
+
+
+class ReviewConflictError(ValueError):
+    """The requested decision no longer matches the active checkpoint."""
 
 
 def _now() -> str:
@@ -326,6 +328,32 @@ def _initial_status(project_id: str, run_id: str) -> dict[str, Any]:
     }
 
 
+def _normalize_stage_catalog(status: dict[str, Any]) -> None:
+    """Preserve historical progress by stable stage ID, not list position."""
+    defaults = _initial_status("", "")["stages"]
+    known = {item["id"] for item in defaults}
+    saved = {}
+    legacy = list(status.get("legacy_stages") or [])
+    for item in status.get("stages") or []:
+        if not isinstance(item, dict):
+            continue
+        original_id = str(item.get("id") or "")
+        stage_id = "ai_mask" if original_id == "mask" else original_id
+        if stage_id not in known:
+            legacy.append(item)
+        elif stage_id not in saved or original_id == stage_id:
+            saved[stage_id] = item
+    status["stages"] = [
+        {**default, **saved.get(default["id"], {}), "id": default["id"], "title": default["title"]}
+        for default in defaults
+    ]
+    if legacy:
+        status["legacy_stages"] = legacy
+    for key in ("current_stage", "effective_start_stage", "review_next_stage", "previous_failed_stage"):
+        if status.get(key) == "mask":
+            status[key] = "ai_mask"
+
+
 def _status_for_project(project: Any, project_id: str) -> dict[str, Any]:
     status = _read_json(_status_path(project), {})
     if isinstance(status, dict) and status.get("run_id"):
@@ -340,6 +368,11 @@ def _status_for_project(project: Any, project_id: str) -> dict[str, Any]:
         status.setdefault("review_checkpoint", "")
         status.setdefault("review_next_stage", "")
         status.setdefault("review_decision", "")
+        _normalize_stage_catalog(status)
+        if status.get("status") == "waiting_for_review":
+            status.setdefault("review_revision", int(getattr(project, "revision", 0) or 0))
+            if status.get("review_checkpoint") == "video_review" and not status.get("review_next_stage"):
+                status["review_next_stage"] = "finalize"
         if "run_started_at" not in status:
             status["run_started_at"] = status.get("started_at") or ""
         if "run_finished_at" not in status:
@@ -418,6 +451,8 @@ def _pause_at_stage_boundary(
     project: Any,
     status: dict[str, Any],
     project_id: str,
+    *,
+    defer: bool = False,
 ) -> bool:
     """Honor a user pause request without starting another pipeline stage.
 
@@ -428,17 +463,47 @@ def _pause_at_stage_boundary(
     """
     if project_id not in _PAUSE_REQUESTS:
         return False
-    _PAUSE_REQUESTS.discard(project_id)
-    current_stage = str(status.get("current_stage") or "")
-    status.update(
-        {
-            "status": "paused",
-            "completed_at": _now(),
-            "message": f"已在{current_stage or '当前'}阶段完成后暂停，后续阶段不会执行",
-        }
-    )
-    _save_status(project, status)
+    if defer:
+        # Each branch must see the same stop request. Only the coordinator
+        # publishes paused once both branches have reached a safe boundary.
+        return True
+    with _STATUS_IO_LOCK:
+        current_stage = str(status.get("current_stage") or "")
+        status.update(
+            {
+                "status": "paused",
+                "completed_at": _now(),
+                "message": f"已在{current_stage or '当前'}阶段完成后暂停，后续阶段不会执行",
+            }
+        )
+        _save_status(project, status)
     return True
+
+
+def _review_input_stamp(project: Any, checkpoint: str) -> str:
+    """Fingerprint reviewed assets, including edits made outside the Agent API."""
+    root = _run_dir(project)
+    reviewed_index = next(
+        (_stage_index(stage) for stage, name in _REVIEW_CHECKPOINT_AFTER_STAGE.items() if name == checkpoint), 0,
+    )
+    paths = ["inputs/article.md", "planning/slide_script_plan.json", "planning/visual_contract.json"]
+    if reviewed_index >= _stage_index("images"):
+        for raw_slide_id in _slide_ids(project):
+            slide_id = safe_identifier(raw_slide_id, label="slide_id")
+            paths.append(f"slides/{slide_id}/visual_draft.png")
+    if reviewed_index >= _stage_index("ai_mask"):
+        paths.append("reveal_manifest.json")
+    if reviewed_index >= _stage_index("narration"):
+        paths.append("planning/narration_beats.json")
+    if reviewed_index >= _stage_index("tts"):
+        paths.append("planning/audio_confirmed.json")
+    if checkpoint == "video_review":
+        paths.extend(("planning/annotation_settings.json", "planning/digital_human.json", "remotion_props.json"))
+    statuses = project.get_step_status() if hasattr(project, "get_step_status") else {}
+    return sha256_json({
+        "inputs": {path: sha256_file(safe_child(root, path)) for path in paths},
+        "statuses": statuses,
+    })
 
 
 def _pause_for_requested_review(
@@ -453,14 +518,18 @@ def _pause_for_requested_review(
     stage_ids = [item[0] for item in STAGES]
     try:
         next_stage = stage_ids[stage_ids.index(stage_id) + 1]
-    except (ValueError, IndexError):
-        next_stage = ""
+    except IndexError:
+        next_stage = "finalize"
+    except ValueError:
+        return False
     status.update(
         {
             "status": "waiting_for_review",
             "current_stage": stage_id,
             "completed_at": _now(),
             "review_checkpoint": checkpoint,
+            "review_revision": int(getattr(project, "revision", 0) or 0),
+            "review_input_stamp": _review_input_stamp(project, checkpoint),
             "review_next_stage": next_stage,
             "review_decision": "pending",
         }
@@ -716,6 +785,37 @@ def _render_stage_progress(stage: Any) -> float | None:
     return max(0.0, min(1.0, float(mapped) / 100.0))
 
 
+def _matches_render_task(payload: dict[str, Any], task_id: str) -> bool:
+    kind = payload.get("kind") or payload.get("scope")
+    return payload.get("task_id") == task_id and kind in (None, "full") and not payload.get("preview_slide_id")
+
+
+def _exact_rendered_video(payload: Any, task_id: str) -> dict[str, Any] | None:
+    if not task_id or not isinstance(payload, dict) or not _matches_render_task(payload, task_id):
+        return None
+    video = payload.get("video")
+    if payload.get("status") != "success" or not isinstance(video, dict) or not str(video.get("url") or ""):
+        return None
+    if video.get("preview_slide_id") or video.get("kind") in {"preview", "speed"}:
+        return None
+    result = dict(video)
+    if payload.get("result_artifact_id"):
+        result["artifact_id"] = payload["result_artifact_id"]
+    return result
+
+
+def _approved_render_video(services: Any, status: dict[str, Any]) -> dict[str, Any]:
+    task_id = str(status.get("render_task_id") or "")
+    pending_video = status.get("pending_video")
+    if not task_id or not isinstance(pending_video, dict):
+        raise ReviewConflictError("当前审查没有可核实的渲染产物，请驳回后重新渲染")
+    video = _exact_rendered_video(services.render_video_status(task_id), task_id)
+    if (not video or video.get("url") != pending_video.get("url")
+            or video.get("artifact_id") != pending_video.get("artifact_id")):
+        raise ReviewConflictError("待审成片已不可用，请驳回后重新渲染")
+    return video
+
+
 def _wait_for_render_terminal(
     project: Any,
     status: dict[str, Any],
@@ -729,7 +829,11 @@ def _wait_for_render_terminal(
       由 _require_quality_gate 的 pause_on_render_failure 门统一处理。
     - 渲染仍在进行：把渲染子阶段进度映射到 render stage 并在变化时落盘。
     """
-    task_id = submission.get("task_id") if isinstance(submission, dict) else None
+    task_id = str(submission.get("task_id") or "") if isinstance(submission, dict) else ""
+    if not task_id or not _matches_render_task(submission, task_id):
+        raise RuntimeError("渲染未返回完整成片任务 ID")
+    status["render_task_id"] = task_id
+    _save_status(project, status)
     deadline = time.monotonic() + _RENDER_POLL_TIMEOUT_SEC
     last_stage_key = ""
     while True:
@@ -737,16 +841,13 @@ def _wait_for_render_terminal(
         if not isinstance(payload, dict):
             payload = {}
         state = str(payload.get("status") or "idle")
+        if state == "idle" or not _matches_render_task(payload, task_id):
+            raise RuntimeError("无法找到本次完整视频渲染任务")
         if state == "success":
-            video = payload.get("video")
-            if isinstance(video, dict) and str(video.get("url") or ""):
+            video = _exact_rendered_video(payload, task_id)
+            if video:
                 return {"video": video}
-            videos = payload.get("videos")
-            if isinstance(videos, list) and videos and isinstance(videos[0], dict):
-                first = videos[0]
-                if str(first.get("url") or ""):
-                    return {"video": first}
-            raise RuntimeError("视频渲染已结束但未产出可下载的视频文件")
+            raise RuntimeError("本次视频渲染已结束，但没有本任务可下载的视频文件")
         if state in _RENDER_TERMINAL_STATES:
             raise RuntimeError(
                 str(payload.get("error") or f"视频渲染任务已终止（{state}）")
@@ -833,7 +934,7 @@ def _should_annotate_ai_mask(project: Any) -> bool:
     the historical full-frame one-click output unless a creation package
     explicitly opts in to the element-reveal stage.
     """
-    return get_config_value(project, "automation.ai_mask_annotation", False) is True
+    return automatic_ai_mask_enabled(project)
 
 
 def _should_annotate_handdrawn_markup(project: Any) -> bool:
@@ -848,8 +949,10 @@ def _stage_index(stage_id: str) -> int:
     return 0
 
 
-def _resume_status(project: Any, project_id: str, run_id: str, mode: str) -> tuple[dict[str, Any], int]:
-    previous = _status_for_project(project, project_id)
+def _resume_status(
+    project: Any, project_id: str, run_id: str, mode: str, previous: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], int]:
+    previous = deepcopy(previous if previous is not None else _status_for_project(project, project_id))
     if mode == "resume" and previous.get("status") in ("waiting_for_review", "waiting_for_user"):
         # Preserve the completed stage and pending checkpoint until the worker
         # verifies that the caller supplied the matching approval token.
@@ -867,11 +970,13 @@ def _resume_status(project: Any, project_id: str, run_id: str, mode: str) -> tup
             "status": "running",
             "completed_at": "",
             "video": None,
+            "pending_video": None,
+            "render_task_id": "",
             "requested_mode": mode,
             **plan,
         })
-        for index, item in enumerate(status.get("stages", [])):
-            if index >= start_index:
+        for item in status.get("stages", []):
+            if _stage_index(str(item.get("id") or "")) >= start_index:
                 item.update({
                     "status": "pending",
                     "started_at": "",
@@ -1120,6 +1225,84 @@ def _image_failure_outcome(slide_id: str, exc: BaseException) -> dict[str, Any]:
     return outcome
 
 
+def _execution_plan(
+    project: Any,
+    project_id: str,
+    run_id: str,
+    mode: str,
+    start_from: str,
+    stop_at: str,
+    approved_checkpoint: str,
+    previous: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], int]:
+    """Resolve entry/continuation once, before making the new run visible."""
+    status, start_index = _resume_status(project, project_id, run_id, mode, previous)
+    previous_stop = str(status.get("stop_at") or "")
+    policy = getattr(project, "review_policy", None) or "none"
+    if status.get("status") == "waiting_for_review":
+        checkpoint = str(status.get("review_checkpoint") or "")
+        if not checkpoint or checkpoint != approved_checkpoint:
+            raise ReviewConflictError(f"项目正在等待审查点 {checkpoint} 的审批")
+        next_stage = str(status.get("review_next_stage") or "")
+        if next_stage == "finalize" and checkpoint == "video_review":
+            start_index = len(STAGES)
+        elif next_stage not in {stage_id for stage_id, _ in STAGES}:
+            raise ReviewConflictError("审查点缺少可恢复的下一阶段")
+        else:
+            start_index = _stage_index(next_stage)
+        status.update({
+            "current_stage": next_stage if next_stage != "finalize" else "render",
+            "review_decision": "approved",
+            "approved_checkpoints": [*(status.get("approved_checkpoints") or []), checkpoint],
+            "approved_checkpoint": checkpoint,
+            "review_checkpoint": "",
+            "review_next_stage": "",
+            "review_revision": None,
+            "review_input_stamp": "",
+            "stop_at": _next_stop_at_from_policy(policy, checkpoint),
+        })
+    elif status.get("status") == "waiting_for_user":
+        next_stage = str(status.get("review_next_stage") or "")
+        if next_stage not in {stage_id for stage_id, _ in STAGES}:
+            raise ValueError("手动暂停缺少可恢复的下一阶段")
+        resumed = list(status.get("manual_pause_resumed") or [])
+        module = status.get("manual_pause_module")
+        if module and module not in resumed:
+            resumed.append(module)
+        start_index = _stage_index(next_stage)
+        status.update({
+            "current_stage": next_stage,
+            "review_decision": "",
+            "review_checkpoint": "",
+            "review_next_stage": "",
+            "manual_pause_module": "",
+            "manual_pause_resumed": resumed,
+        })
+    elif start_from:
+        start_index = _stage_index(start_from)
+
+    if not approved_checkpoint:
+        previous_checkpoint_stage = next(
+            (stage for stage, checkpoint in _REVIEW_CHECKPOINT_AFTER_STAGE.items() if checkpoint == previous_stop),
+            "",
+        )
+        if stop_at:
+            status["stop_at"] = stop_at
+        elif not previous_checkpoint_stage or _stage_index(previous_checkpoint_stage) < start_index:
+            # A resume may already start beyond earlier policy boundaries.
+            # Select the first still-reachable checkpoint not already signed.
+            approved = set(status.get("approved_checkpoints") or [])
+            status["stop_at"] = next((
+                checkpoint
+                for stage_id, checkpoint in _REVIEW_CHECKPOINT_AFTER_STAGE.items()
+                if checkpoint in _POLICY_CHECKPOINTS.get(str(policy).strip().lower(), [])
+                and checkpoint not in approved and _stage_index(stage_id) >= start_index
+            ), "")
+    status["effective_start_stage"] = STAGES[start_index][0] if start_index < len(STAGES) else "finalize"
+    status["status"] = "running"
+    return status, start_index
+
+
 def _run_pipeline(
     dependencies: OneClickDependencies,
     project_id: str,
@@ -1129,75 +1312,42 @@ def _run_pipeline(
     stop_at: str = "",
     approved_checkpoint: str = "",
     account_id: str = "default",
+    launch_plan: tuple[dict[str, Any], int] | None = None,
+    review_guard: _ReviewStartGuard | None = None,
 ) -> None:
     account_context_token = set_current_account_id(account_id)
     db = dependencies.session_factory()
     project = None
+    audio_operation_id: str | None = None
     try:
         project_model = dependencies.project_model
         project = db.query(project_model).filter(project_model.id == project_id).first()
         if not project:
             return
-        status, start_index = _resume_status(project, project_id, run_id, mode)
-        if status.get("status") == "waiting_for_review":
-            checkpoint = str(status.get("review_checkpoint") or "")
-            if not checkpoint or checkpoint != approved_checkpoint:
-                # A user cannot bypass a pending review merely by calling
-                # resume. The approval endpoint supplies the matching token.
-                return
-            next_stage = str(status.get("review_next_stage") or "")
-            if next_stage not in {stage_id for stage_id, _ in STAGES}:
-                raise RuntimeError("审查点缺少可恢复的下一阶段")
-            start_index = _stage_index(next_stage)
-            # After approving a checkpoint, compute the next policy-driven
-            # stop_at so multi-gate policies (all_stages) pause again.
-            policy = getattr(project, "review_policy", None) or "none"
-            next_stop = _next_stop_at_from_policy(policy, checkpoint)
-            status.update(
-                {
-                    "status": "running",
-                    "current_stage": next_stage,
-                    "review_decision": "approved",
-                    "review_checkpoint": "",
-                    "review_next_stage": "",
-                    "stop_at": next_stop,
-                }
-            )
-        elif status.get("status") == "waiting_for_user":
-            # Manual pause (user-flagged module). Resume without checkpoint
-            # approval — the user explicitly clicked "continue". The confirmed
-            # module is recorded so the same pause point does not re-fire
-            # immediately after the resume (进入前暂停的防重触发).
-            next_stage = str(status.get("review_next_stage") or "")
-            if next_stage not in {stage_id for stage_id, _ in STAGES}:
-                raise RuntimeError("手动暂停缺少可恢复的下一阶段")
-            confirmed_module = str(status.get("manual_pause_module") or "")
-            resumed_modules = [name for name in (status.get("manual_pause_resumed") or []) if name]
-            if confirmed_module and confirmed_module not in resumed_modules:
-                resumed_modules.append(confirmed_module)
-            start_index = _stage_index(next_stage)
-            status.update(
-                {
-                    "status": "running",
-                    "current_stage": next_stage,
-                    "review_decision": "",
-                    "review_checkpoint": "",
-                    "review_next_stage": "",
-                    "manual_pause_module": "",
-                    "manual_pause_resumed": resumed_modules,
-                }
-            )
-        elif start_from:
-            start_index = _stage_index(start_from)
-            status["effective_start_stage"] = start_from
-        if stop_at:
-            status["stop_at"] = stop_at
+        status, start_index = launch_plan or _execution_plan(
+            project, project_id, run_id, mode, start_from, stop_at, approved_checkpoint,
+        )
+        if review_guard is not None and not _review_start_is_current(project, db, review_guard):
+            return
         _save_status(project, status)
         gates = _quality_gates(project)
         services = dependencies.pipeline_service_factory(db, project_id)
 
+        if start_index == len(STAGES):
+            video = _approved_render_video(services, status)
+            status.pop("pending_video", None)
+            _complete(project, status, db, video=video)
+            return
+
         def should_run(stage_id: str) -> bool:
             return _stage_index(stage_id) >= start_index
+
+        def begin_if_not_pausing(stage_id: str, message: str, *, parallel: bool = False) -> bool:
+            with _STATUS_IO_LOCK:
+                if _pause_at_stage_boundary(project, status, project_id, defer=parallel):
+                    return False
+                _start_stage(project, status, stage_id, message)
+                return True
 
         # A request can arrive between worker startup and the first operation.
         # Do not run preflight in that case; a smart resume revalidates it.
@@ -1213,6 +1363,10 @@ def _run_pipeline(
             if _pause_at_stage_boundary(project, status, project_id):
                 return
 
+        # Preflight can wait on local services. Do not begin paid work or
+        # confirm inputs if they changed after the human's approval.
+        if review_guard is not None and not _review_start_is_current(project, db, review_guard):
+            return
         if _pause_for_manual_step(project, status, "storyboard", should_run):
             return
         if should_run("storyboard"):
@@ -1225,7 +1379,13 @@ def _run_pipeline(
                 ["restart_requested"] if mode == "restart" else _storyboard_rebuild_reasons(project)
             )
             if rebuild_reasons:
-                if mode == "restart" or not _has_script_plan(project):
+                script_action = "regenerate" if mode == "restart" else storyboard_script_resume_action(project)
+                if script_action == "review":
+                    raise QualityGateFailure(
+                        "文章已经变化，已保留人工或来源不明的演讲稿。请在分镜规划核对并修改或重新生成演讲稿后继续。",
+                        pause=True,
+                    )
+                if script_action == "regenerate":
                     _require_quality_gate(
                         services.storyboard_script,
                         "Step 2 article-to-slide",
@@ -1264,7 +1424,8 @@ def _run_pipeline(
                 return False
             if not should_run("narration"):
                 return True
-            _start_stage(project, status, "narration", "生成或复用演讲稿")
+            if not begin_if_not_pausing("narration", "生成或复用演讲稿", parallel=parallel_mode):
+                return False
             narration_backed_up = False
 
             def backup_narration_once() -> None:
@@ -1313,46 +1474,60 @@ def _run_pipeline(
                 return False
             return True
 
-        def _run_tts_stage(active_services: Any, *, parallel_mode: bool = False) -> bool:
-            if not parallel_mode and _pause_for_manual_step(project, status, "tts", should_run):
+        def _confirm_tts_stage(active_services: Any, *, operation_id: str) -> bool:
+            # Audio files are complete at this point, and all required
+            # animation timelines are ready. Binding belongs to confirmation.
+            if not begin_if_not_pausing("tts", "绑定音画时间轴并技术确认"):
                 return False
-            if not should_run("tts"):
-                return True
-            _start_stage(
-                project,
-                status,
-                "tts",
-                (
-                    "合成 TTS 音频并执行技术确认"
-                    f"（共 {len(_slide_ids(project))} 页，逐页调用云 TTS，"
-                    "每页通常 1-3 分钟；服务端排队或失败重试时更久，"
-                    "逐页错误见 runs/<run>/logs/pipeline.log）"
-                ),
-            )
+            generation_control.checkpoint(project_id, "tts")
+            _refresh_project(db, project)
             _require_quality_gate(
-                active_services.synthesize_audio,
-                "Step 7 synthesize",
-                gates,
-                "pause_on_tts_failure",
-            )
-            _require_quality_gate(
-                active_services.confirm_audio,
+                lambda: active_services.confirm_audio(operation_id=operation_id),
                 "Step 7 confirm",
                 gates,
                 "pause_on_tts_failure",
             )
             _finish_stage(project, status, "tts", "音频已生成并通过自动技术检查（未人工试听）")
-            if parallel_mode:
-                return project_id not in _PAUSE_REQUESTS
             if _pause_at_stage_boundary(project, status, project_id):
                 return False
             if _pause_for_requested_review(project, status, "tts"):
                 return False
             return True
 
+        def _run_tts_stage(active_services: Any, *, parallel_mode: bool = False) -> bool:
+            nonlocal audio_operation_id
+            if not parallel_mode and _pause_for_manual_step(project, status, "tts", should_run):
+                return False
+            if not should_run("tts"):
+                return True
+            if not begin_if_not_pausing(
+                "tts", f"合成 TTS 音频（共 {len(_slide_ids(project))} 页）",
+                parallel=parallel_mode,
+            ):
+                return False
+            audio_operation_id = generation_control.reserve(project_id, "tts")
+            _require_quality_gate(
+                lambda: active_services.synthesize_audio(
+                    bind_timeline=False, operation_id=audio_operation_id,
+                ),
+                "Step 7 synthesize",
+                gates,
+                "pause_on_tts_failure",
+            )
+            if parallel_mode:
+                # The coordinator confirms after joining the visual branch.
+                return True
+            if _pause_at_stage_boundary(project, status, project_id):
+                return False
+            try:
+                return _confirm_tts_stage(active_services, operation_id=audio_operation_id)
+            finally:
+                generation_control.finish(project_id, "tts", audio_operation_id)
+                audio_operation_id = None
+
         parallel_av = _can_parallelize_visual_and_audio(project, status, should_run, services)
         audio_thread: threading.Thread | None = None
-        audio_state: dict[str, Any] = {"error": None, "stage": "", "elapsed_sec": 0.0}
+        audio_state: dict[str, Any] = {"error": None, "stage": "", "elapsed_sec": 0.0, "synthesized": False}
         parallel_started_at = time.monotonic()
         visual_elapsed_sec = 0.0
         visual_exc: BaseException | None = None
@@ -1373,7 +1548,7 @@ def _run_pipeline(
                     if not _run_narration_stage(audio_services, parallel_mode=True):
                         return
                     cur_stage = "tts"
-                    _run_tts_stage(audio_services, parallel_mode=True)
+                    audio_state["synthesized"] = _run_tts_stage(audio_services, parallel_mode=True)
                 except Exception as exc:
                     audio_state["error"] = exc
                     audio_state["stage"] = cur_stage
@@ -1400,18 +1575,28 @@ def _run_pipeline(
 
         try:
             if _pause_for_manual_step(project, status, "images", should_run):
-                visual_paused = True
-            if not visual_paused and should_run("images"):
-                _start_stage(project, status, "images", "生成缺失或过期的 slide 图片")
+                return
+            if _pause_at_stage_boundary(project, status, project_id, defer=parallel_av):
+                return
+            if should_run("images"):
+                if not begin_if_not_pausing("images", "生成缺失或过期的 slide 图片", parallel=parallel_av):
+                    return
+                review_image_ids = slides_requiring_image_review(project)
+                if review_image_ids:
+                    raise QualityGateFailure(
+                        f"已保留来源待核对的图片：{', '.join(review_image_ids)}。请在图片生成页重新上传原图确认来源，或明确生成新图后继续；未自动重画。",
+                        pause=True,
+                    )
                 prompts_payload = _invoke(services.image_prompts, "Step 3 prompts")
-                prompts_by_slide = {str(item.get("slide_id") or ""): str(item.get("prompt") or "") for item in prompts_payload.get("prompts", []) if isinstance(item, dict)}
+                prompts_by_slide = {str(item.get("slide_id") or ""): item for item in prompts_payload.get("prompts", []) if isinstance(item, dict)}
                 requiring_images = _slides_requiring_images(project)
-                image_jobs: list[tuple[int, str, str]] = []
+                image_jobs: list[tuple[int, str, str, str]] = []
                 for index, slide_id in enumerate(requiring_images, start=1):
-                    prompt = prompts_by_slide.get(slide_id)
-                    if not prompt:
-                        raise RuntimeError(f"缺少 {slide_id} 的生图 Prompt")
-                    image_jobs.append((index, slide_id, prompt))
+                    item = prompts_by_slide.get(slide_id, {})
+                    prompt, input_version = item.get("prompt"), item.get("input_version")
+                    if not prompt or not input_version:
+                        raise RuntimeError(f"缺少 {slide_id} 的生图 Prompt 或输入版本")
+                    image_jobs.append((index, slide_id, prompt, input_version))
 
                 image_workers = min(
                     _bounded_parallelism(
@@ -1426,7 +1611,7 @@ def _run_pipeline(
                 from image_workflow_service import step3_image_batch_plan
 
                 image_workers, first_contract_sid = step3_image_batch_plan(
-                    project, [sid for _, sid, _ in image_jobs], workers=image_workers,
+                    project, [sid for _, sid, _, _ in image_jobs], workers=image_workers,
                 )
                 account_id = str(getattr(project, "account_id", "") or get_current_account_id())
 
@@ -1434,6 +1619,7 @@ def _run_pipeline(
                     index: int,
                     slide_id: str,
                     prompt: str,
+                    input_version: str,
                 ) -> tuple[int, str, dict[str, Any], float]:
                     worker_db = dependencies.session_factory()
                     account_token = set_current_account_id(account_id)
@@ -1448,6 +1634,7 @@ def _run_pipeline(
                                 slide_id,
                                 prompt,
                                 defer_invalidation=True,
+                                expected_input_version=input_version,
                             ),
                             f"Step 3 image {slide_id}",
                             gates,
@@ -1478,9 +1665,10 @@ def _run_pipeline(
                         index: int,
                         slide_id: str,
                         prompt: str,
+                        input_version: str,
                     ) -> tuple[int, str, dict[str, Any], float]:
                         try:
-                            return generate_one_image(index, slide_id, prompt)
+                            return generate_one_image(index, slide_id, prompt, input_version)
                         except Exception as exc:
                             if generation_governor.is_rate_limit_error(exc) or isinstance(
                                 exc, generation_governor.GovernorTimeout
@@ -1526,9 +1714,9 @@ def _run_pipeline(
                         ) as executor:
                             future_to_slide = {
                                 executor.submit(
-                                    generate_limited_image, index, slide_id, prompt
+                                    generate_limited_image, index, slide_id, prompt, input_version
                                 ): slide_id
-                                for index, slide_id, prompt in remaining_jobs
+                                for index, slide_id, prompt, input_version in remaining_jobs
                             }
                             for future in as_completed(future_to_slide):
                                 slide_id = future_to_slide[future]
@@ -1608,7 +1796,7 @@ def _run_pipeline(
                         pause=bool(gates.get("pause_on_image_generation_failure", True)),
                     )
                 _finish_stage(project, status, "images", f"图片已就绪，新增或刷新 {generated} 张")
-                if _pause_at_stage_boundary(project, status, project_id):
+                if _pause_at_stage_boundary(project, status, project_id, defer=parallel_av):
                     return
                 if _pause_for_requested_review(project, status, "images"):
                     return
@@ -1617,7 +1805,8 @@ def _run_pipeline(
                 return
             if should_run("confirm_images"):
                 visual_current_stage = "confirm_images"
-                _start_stage(project, status, "confirm_images", "确认整页图片并准备视频场景")
+                if not begin_if_not_pausing("confirm_images", "确认整页图片并准备视频场景", parallel=parallel_av):
+                    return
                 _invoke(services.confirm_images, "Step 3 confirm")
                 manifest_payload = _invoke(services.mask_manifest, "Static scene manifest")
                 if manifest_payload.get("repair", {}).get("required"):
@@ -1631,7 +1820,7 @@ def _run_pipeline(
                 if not will_run_ai_mask:
                     _invoke(lambda: services.build_mask_assets(manifest), "Build full-frame scenes")
                 _finish_stage(project, status, "confirm_images", "图片已确认，整页场景已准备")
-                if _pause_at_stage_boundary(project, status, project_id):
+                if _pause_at_stage_boundary(project, status, project_id, defer=parallel_av):
                     return
 
             if _pause_for_manual_step(project, status, "ai_mask", should_run):
@@ -1651,7 +1840,8 @@ def _run_pipeline(
                         "已跳过（创作包未启用 AI Mask 标注，使用整页展示）",
                     )
                 else:
-                    _start_stage(project, status, "ai_mask", "自动标注页面元素并构建 Reveal 场景")
+                    if not begin_if_not_pausing("ai_mask", "自动标注页面元素并构建 Reveal 场景", parallel=parallel_av):
+                        return
                     slide_ids = _slide_ids(project)
                     if not slide_ids:
                         raise RuntimeError("AI Mask 标注前未找到可处理的 slide")
@@ -1724,7 +1914,7 @@ def _run_pipeline(
                         "ai_mask",
                         f"AI Mask 标注已完成，更新 {updated} 个语义元素",
                     )
-            if _pause_at_stage_boundary(project, status, project_id):
+            if _pause_at_stage_boundary(project, status, project_id, defer=parallel_av):
                 visual_paused = True
             elif _pause_for_requested_review(project, status, "ai_mask"):
                 visual_paused = True
@@ -1735,6 +1925,9 @@ def _run_pipeline(
             visual_elapsed_sec = round(time.monotonic() - parallel_started_at, 3)
             if audio_thread is not None:
                 audio_thread.join()
+                if project_id in _PAUSE_REQUESTS:
+                    _pause_at_stage_boundary(project, status, project_id)
+                    visual_paused = True
                 wall_elapsed_sec = round(time.monotonic() - parallel_started_at, 3)
                 audio_elapsed_sec = float(audio_state.get("elapsed_sec") or 0.0)
                 saved_sec = round(max(0.0, (visual_elapsed_sec + audio_elapsed_sec) - wall_elapsed_sec), 3)
@@ -1749,6 +1942,8 @@ def _run_pipeline(
                     audio_ok=audio_state["error"] is None,
                 )
 
+        if visual_paused and project_id in _PAUSE_REQUESTS:
+            return
         if visual_exc is not None:
             if visual_stage_at_error:
                 status["current_stage"] = visual_stage_at_error
@@ -1764,7 +1959,16 @@ def _run_pipeline(
         if parallel_av and _pause_at_stage_boundary(project, status, project_id):
             return
 
-        if not parallel_av:
+        if parallel_av:
+            if not audio_state["synthesized"] or audio_operation_id is None:
+                raise RuntimeError("音频合成分支未完成，不能确认时间轴")
+            try:
+                if not _confirm_tts_stage(services, operation_id=audio_operation_id):
+                    return
+            finally:
+                generation_control.finish(project_id, "tts", audio_operation_id)
+                audio_operation_id = None
+        else:
             if not _run_narration_stage(services, parallel_mode=False):
                 return
             if not _run_tts_stage(services, parallel_mode=False):
@@ -1811,7 +2015,11 @@ def _run_pipeline(
                 gates,
                 "pause_on_render_failure",
             )
-            video = result.get("video") or result.get("item") or result
+            # The renderer commits Step 8 in a different DB session. Do not
+            # sign a checkpoint against the orchestration session's stale row.
+            _refresh_project(db, project)
+            video = result.get("video")
+            status["pending_video"] = video
             _finish_stage(project, status, "render", "视频渲染完成")
             if _pause_at_stage_boundary(project, status, project_id):
                 return
@@ -1828,6 +2036,7 @@ def _run_pipeline(
             # 兜底防御，确保完成事件只在视频真正产出时记录。
             raise RuntimeError("一键生成未能产出可下载的视频，不能标记完成")
 
+        status.pop("pending_video", None)
         _complete(project, status, db, video=video)
         try:
             dependencies.write_project_log(
@@ -1863,251 +2072,315 @@ def _run_pipeline(
         except Exception:
             pass
     finally:
+        if audio_operation_id is not None:
+            generation_control.finish(project_id, "tts", audio_operation_id)
         try:
             db.close()
         except Exception:
             pass
-        with _RUNNING_LOCK:
-            _RUNNING.pop(project_id, None)
+        with _RUNNING_LOCK, _STATUS_IO_LOCK:
+            if _RUNNING.get(project_id) in (None, threading.current_thread()):
+                _RUNNING.pop(project_id, None)
+                _PAUSE_REQUESTS.discard(project_id)
         reset_current_account_id(account_context_token)
+
+
+@dataclass(frozen=True)
+class CheckpointDecision:
+    checkpoint: str
+    operation_id: str
+    review_revision: int
+
+
+def _review_status(project: Any, status: dict[str, Any], review: CheckpointDecision, *, approving: bool) -> None:
+    if status.get("status") != "waiting_for_review" or not status.get("run_id"):
+        raise ReviewConflictError("项目当前不在等待审查状态")
+    if (review.checkpoint != status.get("review_checkpoint")
+            or review.operation_id != f"pipeline:{status['run_id']}"
+            or review.review_revision != status.get("review_revision")):
+        raise ReviewConflictError("审批已过期，请重新读取当前审查点和运行版本")
+    if status.get("review_decision") == "rejected":
+        raise ReviewConflictError("该检查点已驳回，请从头重跑后提交新的审批")
+    if approving:
+        current_revision = int(getattr(project, "revision", 0) or 0)
+        stamp = status.get("review_input_stamp")
+        statuses = project.get_step_status() if hasattr(project, "get_step_status") else {}
+        output_is_stale = review.checkpoint == "video_review" and statuses.get("8") == "pending_reconfirmation"
+        if (output_is_stale or review.review_revision != current_revision
+                or (stamp and stamp != _review_input_stamp(project, review.checkpoint))):
+            raise ReviewConflictError("审查后项目内容已变化，请驳回当前审查并重新生成")
+
+
+@dataclass(frozen=True)
+class _ReviewStartGuard:
+    review: CheckpointDecision
+    awaiting_status: dict[str, Any]
+
+
+def _review_start_is_current(project: Any, db: Any, guard: _ReviewStartGuard) -> bool:
+    with project_artifact_lock(project.run_dir):
+        _refresh_project(db, project)
+        try:
+            _review_status(project, guard.awaiting_status, guard.review, approving=True)
+        except ReviewConflictError:
+            # Preserve the old proof (not a new stamp with the old approval token).
+            # A reviewer can explicitly reject this run and restart; the same
+            # operation/revision cannot accidentally authorize different bytes.
+            waiting = deepcopy(guard.awaiting_status)
+            waiting["status"] = "waiting_for_review"
+            waiting["message"] = "审批后输入已变化，未执行后续阶段；请驳回本次审查并重新生成。"
+            waiting["error"] = waiting["message"]
+            _save_status(project, waiting)
+            return False
+        return True
+
+
+def _assert_automatic(project: Any) -> None:
+    if str(getattr(project, "ai_mode", "auto") or "auto").strip().lower() == "manual":
+        raise ManualModeOneClickError("手动模式项目不能启动一键自动化，请逐步完成各个创作环节")
+
+
+def _refresh_project(db: Any, project: Any) -> None:
+    refresh = getattr(db, "refresh", None)
+    if refresh is None:
+        return
+    try:
+        refresh(project)
+    except InvalidRequestError as exc:
+        raise ReviewConflictError("项目已删除或不可继续生成") from exc
+
+
+def _sync_one_click_mode(db: Any, project: Any) -> None:
+    """Web and Agent apply the same creation-package choice on an accepted start."""
+    if db is None:
+        return
+    ai_mask = _should_annotate_ai_mask(project)
+    requested = ("one_click", "reveal" if ai_mask else "full_frame", int(ai_mask))
+    current = (
+        getattr(project, "production_mode", None), getattr(project, "presentation_mode", None),
+        getattr(project, "mask_enabled", None),
+    )
+    if requested != current:
+        try:
+            AgentIdempotencyService.bump_revision(db, project)
+        except IdempotencyConflictError as exc:
+            raise ReviewConflictError("项目设置刚有变化，请重新读取后启动一键生成") from exc
+        project.production_mode, project.presentation_mode, project.mask_enabled = requested
+        db.commit()
 
 
 def start_one_click(
     project: Any,
     payload: dict[str, Any] | None = None,
+    *,
+    db: Any = None,
+    review: CheckpointDecision | None = None,
 ) -> dict[str, Any]:
-    if str(getattr(project, "ai_mode", "auto") or "auto").strip().lower() == "manual":
-        # A manual project can still use individual workflow actions, but it
-        # must never start the background end-to-end worker.  Keep this guard
-        # before dependency lookup and thread registration so rejected calls
-        # have no runtime side effects.
-        raise ManualModeOneClickError("手动模式项目不能启动一键自动化，请逐步完成各个创作环节")
+    _assert_automatic(project)
     project_id = str(project.id)
-    dependencies = get_one_click_dependencies()
-    with _RUNNING_LOCK:
+    payload = payload or {}
+    if payload.get("approved_checkpoint"):
+        raise ReviewConflictError("请使用绑定到当前任务与版本的审批入口")
+    mode = str(payload.get("mode") or "resume").strip().lower()
+    if mode not in {"resume", "restart"}:
+        raise ValueError("mode 必须是 resume 或 restart")
+    start_from = str(payload.get("start_from") or "").strip()
+    valid_stages = {stage_id for stage_id, _ in STAGES}
+    if start_from and start_from not in valid_stages:
+        raise ValueError(f"start_from 必须是以下阶段之一: {', '.join(sorted(valid_stages))}")
+    stop_at = str(payload.get("stop_at") or "").strip()
+    valid_checkpoints = set(_REVIEW_CHECKPOINT_AFTER_STAGE.values())
+    if stop_at and stop_at not in valid_checkpoints:
+        raise ValueError(f"stop_at 必须是以下审查点之一: {', '.join(sorted(valid_checkpoints))}")
+
+    with project_execution_guard(project_id), _RUNNING_LOCK:
+        _refresh_project(db, project)
+        _assert_automatic(project)
+        previous = _status_for_project(project, project_id)
+        review_guard = None
+        if review is not None:
+            with project_artifact_lock(project.run_dir):
+                _review_status(project, previous, review, approving=True)
+                awaiting = deepcopy(previous)
+                if not awaiting.get("review_input_stamp"):
+                    awaiting["review_input_stamp"] = _review_input_stamp(project, review.checkpoint)
+                review_guard = _ReviewStartGuard(review, awaiting)
         thread = _RUNNING.get(project_id)
         if thread and thread.is_alive():
-            return {
-                "success": True,
-                "already_running": True,
-                "status": _status_for_project(project, project_id),
-            }
-        mode = str((payload or {}).get("mode") or "resume").strip().lower()
-        if mode not in {"resume", "restart"}:
-            raise ValueError("mode 必须是 resume 或 restart")
-        start_from = str((payload or {}).get("start_from") or "").strip()
-        valid_stages = {stage_id for stage_id, _ in STAGES}
-        if start_from and start_from not in valid_stages:
-            raise ValueError(f"start_from 必须是以下阶段之一: {', '.join(sorted(valid_stages))}")
-        stop_at = str((payload or {}).get("stop_at") or "").strip()
-        valid_checkpoints = set(_REVIEW_CHECKPOINT_AFTER_STAGE.values())
-        if stop_at and stop_at not in valid_checkpoints:
-            raise ValueError(f"stop_at 必须是以下审查点之一: {', '.join(sorted(valid_checkpoints))}")
+            if review is not None:
+                raise ReviewConflictError("上一阶段仍在收尾，请稍候用同一审批请求重试")
+            return {"success": True, "already_running": True, "status": previous}
+        if previous.get("status") == "waiting_for_review" and review is None:
+            if mode != "restart" or previous.get("review_decision") != "rejected":
+                raise ReviewConflictError(f"项目正在等待审查点 {previous.get('review_checkpoint')} 的审批")
+        if review and previous.get("review_next_stage") == "finalize" and not previous.get("render_task_id"):
+            raise ReviewConflictError("旧审查没有可核实的渲染任务，请驳回并重新生成")
 
-        # If the caller did not specify stop_at, derive it from the project's
-        # persisted review_policy so that review gates are automatic.
-        if not stop_at:
-            policy = getattr(project, "review_policy", None) or "none"
-            stop_at = _stop_at_from_policy(policy)
-
-        approved_checkpoint = str((payload or {}).get("approved_checkpoint") or "").strip()
-        previous = _status_for_project(project, project_id)
-        if previous.get("status") == "waiting_for_review":
-            expected = str(previous.get("review_checkpoint") or "")
-            if approved_checkpoint != expected:
-                raise ValueError(f"项目正在等待审查点 {expected} 的审批")
-        run_id = uuid.uuid4().hex[:12]
-        if previous.get("run_id"):
+        dependencies = get_one_click_dependencies()
+        run_id = str(previous["run_id"]) if review else uuid.uuid4().hex[:12]
+        status, start_index = _execution_plan(
+            project, project_id, run_id, mode, start_from, stop_at,
+            review.checkpoint if review else "", previous,
+        )
+        if status.get("current_stage") == "":
+            status["current_stage"] = status["effective_start_stage"]
+        status.update({"interrupted": False, "run_finished_at": ""})
+        if not review:
+            status.update({"run_started_at": _now(), "run_elapsed_seconds": 0})
+        if review_guard is not None and start_index == len(STAGES):
+            # Final approval publishes only the reviewed result; there is no
+            # next asynchronous stage and the operation ID does not change.
+            status_db = db if db is not None else dependencies.session_factory()
+            try:
+                with project_artifact_lock(project.run_dir):
+                    _review_status(project, review_guard.awaiting_status, review_guard.review, approving=True)
+                    services = dependencies.pipeline_service_factory(status_db, project_id)
+                    video = _approved_render_video(services, status)
+                    status.pop("pending_video", None)
+                    _complete(project, status, db, video=video)
+            finally:
+                if db is None:
+                    status_db.close()
+            return {"success": True, "started": False, "status": status}
+        # Only a newly accepted run is allowed to synchronize project modes.
+        # Approval resumes the exact existing run and must not advance the
+        # revision or invalidate its own reviewed input stamp.
+        if review is None:
+            _sync_one_click_mode(db, project)
+        if not review and previous.get("run_id"):
             archived = dict(previous)
             if archived.get("status") == "running":
                 archived["interrupted"] = True
             _write_json(_run_status_path(project, str(archived["run_id"])), archived)
-        status, _start_index = _resume_status(
-            project,
-            project_id,
-            run_id,
-            mode,
-        )
-        # A prior worker may have exited through a review/manual boundary
-        # before consuming an earlier request. A new explicit run is a new
-        # user intent, so it must not inherit that stale pause signal.
-        _PAUSE_REQUESTS.discard(project_id)
-        # A resume/restart is a distinct user-requested production run. Keep
-        # the historical status timestamps for compatibility, but measure and
-        # report this invocation from the moment the user pressed one-click.
-        run_started_at = _now()
-        status.update(
-            {
-                "interrupted": False,
-                "run_started_at": run_started_at,
-                "run_finished_at": "",
-                "run_elapsed_seconds": 0,
-            }
-        )
+
+        with _STATUS_IO_LOCK:
+            _PAUSE_REQUESTS.discard(project_id)
+            _save_status(project, status)
+        # The start response and the worker use independent copies of the
+        # same plan. A fast worker cannot regress to the pre-launch snapshot.
         thread = threading.Thread(
             name=f"ppt-one-click-{project_id}-{run_id}",
             target=_run_pipeline,
-            args=(
-                dependencies, project_id, run_id, mode, start_from, stop_at,
-                approved_checkpoint,
-                str(getattr(project, "account_id", None) or get_current_account_id()),
-            ),
+            args=(dependencies, project_id, run_id, mode, start_from, stop_at,
+                  review.checkpoint if review else "",
+                  str(getattr(project, "account_id", None) or get_current_account_id()),
+                  (deepcopy(status), start_index), review_guard),
             daemon=True,
         )
-        # 启动与状态对账共用 _RUNNING_LOCK：线程构造、注册、启动全部在锁内
-        # 完成，状态读取方（get_one_click_status 等）也必须持锁检查存活线程，
-        # 否则会看到"状态已 running、线程尚未注册"的窗口并把任务误写成暂停。
         _RUNNING[project_id] = thread
         try:
             thread.start()
         except BaseException:
-            # start 失败必须清理注册并写入明确终态，不能留下"运行中"的假象。
             _RUNNING.pop(project_id, None)
-            status.update(
-                {
-                    "status": "failed",
-                    "completed_at": _now(),
+            if review:
+                _save_status(project, previous)
+            else:
+                status.update({
+                    "status": "failed", "completed_at": _now(),
                     "message": "一键生成后台线程启动失败，请重试",
-                }
-            )
-            _save_status(project, status)
+                })
+                _save_status(project, status)
             raise
-        _save_status(project, status)
     return {"success": True, "started": True, "status": status}
 
 
-_RECONCILE_THROTTLE_SEC = 60.0
-_RECONCILE_THROTTLE: dict[str, float] = {}
-
-
 def _registered_worker(project_id: str) -> threading.Thread | None:
-    """持锁返回存活的 worker 线程；没有则 ``None``。
-
-    与 ``start_one_click`` 的"注册 -> 启动 -> 落盘 running"使用同一把
-    ``_RUNNING_LOCK``，读取方持锁检查，消除启动竞态：不会再出现
-    "状态文件已写 running、线程尚未注册"期间被错误降级为暂停的窗口。
-    """
     with _RUNNING_LOCK:
         thread = _RUNNING.get(project_id)
-        if thread is not None and thread.is_alive():
-            return thread
-    return None
+        return thread if thread is not None and thread.is_alive() else None
 
 
-def _reconcile_completed_status(
-    project: Any,
-    project_id: str,
-    status: dict[str, Any],
+def active_one_click_operation_id(project: Any) -> str | None:
+    """Return the exact operation currently occupying this local project."""
+    project_id = str(project.id)
+    with _RUNNING_LOCK:
+        if _registered_worker(project_id) is None:
+            return None
+        run_id = _status_for_project(project, project_id).get("run_id")
+        return f"pipeline:{run_id}" if run_id else "pipeline:active"
+
+
+def _mark_recovery_paused(
+    project: Any, status: dict[str, Any], message: str, *, interrupted: bool,
 ) -> dict[str, Any]:
-    """对账历史 completed 状态：视频未产出而渲染任务仍在跑时降级 running。
+    status.update({
+        "status": "paused", "interrupted": interrupted,
+        "completed_at": status.get("completed_at") or _now(), "message": message,
+    })
+    if not interrupted:
+        item = _stage(status, "render")
+        item["status"] = "failed"
+        item["blocking_errors"] = [message]
+    _save_status(project, status)
+    return status
 
-    旧版本编排器在渲染任务异步提交后立即写 completed，造成"一键生成
-    已完成"误报。这里读取持久化渲染任务做对账：
-    - 渲染任务仍在进行（rendering）→ 降级为 running 并恢复 render 阶段
-      进度展示，让前端继续轮询真实进度。
-    - 任务已成功且有可下载视频 → 回填 status["video"]。
-    - 任务失败/中断 → 修正为 paused 并附上真实错误。
-    - 查询失败或任务不可见（如手动清理）→ 保持 completed，避免对
-      手动渲染或旧项目造成破坏性降级。
 
-    对账会打开数据库会话，而状态接口被前端（2.5s）与 Agent SSE（1s）
-    高频轮询；无法立即修正的 completed 结果按项目节流 60 秒，避免
-    每次轮询都重复开库查询。
-    """
-    video = status.get("video")
-    if isinstance(video, dict) and str(video.get("url") or ""):
-        return status
-    now = time.monotonic()
-    last = _RECONCILE_THROTTLE.get(project_id, 0.0)
-    if now - last < _RECONCILE_THROTTLE_SEC:
-        return status
-    _RECONCILE_THROTTLE[project_id] = now
+def _reconcile_render_status(project: Any, project_id: str, status: dict[str, Any]) -> dict[str, Any]:
+    """Track only the exact renderer that was durably assigned to this run."""
+    task_id = str(status.get("render_task_id") or "")
+    if not task_id:
+        return _mark_recovery_paused(project, status, "历史记录未关联本次渲染任务，无法核实成片", interrupted=True)
     try:
         dependencies = get_one_click_dependencies()
-    except RuntimeError:
-        return status
-    payload: dict[str, Any] = {}
-    try:
         db = dependencies.session_factory()
         try:
             services = dependencies.pipeline_service_factory(db, project_id)
-            candidate = services.render_video_status()
-            if isinstance(candidate, dict):
-                payload = candidate
+            payload = services.render_video_status(task_id)
         finally:
-            try:
-                db.close()
-            except Exception:
-                pass
+            db.close()
     except Exception:
-        logger.debug("one-click completed status reconcile failed", exc_info=True)
-        return status
-    render_state = str(payload.get("status") or "idle")
-    if render_state == "rendering":
-        _RECONCILE_THROTTLE.pop(project_id, None)
-        status["status"] = "running"
-        status["current_stage"] = "render"
-        status["completed_at"] = ""
-        status["message"] = ""
+        logger.debug("one-click render reconciliation unavailable", exc_info=True)
+        return status   # A transient status read is not evidence of interruption.
+    if not isinstance(payload, dict) or not _matches_render_task(payload, task_id):
+        return _mark_recovery_paused(project, status, "未找到本次渲染任务，请重新提交", interrupted=True)
+    state = str(payload.get("status") or "idle")
+    if state == "rendering":
         item = _stage(status, "render")
         progress = _render_stage_progress(payload.get("stage")) or 0.52
-        item.update(
-            {
-                "status": "running",
-                "finished_at": "",
-                "progress": progress,
-                "message": str(payload.get("stage_label") or "渲染视频（已恢复跟踪）"),
-            }
-        )
-        blocking_errors = item.setdefault("blocking_errors", [])
-        blocking_errors.clear()
-        _save_status(project, status)
-        return status
-    if render_state == "success":
-        _RECONCILE_THROTTLE.pop(project_id, None)
-        render_video = payload.get("video")
-        if isinstance(render_video, dict) and str(render_video.get("url") or ""):
-            status["video"] = render_video
+        label = str(payload.get("stage_label") or "渲染视频（已恢复跟踪）")
+        if (status.get("status"), item.get("progress"), item.get("message")) != ("running", progress, label):
+            status.update({"status": "running", "current_stage": "render", "completed_at": "", "interrupted": False})
+            item.update({"status": "running", "finished_at": "", "progress": progress, "message": label, "blocking_errors": []})
             _save_status(project, status)
-            return status
         return status
-    if render_state in _RENDER_TERMINAL_STATES:
-        _RECONCILE_THROTTLE.pop(project_id, None)
-        error_text = str(payload.get("error") or f"渲染任务状态 {render_state}")
-        status["status"] = "paused"
-        status["completed_at"] = _now()
-        status["message"] = f"视频渲染未完成：{error_text}"
-        item = _stage(status, "render")
-        item.update({"status": "failed", "finished_at": _now()})
-        item.setdefault("blocking_errors", []).append(_safe_text(error_text, 3000))
-        _save_status(project, status)
+    if state == "success":
+        video = _exact_rendered_video(payload, task_id)
+        if not video:
+            return _mark_recovery_paused(project, status, "本次渲染未产出可下载文件", interrupted=False)
+        _finish_stage(project, status, "render", "视频渲染完成（已恢复跟踪）")
+        if status.get("stop_at") == "video_review":
+            status["pending_video"] = video
+            _pause_for_requested_review(project, status, "render")
+        else:
+            # The render worker owns Step 8 in the database; recovery repairs
+            # only the orchestration record, not the historical step statuses.
+            status.update({"status": "completed", "current_stage": "", "completed_at": _now(), "video": video, "interrupted": False})
+            _save_status(project, status)
         return status
-    if render_state == "idle":
-        # 无进行中的渲染任务：渲染服务仍会返回历史视频列表，
-        # 尝试回填第一个可下载视频，让完成状态带上产物入口。
-        videos = payload.get("videos")
-        if isinstance(videos, list):
-            for candidate in videos:
-                if isinstance(candidate, dict) and str(candidate.get("url") or ""):
-                    status["video"] = candidate
-                    _RECONCILE_THROTTLE.pop(project_id, None)
-                    _save_status(project, status)
-                    return status
+    if state in _RENDER_TERMINAL_STATES or state == "idle":
+        return _mark_recovery_paused(
+            project, status, str(payload.get("error") or f"本次渲染未完成：{state}"),
+            interrupted=state in {"idle", "interrupted"},
+        )
     return status
 
 
 def get_one_click_status(project: Any) -> dict[str, Any]:
     project_id = str(project.id)
-    status = _status_for_project(project, project_id)
-    thread = _registered_worker(project_id)
-    if status.get("status") == "running" and thread is None:
-        status["status"] = "paused"
-        status["interrupted"] = True
-        status["completed_at"] = status.get("completed_at") or _now()
-        _save_status(project, status)
-    if status.get("status") == "completed":
-        status = _reconcile_completed_status(project, project_id, status)
-    return {"success": True, "status": status}
+    with project_execution_guard(project_id), _RUNNING_LOCK:
+        status = _status_for_project(project, project_id)
+        if _registered_worker(project_id) is not None:
+            return {"success": True, "status": status}
+        if status.get("status") == "running":
+            if status.get("current_stage") == "render" and status.get("render_task_id"):
+                status = _reconcile_render_status(project, project_id, status)
+            else:
+                status = _mark_recovery_paused(project, status, "本次后台任务已中断，可以智能继续", interrupted=True)
+        elif status.get("status") == "completed":
+            video = status.get("video")
+            if not isinstance(video, dict) or not video.get("url"):
+                status = _reconcile_render_status(project, project_id, status)
+        return {"success": True, "status": status}
 
 
 def get_one_click_run(project: Any, run_id: str) -> dict[str, Any] | None:
@@ -2116,7 +2389,10 @@ def get_one_click_run(project: Any, run_id: str) -> dict[str, Any] | None:
     current = get_one_click_status(project)["status"]
     if current.get("run_id") == run_id:
         return current
-    return _read_run(project, run_id)
+    archived = _read_run(project, run_id)
+    if archived:
+        _normalize_stage_catalog(archived)
+    return archived
 
 
 def list_one_click_runs(project: Any) -> list[dict[str, Any]]:
@@ -2124,41 +2400,40 @@ def list_one_click_runs(project: Any) -> list[dict[str, Any]]:
     ids = set(_list_run_ids(project))
     if current.get("run_id"):
         ids.add(str(current["run_id"]))
-    return [current if run_id == current.get("run_id") else _read_run(project, run_id)
-            for run_id in sorted(ids)]
+    runs = []
+    for run_id in sorted(ids):
+        status = current if run_id == current.get("run_id") else _read_run(project, run_id)
+        if status:
+            _normalize_stage_catalog(status)
+            runs.append(status)
+    return runs
 
 
-def reject_one_click_checkpoint(project: Any, checkpoint: str, notes: str = "") -> dict[str, Any]:
+def reject_one_click_checkpoint(
+    project: Any, review: CheckpointDecision, notes: str = "", *, db: Any = None,
+) -> dict[str, Any]:
     """Persist a rejection without allowing the pipeline to continue."""
     project_id = str(project.id)
-    status = _status_for_project(project, project_id)
-    if status.get("status") != "waiting_for_review":
-        raise ValueError("项目当前不在等待审查状态")
-    if str(status.get("review_checkpoint") or "") != checkpoint:
-        raise ValueError("审批的审查点与项目当前等待的审查点不一致")
-    status["review_decision"] = "rejected"
-    status["review_notes"] = _safe_text(notes, 2000)
-    _save_status(project, status)
+    with project_execution_guard(project_id), _RUNNING_LOCK:
+        _refresh_project(db, project)
+        status = _status_for_project(project, project_id)
+        _review_status(project, status, review, approving=False)
+        status["review_decision"] = "rejected"
+        status["review_notes"] = _safe_text(notes, 2000)
+        _save_status(project, status)
     return status
 
 
 def pause_one_click(project: Any) -> dict[str, Any]:
     """Request the running pipeline to pause at the next stage boundary."""
     project_id = str(project.id)
-    thread = _registered_worker(project_id)
-    if thread is None:
-        # If the pipeline already exited (paused / failed / waiting), just
-        # confirm the current status.
+    with project_execution_guard(project_id), _RUNNING_LOCK, _STATUS_IO_LOCK:
+        thread = _registered_worker(project_id)
         status = _status_for_project(project, project_id)
-        if status.get("status") == "running":
-            status["status"] = "paused"
-            status["completed_at"] = _now()
-            _save_status(project, status)
-        return {"success": True, "status": status}
-    # Signal the worker thread to stop at the next stage boundary.
-    _PAUSE_REQUESTS.add(project_id)
-    status = _status_for_project(project, project_id)
-    return {"success": True, "status": status, "pause_requested": True}
+        if thread is None or status.get("status") != "running":
+            return {"success": True, "status": status}
+        _PAUSE_REQUESTS.add(project_id)
+        return {"success": True, "status": status, "pause_requested": True}
 
 
 def batch_one_click_status(
@@ -2180,12 +2455,7 @@ def batch_one_click_status(
     items: list[dict[str, Any]] = []
     for project in projects:
         project_id = str(project.id)
-        status = _status_for_project(project, project_id)
-        thread = _registered_worker(project_id)
-        if status.get("status") == "running" and thread is None:
-            status["status"] = "paused"
-            status["completed_at"] = status.get("completed_at") or _now()
-            _save_status(project, status)
+        status = get_one_click_status(project)["status"]
         items.append(
             {
                 "project_id": project_id,

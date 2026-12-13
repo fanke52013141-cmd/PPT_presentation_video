@@ -39,6 +39,32 @@ def _read_json_optional(path: Path) -> Optional[Dict[str, Any]]:
         return None
 
 
+def annotation_planning_context_digest(run_dir: str, slide_id: str) -> str:
+    """Fingerprint the per-slide Mask and contract semantics consumed by planning."""
+    from artifact_fingerprint import sha256_json
+    from mask_manifest_versions import effective_mask_slide
+
+    root = Path(run_dir)
+    manifest = _read_json_optional(root / "reveal_manifest.json") or {}
+    visual = _read_json_optional(root / "planning" / "visual_contract.json") or {}
+
+    def current_slide(payload):
+        return next((slide for slide in payload.get("slides", [])
+                     if isinstance(slide, dict) and str(slide.get("slide_id")) == slide_id), {})
+
+    mask_slide = current_slide(manifest)
+    groups = mask_slide.get("groups") or []
+    planner_fields = [{"visual_group_id": group.get("visual_group_id"), "bbox": group.get("bbox")}
+                      for group in groups if isinstance(group, dict)]
+    visual_slide = current_slide(visual)
+    return sha256_json({
+        "mask": effective_mask_slide(mask_slide), "mask_canvas": manifest.get("canvas"),
+        "mask_planner_fields": planner_fields,
+        "visual_groups": visual_slide.get("visual_groups"),
+        "narration_beats": visual_slide.get("narration_beats"),
+    })
+
+
 def _decode_rle_mask(group: Dict[str, Any], width: int, height: int) -> Optional[np.ndarray]:
     from scripts.build_reveal_scene import manual_mask_alpha
 

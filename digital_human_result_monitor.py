@@ -7,7 +7,7 @@ logger = logging.getLogger("PPTStudio.PresenterMonitor")
 _start_lock = threading.Lock()
 _started = False
 _INTERVAL_SEC = 10
-_ACTIVE = {"submitting", "submission_unknown", "queued", "processing", "waiting_external", "publishing"}
+from digital_human_job_submission import should_poll_presenter
 
 
 def monitor_once(session_factory=None):
@@ -26,7 +26,7 @@ def monitor_once(session_factory=None):
         try:
             cfg = load_config(run_dir)
             jobs = [item.get("job_id") for item in (cfg.get("slides") or {}).values()
-                    if isinstance(item, dict) and item.get("status") in _ACTIVE and item.get("job_id")]
+                    if should_poll_presenter(item)]
             for job_id in jobs:
                 db = (session_factory or SessionLocal)()
                 try:

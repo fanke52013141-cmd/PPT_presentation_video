@@ -18,16 +18,19 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 
 from account_context import get_current_account_id
 from fastapi import HTTPException
+from PIL import Image
 
 from canvas_profile_service import get_project_canvas
 from database import Project
-from pipeline_lifecycle import write_json_atomic
+from pipeline_lifecycle import project_artifact_lock, write_json_atomic
 from project_config_runtime import project_subtitles_enabled
 
 
@@ -46,6 +49,7 @@ MAX_IMAGE_UPLOAD_BYTES = int(
 
 # IP 形象融入提示词段的唯一标记，用于生成时去重（避免重复追加）
 IP_PROMPT_MARKER = "<IPCharacterRequirements>"
+IP_PROMPT_END_MARKER = "</IPCharacterRequirements>"
 DEFAULT_IP_PROMPT_TEMPLATE = (
     "<IPCharacterRequirements>\n"
     "【IP 形象融入要求】\n"
@@ -244,29 +248,49 @@ def _save_uploaded_image(project, file, prefix):
             status_code=413,
             detail=f"IP 形象图片超过 {MAX_IMAGE_UPLOAD_BYTES // (1024 * 1024)} MB 限制",
         )
-    ext = ".png"
-    original = _safe_text(file.filename, 200)
-    if original:
-        lowered = original.lower()
-        for candidate_ext in (".png", ".jpg", ".jpeg", ".webp"):
-            if lowered.endswith(candidate_ext):
-                ext = candidate_ext
-                break
+    try:
+        with Image.open(BytesIO(content)) as image:
+            ext = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}.get(image.format)
+            if not ext or image.width * image.height > 40_000_000:
+                raise ValueError("unsupported reference image")
+            image.verify()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise HTTPException(422, detail="参考图必须为有效的 PNG、JPEG 或 WebP 图片") from exc
     characters_dir = _characters_dir(project)
-    os.makedirs(str(characters_dir), exist_ok=True)
-    filename = f"{prefix}_{uuid.uuid4().hex[:10]}{ext}"
+    characters_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{prefix}_{uuid.uuid4().hex}{ext}"
     target = characters_dir / filename
-    with open(str(target), "wb") as f:
-        f.write(content)
+    try:
+        with target.open("xb") as out:
+            out.write(content)
+    except OSError:
+        target.unlink(missing_ok=True)
+        raise
     return filename
+
+
+def _remove_reference(path):
+    if path is None:
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("Failed to remove unreferenced IP image %s", path)
 
 
 def upsert_ip_character(project_id, payload, file, db):
     project = _project_or_404(db, project_id)
+    with project_artifact_lock(project.run_dir):
+        return _upsert_ip_character_locked(project, project_id, payload, file)
+
+
+def _upsert_ip_character_locked(project, project_id, payload, file):
     manifest = _load_manifest(project)
     characters = manifest["characters"]
 
-    character_id = _safe_text(payload.get("id"), 64)
+    character_id = str(payload.get("id") or "").strip()
+    if character_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", character_id):
+        raise HTTPException(422, detail="IP 形象角色编号无效")
     existing_index = None
     if character_id:
         for index, char in enumerate(characters):
@@ -288,12 +312,12 @@ def upsert_ip_character(project_id, payload, file, db):
     if existing_index is not None:
         current = dict(characters[existing_index])
         current["name"] = _safe_text(payload.get("name"), 100) or current["name"]
-        current["description"] = _safe_text(payload.get("description"), 4000)
+        if "description" in payload:
+            current["description"] = _safe_text(payload.get("description"), 4000)
         if "position" in payload:
             current["position"] = position
         if "prompt_text" in payload:
             current["prompt_text"] = _safe_text(payload.get("prompt_text"), 2000)
-        current["updated_at"] = now
     else:
         current = {
             "id": character_id or uuid.uuid4().hex[:12],
@@ -306,25 +330,26 @@ def upsert_ip_character(project_id, payload, file, db):
             "updated_at": now,
         }
 
+    old_path = None
+    new_path = None
     if file is not None and file.filename:
-        if current.get("image_filename"):
-            old_path = _character_image_path(project, current["image_filename"])
-            if old_path and old_path.exists():
-                try:
-                    old_path.unlink()
-                except OSError:
-                    logger.warning("Failed to remove old IP image %s", old_path)
-        current["image_filename"] = _save_uploaded_image(
-            project, file, prefix=f"ip_char_{current['id']}"
-        )
-        current["updated_at"] = now
-
+        old_path = _character_image_path(project, current.get("image_filename"))
+        current["image_filename"] = _save_uploaded_image(project, file, prefix=f"ip_char_{current['id']}")
+        new_path = _character_image_path(project, current["image_filename"])
     if existing_index is not None:
+        if current == characters[existing_index]:
+            return {"success": True, "data": _public_manifest(manifest, project_id)}
+        current["updated_at"] = now
         characters[existing_index] = current
     else:
         characters.append(current)
     manifest["characters"] = characters
-    _save_manifest(project, manifest)
+    try:
+        _save_manifest(project, manifest)
+    except Exception:
+        _remove_reference(new_path)
+        raise
+    _remove_reference(old_path)
 
     logger.info(
         "IP character upserted for project %s: id=%s name=%s",
@@ -337,55 +362,51 @@ def upsert_ip_character(project_id, payload, file, db):
 
 def update_ip_character_config(project_id, payload, db):
     project = _project_or_404(db, project_id)
-    manifest = _load_manifest(project)
+    with project_artifact_lock(project.run_dir):
+        manifest = _load_manifest(project)
 
-    if "enabled" in payload:
-        manifest["enabled"] = bool(payload.get("enabled"))
-    if "prompt_template" in payload:
-        manifest["prompt_template"] = (
-            _safe_text(payload.get("prompt_template"), MAX_IP_PROMPT_TEMPLATE_CHARS)
-            or DEFAULT_IP_PROMPT_TEMPLATE
-        )
-    if "page_scope" in payload:
-        scope = payload.get("page_scope")
-        manifest["page_scope"] = scope if scope in ("all", "selected") else "all"
-    if "selected_slide_ids" in payload:
-        selected = payload.get("selected_slide_ids")
-        if isinstance(selected, list):
-            manifest["selected_slide_ids"] = [
-                _safe_text(sid, 120) for sid in selected if sid
-            ]
-        else:
-            manifest["selected_slide_ids"] = []
+        if "enabled" in payload:
+            manifest["enabled"] = bool(payload.get("enabled"))
+        if "prompt_template" in payload:
+            manifest["prompt_template"] = (
+                _safe_text(payload.get("prompt_template"), MAX_IP_PROMPT_TEMPLATE_CHARS)
+                or DEFAULT_IP_PROMPT_TEMPLATE
+            )
+        if "page_scope" in payload:
+            scope = payload.get("page_scope")
+            manifest["page_scope"] = scope if scope in ("all", "selected") else "all"
+        if "selected_slide_ids" in payload:
+            selected = payload.get("selected_slide_ids")
+            if isinstance(selected, list):
+                manifest["selected_slide_ids"] = [
+                    _safe_text(sid, 120) for sid in selected if sid
+                ]
+            else:
+                manifest["selected_slide_ids"] = []
 
-    _save_manifest(project, manifest)
-    return {"success": True, "data": _public_manifest(manifest, project_id)}
+        _save_manifest(project, manifest)
+        return {"success": True, "data": _public_manifest(manifest, project_id)}
 
 
 def delete_ip_character(project_id, character_id, db):
     project = _project_or_404(db, project_id)
-    manifest = _load_manifest(project)
-    characters = manifest["characters"]
-    remaining = []
-    removed = None
-    for char in characters:
-        if char.get("id") == character_id:
-            removed = char
-            continue
-        remaining.append(char)
-    if removed is None:
-        raise HTTPException(status_code=404, detail="IP 形象角色不存在")
-    if removed.get("image_filename"):
-        old_path = _character_image_path(project, removed["image_filename"])
-        if old_path and old_path.exists():
-            try:
-                old_path.unlink()
-            except OSError:
-                logger.warning("Failed to remove IP image %s", old_path)
-    manifest["characters"] = remaining
-    _save_manifest(project, manifest)
-    logger.info("IP character deleted for project %s: id=%s", project_id, character_id)
-    return {"success": True, "data": _public_manifest(manifest, project_id)}
+    with project_artifact_lock(project.run_dir):
+        manifest = _load_manifest(project)
+        characters = manifest["characters"]
+        remaining = []
+        removed = None
+        for char in characters:
+            if char.get("id") == character_id:
+                removed = char
+                continue
+            remaining.append(char)
+        if removed is None:
+            raise HTTPException(status_code=404, detail="IP 形象角色不存在")
+        manifest["characters"] = remaining
+        _save_manifest(project, manifest)
+        _remove_reference(_character_image_path(project, removed.get("image_filename")))
+        logger.info("IP character deleted for project %s: id=%s", project_id, character_id)
+        return {"success": True, "data": _public_manifest(manifest, project_id)}
 
 
 def get_character_image_path(project_id, character_id, db):
@@ -415,12 +436,7 @@ def _slide_in_scope(manifest, slide_id):
 
 
 def render_ip_character_prompt(project, slide_id=None):
-    """按项目模板渲染 IP 形象融入提示词段，未启用/无角色时返回空串。
-
-    每个角色优先使用自定义 prompt_text；留空时自动用
-    「名称 + 描述 + 位置预设」生成。返回内容带 <IPCharacterRequirements> 标记，
-    供生图链路做去重。
-    """
+    """Render the project-managed IP section for one slide, or the all-pages scope."""
     manifest = _load_manifest(project)
     if not _slide_in_scope(manifest, slide_id):
         return ""
@@ -452,7 +468,18 @@ def render_ip_character_prompt(project, slide_id=None):
     rendered = rendered.replace("{subtitle_safe_top}", str(safe_top))
     if canvas.get("orientation") == "portrait" and "y<930" in rendered:
         rendered = rendered.replace("y<930", f"y<{safe_top}")
-    return rendered
+    body = rendered.replace(IP_PROMPT_MARKER, "").replace(IP_PROMPT_END_MARKER, "").strip()
+    return f"{IP_PROMPT_MARKER}\n{body}\n{IP_PROMPT_END_MARKER}"
+
+
+def refresh_managed_ip_prompt(project, slide_id, prompt, *, include_references: bool = True):
+    """Replace only the system-owned marked paragraph, preserving user additions."""
+    pattern = re.escape(IP_PROMPT_MARKER) + r".*?" + re.escape(IP_PROMPT_END_MARKER)
+    text = re.sub(pattern, "", prompt, flags=re.S).strip()
+    current = render_ip_character_prompt(project, slide_id)
+    if current and not include_references:
+        current = current.replace("参考我上传的人物 IP 图。", "按角色名称设计，不依赖参考图。")
+    return f"{text}\n\n{current}".strip()
 
 
 def build_ip_character_prompt_segment(project, slide_id=None):

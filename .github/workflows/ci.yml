@@ -15,7 +15,9 @@ permissions:
 jobs:
   basic-checks:
     name: Isolated regression and build checks
-    runs-on: ubuntu-latest
+    # Python 3.13.5 has a supported GitHub-hosted build for Ubuntu 24.04.
+    # Pin the runner to avoid silent OS upgrades breaking the locked toolchain.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Check out repository

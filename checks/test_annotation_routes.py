@@ -78,7 +78,14 @@ def _drop_project(project_id: str) -> None:
 
 
 @pytest.fixture(scope="module")
-def client():
+def client(request):
+    import annotation_service
+    import annotation_store
+
+    # Do not replace the application's production planner for later API tests.
+    old_service, old_store = annotation_service._SERVICE, annotation_store._STORE
+    request.addfinalizer(lambda: setattr(annotation_service, "_SERVICE", old_service))
+    request.addfinalizer(lambda: setattr(annotation_store, "_STORE", old_store))
     configure_annotation_store(AnnotationStoreDependencies(write_json_atomic=write_json_atomic))
     configure_annotation_service(
         AnnotationServiceDependencies(store=get_annotation_store(), lock_for=reveal_lock_for)

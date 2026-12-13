@@ -32,3 +32,12 @@ assert.equal(nodes.get('annotation-result-count').textContent,'1 处勾画 · 1/
 assert.equal(nodes.get('annotation-btn-ai-plan').disabled,false);
 assert.equal(nodes.get('annotation-stage-feedback').hidden,true);
 console.log('annotation flow presentation checks passed');
+
+context.ANNOTATIONS_WS.page = {slide_id:'slide_2', items:[]};
+context.ANNOTATIONS_WS.summary = {readiness:{blocking:[{slide_id:'slide_2',reason:'missing_inputs'}]}};
+context.renderAnnotationFlow();
+assert.equal(nodes.get('annotation-result-count').textContent, '本页待处理');
+assert.match(nodes.get('annotation-next-action').textContent, /补齐本页图片和讲稿/);
+context.ANNOTATIONS_WS.summary = {readiness:{blocking:[],auto_scope:[{slide_id:'slide_2',state:'empty'}]}};
+context.renderAnnotationFlow();
+assert.equal(nodes.get('annotation-result-count').textContent,'本页无需勾画');

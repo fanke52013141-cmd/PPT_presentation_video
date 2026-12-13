@@ -154,8 +154,10 @@ def get_slide_image_file(
     project_id: str,
     slide_id: str,
     db: Session = Depends(get_db),
+    variant: str = "working",
+    archive_id: str = "",
 ) -> FileResponse:
-    return service.get_slide_image_file(project_id, slide_id, db)
+    return service.get_slide_image_file(project_id, slide_id, db, variant=variant, archive_id=archive_id)
 
 
 @router.get("/api/projects/{project_id}/steps/3/images/download")

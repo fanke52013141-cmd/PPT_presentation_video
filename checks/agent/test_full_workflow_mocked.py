@@ -176,14 +176,14 @@ def workflow(api, request):
         assert generated.status_code == 200, generated.text
     confirmed = invoke(api, "image.confirm", {"project_id": project_id})
     assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["static_scene_ready"] is True
 
-    # 生产 Reveal 场景构建（与 Web 保存终稿同一入口），产出 animation_timeline.json
-    from database import Project, SessionLocal
-    import mask_manifest_service
-
-    with SessionLocal() as db:
-        project = db.get(Project, project_id)
-        mask_manifest_service.build_current_reveal_assets(project)
+    # The public image confirmation itself must prepare static scenes. Calling
+    # a private Mask builder here used to hide the missing timeline prerequisite.
+    observed = invoke(api, "project.state", {"project_id": project_id}).json()
+    assert observed["stages"][2]["checks"]["confirm_images"] == [], observed
+    assert observed["stages"][3]["skipped"] is True
+    assert "narration.init" in {action["capability_id"] for action in observed["allowed_actions"]}
 
     submitted = invoke(api, "tts.synthesize", {"project_id": project_id})
     assert submitted.status_code == 200, submitted.text
@@ -390,7 +390,10 @@ def test_audio_and_subtitles(workflow, api):
     readiness = invoke(api, "subtitles.readiness", {"project_id": project_id}).json()
     assert readiness.get("ready") is True, readiness
     srt = api.get(f"/api/agent/v1/projects/{project_id}/subtitles/content")
-    assert srt.status_code == 200 and "mock" in srt.text
+    # Initializing narration from the real script must replace the provider's
+    # placeholder captions, including in unattended Agent-only workflows.
+    assert srt.status_code == 200 and "背景内容" in srt.text and "关键结论" in srt.text
+    assert "mock" not in srt.text
 
 
 # ---- PPTX 导出持久任务 ----

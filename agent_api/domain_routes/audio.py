@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from agent_api.domain_routes.common import raise_typed_http_error
 from agent_contract.domains.audio import (
     MediaSettingsUpdateRequest,
     NarrationAnnotateRequest,
@@ -39,7 +40,6 @@ def agent_update_narration_result(
     payload: NarrationResultUpdateRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    from agent_api.domain_routes.common import raise_typed_http_error
 
     try:
         return narration.update_step6_result(project_id,
@@ -69,7 +69,6 @@ def agent_annotate_narration(
     payload: NarrationAnnotateRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    from agent_api.domain_routes.common import raise_typed_http_error
 
     body = dict(payload.payload or {})
     if "expected_narration_sha256" in payload.model_fields_set:
@@ -84,7 +83,10 @@ def agent_annotate_narration(
 
 @router.post("/projects/{project_id}/tts/sync")
 def agent_tts_sync_synthesize(project_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return tts.synthesize_tts_exclusive(project_id, db)
+    try:
+        return tts.synthesize_tts_exclusive(project_id, db)
+    except HTTPException as exc:
+        raise_typed_http_error(exc)
 
 
 @router.get("/projects/{project_id}/tts/audio-status")
@@ -98,7 +100,10 @@ def agent_confirm_tts_audio(
     payload: TtsAudioConfirmRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return tts.confirm_tts_exclusive(project_id, db=db, payload=payload.payload)
+    try:
+        return tts.confirm_tts_exclusive(project_id, db=db, payload=payload.payload)
+    except HTTPException as exc:
+        raise_typed_http_error(exc)
 
 
 @router.get("/projects/{project_id}/media/background")

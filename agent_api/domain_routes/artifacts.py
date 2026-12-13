@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from fastapi import Depends, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -31,11 +31,13 @@ def agent_get_slide_image(
     project_id: str,
     slide_id: str,
     db: Session = Depends(get_db),
+    variant: Literal["working", "original"] = "working",
+    archive_id: str = "",
 ) -> FileResponse:
-    """Return the current slide image through the source-owned image service."""
+    """Select a current or archived working image or its verified source."""
     from image_workflow_service import get_slide_image_file
 
-    return get_slide_image_file(project_id, slide_id, db)
+    return get_slide_image_file(project_id, slide_id, db, variant=variant, archive_id=archive_id)
 
 
 @router.get("/projects/{project_id}/slides/{slide_id}/audio")

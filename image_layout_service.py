@@ -565,9 +565,17 @@ def fit_generated_body_to_safe_area(image_path, area):
         image = source.convert("RGB")
     if not (0 <= left < right <= image.width and 0 <= top < bottom < image.height):
         raise ValueError("正文安全区不在图片画布内")
-    red, green, blue = image.split()
-    mask = ImageChops.darker(ImageChops.darker(red, green), blue).point(lambda value: 255 if value < 248 else 0)
-    bounds = mask.getbbox()
+    # Pale labels and mask-only details are content too. Use the union of
+    # non-white pixels in both canvases, not a contrast threshold on one.
+    variants = [path]
+    raw = mask_source_raw_path(path)
+    if raw.exists():
+        variants.append(raw)
+        with Image.open(raw) as companion:
+            if companion.size != image.size:
+                raise ValueError("原始素材画布与主图不匹配")
+            image = ImageChops.darker(image, companion.convert("RGB"))
+    bounds = ImageChops.invert(image).getbbox()
     if bounds is None or bounds[3] <= bottom:
         return False
     x1, y1, x2, y2 = bounds
@@ -578,10 +586,6 @@ def fit_generated_body_to_safe_area(image_path, area):
     width, height = max(1, int((x2 - x1) * scale)), max(1, int((y2 - y1) * scale))
     destination = (left + (right - left - width) // 2, page_top)
     crop = bounds
-    variants = [path]
-    raw = mask_source_raw_path(path)
-    if raw.exists():
-        variants.append(raw)
     for variant in variants:
         with Image.open(variant) as source:
             original = source.convert("RGB")
@@ -591,4 +595,38 @@ def fit_generated_body_to_safe_area(image_path, area):
         original.paste("white", (0, 0, original.width, original.height))
         original.paste(fitted, destination)
         save_image_atomically(original, str(variant))
+    return True
+
+
+def fit_canvas_above_subtitles(image_path: str, *, top: int, bottom: int) -> bool:
+    """Leave a white band by scaling, never by painting over existing pixels.
+
+    Both working canvases share a single transform, even if the normalized
+    background obscures pale pixels present only on the mask companion.
+    Already clear layouts are byte-for-byte untouched.
+    """
+    master = Path(image_path)
+    raw = mask_source_raw_path(master)
+    variants = [master, raw] if raw.exists() else [master]
+    with Image.open(master) as image:
+        width, height = image.size
+    if not 0 < top < bottom <= height:
+        raise ValueError("字幕区域与画布尺寸不匹配，请核对画布设置")
+    overflow = False
+    for path in variants:
+        with Image.open(path) as current:
+            if current.size != (width, height):
+                raise ValueError("原始素材画布与主图不匹配")
+            band = current.crop((0, top, width, bottom)).convert("RGB")
+            if any(low < 255 for low, _ in band.getextrema()):
+                overflow = True
+    if not overflow:
+        return False
+    fitted = (max(1, round(width * top / height)), top)
+    for path in variants:
+        with Image.open(path) as current:
+            scaled = current.convert("RGB").resize(fitted, Image.Resampling.LANCZOS)
+        padded = Image.new("RGB", (width, height), "white")
+        padded.paste(scaled, ((width - fitted[0]) // 2, 0))
+        save_image_atomically(padded, str(path))
     return True

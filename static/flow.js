@@ -39,7 +39,8 @@
       oneClickStages: Object.freeze(['narration', 'tts']),
       label: '旁白与音频',
       relevantSteps: Object.freeze([6, 7]),
-      completionSteps: Object.freeze([6, 7]),
+      // 确认音频已校验当前逐页讲稿。旧手工项目曾未设置内部 6 的完成标志。
+      completionSteps: Object.freeze([7]),
       requiresAudioConfirmation: true
     }),
     // 勾画标注(显示编号 6):决策型模块。完成状态来自模块决策

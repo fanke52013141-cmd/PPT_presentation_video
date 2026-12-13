@@ -54,12 +54,14 @@ def test_ocr_retry_recovers_and_cancellation_interrupts_backoff(monkeypatch):
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-def test_empty_plan_is_noop_and_cancelled_plan_never_publishes(monkeypatch, cancel):
+def test_empty_plan_is_noop_and_cancelled_plan_never_publishes(monkeypatch, tmp_path, cancel):
     manager, events = _manager(lambda *_: None)
     event = threading.Event()
     writes = []
+    plans = []
     page = AnnotationPage(slide_id="s", revision=7, items=(), updated_at="before", ai_suggestion_snapshot=None)
     def plan(*args, **kwargs):
+        plans.append(True)
         if cancel:
             event.set()
         return [object()] if cancel else [], {}, []
@@ -69,11 +71,12 @@ def test_empty_plan_is_noop_and_cancelled_plan_never_publishes(monkeypatch, canc
             read_settings=lambda *_: None, write_page=lambda *a: writes.append(a)),
         planner=SimpleNamespace(plan_slide=plan))
     monkeypatch.setattr(manager, "_project", lambda *_: SimpleNamespace(canvas_profile=None))
-    monkeypatch.setattr(manager, "_run_dir", lambda *_: "unused")
+    monkeypatch.setattr(manager, "_run_dir", lambda *_: str(tmp_path))
     monkeypatch.setattr(manager, "_read_image", lambda *_: b"image")
     monkeypatch.setattr(manager, "_file_hash", lambda *_: "hash")
-    monkeypatch.setattr(manager, "_read_beats", lambda *_: [])
+    monkeypatch.setattr(manager, "_read_beats", lambda *_: [{"id": "b1", "spoken_text": "有效的语块"}])
     manager._run_plan("j", "p", ["s"], event)
+    assert plans == [True]
     assert not writes
     assert events[-1][0] == ("mark_cancelled" if cancel else "mark_succeeded")
 

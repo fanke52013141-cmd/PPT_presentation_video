@@ -10,7 +10,8 @@ from __future__ import annotations
 from digital_human_contracts import DEFAULT_CIRCLE
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace as dataclass_replace
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, replace as dataclass_replace
 from datetime import datetime
 import json
 import logging
@@ -28,7 +29,7 @@ from artifact_fingerprint import sha256_file, sha256_json
 from database import LocalJob, Project, utc_now_naive
 import invalidation_service
 from pipeline_lifecycle import project_artifact_lock
-from remotion_runner import RemotionRunner
+from remotion_runner import RemotionRunner, RenderProgress
 from render_frame_plan import RENDER_FPS
 from scripts.media_tools import resolve_media_tool
 from tts_artifacts import confirmation_status as tts_confirmation_status
@@ -50,7 +51,8 @@ RENDER_STAGE_LABELS = {
     "validating": "校验项目状态",
     "building_reveal": "构建 Reveal 资源",
     "binding_timeline": "绑定语音时间轴",
-    "building_props": "构建 Remotion 配置",
+    "building_props": "准备画面和音频",
+    "building_bundle": "准备视频渲染组件",
     "rendering": "Remotion 渲染中",
     "digital_human": "合成数字人讲解窗口",
     "validating_color": "校验视频颜色",
@@ -63,12 +65,14 @@ RENDER_STAGE_PROGRESS = {
     "building_reveal": 15,
     "binding_timeline": 28,
     "building_props": 40,
+    "building_bundle": 46,
     "rendering": 52,
-    "digital_human": 74,
+    "digital_human": 92,
     "validating_color": 88,
     "finalizing": 96,
 }
 
+RENDER_HEARTBEAT_SECONDS = 10.0
 RENDER_SUBMISSION_SCHEMA_VERSION = 2
 RENDER_OUTPUT_FPS = RENDER_FPS
 RENDER_OUTPUT_CODEC = "h264"
@@ -208,38 +212,38 @@ class VideoRenderService:
                 "请先在“旁白与音频”步骤试听并确认音频，再开始视频渲染。",
             )
         if not preview:
-            self._validate_annotation_anchors(project, slide_ids)
+            self._validate_annotation_readiness(project, slide_ids)
             self._validate_presenter_readiness(project)
 
     @staticmethod
-    def _validate_annotation_anchors(project: Project, slide_ids: list[str]) -> None:
-        """Reject stale word triggers before scheduling or reusing a render."""
-        from annotation_build import stale_anchor_issues
-        from annotation_store import AnnotationStore, AnnotationStoreDependencies, AnnotationStoreError
-        from canvas_profile_service import get_project_canvas
-        from pipeline_lifecycle import write_json_atomic
+    def _validate_annotation_readiness(project: Project, slide_ids: list[str]) -> None:
+        """Shared, read-only gate before enqueue, reuse and worker startup."""
+        from annotation_readiness import project_annotation_readiness
+        from annotation_store import AnnotationStoreError
         from project_storage import UnsafeProjectPath
 
-        store = AnnotationStore(AnnotationStoreDependencies(write_json_atomic=write_json_atomic))
         try:
-            settings = store.read_settings(project.run_dir)
-            if not settings or not settings.enabled:
-                return
-            profile = get_project_canvas(project)
-            canvas = (profile["width"], profile["height"])
-            for slide_id in slide_ids:
-                page = store.read_page(project.run_dir, slide_id, canvas=canvas)
-                if not page:
-                    continue
-                stale = stale_anchor_issues(store.page_path(project.run_dir, slide_id).parent, page.items)
-                if stale:
-                    raise VideoRenderError(
-                        409, f"页面 {slide_id} 的批注 {stale[0]['annotation_id']} 与当前讲稿不符，请重新选择触发词或手动指定起笔时间。",
-                        repair_actions=[{"action": "review_annotation_anchor", "capability_id": "annotation.slide.get",
-                                         "slide_id": slide_id}],
-                    )
+            result = project_annotation_readiness(project, slide_ids)
         except (AnnotationStoreError, UnsafeProjectPath) as exc:
-            raise VideoRenderError(409, "批注数据不可用，请返回勾画标注检查。") from exc
+            raise VideoRenderError(409, "批注数据不可用，请返回勾画标注检查。",
+                                   repair_actions=[{"action": "inspect_annotations",
+                                                    "capability_id": "annotation.summary.get"}]) from exc
+        if result["can_render"]:
+            return
+        first = result["blocking"][0]
+        sid, reason = first["slide_id"], first["reason"]
+        advice = {
+            "anchor_quote_mismatch": "与当前讲稿不符，请重新选择触发词或手动指定起笔时间",
+            "unconfirmed": "尚未确认，请打开本页核对并应用",
+            "missing_inputs": "缺少讲稿或图像，请补齐后继续",
+            "no_text_layout": "缺少文字布局，请重新识别",
+            "auto_pending": "自动勾画尚未完成，请等待或重新继续",
+            "auto_not_applied": "尚未应用，请重新确认视频中的勾画",
+        }.get(reason, "未完成，请检查或重试这一页")
+        actions = [{"action": "review_annotation_anchor" if reason == "anchor_quote_mismatch" else "review_annotation",
+                    "capability_id": "annotation.slide.get", "slide_id": sid, "reason": reason},
+                   {"action": "inspect_annotations", "capability_id": "annotation.summary.get"}]
+        raise VideoRenderError(409, f"页面 {sid} 的批注{advice}。也可选择不使用勾画再导出。", repair_actions=actions)
 
     def _validate_presenter_readiness(self, project: Project) -> None:
         """Reject an enabled-but-stale presenter before Remotion runs.
@@ -267,7 +271,8 @@ class VideoRenderService:
         try:
             self.validate_submission(project)
         except VideoRenderError as exc:
-            return {"can_submit": False, "blocking": [{"status_code": exc.status_code, "message": str(exc.detail)}]}
+            return {"can_submit": False, "blocking": [{"status_code": exc.status_code, "message": str(exc.detail),
+                                                       **({"repair_actions": exc.repair_actions} if exc.repair_actions else {})}]}
         return {"can_submit": True, "blocking": []}
 
     def start_render(
@@ -284,7 +289,7 @@ class VideoRenderService:
                 raise VideoRenderError(404, f"找不到要预览的页面：{normalized_slide_id}")
             if normalized_slide_id:
                 self.validate_submission(project, preview=True)
-                self._validate_annotation_anchors(project, [normalized_slide_id])
+                self._validate_annotation_readiness(project, [normalized_slide_id])
             else:
                 self.validate_submission(project)
             submission_key = self._submission_key(project, slide_id=normalized_slide_id)
@@ -716,7 +721,7 @@ class VideoRenderService:
             "task_id": task["task_id"],
             "status": task["status"],
             "stage": task.get("stage"),
-            "stage_label": RENDER_STAGE_LABELS.get(task.get("stage") or "", ""),
+            **self._progress_fields(task),
             "started_at": task["started_at"],
             "finished_at": task.get("finished_at"),
             "elapsed_sec": elapsed,
@@ -752,7 +757,8 @@ class VideoRenderService:
             )
             if not project:
                 raise VideoRenderError(404, "项目不存在")
-            self._render_and_publish(db, project, task_id, slide_id, submission_key)
+            with self._render_heartbeat(task_id):
+                self._render_and_publish(db, project, task_id, slide_id, submission_key)
         except generation_control.GenerationStopped:
             self._rollback_failed_render(db, task_id)
             self._write_terminal_safely(project_id, task_id, "cancelled")
@@ -799,6 +805,7 @@ class VideoRenderService:
                 # a source file, while the worker waits for its global slot.
                 if slide_id:
                     self.validate_submission(project, preview=True)
+                    self._validate_annotation_readiness(project, [slide_id])
                 else:
                     self.validate_submission(project)
             output_impacts = snapshot_impacts(project.run_dir, affected=("output",))
@@ -831,6 +838,9 @@ class VideoRenderService:
                 new_changes = any((item["id"], item["generation"]) not in original_changes for item in pending)
                 if new_changes or self._submission_key(project, slide_id=slide_id) != submission_at_start:
                     raise VideoRenderError(409, "渲染期间项目输入已变化；旧成品保留，请检查修改后重新生成。")
+                if submission_key:
+                    self._validate_annotation_readiness(
+                        project, [slide_id] if slide_id else self._read_contract_slide_ids(project.run_dir))
                 generation_control.checkpoint(project_id, "video")
                 render_fingerprint = self.current_render_input_fingerprint(project)
                 visual_settings = self.artifacts.visual_settings(project)
@@ -1271,10 +1281,7 @@ class VideoRenderService:
             "task_id": active["task_id"],
             "status": status,
             "stage": active.get("stage", "rendering"),
-            "stage_label": RENDER_STAGE_LABELS.get(
-                active.get("stage", ""),
-                "",
-            ),
+            **VideoRenderService._progress_fields(active),
             "elapsed_sec": (
                 0.0
                 if queued
@@ -1293,28 +1300,74 @@ class VideoRenderService:
             ),
         }
 
-    def _controlled_stage(self, project_id: str, task_id: str, stage: str) -> None:
+    @contextmanager
+    def _render_heartbeat(self, task_id: str):
+        """Expose service liveness during long subprocesses, not invented frame counts.
+
+        Only real milestones are persisted. A heartbeat is live process state:
+        a recovered or interrupted job must not inherit one after restart.
+        """
+        done = threading.Event()
+
+        def beat() -> None:
+            while not done.is_set():
+                with self._tasks_lock:
+                    task = self._tasks.get(task_id)
+                    if task is None or task.get("status") != "rendering":
+                        return
+                    task["heartbeat_at"] = time.time()
+                done.wait(RENDER_HEARTBEAT_SECONDS)
+
+        monitor = threading.Thread(target=beat, name="video-heartbeat", daemon=True)
+        monitor.start()
+        try:
+            yield
+        finally:
+            done.set()
+            monitor.join()
+
+    @staticmethod
+    def _progress_fields(task: dict[str, Any]) -> dict[str, Any]:
+        active = task.get("status") == "rendering"
+        stage = task.get("stage") or ""
+        beat = task.get("heartbeat_at") if active else None
+        progress = 100 if task.get("status") == "success" else task.get(
+            "progress", RENDER_STAGE_PROGRESS.get(stage, 0),
+        )
+        return {
+            "progress": progress,
+            "stage_label": (
+                task.get("progress_label") if active else None
+            ) or RENDER_STAGE_LABELS.get(stage, ""),
+            "render_progress": task.get("render_progress") if active else None,
+            "heartbeat_at": beat,
+            "heartbeat_age_sec": max(0, round(time.time() - beat, 1)) if beat else None,
+        }
+
+    def _controlled_stage(
+        self, project_id: str, task_id: str, stage: str | RenderProgress,
+    ) -> None:
         generation_control.checkpoint(project_id, 'video')
         self._set_task_stage(task_id, stage)
 
-    def _set_task_stage(
-        self,
-        task_id: str,
-        stage: str,
-    ) -> None:
+    def _set_task_stage(self, task_id: str, stage: str | RenderProgress) -> None:
+        event = stage if isinstance(stage, RenderProgress) else None
+        stage_id = "rendering" if event else stage
+        progress = event.percent if event else RENDER_STAGE_PROGRESS.get(stage_id, 0)
+        detail = {
+            "render_progress": asdict(event) if event else None,
+            "progress_label": event.label if event else None,
+        }
         with self._tasks_lock:
             task = self._tasks.get(task_id)
             if task is not None:
-                task["stage"] = stage
-                task["elapsed_sec"] = round(
-                    time.time() - task["started_at"],
-                    1,
-                )
+                # A fallback may revisit an earlier stage; progress never moves backwards.
+                progress = max(int(task.get("progress") or 0), progress)
+                task.update(stage=stage_id, progress=progress, **detail)
+                task["elapsed_sec"] = round(time.time() - task["started_at"], 1)
         self.job_store.update(
-            task_id,
-            status="running",
-            stage=stage,
-            progress=RENDER_STAGE_PROGRESS.get(stage, 0),
+            task_id, status="running", stage=stage_id, progress=progress,
+            payload_updates=detail,
         )
 
     def _prune_tasks_locked(self) -> None:
@@ -1456,6 +1509,8 @@ class VideoRenderService:
             ),
             "result_artifact_id": job.result_artifact_id,
             "progress": int(job.progress or 0),
+            "render_progress": payload.get("render_progress"),
+            "progress_label": payload.get("progress_label"),
         }
 
     @staticmethod

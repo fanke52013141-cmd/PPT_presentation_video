@@ -21,6 +21,7 @@ from agent_contract.operations import (
     CHECKPOINT_STAGES,
     get_checkpoint,
     operation_from_one_click,
+    pipeline_progress,
     unwrap_one_click_status,
     normalize_status,
 )
@@ -137,6 +138,10 @@ def agent_pipeline_status(
 _SSE_TERMINAL_STATES = frozenset(
     {
         "completed",
+        "succeeded",
+        "success",
+        "cancelled",
+        "interrupted",
         "failed",
         "waiting_for_review",
         "waiting_for_user",
@@ -234,9 +239,7 @@ def _sse_generator(
 
         # Compute aggregate progress from stages
         stage_items = stages if isinstance(stages, list) else []
-        done_count = sum(1 for s in stage_items if s.get("status") == "done")
-        total_count = max(1, len(stage_items))
-        progress = round(done_count / total_count, 4)
+        progress = round(pipeline_progress(status_dict), 4)
 
         snapshot = {
             "project_id": project_id,
@@ -254,7 +257,9 @@ def _sse_generator(
         }
 
         # Send event when something changes
-        fingerprint = (status, current_stage, run_id)
+        fingerprint = (status, current_stage, run_id, progress, tuple(
+            (stage.get("id"), stage.get("status"), stage.get("progress"), stage.get("message"))
+            for stage in stage_items if isinstance(stage, dict)))
         if fingerprint != last_sent:
             yield _sse_event(snapshot, event_name="progress")
             last_sent = fingerprint

@@ -8,6 +8,8 @@ annotation_align / annotation_preview),不复用写死 video_render 的
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 import uuid
 from typing import Any, Callable, Dict, Optional
@@ -25,6 +27,22 @@ __all__ = [
 ANNOTATION_JOB_TYPES = ("annotation_detect", "annotation_plan", "annotation_align", "annotation_preview")
 
 _RETRY_DELAYS_SEC = (0.1, 0.2, 0.4)
+
+
+class AnnotationRequestConflict(ValueError):
+    """A key already belongs to a different submission in this project."""
+
+
+def _keyed_id(project_id, account_id, request_key):
+    scope = json.dumps([account_id, project_id, request_key], ensure_ascii=False)
+    return "annojob_key_" + hashlib.sha256(scope.encode()).hexdigest()
+
+
+def _request_fields(payload):
+    # Only server-normalized inputs are compared. Progress/result metadata is
+    # added later to the same job; it must never invalidate an identical retry.
+    return {k: payload[k] for k in ("slides", "slide_id", "expected_revision", "request_signature")
+            if k in payload}
 
 
 class AnnotationJobPersistenceError(RuntimeError):
@@ -67,13 +85,26 @@ class AnnotationJobStore:
                 self._sleep(_RETRY_DELAYS_SEC[min(attempt, len(_RETRY_DELAYS_SEC) - 1)])
                 continue
             try:
-                # 幂等:相同 project/type/request_key 的活跃或成功任务直接复用
+                # The job PK itself is the uniqueness constraint. Concurrent
+                # submitters race on INSERT; the loser retries by reading the
+                # same row, never scheduling a second worker.
+                identity = f"annojob_{uuid.uuid4().hex[:20]}"
                 if request_key:
-                    existing = self.find_by_request_key(project_id, job_type, request_key, db=db)
+                    account = payload.get("account_id") or "default"
+                    identity = _keyed_id(project_id, account, request_key)
+                    existing = self.find_by_request_key(project_id, job_type, request_key, db=db, account=account)
                     if existing is not None:
+                        previous = existing.get_payload()
+                        wanted = _request_fields(payload)
+                        if "request_signature" not in previous:  # legacy jobs
+                            wanted.pop("request_signature", None)
+                        if existing.job_type != job_type or _request_fields(previous) != wanted:
+                            raise AnnotationRequestConflict("request_key 已绑定其他请求，请检查操作和所选页面")
+                        db.expunge(existing)
+                        existing._annotation_replayed = True
                         return existing
                 job = LocalJob(
-                    id=f"annojob_{uuid.uuid4().hex[:20]}",
+                    id=identity,
                     project_id=project_id,
                     job_type=job_type,
                     status="queued",
@@ -89,6 +120,8 @@ class AnnotationJobStore:
                 db.refresh(job)
                 db.expunge(job)
                 return job
+            except AnnotationRequestConflict:
+                raise
             except Exception as exc:
                 last_error = exc
                 try:
@@ -117,23 +150,24 @@ class AnnotationJobStore:
         request_key: str,
         *,
         db: Optional[Session] = None,
+        account: str = "default",
     ) -> Optional[LocalJob]:
         owned_session = db is None
         session = db or self.session_factory()
         try:
-            rows = (
-                session.query(LocalJob)
-                .filter(
-                    LocalJob.project_id == project_id,
-                    LocalJob.job_type == job_type,
-                )
-                .order_by(LocalJob.created_at.desc())
-                .limit(50)
-                .all()
-            )
+            keyed = session.get(LocalJob, _keyed_id(project_id, account, request_key))
+            if keyed:
+                return keyed
+            # Old installations used random IDs and searched just 50 records.
+            # Match keys exactly even if their job predates that window.
+            rows = (session.query(LocalJob)
+                    .filter(LocalJob.project_id == project_id, LocalJob.job_type == job_type,
+                            ~LocalJob.id.startswith("annojob_key_", autoescape=True),
+                            LocalJob.payload_json.contains(_dump_payload(request_key), autoescape=True))
+                    .order_by(LocalJob.created_at.desc()).yield_per(50))
             for row in rows:
                 payload = row.get_payload()
-                if payload.get("request_key") == request_key and row.status in ("queued", "running", "succeeded"):
+                if payload.get("request_key") == request_key and payload.get("account_id", account) == account:
                     return row
             return None
         finally:
@@ -162,7 +196,7 @@ class AnnotationJobStore:
             },
         )
 
-    def mark_failed(self, job_id: str, message: str, *, retryable: bool = False, detail=None) -> None:
+    def mark_failed(self, job_id: str, message: str, *, retryable: bool = False, detail=None, result=None) -> None:
         safe_items = []
         if isinstance(detail, dict):
             for item in detail.get("items", [])[:60]:
@@ -176,7 +210,7 @@ class AnnotationJobStore:
                 "status": "failed",
                 "error": _sanitize_error(message),
                 "payload_json": _dump_payload({**self._payload_of(job_id), "retryable": retryable,
-                    "error_detail": {"items": safe_items}}),
+                    "error_detail": {"items": safe_items}, **({"result": result} if result else {})}),
             },
         )
 
@@ -237,8 +271,6 @@ class AnnotationJobStore:
 
 
 def _dump_payload(payload: Dict[str, Any]) -> str:
-    import json
-
     return json.dumps(payload, ensure_ascii=False, default=str)
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -100,10 +100,11 @@ def agent_upload_image(
     project_id: str,
     slide_id: str = Form(...),
     file: UploadFile = File(...),
-    disposition: str = Form("keep"),
+    disposition: Literal["keep", "cleanup", "reconfirm"] = Form("keep"),
     expected_version: str = Form(""),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    """For reconfirm, the service checks preview version and exact reviewed PNG bytes."""
     return service.upload_slide_image(
         project_id,
         slide_id,

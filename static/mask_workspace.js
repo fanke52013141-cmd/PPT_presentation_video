@@ -724,6 +724,19 @@ function renderStep5Workspace() {
   
   // 加载当前 Slide 详情
   const slide = manifestData.slides[state.activeSlideIndex];
+  let backgroundNotice = document.getElementById('step5-background-guard-notice');
+  if (!backgroundNotice) {
+    backgroundNotice = document.createElement('p');
+    backgroundNotice.id = 'step5-background-guard-notice';
+    backgroundNotice.className = 'step5-background-guard-notice';
+    backgroundNotice.setAttribute('role', 'status');
+    thumbsContainer.insertAdjacentElement('afterend', backgroundNotice);
+  }
+  const guard = slide?.mask_background_guard;
+  backgroundNotice.hidden = !guard?.message;
+  backgroundNotice.textContent = guard?.message
+    ? `第 ${state.activeSlideIndex + 1} 页上次检测：${guard.message} 若已换图，请重新运行 AI 标注。`
+    : '';
   if (slide) {
     // 设置 Canvas 背景图
     const imgUrl = `/api/projects/${state.currentProject.id}/slides/${slide.slide_id}/image?t=${uuid()}`;

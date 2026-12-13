@@ -56,6 +56,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from scripts.bind_reveal_timeline import bindable_timeline
 from ai_mask_contracts import (
     RAW_SOURCE_CUTOUT_HARD_MIN_CHANNEL,
     REVEAL_PIPELINE_VERSION,
@@ -584,11 +585,19 @@ def compose_slide(
         return layer, alpha, stats
 
     default_duration_sec = float(slide.get("default_duration_sec", 12.0))
-    if not painted_groups:
-        normalized_master, normalized_background_pixel_count = normalize_connected_background(
-            master,
-            background_rgb,
-        )
+    from mask_background_guard import MESSAGE, applied_guard
+
+    background_guard = applied_guard(slide, source_sha256)
+    if not painted_groups or background_guard:
+        if background_guard:
+            # Preserve the artwork pixel for pixel: hiding or lightening a
+            # noisy background on every narration phrase would change the art.
+            normalized_master, normalized_background_pixel_count = master, 0
+        else:
+            normalized_master, normalized_background_pixel_count = normalize_connected_background(
+                master,
+                background_rgb,
+            )
         static_slide_outputs(
             slide_id=slide_id,
             slide_dir=slide_dir,
@@ -601,6 +610,8 @@ def compose_slide(
             input_group_count=len(groups),
             source_sha256=source_sha256,
             normalized_background_pixel_count=normalized_background_pixel_count,
+            warnings=[{"type": "background_leakage", "severity": "warning", "message": MESSAGE}]
+            if background_guard else None,
             build_fingerprint=build_fingerprint,
         )
         publish_slide_outputs(slide_dir, production_slide_dir)
@@ -809,8 +820,33 @@ def _slide_reveal_cache_fingerprint(
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _slide_reveal_cache_valid(production_slide_dir: Path, expected_fingerprint: str) -> bool:
-    if os.environ.get("PPT_STUDIO_REVEAL_CACHE", "1").strip() == "0":
+def scene_inputs_match(slide_dir: Path, slide: dict[str, Any], manifest_canvas: dict[str, Any]) -> bool:
+    """Check the same per-page identity as compose_slide, independent of cache preference.
+
+    A manifest may be re-saved or another page rebuilt without changing this
+    scene. Never follow imported paths here: only check the project's own draft.
+    """
+    draft = slide_dir / "visual_draft.png"
+    if not isinstance(slide, dict) or slide.get("master", draft.name) != draft.name:
+        return False
+    try:
+        canvas = {**DEFAULT_CANVAS, **(manifest_canvas or {}), **(slide.get("canvas") or {})}
+        raw_sha = ""
+        raw = resolve_mask_source_master(draft)
+        if raw is not None:
+            with Image.open(raw) as source:
+                if source.size == (int(canvas["width"]), int(canvas["height"])):
+                    raw_sha = sha256_file(raw)
+        fingerprint = _slide_reveal_cache_fingerprint(slide, canvas, sha256_file(draft), raw_sha)
+        return _slide_reveal_cache_valid(slide_dir, fingerprint, check_cache_switch=False)
+    except (OSError, TypeError, ValueError, KeyError):
+        return False
+
+
+def _slide_reveal_cache_valid(
+    production_slide_dir: Path, expected_fingerprint: str, *, check_cache_switch: bool = True,
+) -> bool:
+    if check_cache_switch and os.environ.get("PPT_STUDIO_REVEAL_CACHE", "1").strip() == "0":
         return False
     report_path = production_slide_dir / "reveal_report.json"
     scene_path = production_slide_dir / "scene.json"
@@ -822,6 +858,9 @@ def _slide_reveal_cache_valid(production_slide_dir: Path, expected_fingerprint: 
         if report.get("pipeline_version") != PIPELINE_VERSION:
             return False
         if report.get("build_fingerprint") != expected_fingerprint:
+            return False
+        timeline = read_json(timeline_path)
+        if not bindable_timeline(timeline, report.get("slide_id")):
             return False
         scene = read_json(scene_path)
         for layer in scene.get("layers") or []:

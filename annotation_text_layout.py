@@ -186,6 +186,7 @@ class TextLayoutBuilder:
         recognize: Callable[[bytes, BaiduOcrEngineConfig], BaiduOcrResult],
         roi: Optional[Sequence[int]] = None,
         force: bool = False,
+        fallback_cache_identity: str | None = None,
         publish: Optional[Callable[[Dict[str, Any], Optional[Dict[str, Any]]], None]] = None,
     ) -> Tuple[Dict[str, Any], bool]:
         """返回 (布局载荷, 是否新识别)。
@@ -200,7 +201,8 @@ class TextLayoutBuilder:
             existing = None
         config = self._deps.ocr_config_provider()
         cache_key = build_ocr_cache_key(image_bytes, config, roi=roi)
-        fallback_identity = self._deps.fallback_cache_identity()
+        fallback_identity = (self._deps.fallback_cache_identity() if fallback_cache_identity is None
+                             else fallback_cache_identity)
         fallback_key = (
             hashlib.sha256(f"{cache_key}:{fallback_identity}:{bool(config.api_key)}".encode()).hexdigest()
             if fallback_identity else ""

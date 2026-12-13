@@ -667,13 +667,69 @@ const CourseTree = (() => {
     // proof that the current edited inputs have been rendered.
     const steps = project.step_status || {};
     const hasCurrentStatus = Object.hasOwn(steps, '8') || Object.values(steps).includes('pending_reconfirmation');
-    if (!hasCurrentStatus && project.latest_output_at && ['video', 'pptx'].includes(project.latest_output_type)) return 100;
+    const hasExport = project.latest_output_at && ['video', 'pptx'].includes(project.latest_output_type);
+    // A deck fulfils the presentation export, never the full-video delivery.
+    const cap = project.latest_output_type === 'pptx' ? 86 : 100;
+    if (!hasCurrentStatus && hasExport) return cap;
     try {
       const completedProgress = calculateVisibleProgress(steps, projectFlowContext(project));
-      return Math.max(0, Math.min(100, Number(completedProgress) || 0));
+      return Math.max(0, Math.min(cap, Number(completedProgress) || 0));
     } catch (_) {
       return 0;
     }
+  }
+
+  function libraryDelivery(project, result = null) {
+    const base = projectProgress(project);
+    const full = result && result.kind !== 'preview';
+    const active = full && ['rendering', 'queued'].includes(result.status);
+    const current = result?.videos?.some(item => item.artifact_state === 'current' && item.url
+      && (item.kind === 'full' || (!item.kind && !item.is_speed_variant)));
+    if (active) {
+      const label = result.status === 'queued' ? 'MP4 排队中' : `MP4 ${Number(result.progress) || 0}%`;
+      return { label, progress: Math.min(base, 86), active: true };
+    }
+    if (current) return { label: 'MP4 已就绪', progress: 100 };
+    if (full && ['error', 'interrupted', 'cancelled'].includes(result.status)) {
+      return { label: result.status === 'error' ? 'MP4 失败' : 'MP4 已停止', progress: Math.min(base, 86) };
+    }
+    if (project.latest_output_type === 'pptx') return { label: '已导出 PPTX', progress: base };
+    if (result && base === 100) return { label: '待生成 MP4', progress: 86 };
+    return { label: '进度', progress: base };
+  }
+
+  // Resolve the distinction between a PPTX, a preview and a current full MP4
+  // only for visible output cards. Do not poll off-screen projects.
+  function watchLibraryDelivery(project, card, display) {
+    if (typeof IntersectionObserver === 'undefined' ||
+        !(project.latest_output_at || Number(project.current_step) === 8)) return;
+    let timer;
+    let visible = false;
+    let fetching = false;
+    const observer = new IntersectionObserver(entries => {
+      visible = entries.some(entry => entry.isIntersecting);
+      clearTimeout(timer);
+      if (!card.isConnected) observer.disconnect();
+      else if (visible) refresh();
+    });
+    async function refresh() {
+      if (!visible || fetching) return;
+      if (!card.isConnected) { observer.disconnect(); return; }
+      fetching = true;
+      try {
+        const data = await API.get(`/api/projects/${encodeURIComponent(project.id)}/steps/8/render-status`, { silent: true });
+        if (!card.isConnected || !visible || !data?.success) return;
+        const delivery = libraryDelivery(project, data);
+        display(delivery);
+        if (delivery.active) timer = setTimeout(refresh, 5000);
+        else observer.disconnect();
+      } catch (_) {
+        // A missing status is not proof that the latest video was delivered.
+      } finally {
+        fetching = false;
+      }
+    }
+    observer.observe(card);
   }
 
   function currentCreationDestination() {
@@ -736,7 +792,6 @@ const CourseTree = (() => {
   function renderLibraryVideoCard(record) {
     const { project } = record;
     const stepInfo = getStepInfo(project);
-    const progress = projectProgress(project);
     const card = document.createElement('article');
     const previewVariant = libraryPreviewVariant(record);
     card.className = `home-library-video-card stitch-video-card group relative bg-surface-card border border-line-border rounded-xl overflow-hidden flex flex-col cursor-pointer animate-fadeInUp ${previewVariant.cardClass}`;
@@ -798,26 +853,30 @@ const CourseTree = (() => {
     // 数字人为可选步骤，不计入 7 段进度（UI 审查 2026-10-06：给 7/8 差异一个解释入口）。
     progressRow.title = '共 7 个必做步骤；数字人讲解为可选步骤，不计入进度';
     const progressLabel = document.createElement('span');
-    progressLabel.textContent = '进度';
     const progressValue = document.createElement('span');
-    const completedSegments = Math.max(0, Math.min(7, Math.round(progress / 100 * 7)));
-    progressValue.textContent = `${completedSegments} / 7`;
     progressRow.append(progressLabel, progressValue);
     const progressTrack = document.createElement('div');
     progressTrack.className = 'home-library-video-progress stitch-video-progress grid grid-cols-7 gap-1 h-1.5 w-full';
-    // 全部必做步骤完成后进度条转为完成绿；未完成时保持鹅黄进度色。
-    progressTrack.classList.toggle('is-complete', completedSegments === 7);
     progressTrack.setAttribute('role', 'progressbar');
     progressTrack.setAttribute('aria-label', `${project.name} 完成进度`);
     progressTrack.setAttribute('aria-valuemin', '0');
     progressTrack.setAttribute('aria-valuemax', '100');
-    progressTrack.setAttribute('aria-valuenow', String(progress));
-    for (let index = 0; index < 7; index += 1) {
-      const segment = document.createElement('span');
-      segment.className = `stitch-progress-segment rounded-full ${index < completedSegments ? 'is-complete progress-bar-fill' : 'bg-neutral-200'}`;
-      segment.title = `步骤 ${index + 1}${index < completedSegments ? '：已完成' : '：未完成'}`;
-      progressTrack.appendChild(segment);
+    const segments = Array.from({ length: 7 }, () => document.createElement('span'));
+    segments.forEach(segment => progressTrack.appendChild(segment));
+    function displayDelivery({ progress, label }) {
+      const done = Math.max(0, Math.min(7, Math.round(progress / 100 * 7)));
+      progressLabel.textContent = label;
+      progressValue.textContent = `${done} / 7`;
+      progressTrack.classList.toggle('is-complete', done === 7);
+      progressTrack.setAttribute('aria-valuetext', `${label}，${done} / 7`);
+      progressTrack.setAttribute('aria-valuenow', String(progress));
+      segments.forEach((segment, index) => {
+        segment.className = `stitch-progress-segment rounded-full ${index < done ? 'is-complete progress-bar-fill' : 'bg-neutral-200'}`;
+        segment.title = `步骤 ${index + 1}${index < done ? '：已完成' : '：未完成'}`;
+      });
     }
+    displayDelivery(libraryDelivery(project));
+    watchLibraryDelivery(project, card, displayDelivery);
 
     const progressBlock = document.createElement('div');
     progressBlock.className = 'stitch-video-progress-block mt-3 space-y-1.5';

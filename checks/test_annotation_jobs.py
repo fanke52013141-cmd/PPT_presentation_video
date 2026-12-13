@@ -499,3 +499,57 @@ def test_alignment_keeps_individual_results_and_sanitized_reasons(manager, store
         assert [row["status"] for row in rows] == ["aligned", "failed", "aligned"]
         assert "脱敏" in rows[1]["error"]
         assert (root / "slide_003" / "word_alignment.json").is_file()
+
+
+def test_annotation_request_key_scope_order_replay_and_original_job(manager, store, clean_jobs):
+    from annotation_job_store import AnnotationRequestConflict
+
+    first, created = manager.submit_detect("annojobtest1", _targets(), request_key="replay-61")
+    assert created
+    assert _wait_terminal(store, first.id).status == "succeeded"
+    for _ in range(52):
+        store.create("annojobtest1", job_type="annotation_detect", payload={"slides": []})
+    replay, created = manager.submit_detect("annojobtest1", _targets(), request_key="replay-61")
+    assert replay.id == first.id and not created
+    with pytest.raises(AnnotationRequestConflict):
+        manager.submit_detect("annojobtest1", _targets(image=b"new"), request_key="replay-61")
+    with pytest.raises(AnnotationRequestConflict):
+        manager.submit_plan("annojobtest1", ["slide_001"], request_key="replay-61")
+    other = store.create("other-project", job_type="annotation_detect",
+                         payload={"slides": []}, request_key="replay-61")
+    assert other.id != first.id
+    with SessionLocal() as db:
+        db.query(LocalJob).filter(LocalJob.id == other.id).delete()
+        db.commit()
+
+
+def test_concurrent_key_claim_replays_once_even_on_failed_job(store, clean_jobs):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(2)
+    def claim(_):
+        barrier.wait(3)
+        return store.create("annojobtest1", job_type="annotation_plan",
+                            payload={"slides": [{"slide_id": "slide_001"}]}, request_key="concurrent")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = list(pool.map(claim, range(2)))
+    assert jobs[0].id == jobs[1].id
+    assert sum(bool(getattr(j, "_annotation_replayed", False)) for j in jobs) == 1
+    store.mark_failed(jobs[0].id, "timeout")
+    replay = store.create("annojobtest1", job_type="annotation_plan",
+                          payload={"slides": [{"slide_id": "slide_001"}]}, request_key="concurrent")
+    assert (replay.id, replay.status) == (jobs[0].id, "failed")
+
+
+def test_old_random_key_not_limited_to_recent_jobs(store, clean_jobs):
+    import json
+
+    with SessionLocal() as db:
+        db.add(LocalJob(id="annojob_a0b2", project_id="annojobtest1", job_type="annotation_plan",
+                        status="succeeded", payload_json=json.dumps({"request_key": "old", "slides": []})))
+        db.add_all([LocalJob(id=f"annojob_later{i}", project_id="annojobtest1",
+                             job_type="annotation_plan", status="succeeded") for i in range(54)])
+        db.commit()
+    assert store.create("annojobtest1", job_type="annotation_plan",
+                        payload={"slides": []}, request_key="old").id == "annojob_a0b2"

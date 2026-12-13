@@ -189,3 +189,76 @@ def test_active_jobs_remove_delete_advice_without_changing_job_state(api, projec
     assert "project.delete" not in {action["capability_id"] for action in observed["allowed_actions"]}
     with SessionLocal() as db:
         assert db.get(LocalJob, identity).status == "running"
+
+
+def test_draft_blocked_before_enqueue_and_skipping_preserves_it(api, ready_artifacts):
+    from checks.test_annotation_routes import MANUAL_REGION_ITEM
+    from checks.agent.test_full_workflow_mocked import _png_bytes
+    from database import LocalJob, SessionLocal
+    from tts_artifacts import confirmation_path, build_confirmation_payload
+    from visual_provenance import write_visual_provenance
+    import wave
+
+    pid, root = ready_artifacts
+    directory = root / "slides/slide_1"
+    (directory / "narration_beats.json").write_text(json.dumps({"beats": [{"id": "b", "spoken_text": "hello"}]}))
+    (directory / "audio_timeline.json").write_text(json.dumps({"duration": 2, "duration_sec": 2,
+        "audio_content_duration_sec": 2, "segments": [{"id": "b", "text": "hello", "start": 0, "end": 1}]}))
+    with wave.open(str(directory / "voice.mp3"), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16000)
+        wav.writeframes(bytes(64000))
+    (directory / "subtitles.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n")
+    image = directory / "visual_draft.png"
+    image.write_bytes(_png_bytes())
+    write_visual_provenance(root, "slide_1", image_path=image, provider="manual_upload",
+                            source_type="local_upload", source_bytes=image.read_bytes())
+    confirmation_path(root).write_text(json.dumps(
+        build_confirmation_payload(root, ["slide_1"], confirmation_mode="test_hash_fixture")))
+    base = f"/api/projects/{pid}/annotations"
+    enabled = api.put(base + "/settings", json={"expected_revision": 1, "enabled": True})
+    assert enabled.status_code == 200 and enabled.json()["decision"] == "none"
+    draft = api.patch(base + "/slides/slide_1", json={
+        "expected_revision": 0, "operations": [{"op": "add", "item": MANUAL_REGION_ITEM}],
+    })
+    assert draft.status_code == 200, draft.text
+    annotations = root / "slides/slide_1/annotations.json"
+    stored = annotations.read_bytes()
+    checks = ("pptx.readiness", "subtitles.readiness")
+    separate = [invoke(api, name, {"project_id": pid}).json() for name in checks]
+    assert all(check["ready"] for check in separate), separate
+    blocked = state(api, pid)
+    assert not blocked["render_submission"]["can_submit"]
+    assert "video.render" not in {action["capability_id"] for action in blocked["allowed_actions"]}
+    rejected = invoke(api, "video.render", {"project_id": pid})
+    assert rejected.status_code == 409, rejected.text
+    repair = rejected.json()["error"]["details"]["repair_actions"][0]
+    assert repair["slide_id"] == "slide_1" and repair["reason"] == "unconfirmed"
+    with SessionLocal() as db:
+        assert not db.query(LocalJob).filter(LocalJob.project_id == pid, LocalJob.job_type == "video_render").first()
+    skipped = api.put(base + "/settings", json={"expected_revision": 2, "enabled": False})
+    assert skipped.status_code == 200 and skipped.json()["decision"] == "no_annotations"
+    assert state(api, pid)["render_submission"]["can_submit"]
+    assert [invoke(api, name, {"project_id": pid}).json() for name in checks] == separate
+    assert annotations.read_bytes() == stored
+
+
+def test_unfinished_auto_scope_blocks_only_targeted_pages_and_is_read_only(api, ready_artifacts):
+    from pipeline_lifecycle import write_json_atomic
+    from annotation_readiness import project_annotation_readiness
+    from database import Project, SessionLocal
+
+    pid, root = ready_artifacts
+    (root / "planning/annotation_settings.json").unlink()
+    write_json_atomic(root / "planning/annotation_auto_scope.json", {"version": 1, "phase": "incomplete",
+        "pages": {"slide_1": {"state": "failed", "reason": "missing_inputs"}}})
+    before = snapshot(root)
+    observed = state(api, pid)
+    assert not observed["render_submission"]["can_submit"]
+    assert observed["render_submission"]["annotation_readiness"]["blocking"] == [
+        {"slide_id": "slide_1", "reason": "missing_inputs"}]
+    with SessionLocal() as db:
+        assert project_annotation_readiness(db.get(Project, pid), ["unrelated"])["can_render"]
+    assert invoke(api, "video.render", {"project_id": pid}).status_code == 409
+    assert snapshot(root) == before

@@ -184,21 +184,32 @@ def _validate_confirm_images(project: Any) -> list[str]:
     ]
     if actual != slide_ids(project) or not actual:
         return ["reveal_manifest_slide_set_mismatch"]
-    return _validate_static_scene_assets(project)
+    return static_scene_issues(project)
 
 
-def _validate_static_scene_assets(project: Any) -> list[str]:
+def static_scene_issues(project: Any) -> list[str]:
+    from tts_scene_preflight import has_bindable_timeline
+
     root = run_dir(project)
-    source_mtime = max([
-        mtime(root / "reveal_manifest.json"),
-        *(mtime(root / "slides" / slide_id / "visual_draft.png") for slide_id in slide_ids(project)),
-    ])
+    manifest_path = root / "reveal_manifest.json"
+    manifest = read_json(manifest_path, {})
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("slides"), list):
+        return ["reveal_manifest_slide_set_mismatch"]
+    by_id = {s.get("slide_id"): s for s in manifest["slides"] if isinstance(s, dict)}
     missing_or_stale: list[str] = []
     for slide_id in slide_ids(project):
         slide_root = root / "slides" / slide_id
         outputs = [slide_root / "scene.json", slide_root / "animation_timeline.json", slide_root / "reveal_report.json"]
-        if any(not path.is_file() or mtime(path) < source_mtime for path in outputs):
+        if any(not path.is_file() for path in outputs) or not has_bindable_timeline(project, slide_id):
             missing_or_stale.append(slide_id)
+            continue
+        source_mtime = max(mtime(manifest_path), mtime(slide_root / "visual_draft.png"))
+        if any(mtime(path) < source_mtime for path in outputs):
+            # Rebuilding one page re-saves the shared manifest. A cache hit on
+            # another page preserves its older timestamps, not stale content.
+            from scripts.build_reveal_scene import scene_inputs_match
+            if not scene_inputs_match(slide_root, by_id.get(slide_id), manifest.get("canvas")):
+                missing_or_stale.append(slide_id)
     return [] if not missing_or_stale else [f"static_scene_assets_stale:{','.join(missing_or_stale)}"]
 
 
@@ -240,16 +251,22 @@ def _validate_tts(project: Any) -> list[str]:
 def _validate_annotation(project: Any) -> list[str]:
     if get_config_value(project, "automation.annotation_annotation", False) is not True:
         return []
-    settings_path = run_dir(project) / "planning" / "annotation_settings.json"
-    settings = read_json(settings_path, {})
-    if not isinstance(settings, dict):
-        return ["annotation_not_enabled"]
-    if settings.get("decision") == "no_annotations":
+    from annotation_auto_state import explicitly_off
+    from annotation_readiness import project_annotation_readiness
+    from annotation_store import AnnotationStoreError
+
+    settings = read_json(run_dir(project) / "planning" / "annotation_settings.json", {})
+    if isinstance(settings, dict) and explicitly_off(settings):
         return []
-    if settings.get("enabled") is not True:
+    try:
+        state = project_annotation_readiness(project, slide_ids(project))
+    except (AnnotationStoreError, ValueError):
+        return ["annotation_state_unavailable"]
+    if not state["can_render"]:
+        return [f"annotation_not_ready:{row['slide_id']}:{row['reason']}" for row in state["blocking"]]
+    if not state.get("auto_scope") and (not isinstance(settings, dict) or settings.get("enabled") is not True):
         return ["annotation_not_enabled"]
     return []
-
 
 VALIDATORS: dict[str, Callable[[Any], list[str]]] = {
     "preflight": _validate_preflight,
@@ -284,7 +301,8 @@ def _project_state_reasons(project: Any, stage_id: str) -> list[str]:
         if get_config_value(project, "automation.annotation_annotation", False) is not True:
             return []
         settings = read_json(run_dir(project) / "planning" / "annotation_settings.json", {})
-        if isinstance(settings, dict) and settings.get("decision") == "no_annotations":
+        from annotation_auto_state import explicitly_off
+        if isinstance(settings, dict) and explicitly_off(settings):
             return []
     get_status = getattr(project, "get_step_status", None)
     if not callable(get_status):

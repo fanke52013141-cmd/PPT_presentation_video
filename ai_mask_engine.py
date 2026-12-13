@@ -31,6 +31,8 @@ from ai_mask_contracts import (  # noqa: F401 (AI_MASK_VISION_TIMEOUT_SEC is re-
 # still import, configure and run the rest of the pipeline.
 from ai_mask_doclayout import normalize_device_mode
 from pipeline_lifecycle import write_json_atomic
+from mask_background_guard import mark_background_guard
+from ai_mask_result import slide_result
 import generation_governor
 
 
@@ -274,7 +276,6 @@ def _is_timeout(capabilities: Any, exc: BaseException) -> bool:
 
 from ai_mask_manifest_apply import (
     _apply,
-    _review_issues,
 )
 
 
@@ -295,11 +296,6 @@ def _select_contract_slides(
     if not selected:
         raise ValueError("AI Mask slide_ids 不能为空")
     return selected
-
-
-def _layout_detection_summary(record: dict[str, Any]) -> dict[str, Any]:
-    """Compact the layout record for logs: timings already live in ``timing_ms``."""
-    return {key: value for key, value in record.items() if key != "elapsed_ms"}
 
 
 def _detect_layout(
@@ -460,13 +456,16 @@ def _annotate_project(
         )
         element_list = elements.get("elements", []) + elements.get("residual_elements", [])
         manifest_slide = manifest_slides_by_id.get(slide_id, {})
-        fallback = _fallback_match(slide, element_list, manifest_slide)
+        background_risk = elements.get("background_guard")
+        fallback = {} if background_risk else _fallback_match(slide, element_list, manifest_slide)
         stage_ms["object_prepare"] = _elapsed_ms(prepare_started)
         return {
             "slide": slide,
             "slide_id": slide_id,
             "slide_dir": slide_dir,
             "image_path": image_path,
+            "master_image_path": master_image_path,
+            "background_risk": background_risk,
             "mask_source": mask_source,
             "elements": elements,
             "element_list": element_list,
@@ -662,6 +661,14 @@ def _annotate_project(
 
     def process_slide(slide: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         item = prepare_slide(slide)
+        if item["background_risk"]:
+            item["vision_status"] = "skipped_background_leakage"
+            return item, {
+                "matching_method": "background_guard",
+                "matches": [],
+                "warnings": [],
+                "quality": {},
+            }
         completed = match_slide(item)
         return item, completed
 
@@ -703,11 +710,23 @@ def _annotate_project(
     total_skipped = 0
     quality_passed = True
     review_issues: list[dict[str, Any]] = []
+    whole_page_slide_ids: list[str] = []
+    protected_background_slide_ids: list[str] = []
     for item in prepared:
         slide_id = item["slide_id"]
         match = matches[slide_id]
         apply_mark = time.perf_counter()
-        applied = _apply(manifest, item["slide"], item["elements"], match, settings)
+        mslide = manifest_slides_by_id.get(slide_id)
+        background_notice = mark_background_guard(mslide, item["background_risk"], item["master_image_path"])
+        if background_notice:
+            if background_notice["disposition"] == "preserved_manual":
+                protected_background_slide_ids.append(slide_id)
+            else:
+                whole_page_slide_ids.append(slide_id)
+            match["warnings"] = [background_notice]
+            applied = {"updated": 0, "skipped": 0}
+        else:
+            applied = _apply(manifest, item["slide"], item["elements"], match, settings)
         item["stage_ms"]["apply"] = _elapsed_ms(apply_mark)
         _write_json(item["slide_dir"] / "auto_mask" / "auto_match.json", match)
         _write_json(item["slide_dir"] / "auto_mask" / "semantic_quality_report.json", {
@@ -723,39 +742,18 @@ def _annotate_project(
         unmatched_group_count = len(match.get("unmatched_groups", []))
         total_unmatched_groups += unmatched_group_count
         slide_quality = match.get("quality", {}) if isinstance(match.get("quality"), dict) else {}
-        quality_passed = quality_passed and bool(slide_quality.get("passed"))
-        semantic_quality = match.get("semantic_quality", {}) if isinstance(match.get("semantic_quality"), dict) else {}
-        slide_review_issues = [{"slide_id": slide_id, **issue} for issue in _review_issues(match)]
-        review_issues.extend(slide_review_issues)
-        slides_out.append({
-            "slide_id": slide_id,
-            "mask_source": item["mask_source"],
-            "detected_element_count": len(item["element_list"]),
-            "residual_component_count": len(item["elements"].get("residual_elements", [])),
-            "matched_group_count": len(match.get("matches", [])),
-            "updated_group_count": applied["updated"],
-            "skipped_group_count": applied["skipped"],
-            "unmatched_element_count": len(match.get("unmatched_elements", [])),
-            "unmatched_group_count": unmatched_group_count,
-            "matching_method": match.get("matching_method"),
-            "quality": slide_quality,
-            "semantic_quality": semantic_quality,
-            "warnings": match.get("warnings", []),
-            "review_required": bool(slide_review_issues),
-            "review_issues": slide_review_issues,
-            "layout_detection": _layout_detection_summary(item["layout_detection"]),
-            "vision_status": item.get("vision_status", "ok"),
-            "vision_request_count": int(item.get("vision_request_count", 0) or 0),
-            "vision_total_tokens": int(item.get("vision_total_tokens", 0) or 0),
-            "segmentation_engine": str(item.get("segmentation_engine") or ENGINE_DETERMINISTIC),
-            "snap_diagnostics": dict(item.get("snap_diagnostics") or {}),
-            "cache_hit": bool(item["elements"].get("cache_hit")),
-            "timing_ms": dict(item["stage_ms"]),
-        })
+        quality_passed = quality_passed and bool(
+            (background_notice and background_notice["disposition"] == "whole_page")
+            or slide_quality.get("passed")
+        )
+        result = slide_result(item, match, applied, background_notice, slide_quality)
+        review_issues.extend(result["review_issues"])
+        slides_out.append(result)
     # ``complete`` remains a backward-compatible processing signal.  Consumers
     # must use ``quality_status`` to distinguish a clean result from a usable
     # result that still needs human review.
-    complete = total_updated > 0 and len(slides_out) > 0
+    guarded_count = len(whole_page_slide_ids) + len(protected_background_slide_ids)
+    complete = bool(slides_out) and (total_updated > 0 or guarded_count == len(slides_out))
     if not complete:
         quality_status = "failed"
     elif quality_passed and not review_issues:
@@ -786,6 +784,8 @@ def _annotate_project(
         "review_issues": review_issues,
         "layout_status_counts": layout_status_counts,
         "quota_wait_timeout_slide_ids": list(quota_timeout_slide_ids),
+        "whole_page_slide_ids": list(whole_page_slide_ids),
+        "protected_background_slide_ids": list(protected_background_slide_ids),
         "timing_ms": stage_totals,
         "scope_slide_ids": [item["slide_id"] for item in prepared],
         "mask_sources": {
@@ -807,6 +807,8 @@ def _annotate_project(
         "review_issues": review_issues,
         "layout_status_counts": layout_status_counts,
         "quota_wait_timeout_slide_ids": list(quota_timeout_slide_ids),
+        "whole_page_slide_ids": list(whole_page_slide_ids),
+        "protected_background_slide_ids": list(protected_background_slide_ids),
         "timing_ms": stage_totals,
         "slides": slides_out,
         "manifest_path": str(run_dir / "reveal_manifest.json"),

@@ -8,7 +8,7 @@ the heterogeneous task_id / job_id / run_id patterns with a single model.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -68,7 +68,18 @@ def unwrap_one_click_status(result: dict[str, Any]) -> dict[str, Any]:
     return result if isinstance(result, dict) else {}
 
 
-class OperationResult(BaseModel):
+class AnnotationBatchOutcome(BaseModel):
+    """Optional additive business view; never replaces an operation status."""
+
+    outcome: Optional[Literal["completed", "partial", "blocked", "failed", "cancelled", "interrupted"]] = Field(
+        None, description="批注任务业务结局；status 仅表示工作线程状态，不能代替逐页验收")
+    retry_slide_ids: list[str] = Field(default_factory=list, description="仅重新提交这些未执行或失败页，使用新请求键")
+    blocked_slide_ids: list[str] = Field(default_factory=list, description="须先补足素材的页面")
+    review_slide_ids: list[str] = Field(default_factory=list, description="已有待核候选，不可盲目重跑")
+    page_outcomes: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class OperationResult(AnnotationBatchOutcome):
     """Unified long-running operation result."""
 
     operation_id: str
@@ -86,6 +97,7 @@ class OperationResult(BaseModel):
     raw_status: str = ""
     cancellation_supported: bool = False
     cancellation_requested: bool = False
+    render_progress: Optional[dict[str, Any]] = Field(None, description="视频任务实际阶段、完成/总页数、复用页数与降级原因")
 
 
 class OperationListRequest(BaseModel):
@@ -155,6 +167,28 @@ def get_checkpoint(checkpoint: str) -> dict[str, str]:
     return CHECKPOINT_STAGES[checkpoint]
 
 
+def pipeline_progress(status_dict: dict[str, Any]) -> float:
+    """One fraction for both SSE (0–1) and operation/status (0–100)."""
+    import math
+
+    if normalize_status(status_dict.get("status", "")) == OperationStatus.succeeded:
+        return 1.0
+    stages = status_dict.get("stages") or []
+    if not stages:
+        return 0.0
+    done = 0.0
+    for stage in stages:
+        if not isinstance(stage, dict):
+            continue
+        if stage.get("status") in {"done", "succeeded", "completed"}:
+            done += 1.0
+        elif stage.get("status") in {"running", "rendering", "in_progress"}:
+            value = stage.get("progress")
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                done += max(0.0, min(1.0, value))
+    return min(0.9999, done / len(stages))
+
+
 def operation_from_one_click(status_dict: dict[str, Any], project_id: str) -> OperationResult:
     """Convert a one-click orchestrator status dict to unified OperationResult."""
     status_dict = unwrap_one_click_status(status_dict)
@@ -166,23 +200,19 @@ def operation_from_one_click(status_dict: dict[str, Any], project_id: str) -> Op
 
     blocking_errors: list[str] = []
     warnings: list[str] = []
-    progress = 0
+    progress = int(pipeline_progress(status_dict) * 100)
+    message = str(status_dict.get("message") or "")
     for stage in stages:
         if isinstance(stage, dict):
+            if (op_status == OperationStatus.running and stage.get("id") == current_stage
+                    and stage.get("message")):
+                message = str(stage["message"])
             errs = stage.get("blocking_errors", [])
             if isinstance(errs, list):
                 blocking_errors.extend(str(e) for e in errs if e)
             warns = stage.get("warnings", [])
             if isinstance(warns, list):
                 warnings.extend(str(w) for w in warns if w)
-
-    # Calculate progress from completed stages
-    if stages:
-        completed = sum(
-            1 for s in stages
-            if isinstance(s, dict) and s.get("status") in {"done", "succeeded", "completed"}
-        )
-        progress = int(completed / len(stages) * 100)
 
     if status_dict.get("interrupted"):
         op_status = OperationStatus.interrupted
@@ -198,7 +228,7 @@ def operation_from_one_click(status_dict: dict[str, Any], project_id: str) -> Op
         status=op_status,
         stage=current_stage,
         progress=progress,
-        message=status_dict.get("message", ""),
+        message=message,
         blocking_errors=blocking_errors,
         warnings=warnings,
         artifacts=[{"url": str(status_dict["video"]["url"]), "artifact_type": "video"}]

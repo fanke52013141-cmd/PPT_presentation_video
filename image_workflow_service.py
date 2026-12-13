@@ -35,7 +35,6 @@ from ai_mask_contracts import (
     seal_mask_source_pair,
 )
 from ai_provider_service import (
-    enforce_white_image_region,
     is_minimal_generations_image_provider,
     is_toapis_image_provider,
     normalize_image_size,
@@ -55,13 +54,17 @@ from image_generation_retry import (
     decide_retry,
 )
 from canvas_profile_service import get_canvas_profile, get_project_canvas
-from artifact_fingerprint import sha256_file, sha256_json
+from artifact_fingerprint import sha256_bytes, sha256_file, sha256_json
 from runtime_credential_values import (
     connection_value as _connection_value,
     credential_value as _credential_value,
     redact_runtime_secrets as _redact_runtime_secrets,
 )
 from image_change_preview import preview_image_change
+from image_originals import original_metadata, preserve_original, verified_original
+# Retain the Step 3 dependency name; this implementation fits *both* working
+# canvases into the available space, rather than overwriting the caption band.
+from image_layout_service import fit_canvas_above_subtitles as enforce_white_image_region
 from image_style_anchor import (
     auto_slide1_style_anchor_path as _auto_slide1_style_anchor_path,
     auto_style_anchor_enabled as _auto_style_anchor_enabled,
@@ -80,7 +83,7 @@ import invalidation_service
 import generation_governor
 from artifact_registry import record_artifact, remove_artifact_record
 from pipeline_lifecycle import project_artifact_lock, read_json_file as read_json_artifact, write_json_atomic
-from project_storage import slide_file as storage_slide_file
+from project_storage import safe_child, slide_file as storage_slide_file
 from project_style_reference_service import (
     can_send_project_references,
     profile_style_prompt,
@@ -95,6 +98,7 @@ from ip_character_service import (
 )
 from visual_contract_service import normalize_visual_type
 from visual_provenance import (
+    PROVENANCE_SCHEMA_VERSION,
     promote_candidate_provenance,
     provenance_path as visual_provenance_path,
     validate_visual_provenance_set,
@@ -191,7 +195,17 @@ def archive_current_slide_image(
 def get_slide_image_change_preview(project_id: str, slide_id: str, db: Session) -> dict[str, Any]:
     project = project_or_404(db, project_id)
     current_slide_file_or_404(project, slide_id, "visual_draft.png")
-    return {"success": True, **preview_image_change(project.run_dir, slide_id)}
+    with reveal_lock_for(project):
+        preview = preview_image_change(project.run_dir, slide_id)
+        slide = _find_contract_slide_for_qa(project, slide_id) or {}
+        return {
+            "success": True, **preview,
+            "review_title": str(slide.get("main_title") or slide.get("slide_title") or ""),
+            "review_text": [
+                str(group.get("display_text") or group.get("visible_text") or group.get("visual_anchor") or "")
+                for group in (slide.get("visual_groups") or []) if isinstance(group, dict)
+            ],
+        }
 
 
 def _check_image_change_choice(
@@ -207,7 +221,7 @@ def _check_image_change_choice(
 def _image_recovery_dir(project: Any, slide_id: str, archive_id: str) -> Path:
     if not re.fullmatch(rf"{re.escape(slide_id)}-[0-9a-f]{{32}}", archive_id):
         raise HTTPException(status_code=400, detail="图片归档编号无效")
-    archive = Path(project.run_dir) / "recovery" / "images" / archive_id
+    archive = safe_child(project.run_dir, "recovery", "images", archive_id)
     if not archive.is_dir():
         raise HTTPException(status_code=404, detail="图片归档不存在")
     metadata = read_json_artifact(archive / "archive.json")
@@ -219,11 +233,11 @@ def _image_recovery_dir(project: Any, slide_id: str, archive_id: str) -> Path:
 def list_slide_image_recovery(project_id: str, slide_id: str, db: Session) -> dict[str, Any]:
     project = project_or_404(db, project_id)
     image_path = Path(current_slide_file_or_404(project, slide_id, "visual_draft.png"))
-    root = Path(project.run_dir) / "recovery" / "images"
+    root = safe_child(project.run_dir, "recovery", "images")
     items = []
     if root.is_dir():
         for archive in sorted(root.glob(f"{slide_id}-*"), reverse=True):
-            if not archive.is_dir() or not re.fullmatch(rf"{re.escape(slide_id)}-[0-9a-f]{{32}}", archive.name):
+            if archive.is_symlink() or not archive.is_dir() or not re.fullmatch(rf"{re.escape(slide_id)}-[0-9a-f]{{32}}", archive.name):
                 continue
             metadata = read_json_artifact(archive / "archive.json")
             if not isinstance(metadata, dict) or metadata.get("slide_id") != slide_id:
@@ -234,6 +248,7 @@ def list_slide_image_recovery(project_id: str, slide_id: str, db: Session) -> di
                 "archive_id": archive.name,
                 "created_at": metadata.get("created_at"),
                 "image_sha256": metadata.get("image_sha256"),
+                "original": original_metadata(project.run_dir, archive),
                 "mask_groups": len(mask.get("groups") or []) if isinstance(mask, dict) else 0,
                 "annotation_items": len(annotations.get("items") or []) if isinstance(annotations, dict) else 0,
             })
@@ -241,8 +256,9 @@ def list_slide_image_recovery(project_id: str, slide_id: str, db: Session) -> di
         "success": True,
         "slide_id": slide_id,
         "current_image_sha256": sha256_file(image_path),
+        "original": original_metadata(project.run_dir, image_path.parent) if image_path.is_file() else None,
         "version": preview_image_change(project.run_dir, slide_id)["version"],
-        "items": items,
+        "items": sorted(items, key=lambda row: str(row.get("created_at") or ""), reverse=True),
     }
 
 
@@ -579,7 +595,7 @@ def _enforce_project_subtitle_safe_zone(
     *,
     source: str,
     audit_report: dict[str, Any] | None = None,
-) -> None:
+) -> bool:
     """Fit generated body content before enforcing the required caption band."""
     canvas = get_project_canvas(project)
     requires_safe_zone = _project_requires_subtitle_safe_zone(project)
@@ -630,7 +646,7 @@ def _enforce_project_subtitle_safe_zone(
             source,
             slide_id,
         )
-        return
+        return False
     if source == "generated" and needs_fit:
         from image_layout_service import fit_generated_body_to_safe_area
 
@@ -642,34 +658,14 @@ def _enforce_project_subtitle_safe_zone(
     safe_zone = canvas.get("subtitle_safe_zone") or get_canvas_profile(
         getattr(project, "canvas_profile", None)
     )["subtitle_safe_zone"]
-    subtitle_report = enforce_white_image_region(
+    adjusted = enforce_white_image_region(
         image_path,
         top=safe_zone["top"],
         bottom=safe_zone["bottom"],
     )
-    # The raw sidecar must stay a pixel-exact superset of the master: keep the
-    # locked caption band cleared in both files or the pair diverges.
-    raw_path = mask_source_raw_path(Path(image_path))
-    if raw_path.exists():
-        enforce_white_image_region(
-            str(raw_path),
-            top=safe_zone["top"],
-            bottom=safe_zone["bottom"],
-        )
-    if subtitle_report["nonwhite_ratio"] > 0.005:
-        logger.warning(
-            "%s image entered locked subtitle-safe zone: slide=%s ratio=%.4f; region was cleared",
-            source.capitalize(),
-            slide_id,
-            subtitle_report["nonwhite_ratio"],
-        )
-    else:
-        logger.info(
-            "Subtitle-safe zone enforced for %s image: slide=%s ratio=%.4f",
-            source,
-            slide_id,
-            subtitle_report["nonwhite_ratio"],
-        )
+    if adjusted:
+        logger.info("Fitted %s image above subtitles without clipping: slide=%s", source, slide_id)
+    return bool(adjusted)
 
 
 def _image_reference_capability(
@@ -2463,10 +2459,10 @@ def _generate_slide_image_impl(
                         keep_derivatives = _check_image_change_choice(
                             project, slide_id, disposition, expected_version,
                         )
-                    if not preview:
                         archive_current_slide_image(
                             project, slide_id, keep_derivatives=keep_derivatives,
                         )
+                    preserve_original(project.run_dir, img_bytes)
                     os.replace(save_path, live_path)
                     rename_mask_source_pair(Path(save_path), live_path)
                     write_visual_provenance(
@@ -2639,6 +2635,40 @@ def finalize_generated_images(
     return {"success": True, "slide_ids": normalized_ids}
 
 
+def _confirm_existing_image(
+    project: Any, slide_id: str, image_path: Path, content: bytes, expected_version: str | None,
+) -> dict[str, Any]:
+    """Adopt the exact, reviewed bitmap without laundering a changed file or provider.
+
+    A version also covers the current storyboard, not just the old pixels.
+    Never rescale an already fitted draft, invent an original, or discard
+    geometry, annotations or the input provider's evidence on confirmation.
+    """
+    if not expected_version:
+        raise HTTPException(428, detail="请先核对图片与当前分镜")
+    with reveal_lock_for(project):
+        _check_image_change_choice(project, slide_id, "keep", expected_version)
+        path = visual_provenance_path(project.run_dir, slide_id)
+        record = read_json_artifact(path)
+        status = visual_provenance_status(project.run_dir, slide_id)
+        digest = visual_slide_contract_hash(project.run_dir, slide_id)
+        if (
+            not digest or status.get("reason") != "contract_hash_changed"
+            or not isinstance(record, dict) or record.get("slide_id") != slide_id
+            or sha256_bytes(content) != sha256_file(image_path)
+        ):
+            raise HTTPException(409, detail="图片或来源已变化，请重新核对或上传原图")
+        record.update({
+            "schema_version": PROVENANCE_SCHEMA_VERSION,
+            "contract_slide_sha256": digest,
+            "contract_sha256": sha256_file(safe_child(project.run_dir, "planning", "visual_contract.json")),
+            "reconfirmed_at": datetime.now().isoformat(timespec="seconds"),
+            "previous_contract_slide_sha256": record.get("contract_slide_sha256"),
+        })
+        write_json_atomic(path, record)
+    return {"success": True, "unchanged": True, "source_verified": True}
+
+
 def upload_slide_image(
     project_id: str,
     slide_id: str,
@@ -2662,6 +2692,8 @@ def upload_slide_image(
             raise ImagePayloadTooLarge(
                 f"图片文件超过 {MAX_IMAGE_UPLOAD_BYTES // (1024 * 1024)} MB 限制"
             )
+        if disposition == "reconfirm":
+            return _confirm_existing_image(project, slide_id, Path(save_path), content, expected_version)
         canvas = get_project_canvas(project)
         target_save_path = save_path
         image_path = Path(target_save_path)
@@ -2682,7 +2714,7 @@ def upload_slide_image(
                 target_height=canvas["height"],
                 raw_save_path=str(mask_source_raw_path(Path(save_path))),
             )
-            _enforce_project_subtitle_safe_zone(
+            fitted = _enforce_project_subtitle_safe_zone(
                 project,
                 slide_id,
                 save_path,
@@ -2693,6 +2725,7 @@ def upload_slide_image(
                 keep_derivatives = _check_image_change_choice(
                     project, slide_id, disposition, expected_version,
                 )
+                preserve_original(project.run_dir, content)
                 if _same_effective_slide_image(image_path, candidate_path):
                     # Explicit re-upload can adopt an old identical bitmap whose
                     # origin could not be proven. Do not rewrite good source or
@@ -2706,6 +2739,7 @@ def upload_slide_image(
                         )
                     return {
                         "success": True, "unchanged": True, "source_verified": source_verified,
+                        "fitted_for_subtitles": bool(fitted),
                         "image_url": f"/api/projects/{project_id}/slides/{slide_id}/image",
                     }
                 archive_current_slide_image(project, slide_id, keep_derivatives=keep_derivatives)
@@ -2727,6 +2761,7 @@ def upload_slide_image(
                 mark_slide_image_changed(project, slide_id, db)
         return {
             "success": True,
+            "fitted_for_subtitles": bool(fitted),
             "image_url": f"/api/projects/{project_id}/slides/{slide_id}/image?t={uuid.uuid4().hex[:6]}",
         }
     except ImagePayloadTooLarge as e:
@@ -2741,14 +2776,30 @@ def upload_slide_image(
 
 
 # 获取指定页面的图片资源接口
-def get_slide_image_file(project_id: str, slide_id: str, db: Session):
+def get_slide_image_file(
+    project_id: str, slide_id: str, db: Session, *, variant: str = "working", archive_id: str = "",
+):
     project = project_or_404(db, project_id)
-
-    img_path = current_slide_file_or_404(project, slide_id, "visual_draft.png")
-    if not os.path.exists(img_path):
+    image_path = Path(current_slide_file_or_404(project, slide_id, "visual_draft.png"))
+    if archive_id:
+        archive = _image_recovery_dir(project, slide_id, archive_id)
+        image_path = safe_child(archive, "visual_draft.png")
+        manifest = read_json_artifact(archive / "archive.json")
+        if not manifest.get("image_sha256") or manifest["image_sha256"] != sha256_file(image_path):
+            raise HTTPException(409, detail="归档图片校验失败，请重新上传原图")
+    if not image_path.is_file():
         raise HTTPException(status_code=404, detail="图片不存在")
-
-    return FileResponse(img_path, media_type="image/png")
+    if variant == "original":
+        original = verified_original(project.run_dir, image_path.parent)
+        if original is None:
+            raise HTTPException(404, detail="没有可校验的原图，处理版不能恢复已丢失的内容，请重新上传原图")
+        # Never expose archived file names/metadata as executable browser content.
+        return FileResponse(original, media_type="application/octet-stream",
+                            headers={"Content-Disposition": "attachment", "Cache-Control": "no-store",
+                                     "X-Content-Type-Options": "nosniff"})
+    if variant != "working":
+        raise HTTPException(422, detail="无效的图片版本")
+    return FileResponse(image_path, media_type="image/png")
 
 
 def _zip_entry_slide_id(slide_id: str) -> str:
@@ -3030,6 +3081,11 @@ def get_all_images(project_id: str, db: Session):
                         else None,
                     }
                 )
+    archive_root = safe_child(project.run_dir, "recovery", "images")
+    archived = {item.name.rsplit("-", 1)[0] for item in archive_root.iterdir()
+                if item.is_dir() and re.fullmatch(r".+-[0-9a-f]{32}", item.name)} if archive_root.is_dir() else set()
+    for result in results:
+        result["has_history"] = result["slide_id"] in archived
     return {
         "success": True,
         "images": results,
@@ -3046,6 +3102,7 @@ def step3_image_assignment_version(run_dir: str, slide_ids: List[str]) -> str:
     root = Path(run_dir)
     return sha256_json(
         {
+            "storyboard": sha256_file(safe_child(root, "planning", "visual_contract.json")),
             "slots": [
                 {
                     "slide_id": str(slide_id),
@@ -3343,6 +3400,9 @@ def confirm_images(project_id: str, db: Session):
         sync_reveal_manifest_to_contract(project)
         refresh_reveal_semantic_blocks(project)
 
+        from static_scene_service import prepare_confirmed_scene
+
+        prepared_static = prepare_confirmed_scene(project, slide_ids)
         for slide_id in slide_ids:
             img_path = str(root / "slides" / slide_id / "visual_draft.png")
             try:
@@ -3355,4 +3415,6 @@ def confirm_images(project_id: str, db: Session):
                 logger.warning("Failed to register image artifact for slide %s", slide_id, exc_info=True)
 
         handle_step_navigation(project, 4, db, impact_snapshot=impact_snapshot)
-    return {"success": True}
+        if prepared_static:
+            handle_step_navigation(project, 5, db)
+    return {"success": True, "static_scene_ready": prepared_static}

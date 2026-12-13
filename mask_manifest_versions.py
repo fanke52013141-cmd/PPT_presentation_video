@@ -35,6 +35,14 @@ def effective_mask_slide(value: Any) -> Any:
     if not isinstance(value, dict):
         return value
     result = _fields(value, _SLIDE_KEYS)
+    guard = value.get("mask_background_guard")
+    if isinstance(guard, dict):
+        from mask_background_guard import has_protected_masks
+
+        result["mask_background_guard"] = {
+            **_fields(guard, ("mode", "source_sha256")),
+            "has_protected_masks": has_protected_masks(value),
+        }
     groups = value.get("groups")
     if isinstance(groups, list):
         compact = []

@@ -6,6 +6,19 @@ import os
 from pathlib import Path
 
 
+def _annotation_ocr_api_key(get_setting=None) -> str:
+    # 设置页密钥优先;未配置时回退环境变量(旧部署兼容)。
+    try:
+        if get_setting is None:
+            from config_store import get_setting
+        stored = (get_setting("annotation_ocr_baidu_api_key") or "").strip()
+        if stored:
+            return stored
+    except Exception:  # 数据库不可用时仍允许环境变量兜底
+        pass
+    return os.environ.get("PPT_ANNOTATION_BAIDU_OCR_KEY", "").strip()
+
+
 def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_lock_for):
     from annotation_routes import router as annotation_router
     from annotation_job_store import AnnotationJobStore
@@ -28,21 +41,21 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
 
     import annotation_ocr_baidu as _annotation_ocr
     import annotation_ocr_vision as vision_ocr
+    from config_store import get_setting
+    from project_annotation_models import ocr_configuration_error, resolve_vision, text_binding
+    from project_config_runtime import ProjectConfigBindingError
 
-    def _annotation_ocr_api_key() -> str:
-        # 设置页密钥优先;未配置时回退环境变量(旧部署兼容)。
+    def _project_vision(project):
         try:
-            from config_store import get_setting
-
-            stored = (get_setting("annotation_ocr_baidu_api_key") or "").strip()
-            if stored:
-                return stored
-        except Exception:  # noqa: BLE001 - 数据库不可用时仍允许环境变量兜底
-            pass
-        return os.environ.get("PPT_ANNOTATION_BAIDU_OCR_KEY", "").strip()
+            return resolve_vision(project, get_setting)
+        except ProjectConfigBindingError:
+            # A valid Baidu connection is sufficient for OCR. In this case do
+            # not leak an image to an unrelated global fallback on failure.
+            if _annotation_ocr_api_key():
+                return None
+            raise
 
     def _annotation_ocr_config():
-        from config_store import get_setting
         secret = (get_setting("annotation_ocr_baidu_secret_key") or os.environ.get("PPT_ANNOTATION_BAIDU_OCR_SECRET", "")).strip()
         return _annotation_ocr.BaiduOcrEngineConfig(api_key=_annotation_ocr_api_key(), secret_key=secret)
 
@@ -72,22 +85,16 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
         binding = None
         db = DatabaseSessionLocal()
         try:
-            from account_context import account_scope
-            from credential_store import get_credential
+            from account_context import get_current_account_id
             from database import Project
-            from model_connection_service import resolve_model_connection
-            from project_config_runtime import resolve_project_model_binding
 
-            project = db.query(Project).filter(Project.run_dir == str(kwargs.get("run_dir") or "")).first()
-            if project is not None:
-                with account_scope(project.account_id):
-                    binding = resolve_project_model_binding(
-                        project,
-                        "annotation_planning",
-                        expected_kind="text",
-                        resolve_model_connection=resolve_model_connection,
-                        get_credential=get_credential,
-                    )
+            project = db.query(Project).filter(
+                Project.run_dir == str(kwargs.get("run_dir") or ""),
+                Project.account_id == get_current_account_id(),
+            ).first()
+            if project is None:
+                raise ProjectConfigBindingError("当前账号的勾画项目不存在，请重新打开项目")
+            binding = text_binding(project, "annotation_planning")
         finally:
             db.close()
         return _annotation_llm_call(**kwargs, model_binding=binding, request_timeout=180.0, max_tokens_limit=4096, max_tokens_default=4096, disable_thinking=True)
@@ -107,6 +114,7 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
             recognize=_annotation_ocr.recognize_text_lines,
             recognize_fallback=vision_ocr.recognize_text_lines,
             ocr_fallback_ready=vision_ocr.ready,
+            project_vision=_project_vision,
             annotation_store=get_annotation_store(),
             planner=_annotation_planner,
             align_audio=run_alignment,
@@ -119,7 +127,8 @@ def configure_annotation_runtime(app, write_json_atomic, read_json_file, reveal_
             lock_for=reveal_lock_for,
             text_layout_builder=_annotation_layout_builder,
             job_manager=_annotation_job_manager,
-            ocr_ready=lambda: bool(_annotation_ocr_api_key()) or vision_ocr.ready(),
+            ocr_ready=lambda: bool(_annotation_ocr_api_key()),
+            project_ocr_error=lambda project: ocr_configuration_error(project, get_setting),
             prompt_store=_annotation_prompt_store,
             prepare_playback=_annotation_prepare_playback,
         )

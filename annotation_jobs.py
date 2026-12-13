@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 from annotation_contracts import EMPHASIS_LEVELS, LIMITS, Issue
+from annotation_auto_state import current_attempt, planning_inputs
 
 import hashlib
 import logging
@@ -48,7 +49,7 @@ def _finish_slide_results(store, job_id, results):
         from annotation_job_store import _sanitize_error
         items = [{"slide_id": row["slide_id"], "reason": _sanitize_error(row.get("error"))[:300]}
                  for row in results]
-        store.mark_failed(job_id, items[0]["reason"], detail={"items": items})
+        store.mark_failed(job_id, items[0]["reason"], detail={"items": items}, result={"slides": results})
     else:
         store.mark_succeeded(job_id, "done", {"slides": results})
 
@@ -73,6 +74,7 @@ class AnnotationJobDependencies:
     canvas: Tuple[int, int] = (1920, 1080)
     recognize_fallback: Callable[[bytes], Any] | None = None
     ocr_fallback_ready: Callable[[], bool] = lambda: False
+    project_vision: Callable[[Any], Any] | None = None
 
 
 class _null_lock:
@@ -103,13 +105,14 @@ class AnnotationJobManager:
 
     # ------------------------------------------------------------ 提交
 
-    def submit_preview(self, project_id, slide_id, payload, prepare, *, request_key=None):
+    def submit_preview(self, project_id, slide_id, payload, prepare, *, request_key=None, request_signature=None):
         account_id = get_current_account_id()
         with self._lock:
             job = self._deps.job_store.create(project_id, job_type="annotation_preview",
                 payload={"account_id": account_id, "slide_id": slide_id,
-                         "expected_revision": payload.get("expected_revision")}, request_key=request_key)
-            created = job.status == "queued" and job.id not in self._cancel_flags
+                         "expected_revision": payload.get("expected_revision"),
+                         "request_signature": request_signature}, request_key=request_key)
+            created = job.status == "queued" and not getattr(job, "_annotation_replayed", False) and job.id not in self._cancel_flags
             if created:
                 event = threading.Event()
                 self._cancel_flags[job.id] = event
@@ -148,22 +151,25 @@ class AnnotationJobManager:
         slide_targets: List[Tuple[str, str, Tuple[int, int], bytes]],
         *,
         request_key: Optional[str] = None,
+        request_signature: Optional[str] = None,
+        auto_guard=None,
     ) -> Tuple[Any, bool]:
         """提交 detect_text 任务;slide_targets = [(slide_id, image_hash, size, bytes)]。
 
-        返回 (job, created);request_key 命中既有活跃/成功任务时复用。
+        返回 (job, created);同一 request_key 重放同一请求；重试失败页使用新键。
         """
         account_id = get_current_account_id()
         with self._lock:
             job = self._deps.job_store.create(
                 project_id, job_type="annotation_detect",
-                payload={"account_id": account_id, "slides": [{"slide_id": sid, "image_hash": h} for sid, h, _, _ in slide_targets]},
+                payload={"account_id": account_id, "request_signature": request_signature,
+                         "slides": [{"slide_id": sid, "image_hash": h} for sid, h, _, _ in slide_targets]},
                 request_key=request_key)
-            created = job.status == "queued" and job.id not in self._cancel_flags
+            created = job.status == "queued" and not getattr(job, "_annotation_replayed", False) and job.id not in self._cancel_flags
             if created:
                 self._cancel_flags[job.id] = threading.Event()
         if created:
-            self._spawn(job.id, project_id, slide_targets, account_id)
+            self._spawn(job.id, project_id, slide_targets, account_id, auto_guard)
         return job, created
 
     def _resolve_worker_account(self, project_id: str, account_id: Optional[str]) -> str:
@@ -182,6 +188,7 @@ class AnnotationJobManager:
         project_id: str,
         slide_targets: List[Tuple[str, str, Tuple[int, int], bytes]],
         account_id: Optional[str] = None,
+        auto_guard=None,
     ) -> None:
         with self._lock:
             cancel_event = self._cancel_flags.setdefault(job_id, threading.Event())
@@ -190,7 +197,7 @@ class AnnotationJobManager:
             _JOB_SEMAPHORE.acquire()
             token = set_current_account_id(self._resolve_worker_account(project_id, account_id))
             try:
-                self._run_detect(job_id, project_id, slide_targets, cancel_event)
+                self._run_detect(job_id, project_id, slide_targets, cancel_event, auto_guard)
             except Exception as exc:  # 兜底:任何未捕获错误都必须落到持久状态
                 logger.exception("annotation job %s crashed", job_id)
                 try:
@@ -223,18 +230,20 @@ class AnnotationJobManager:
 
     # ------------------------------------------------------------ detect_text
 
-    def _recognize_with_retry(self, job_id, cancel_event, image_bytes, config):
+    def _recognize_with_retry(self, job_id, cancel_event, image_bytes, config, *, vision=None):
         from annotation_ocr_baidu import BaiduOcrError
 
         fallback = self._deps.recognize_fallback
+        use_project = self._deps.project_vision is not None
+        available = fallback is not None and (vision is not None if use_project else self._deps.ocr_fallback_ready())
 
         def recognize_fallback():
             if cancel_event.is_set():
                 raise ValueError("cancelled")
             self._deps.job_store.update_progress(job_id, 5, stage="ocr_fallback")
-            return fallback(image_bytes)
+            return fallback(image_bytes, runtime=vision) if use_project else fallback(image_bytes)
 
-        if fallback is not None and getattr(config, "api_key", None) == "" and self._deps.ocr_fallback_ready():
+        if available and getattr(config, "api_key", None) == "":
             return recognize_fallback()
         for attempt in range(len(_OCR_RETRY_DELAYS) + 1):
             if cancel_event.is_set():
@@ -245,8 +254,7 @@ class AnnotationJobManager:
                 if not exc.retryable or attempt == len(_OCR_RETRY_DELAYS):
                     if (
                         exc.category in {"auth", "quota", "rate_limit", "network", "engine"}
-                        and fallback is not None
-                        and self._deps.ocr_fallback_ready()
+                        and available
                     ):
                         return recognize_fallback()
                     raise
@@ -260,6 +268,7 @@ class AnnotationJobManager:
         project_id: str,
         slide_targets: List[Tuple[str, str, Tuple[int, int], bytes]],
         cancel_event: threading.Event,
+        auto_guard=None,
     ) -> None:
         from concurrent.futures import ThreadPoolExecutor, as_completed
         from account_context import get_current_account_id, reset_current_account_id, set_current_account_id
@@ -270,14 +279,27 @@ class AnnotationJobManager:
         account_id = get_current_account_id()
         run_dir = self._run_dir(project_id)
 
+        # Resolve once inside the worker's account, never in global state or in
+        # persistent job metadata. Per-page OCR and the cache use this same value.
+        vision = None
+        fallback_identity = None
+        if self._deps.project_vision is not None and self._deps.recognize_fallback is not None:
+            from annotation_ocr_vision import cache_identity
+
+            vision = self._deps.project_vision(self._project(project_id))
+            fallback_identity = cache_identity(vision) if vision else ""
+
         def _detect_one(target: Tuple[str, str, Tuple[int, int], bytes]) -> Dict[str, Any]:
             slide_id, expected_hash, image_size, image_bytes = target
             tok = set_current_account_id(account_id)
             try:
                 if cancel_event.is_set():
                     return {"slide_id": slide_id, "status": "cancelled"}
+                if not current_attempt(run_dir, auto_guard, slide_id):
+                    return {"slide_id": slide_id, "status": "stale_input"}
                 if not image_bytes:
-                    return {"slide_id": slide_id, "status": "failed", "error": "缺少图片，请先生成本页画面"}
+                    return {"slide_id": slide_id, "status": "failed", "error": "缺少图片，请先生成本页画面",
+                            "missing": ["image"]}
                 actual_hash = hashlib.sha256(image_bytes).hexdigest()
                 if actual_hash != expected_hash:
                     return {"slide_id": slide_id, "status": "stale_input"}
@@ -286,6 +308,8 @@ class AnnotationJobManager:
                         with self._deps.lock_for(self._project(project_id)):
                             if cancel_event.is_set():
                                 raise ValueError("cancelled")
+                            if not current_attempt(run_dir, auto_guard, slide_id):
+                                raise ValueError("stale_input")
                             current = self._read_image(run_dir, slide_id)
                             if current is None or hashlib.sha256(current).hexdigest() != expected_hash:
                                 raise ValueError("stale_input")
@@ -302,7 +326,10 @@ class AnnotationJobManager:
                         image_bytes,
                         actual_hash,
                         image_size,
-                        recognize=lambda image, config: self._recognize_with_retry(job_id, cancel_event, image, config),
+                        recognize=lambda image, config: self._recognize_with_retry(
+                            job_id, cancel_event, image, config, vision=vision,
+                        ),
+                        fallback_cache_identity=fallback_identity,
                         publish=publish_layout,
                     )
                     with self._deps.lock_for(self._project(project_id)):
@@ -350,20 +377,23 @@ class AnnotationJobManager:
         results = [results_by_index[i] for i in range(total) if i in results_by_index]
         if results and all(result.get("status") == "stale_input" for result in results):
             store.mark_failed(job_id, "图片或文字布局已更新，请重新识别。", retryable=True,
-                detail={"items": [{"slide_id": item["slide_id"], "reason": "stale_input"} for item in results]})
+                detail={"items": [{"slide_id": item["slide_id"], "reason": "stale_input"} for item in results]},
+                result={"slides": results})
             return
         _finish_slide_results(store, job_id, results)
 
     # ------------------------------------------------------------ plan
 
-    def submit_plan(self, project_id: str, slide_ids: List[str], *, request_key: Optional[str] = None, operation="plan") -> Tuple[Any, bool]:
+    def submit_plan(self, project_id: str, slide_ids: List[str], *, request_key: Optional[str] = None,
+                    operation="plan", request_signature: Optional[str] = None, auto_guard=None) -> Tuple[Any, bool]:
         account_id = get_current_account_id()
         with self._lock:
             job = self._deps.job_store.create(
                 project_id, job_type="annotation_" + operation,
-                payload={"account_id": account_id, "slides": [{"slide_id": sid} for sid in slide_ids]},
+                payload={"account_id": account_id, "request_signature": request_signature,
+                         "slides": [{"slide_id": sid} for sid in slide_ids]},
                 request_key=request_key)
-            created = job.status == "queued" and job.id not in self._cancel_flags
+            created = job.status == "queued" and not getattr(job, "_annotation_replayed", False) and job.id not in self._cancel_flags
             if created:
                 cancel_event = threading.Event()
                 self._cancel_flags[job.id] = cancel_event
@@ -372,7 +402,8 @@ class AnnotationJobManager:
                 _JOB_SEMAPHORE.acquire()
                 token = set_current_account_id(self._resolve_worker_account(project_id, account_id))
                 try:
-                    (self._run_alignment if operation == "align" else self._run_plan)(job.id, project_id, slide_ids, cancel_event)
+                    (self._run_alignment if operation == "align" else self._run_plan)(
+                        job.id, project_id, slide_ids, cancel_event, auto_guard=auto_guard)
                 except Exception as exc:
                     logger.exception("annotation plan job %s crashed", job.id)
                     try:
@@ -388,7 +419,7 @@ class AnnotationJobManager:
             self._executor.submit(run)
         return job, created
 
-    def _run_alignment(self, job_id, project_id, slide_ids, cancel_event):
+    def _run_alignment(self, job_id, project_id, slide_ids, cancel_event, *, auto_guard=None):
         from annotation_build import file_hash
         from pipeline_lifecycle import write_json_atomic
         from project_storage import slide_dir
@@ -404,6 +435,8 @@ class AnnotationJobManager:
             project = self._project(project_id)
             directory = Path(slide_dir(run_dir, slide_id))
             with self._deps.lock_for(project):
+                if not current_attempt(run_dir, auto_guard, slide_id):
+                    return {"slide_id": slide_id, "status": "stale_input"}
                 hashes = {name: file_hash(directory / name) for name in ("voice.mp3", "narration_beats.json")}
                 beats = self._read_beats(run_dir, slide_id)
             result = self._deps.align_audio(directory, beats, cancel_event)
@@ -413,6 +446,8 @@ class AnnotationJobManager:
             with self._deps.lock_for(project):
                 if cancel_event.is_set():
                     return None
+                if not current_attempt(run_dir, auto_guard, slide_id):
+                    return {"slide_id": slide_id, "status": "stale_input"}
                 if any(file_hash(directory / name) != value for name, value in hashes.items()):
                     raise RuntimeError("stale_input: 音频或讲稿已修改，请重新定位")
                 from annotation_build import read_json
@@ -463,7 +498,7 @@ class AnnotationJobManager:
             return
         _finish_slide_results(store, job_id, results)
 
-    def _run_plan(self, job_id: str, project_id: str, slide_ids: List[str], cancel_event: threading.Event) -> None:
+    def _run_plan(self, job_id: str, project_id: str, slide_ids: List[str], cancel_event: threading.Event, *, auto_guard=None) -> None:
         from concurrent.futures import ThreadPoolExecutor, as_completed
         from account_context import get_current_account_id, reset_current_account_id, set_current_account_id
 
@@ -494,6 +529,9 @@ class AnnotationJobManager:
                     return configured if configured in EMPHASIS_LEVELS else "moderate"
 
                 with self._deps.lock_for(project):
+                    if not current_attempt(run_dir, auto_guard, slide_id):
+                        return {"slide_id": slide_id, "status": "stale_input"}
+                    settings = annotation_store.read_settings(run_dir)
                     page = annotation_store.read_page(run_dir, slide_id, canvas=canvas)
                     page_revision = page.revision if page else 0
                     image_bytes = self._read_image(run_dir, slide_id)
@@ -504,9 +542,12 @@ class AnnotationJobManager:
                     except ValueError:
                         return {"slide_id": slide_id, "status": "failed", "error": "文字布局已损坏，请重新识别"}
                     if image_hash is None or narration_hash is None:
-                        return {"slide_id": slide_id, "status": "skipped", "reason": "missing_inputs"}
+                        return {"slide_id": slide_id, "status": "skipped", "reason": "missing_inputs",
+                                "missing": [name for name, digest in (("image", image_hash),
+                                            ("narration_beats", narration_hash)) if not digest]}
                     if layout is None:
-                        return {"slide_id": slide_id, "status": "skipped", "reason": "no_text_layout"}
+                        return {"slide_id": slide_id, "status": "skipped", "reason": "no_text_layout",
+                                "missing": ["text_layout"]}
                     if layout.get("image_hash") not in (None, image_hash):
                         return {"slide_id": slide_id, "status": "stale_input"}
                     beats = [
@@ -517,10 +558,14 @@ class AnnotationJobManager:
                         }
                         for b in self._read_beats(run_dir, slide_id)
                     ]
+                    if not any(beat["spoken_text"].strip() for beat in beats):
+                        return {"slide_id": slide_id, "status": "skipped", "reason": "missing_inputs",
+                                "missing": ["narration_beats"]}
                     enriched_beats, enriched_candidates = enrich_candidates_with_mask_groups(
                         run_dir, slide_id, candidate_tokens(layout), beats,
                     )
                     context_digest = annotation_planning_context_digest(run_dir, slide_id)
+                    input_digest = planning_inputs(run_dir, slide_id) if auto_guard else None
                     emphasis = current_emphasis()
                 try:
                     items, snapshot, issues = planner.plan_slide(
@@ -551,7 +596,10 @@ class AnnotationJobManager:
                     except ValueError:
                         latest_layout = None
                     if (
-                        current_revision != page_revision
+                        not current_attempt(run_dir, auto_guard, slide_id)
+                        or annotation_store.read_settings(run_dir) != settings
+                        or current_revision != page_revision
+                        or (auto_guard and planning_inputs(run_dir, slide_id) != input_digest)
                         or current_image_hash != image_hash
                         or self._file_hash(run_dir, slide_id, "narration_beats.json") != narration_hash
                         or latest_layout != layout
@@ -588,6 +636,9 @@ class AnnotationJobManager:
                     "slide_id": slide_id,
                     "status": "planned",
                     "added": len(assigned),
+                    "page_revision": page_revision + int(bool(assigned)),
+                    **({"inputs": input_digest} if auto_guard else {}),
+                    "needs_review": any(i.review_issues or i.status.spatial == "needs_review" for i in assigned),
                     "review_issues": [issue.code for issue in issues],
                 }
             finally:

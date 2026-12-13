@@ -184,3 +184,113 @@ def test_annotate_project_with_no_slides_finishes_cleanly(tmp_path) -> None:
         (run_dir / "reveal_manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["ai_mask_annotation"]["quality_status"] == "failed"
+
+
+def _replace_master(run_dir: Path, *, background: str) -> Path:
+    from PIL import ImageDraw
+
+    width, height = 480, 270
+    image = Image.new("RGB", (width, height))
+    draw = ImageDraw.Draw(image)
+    for y in range(height):
+        color = (
+            ((5, 20, 32) if y < 54 else (14, 41, 55))
+            if background == "deep"
+            else (255, 255, 255)
+        )
+        draw.line((0, y, width, y), fill=color)
+    if background == "deep":
+        for x in range(20, width, 20):
+            draw.line((x, 0, x, height), fill=(20, 46, 55))
+        for y in range(20, height, 20):
+            draw.line((0, y, width, y), fill=(20, 46, 55))
+    for x in (27, 246):
+        draw.rounded_rectangle((x, 92, x + 207, 218), radius=7, fill=(46, 89, 102))
+        draw.rectangle((x + 12, 105, x + 50, 116), fill=(233, 244, 231))
+    image_path = run_dir / "slides" / "slide_001" / "visual_draft.png"
+    image.save(image_path)
+    return image_path
+
+
+def test_deep_grid_background_uses_whole_page_before_paid_vision(tmp_path) -> None:
+    from ai_mask_component_detection import detect_elements
+    from mask_background_guard import MODE
+    from scripts.build_reveal_scene import compose_slide
+
+    run_dir = tmp_path / "run"
+    _build_project(run_dir)
+    master = _replace_master(run_dir, background="deep")
+    source_hash = master.read_bytes()
+    manifest_path = run_dir / "reveal_manifest.json"
+    previous = json.loads(manifest_path.read_text())
+    previous["slides"][0]["groups"][0]["manual_mask"] = {
+        "source": "ai_auto_mask_v3_exact_rle",
+        "rle": {"encoding": "row_runs_v1", "width": 480, "height": 270, "runs": [[105, 38, 78]]},
+        "strokes": [],
+    }
+    manifest_path.write_text(json.dumps(previous))
+    calls = []
+    project = SimpleNamespace(id="proj-guard", run_dir=str(run_dir))
+    settings = ai_mask_engine.normalize_settings({"doclayout_enabled": False, "segmentation_device_mode": "cpu"})
+    result = ai_mask_engine._annotate_project(_capabilities([]), project, settings,
+        "methodology", "output", lambda *_args, **_kwargs: calls.append(1), None)
+
+    assert result["complete"] and result["whole_page_slide_ids"] == ["slide_001"]
+    assert result["updated_group_count"] == 0 and not calls
+    assert result["slides"][0]["background_guard"]["edge_foreground_ratio"] > .18
+    current = json.loads(manifest_path.read_text())
+    slide = current["slides"][0]
+    assert slide["groups"] == previous["slides"][0]["groups"]
+    assert slide["mask_background_guard"]["mode"] == MODE
+    compose_slide(slide, run_dir, Path(__file__).resolve().parent.parent,
+                  {"width": 480, "height": 270, "background": "#FFFFFF", "subtitle_safe_y": 245})
+    slide_dir = master.parent
+    with Image.open(slide_dir / "assets" / "full_slide.png") as output, Image.open(master) as original:
+        assert output.tobytes() == original.tobytes()
+    assert json.loads((slide_dir / "animation_timeline.json").read_text())["events"] == []
+    assert master.read_bytes() == source_hash
+    detected = detect_elements(master, slide_dir, settings)
+    assert detected["cache_hit"] and detected["background_guard"]["type"] == "background_leakage"
+
+    white = _replace_master(run_dir, background="white")
+    assert detect_elements(white, slide_dir, settings)["background_guard"] is None
+
+
+def test_background_guard_preserves_manual_or_locked_overrides(tmp_path) -> None:
+    from hashlib import sha256
+
+    from mask_background_guard import MODE, applied_guard
+    from mask_manifest_versions import effective_mask_slide
+
+    run_dir = tmp_path / "run"
+    _build_project(run_dir)
+    master = _replace_master(run_dir, background="deep")
+    manifest_path = run_dir / "reveal_manifest.json"
+    previous = json.loads(manifest_path.read_text())
+    group = previous["slides"][0]["groups"][0]
+    group["manual_mask"] = {
+        "source": "ai_auto_mask_v3_exact_rle",
+        "rle": {"encoding": "row_runs_v1", "width": 480, "height": 270, "runs": [[105, 38, 78]]},
+        "strokes": [],
+    }
+    group["review_status"] = "approved"
+    manifest_path.write_text(json.dumps(previous))
+    calls = []
+    result = ai_mask_engine._annotate_project(_capabilities([]),
+        SimpleNamespace(id="proj-guard", run_dir=str(run_dir)),
+        ai_mask_engine.normalize_settings({"doclayout_enabled": False, "segmentation_device_mode": "cpu"}),
+        "methodology", "output", lambda *_args, **_kwargs: calls.append(1), None)
+    assert result["complete"] and result["protected_background_slide_ids"] == ["slide_001"]
+    assert result["quality_status"] == "needs_review"
+    assert result["whole_page_slide_ids"] == [] and not calls
+    slide = json.loads(manifest_path.read_text())["slides"][0]
+    assert slide["groups"] == previous["slides"][0]["groups"]
+    guard = slide["mask_background_guard"]
+    assert guard["mode"] == MODE and guard["disposition"] == "preserved_manual"
+    assert guard["source_sha256"] == sha256(master.read_bytes()).hexdigest()
+    assert applied_guard(slide, guard["source_sha256"]) is None
+    initial = effective_mask_slide(slide)
+    slide["groups"][0]["review_status"] = "ai_suggested"
+    assert applied_guard(slide, guard["source_sha256"]) == guard
+    assert applied_guard(slide, "replaced-visual-draft") is None
+    assert effective_mask_slide(slide) != initial

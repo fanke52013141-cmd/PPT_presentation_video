@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from database import LocalJob
+from annotation_job_outcome import annotation_job_outcome
 from agent_contract.operations import (
     OperationResult, OperationStatus, OperationListResult, OperationCancelResult,
     normalize_status, operation_from_one_click,
@@ -51,12 +52,18 @@ class AgentOperationService:
         control = self.deps.control_status(job.project_id, kind) if kind else {}
         supported = bool(kind and control.get("operation_id") == job.id and control.get("active"))
         errors = [str(job.error)] if job.error and status != OperationStatus.succeeded else []
+        video = job.get_payload() if kind == "video" and status in {
+            OperationStatus.queued, OperationStatus.running} else {}
+        checkpoint = video.get("render_progress")
         return OperationResult(
             operation_id=f"job:{job.id}", project_id=job.project_id,
+            **annotation_job_outcome(job),
             operation_type=job.job_type, status=status, raw_status=str(job.status),
             progress=100 if status == OperationStatus.succeeded else max(0, min(100, int(job.progress or 0))),
             stage=job.stage or "", blocking_errors=errors,
-            message=errors[0] if errors else "",
+            message=errors[0] if errors else str(video.get("progress_label") or ""),
+            render_progress=({key: checkpoint[key] for key in ("phase", "completed", "total", "reused", "fallback")
+                              if key in checkpoint} if isinstance(checkpoint, dict) else None),
             artifacts=[{"artifact_id": job.result_artifact_id}] if job.result_artifact_id else [],
             started_at=job.started_at.isoformat() if job.started_at else None,
             finished_at=job.finished_at.isoformat() if job.finished_at else None,

@@ -250,6 +250,8 @@ def test_tts_generation_uses_project_voice_settings_and_redacts_failed_output(
     monkeypatch.setattr(tts, "write_project_log", lambda *_args, **kwargs: logs.append(kwargs))
     monkeypatch.setattr(tts, "mark_step_retry_needed", lambda *_args: None)
 
+    from checks.tts_scene_fixture import seed_scene_timelines
+    seed_scene_timelines(project.run_dir, "slide_001")
     result = tts.synthesize_tts_resumable("project-media", SimpleNamespace(commit=lambda: None))
 
     command = captured["command"]

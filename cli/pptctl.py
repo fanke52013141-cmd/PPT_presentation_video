@@ -35,6 +35,7 @@ import json
 import os
 import sys
 from typing import Any, Optional
+from urllib.parse import urlencode
 
 # Add repo root to path for agent_client import
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -394,11 +395,13 @@ def cmd_checkpoint_list(args: argparse.Namespace) -> None:
 
 def cmd_image_get(args: argparse.Namespace) -> None:
     client = AgentClient(base_url=args.base_url, agent_token=args.token, app_token=getattr(args, "app_token", None))
-    _save_agent_bytes(
-        client,
-        f"/api/agent/v1/projects/{args.project}/slides/{args.slide}/image",
-        args.out,
-    )
+    path = f"/api/agent/v1/projects/{args.project}/slides/{args.slide}/image"
+    query = {}
+    if args.variant != "working":
+        query["variant"] = args.variant
+    if args.archive_id:
+        query["archive_id"] = args.archive_id
+    _save_agent_bytes(client, path + ("?" + urlencode(query) if query else ""), args.out)
 
 
 def cmd_audio_get(args: argparse.Namespace) -> None:
@@ -782,14 +785,16 @@ def build_parser() -> argparse.ArgumentParser:
     i_get = img_sub.add_parser("get", help="Download the current slide image")
     i_get.add_argument("--project", required=True)
     i_get.add_argument("--slide", required=True)
+    i_get.add_argument("--variant", choices=["working", "original"], default="working")
+    i_get.add_argument("--archive-id", default="", help="Archive from image.recovery.list; default current slide")
     i_get.add_argument("--out", required=True, help="Output file path")
     i_get.set_defaults(func=cmd_image_get)
     i_upload = img_sub.add_parser("upload", help="Upload one slide image (multipart transport)")
     i_upload.add_argument("--project", required=True)
     i_upload.add_argument("--slide", required=True)
     i_upload.add_argument("--file", required=True, help="Image file to upload")
-    i_upload.add_argument("--disposition", default="keep", choices=["keep", "cleanup"])
-    i_upload.add_argument("--expected-version", default="", help="CAS page version")
+    i_upload.add_argument("--disposition", default="keep", choices=["keep", "cleanup", "reconfirm"])
+    i_upload.add_argument("--expected-version", default="", help="Preview version; required with reconfirm and the unchanged working PNG")
     i_upload.add_argument("--content-type", default=None, help="MIME type; default application/octet-stream")
     i_upload.add_argument("--max-bytes", type=int, default=1024 * 1024 * 1024)
     i_upload.set_defaults(func=cmd_image_upload)

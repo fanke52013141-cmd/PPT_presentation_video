@@ -210,6 +210,17 @@
     document.body.appendChild(modal);
     modal.addEventListener('click', event => {
       if (event.target === modal) closeModal();
+      const action = event.target.closest('[data-resolve]')?.dataset.resolve;
+      if (action && ownsScope(STATE.scope)) {
+        closeModal();
+        if (action === 'models') window.openModelManagement?.();
+        if (action === 'config') window.openCreationConfigManagement?.();
+        if (action === 'article') {
+          if (window.PPTStudio?.runtime?.state?.currentStep !== 1) window.navigateToStep?.(1);
+          else requestAnimationFrame(() => document.getElementById('step1-markdown-editor')?.focus());
+        }
+        if (action === 'manual') window.setProjectAiMode?.('manual');
+      }
     });
     document.getElementById('btn-one-click-close')?.addEventListener('click', closeModal);
     document.getElementById('btn-one-click-close-icon')?.addEventListener('click', closeModal);
@@ -261,6 +272,9 @@
       // while the user is typing. Existing loaders guard project/session races.
       if (runtimeState.currentStep === 3 && ['images', 'confirm_images'].includes(stage)) await window.refreshStep3Images?.();
       if (ownsScope(scope) && runtimeState.currentStep === 6 && stage === 'tts') await window.loadStep7Data?.();
+      if (ownsScope(scope) && runtimeState.currentStep === 10 && (stage === 'annotation' || previous === 'annotation')) {
+        await window.refreshAutomaticAnnotationPage?.(status);
+      }
       if (ownsScope(scope) && previous === 'storyboard' && stage !== 'storyboard' && runtimeState.currentStep === 2) await window.loadStep2Data?.();
       if (ownsScope(scope) && previous === 'tts' && stage !== 'tts' && runtimeState.currentStep === 6) await window.loadStep7Data?.();
     } catch (error) {
@@ -325,6 +339,22 @@
         ? `<br><a href="${esc(status.pending_video.url)}" target="_blank" rel="noopener">预览待审成片</a>` : ''}
     `;
     const list = Array.isArray(status?.stages) ? status.stages : [];
+    const project = window.PPTStudio?.runtime?.state?.currentProject;
+    const missingArticle = project && !articleIsReady(project);
+    const preflight = list.find(item => item.id === 'preflight' && item.status === 'failed');
+    const needsConfig = preflight && /未配置|密钥|API\s*Key|模型|OCR|创作包|创作配置|凭据/i.test(
+      [...(preflight.blocking_errors || []), preflight.message || ''].join(' '));
+    if (missingArticle && ['idle', 'failed', 'paused'].includes(state)) {
+      if (startButton) startButton.disabled = true;
+      if (restartButton) restartButton.disabled = true;
+      summary.insertAdjacentHTML('beforeend', '<p>项目已保存为草稿。请先填写或导入文章并保存。</p><button type="button" class="secondary compact-action-btn" data-resolve="article">去导入文章</button>');
+    } else if (['failed', 'paused'].includes(state) && needsConfig) {
+      summary.insertAdjacentHTML('beforeend', `
+        <p>补齐所需服务后再点「智能继续」。也可手动编写分镜、上传图片，配音仍需配置语音服务。</p>
+        <button type="button" class="secondary compact-action-btn" data-resolve="models">模型设置</button>
+        <button type="button" class="secondary compact-action-btn" data-resolve="config">创作配置</button>
+        <button type="button" class="secondary compact-action-btn" data-resolve="manual">改为手动制作</button>`);
+    }
     const edition = document.documentElement?.dataset?.pptEdition;
     const visibleStages = window.PPTFlow.displayFlow({ edition }).map(({ displayNumber, label, item }) =>
       [`${displayNumber} ${label}`, item.oneClickStages]);
@@ -382,7 +412,13 @@
     STATE.lastRefreshAt = Date.now();
     renderStatus(result.status || {});
     if (result.status?.status === 'running') startPolling();
-    else stopPolling();
+    else {
+      if (STATE.polling && ['failed', 'paused'].includes(result.status?.status)
+        && result.status.stages?.some(item => item.id === 'preflight' && item.status === 'failed')) {
+        toast('预检查未通过。打开「一键生成视频」可查看原因并处理。', 6000);
+      }
+      stopPolling();
+    }
     return result.status;
   }
 
@@ -441,10 +477,12 @@
     });
   }
 
-  // [全自动直启 20260908] 允许全自动模式进入项目时直接续跑的状态集合：
-  // idle = 尚未开始；failed = 上次运行失败待处理。paused/cancelled 是用户
-  // 显式暂停或取消的结果，保持手动；waiting_for_review/waiting_for_user
-  // 需要用户审查或输入；completed 已完成不重跑。
+  function articleIsReady(project) {
+    // 工作区正在编辑的文本不等于已保存的文章。历史项目若无标记交由服务端预检。
+    return !project?.step_status || project.step_status['1'] === 'completed';
+  }
+
+  // 缺配置等预检错误需要用户先处理。重新打开项目不重复启动同一失败任务。
   const AUTO_TRIGGER_STATUSES = new Set(['idle', 'failed']);
 
   // [全自动直启 20260908] 进入项目时读取一键状态并在满足条件时自动续跑：
@@ -461,8 +499,16 @@
       renderConnectionAlert();
       return;
     }
-    if (!ownsScope(scope) || !AUTO_TRIGGER_STATUSES.has(status?.status)) return;
-    if (!document.body.classList.contains('mode-auto')) return;
+    if (!ownsScope(scope) || !document.body.classList.contains('mode-auto')) return;
+    if (['failed', 'paused'].includes(status?.status) && status.stages?.some(item => item.id === 'preflight' && item.status === 'failed')) {
+      toast('上次预检查未通过。请在「一键生成视频」中查看需要补齐的内容。', 6000);
+      return;
+    }
+    if (!AUTO_TRIGGER_STATUSES.has(status?.status)) return;
+    if (!articleIsReady(window.PPTStudio?.runtime?.state?.currentProject)) {
+      toast('已保存为草稿。请先填写或导入文章，再进入分镜规划。');
+      return;
+    }
     if (scope.starting || STATE.autoTriggered.has(scope.projectId)) return;
     STATE.autoTriggered.add(scope.projectId);
     try {
@@ -499,6 +545,9 @@
     const status = await refreshStatus(scope);
     if (!ownsScope(scope) || (status?.status === 'waiting_for_review'
         && (mode !== 'restart' || status?.review_decision !== 'rejected'))) return;
+    if (!articleIsReady(window.PPTStudio?.runtime?.state?.currentProject)) {
+      return toast('请先填写或导入文章并保存。');
+    }
     const confirmed = await window.confirmAction('启动自动生成', mode === 'restart'
       ? '将从预检查开始重跑自动流程。已锁定的 Mask 和人工旁白仍会保护，但分镜、图片和音频可能重新生成。继续？'
       : '将重新检查上游产物，自动从最早失效阶段继续，并保护人工 Mask、旁白和未过期产物。继续？');

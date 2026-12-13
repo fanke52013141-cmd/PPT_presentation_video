@@ -107,6 +107,8 @@ def test_project_scoped_identity_and_invalid_id(api, project, tmp_path):
 def test_tts_submit_replay_cancel_and_restart(api, project, monkeypatch):
     import tts_service
     from generation_control import status
+    from checks.tts_scene_fixture import seed_scene_timelines
+    seed_scene_timelines(project.run_dir, "slide_001")
     submitted = []
     class HoldingExecutor:
         def submit(self, func, job_id):
@@ -273,6 +275,8 @@ def test_agent_scoped_tts_uses_same_durable_job_options(api, project, monkeypatc
 
     write_json_atomic(Path(project.run_dir) / "planning" / "visual_contract.json",
                       {"slides": [{"slide_id": "slide_001"}, {"slide_id": "slide_002"}]})
+    from checks.tts_scene_fixture import seed_scene_timelines
+    seed_scene_timelines(project.run_dir, "slide_002")
     worker = tts_service.get_tts_async_service()
     monkeypatch.setattr(worker, "submit", lambda _job: None)
     arguments = {"project_id": project.id, "slide_ids": ["slide_002"], "force": True}

@@ -217,6 +217,9 @@ def artifact_status(run_dir: str | Path, slide_id: str) -> dict[str, Any]:
     complete = all(exists.values())
     stale_reason = _synthesis_input_issue(run_dir, slide_id, paths) if complete else None
     stale = stale_reason is not None
+    # Cache identity for the player only. Never use this to authorize reuse:
+    # confirmation and freshness continue to check the underlying hashes.
+    stat = paths["audio"].stat() if exists["audio"] else None
     return {
         "slide_id": slide_id,
         "audio_exists": exists["audio"],
@@ -224,7 +227,8 @@ def artifact_status(run_dir: str | Path, slide_id: str) -> dict[str, Any]:
         "stale": stale,
         "stale_reason": stale_reason,
         "missing_artifacts": [name for name, present in exists.items() if not present],
-        "audio_bytes": paths["audio"].stat().st_size if exists["audio"] else 0,
+        "audio_bytes": stat.st_size if stat else 0,
+        "audio_revision": f"{stat.st_mtime_ns:x}-{stat.st_size:x}" if stat else None,
         "duration_sec": timeline_duration_sec(paths["timeline"]),
     }
 

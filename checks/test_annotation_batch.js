@@ -131,6 +131,26 @@ async function partialFailure() {
   for (const page of f.pages.values()) assert.equal(page.items.length, 2);
 }
 
+async function pendingReviewIsNotSuccessOrAutomaticallyReplanned() {
+  const f = fixture();
+  f.inject = (op, id) => ({
+    'plan:s1': {status: 'planned', added: 1, review_issues: ['unknown_beat']},
+    'plan:s2': {status: 'failed', error: '模型繁忙'},
+  })[op + ':' + id];
+  await f.start();
+  await f.finish();
+  assert.deepEqual(f.posts[2], ['align', ['s1', 's3']]);
+  assert.match(f.status.textContent, /1\/3.*第 2 页.*第 1 页.*待核对/);
+  f.inject = null;
+  await f.retry.onclick();
+  await f.finish();
+  assert.deepEqual(f.posts.slice(3), [['plan', ['s2']], ['align', ['s2']]]);
+  assert.equal(f.retry.hidden, true, 'review requires a human, not an automatic retry');
+  assert.match(f.status.textContent, /2\/3.*第 1 页.*待核对/);
+  const notice = f.run("annotationJobSlideFailure({outcome:'blocked',page_outcomes:[{status:'not_run',reason:'not_run'}]})");
+  assert.match(notice, /尚未执行/);
+}
+
 async function mixedStages() {
   const f = fixture(6);
   f.inject = (op, id) => ({
@@ -208,7 +228,7 @@ async function boundedRequests() {
 }
 
 (async () => {
-  for (const test of [navigate, partialFailure, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
+  for (const test of [navigate, partialFailure, pendingReviewIsNotSuccessOrAutomaticallyReplanned, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
     try { await test(); console.log(test.name, 'passed'); }
     catch (error) { console.error(test.name, error); process.exitCode = 1; }
   }

@@ -100,10 +100,12 @@ def test_protected_mask_groups_do_not_count_as_ai_updates():
 def test_tts_stage_is_removed_when_command_preparation_fails(tmp_path, monkeypatch):
     import json
     import tts_service as tts
+    from checks.tts_scene_fixture import seed_scene_timelines
     project = SimpleNamespace(id="tts-cleanup", run_dir=str(tmp_path))
     planning = tmp_path / "planning"
     planning.mkdir()
     (planning / "visual_contract.json").write_text(json.dumps({"slides": [{"slide_id": "slide_001"}]}))
+    seed_scene_timelines(tmp_path, "slide_001")
     profile = dict.fromkeys(["provider", "project_runtime", "snapshot_value", "tts_api_key", "tts_secret_key", "runtime_secrets", "endpoint", "model", "voice_id", "clone_voice_id", "region", "provider_extra", "speed", "volume", "pitch", "concurrency", "requests_per_minute", "cache_key"])
     profile.update(provider="comfyui_tts", cache_key={}, runtime_secrets={}, concurrency=1)
     monkeypatch.setattr(tts, "project_or_404", lambda *args: project)

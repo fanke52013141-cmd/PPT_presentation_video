@@ -34,6 +34,7 @@ let step3PendingBatchRequest = null;
 
 function resetStep3ProjectState() {
   resetStep3CandidateRepair();
+  document.querySelector('dialog.step3-review[open]')?.close();
   step3GeneratingSlides.clear();
   step3UploadingSlides.clear();
   step3BatchGenerating = false;
@@ -208,6 +209,7 @@ async function loadStep3Data() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
+  document.querySelector('#step-panel-3 .inline-validation-notice')?.remove();
   step3LoadState = 'loading';
   step3LoadError = '';
   renderStep3Grid();
@@ -409,9 +411,11 @@ function renderStep3Grid() {
     const statusClass = statusBusy ? 'is-generating' : (statusDone ? 'is-done' : 'is-pending');
     const imageConfirmed = state.currentProject?.step_status?.['4'] === 'completed';
     const statusLabel = statusBusy ? (isQueued || isUploadQueued ? '排队中' : isUploading ? '上传中' : '生成中') : (statusDone ? imageConfirmed ? '完成' : '已有图片' : img.exists ? '待更新' : '待生成');
-    const statusTitle = !statusBusy && img.exists && !provenanceReady ? '图片来源已过期，需重新生成或上传' : '';
+    const canReview = img.exists && img.provenance?.reason === 'contract_hash_changed';
+    const statusTitle = !statusBusy && img.exists && !provenanceReady
+      ? (canReview ? '分镜有改动，请核对后沿用此图或更换图片' : '图片来源已过期，需重新生成或上传') : '';
     const previewHtml = isCurrentUploading
-      ? step3GeneratingPreviewHtml('上传中', '正在处理并裁剪这张图片...')
+      ? step3GeneratingPreviewHtml('上传中', '正在适配图片，保留原件…')
       : isUploadQueued
       ? step3GeneratingPreviewHtml('等待上传', '图片已加入上传队列...')
       : isCurrentGenerating
@@ -428,7 +432,7 @@ function renderStep3Grid() {
     const previous = previousCards.get(String(img.slide_id));
     const previewKey = JSON.stringify([previewHtml, geometry.aspectRatio]);
     const renderKey = JSON.stringify([operation.projectId, operation.sessionVersion, idx, slideTitle, previewKey,
-      canMoveImage, isBusy, isGenerating, isUploading, statusClass, statusLabel, statusTitle]);
+      canMoveImage, isBusy, isGenerating, isUploading, statusClass, statusLabel, statusTitle, canReview, img.has_history]);
     if (previous?.dataset.renderKey === renderKey) {
       retainedCards.add(previous);
       if (previous !== cursor) grid.insertBefore(previous, cursor);
@@ -469,6 +473,10 @@ function renderStep3Grid() {
       <div class="img-preview-container" style="width: 100%; aspect-ratio: ${(typeof getProjectCanvasGeometry === 'function' ? getProjectCanvasGeometry().aspectRatio : '16 / 9')}; position: relative; border: 2px solid var(--ink-color); border-radius: 6px; overflow: hidden; background: #fffdf5;">
         ${previewHtml}
       </div>
+      ${img.exists || img.has_history ? `<div class="step3-file-actions">
+        <button type="button" class="secondary step3-history-action" ${isBusy ? 'disabled' : ''}>原图与历史</button>
+        ${canReview ? `<button type="button" class="secondary step3-review-action" ${isBusy ? 'disabled' : ''}>核对沿用</button>` : ''}
+      </div>` : ''}
     `;
     if (previous?.dataset.previewKey === previewKey) {
       card.querySelector('.img-preview-container').replaceWith(previous.querySelector('.img-preview-container'));
@@ -478,6 +486,8 @@ function renderStep3Grid() {
       emptyUpload.dataset.bound = 'true';
       emptyUpload.addEventListener('click', event => event.currentTarget.closest('.step3-image-card')?.querySelector('.step3-upload-input')?.click());
     }
+    card.querySelector('.step3-review-action')?.addEventListener('click', () => reviewStep3ExistingImage(img.slide_id, operation));
+    card.querySelector('.step3-history-action')?.addEventListener('click', () => openStep3ImageHistory(img.slide_id, operation));
     const dragHandle = card.querySelector('.slide-drag-handle');
     card.querySelector('.step3-ai-action')?.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -704,7 +714,7 @@ async function getStep3ReplacementVersion(slideId, operation) {
   );
   // Keep recoverable source assets; the version still prevents a stale write.
   return step3OperationIsCurrent(operation) && preview.version
-    ? { disposition: 'keep', expected_version: preview.version } : null;
+    ? { disposition: 'keep', expected_version: preview.version, hasImage: preview.has_image } : null;
 }
 
 async function uploadStep3ImageById(slideId, input, operation = step3WorkspaceOperation()) {
@@ -747,7 +757,7 @@ async function deleteStep3Image(slideId) {
   const operation = step3WorkspaceOperation();
   await runStep3ImageWrite(operation, step3WriteLabel(slideId, '移除中'), async () => {
     const impactChoice = await getStep3ReplacementVersion(slideId, operation);
-    if (!impactChoice || !await confirmAction('移除图片', `确定移除${step3SlideLabel(slideId)}的图片吗？旧图片和 Mask 将保存在归档中，可通过恢复归档重新使用。`, { danger: true, confirm: '移除图片' })) return;
+    if (!impactChoice || !await confirmAction('移除图片', `确定移除${step3SlideLabel(slideId)}的图片吗？旧图会存入“原图与历史”。恢复图片后，请重新核对本页标注。`, { danger: true, confirm: '移除图片' })) return;
     if (!step3OperationIsCurrent(operation)) return;
     const params = new URLSearchParams(impactChoice);
     const res = await API.delete(
@@ -774,7 +784,7 @@ async function deleteAllStep3Images() {
       if (!choice) return;
       changes.push({ slide_id: slideId, ...choice });
     }
-    if (!await confirmAction('批量移除图片', `确定移除当前项目的 ${slideIds.length} 张图片吗？旧图片和 Mask 将保存在归档中，可通过恢复归档重新使用。`, { danger: true, confirm: '移除图片' })) return;
+    if (!await confirmAction('批量移除图片', `确定移除当前项目的 ${slideIds.length} 张图片吗？旧图会存入“原图与历史”。恢复图片后，请重新核对本页标注。`, { danger: true, confirm: '移除图片' })) return;
     if (!step3OperationIsCurrent(operation)) return;
     const res = await API.delete(`/api/projects/${operation.projectId}/steps/3/images`, { changes, order_version: orderVersion });
     if (res.success && step3OperationIsCurrent(operation)) {
@@ -863,63 +873,382 @@ if (document.readyState === 'loading') {
   installStep3BatchDownloadButton();
 }
 
-// 批量上传处理
+function step3ImageFileUrl(operation, slideId, variant, archiveId = '') {
+  const params = new URLSearchParams({ variant, t: String(Date.now()) });
+  if (archiveId) params.set('archive_id', archiveId);
+  return `/api/projects/${encodeURIComponent(operation.projectId)}/slides/${encodeURIComponent(slideId)}/image?${params}`;
+}
+
+// A provenance mismatch is reviewable only if the recorded bitmap and
+// provider are intact. Show the actual file being adopted and the new text.
+async function reviewStep3ExistingImage(slideId, operation) {
+  await runStep3ImageWrite(operation, '核对当前图', async () => {
+    const [preview, blob] = await Promise.all([
+      API.get(`/api/projects/${operation.projectId}/steps/3/images/${encodeURIComponent(slideId)}/change-preview`),
+      API.getBinary(step3ImageFileUrl(operation, slideId, 'working')),
+    ]);
+    if (!step3OperationIsCurrent(operation) || !preview.version) return;
+    const {dialog, body, result, submit, note} = createStep3Review(
+      '核对后沿用此图', '请核对图中的标题、日期、数字及关键信息。只确认图片，不会替换原件或自动确认标注。', '确认沿用此图'
+    );
+    dialog.id = 'step3-reconfirm';
+    const url = URL.createObjectURL(blob);
+    try {
+      body.innerHTML = '<img class="step3-review-current" alt="当前工作图"><strong></strong><p></p>';
+      body.querySelector('strong').textContent = preview.review_title || step3SlideLabel(slideId);
+      body.querySelector('p').textContent = [...new Set(preview.review_text || [])]
+        .filter(text => text && text !== preview.review_title).join('  ·  ');
+      const image = body.querySelector('img');
+      submit.disabled = true;
+      image.onload = () => { submit.disabled = false; };
+      image.onerror = () => { note.textContent = '无法读取当前图片，请重新上传原图。'; };
+      image.src = url;
+      dialog.showModal();
+      if (!await result || !step3OperationIsCurrent(operation)) return;
+      const data = new FormData();
+      data.append('slide_id', slideId);
+      data.append('file', blob, 'reviewed.png');
+      data.append('expected_version', preview.version);
+      data.append('disposition', 'reconfirm');
+      await API.post(`/api/projects/${operation.projectId}/steps/3/upload`, data);
+      if (step3OperationIsCurrent(operation)) await refreshStep3Images(operation.projectId, operation.sessionVersion);
+    } finally {
+      URL.revokeObjectURL(url);
+      dialog.remove();
+    }
+  });
+}
+
+async function openStep3ImageHistory(slideId, operation) {
+  await runStep3ImageWrite(operation, '查看原图', async () => {
+    const data = await API.get(`/api/projects/${operation.projectId}/steps/3/images/${encodeURIComponent(slideId)}/recovery`);
+    if (!step3OperationIsCurrent(operation)) return;
+    const { dialog, body, result } = createStep3Review(
+      '原图与历史', '预览为排版后的工作图。原图保留上传或生成时的文件；重新适配将使用当前字幕设置。'
+    );
+    dialog.id = 'step3-image-history';
+    const entries = data.current_image_sha256 ? [{ original: data.original }, ...data.items] : data.items;
+    let selected = null;
+    if (!entries.length) body.textContent = '暂无可用图片，请上传原图。';
+    entries.forEach(entry => {
+      const archive = entry.archive_id || '';
+      const title = archive ? `历史版本 · ${String(entry.created_at || '').replace('T', ' ').slice(0, 19)}` : '当前图片';
+      const row = document.createElement('div');
+      row.className = 'step3-history-row';
+      const working = step3ImageFileUrl(operation, slideId, 'working', archive);
+      const original = entry.original && step3ImageFileUrl(operation, slideId, 'original', archive);
+      const filename = `${slideId}-${archive ? archive.slice(-6) : 'current'}.${entry.original?.extension || 'png'}`;
+      row.innerHTML = `
+        <img loading="lazy" alt="工作图">
+        <div><strong></strong><small></small></div>
+        <a></a>
+        ${original ? '<button type="button" class="secondary"></button>' : ''}`;
+      row.querySelector('img').src = working;
+      row.querySelector('strong').textContent = title;
+      row.querySelector('small').textContent = original
+        ? `可下载原件 · ${entry.original.width} × ${entry.original.height}`
+        : '仅有处理版，无法还原已清除的内容，请重新上传原图。';
+      const link = row.querySelector('a');
+      link.textContent = original ? '下载原图' : '下载处理版';
+      link.href = original || working;
+      link.download = filename;
+      if (original) {
+        const button = row.querySelector('button');
+        button.textContent = archive ? '从原图恢复' : '重新适配';
+        button.onclick = () => {
+          selected = {original, filename};
+          dialog.close('confirm');
+        };
+      }
+      body.appendChild(row);
+    });
+    dialog.showModal();
+    if (!await result || !selected || !step3OperationIsCurrent(operation)) return;
+    const ok = await confirmAction('用原图重新适配',
+      `按当前字幕设置将原图放到${step3SlideLabel(slideId)}。如有旧图将存入历史，请重新核对本页标注。`,
+      {confirm: '确认适配'});
+    if (!ok || !step3OperationIsCurrent(operation)) return;
+    const blob = await API.getBinary(selected.original);
+    if (!step3OperationIsCurrent(operation)) return;
+    const file = new File([blob], selected.filename, {type: 'application/octet-stream'});
+    await submitStep3Uploads(operation, [slideId], [file], [{ disposition: 'keep', expected_version: data.version }]);
+  });
+}
+
+// File modification time is unrelated to a storyboard. Only a visible page
+// number is authoritative; ambiguous rows require an explicit user decision.
+function step3PageNumber(filename) {
+  const stem = String(filename || '').normalize('NFKC').replace(/\.[^.]+$/, '').trim();
+  const labelled = stem.match(/(?:^|[\s_.-])第\s*(\d+)\s*页/i)
+    || stem.match(/^(?:slide|page|p|幻灯片|图片)[\s_.-]*(\d+)(?!\d)/i)
+    || stem.match(/^(\d+)(?=$|[\s_.-]|页)/);
+  return labelled ? Number(labelled[1]) : null;
+}
+
+function planStep3Upload(files, slots) {
+  const missing = slots.flatMap((slot, i) => slot.exists ? [] : [i + 1]);
+  return Array.from(files, file => {
+    const number = step3PageNumber(file.name);
+    const problem = file.size > 20 * 1024 * 1024 ? '超过 20 MB' : !file.size ? '空文件' : '';
+    const uniqueGap = number === null && files.length === 1 && missing.length === 1;
+    const page = uniqueGap ? missing[0] : number && number <= slots.length ? number : null;
+    return {
+      file, page: problem ? null : page, problem,
+      hint: problem || (uniqueGap ? '仅缺这一页' : number === null ? '未识别页码' : page ? '' : '页码超出范围'),
+    };
+  }).sort((a, b) => (a.page || Infinity) - (b.page || Infinity)
+    || a.file.name.localeCompare(b.file.name, 'zh-CN', { numeric: true }));
+}
+
+function step3UploadSummary(rows, slots) {
+  const counts = new Map();
+  const targets = [];
+  const replace = [];
+  const pending = rows.filter(row => row.page !== 0 && (!slots[row.page - 1] || row.problem));
+  for (const row of rows) {
+    const slot = slots[row.page - 1];
+    if (!slot || row.problem) continue;
+    counts.set(row.page, (counts.get(row.page) || 0) + 1);
+    targets.push({file: row.file, slideId: slot.slide_id, overwrite: slot.exists});
+    if (slot.exists) replace.push(row.page);
+  }
+  const duplicates = [...counts.keys()].filter(page => counts.get(page) > 1);
+  const missing = slots.flatMap((slot, i) => !slot.exists && !counts.has(i + 1) ? [i + 1] : []);
+  return { pending, targets, replace, duplicates, missing };
+}
+
+function createStep3Review(title, caption, action) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'step3-review';
+  dialog.setAttribute('aria-labelledby', 'step3-review-title');
+  dialog.innerHTML = `
+    <header><h3 id="step3-review-title"></h3><p></p></header>
+    <div class="step3-review-body"></div>
+    <footer>
+      <div class="step3-review-note" role="status" aria-live="polite"></div>
+      <button type="button" class="secondary" data-dismiss>${action ? '取消' : '关闭'}</button>
+      ${action ? '<button type="button" class="success" data-confirm></button>' : ''}
+    </footer>`;
+  dialog.querySelector('h3').textContent = title;
+  dialog.querySelector('p').textContent = caption;
+  const submit = dialog.querySelector('[data-confirm]');
+  if (submit) submit.textContent = action;
+  dialog.querySelector('[data-dismiss]').onclick = () => dialog.close();
+  const result = new Promise(resolve => dialog.addEventListener('close', () => {
+    dialog.remove();
+    resolve(dialog.returnValue === 'confirm');
+  }, { once: true }));
+  if (submit) submit.onclick = () => dialog.close('confirm');
+  document.body.appendChild(dialog);
+  return { dialog, result, submit,
+    body: dialog.querySelector('.step3-review-body'), note: dialog.querySelector('[role="status"]') };
+}
+
+async function reviewStep3BatchUpload(files, slots) {
+  const rows = planStep3Upload(files, slots);
+  const { dialog, result, body, note, submit } = createStep3Review(
+    '核对图片与页码', '按文件名识别页码，可修改目标页。图片若占用字幕区，会等比缩小，原件单独保留。', '确认上传'
+  );
+  dialog.id = 'step3-upload-review';
+  const urls = [];
+  const options = slots.map((slot, i) => {
+    const title = slidePrompts.find(item => item.slide_id === slot.slide_id)?.title
+      || state.slides.find(item => item.slide_id === slot.slide_id)?.main_title || '';
+    return `<option value="${i + 1}">第 ${i + 1} 页 · ${escHtml(title)}${slot.exists ? '（已有图）' : ''}</option>`;
+  }).join('');
+  const list = document.createElement('div');
+  list.className = 'step3-review-list';
+  body.appendChild(list);
+  const controls = rows.map((row, index) => {
+    const item = document.createElement('div');
+    item.className = 'step3-review-row';
+    item.innerHTML = `
+      <img alt="" loading="lazy">
+      <div class="step3-file-name"><strong></strong><small></small></div>
+      <select aria-label="第 ${index + 1} 个文件的目标页">
+        <option value="">选择目标页</option><option value="0">跳过此文件</option>
+        ${row.problem ? '' : options}
+      </select>
+      <div class="step3-review-target"></div>`;
+    item.querySelector('strong').textContent = row.file.name;
+    item.querySelector('small').textContent = row.hint;
+    if (!row.problem) {
+      const url = URL.createObjectURL(row.file);
+      urls.push(url);
+      item.querySelector('img').src = url;
+    }
+    const select = item.querySelector('select');
+    select.value = row.page === null ? '' : String(row.page);
+    select.onchange = () => {
+      row.page = select.value === '' ? null : Number(select.value);
+      overwrite.checked = false;
+      update();
+    };
+    list.appendChild(item);
+    return { item, select, status: item.querySelector('.step3-review-target') };
+  });
+  const decisions = document.createElement('div');
+  decisions.className = 'step3-review-decisions';
+  decisions.innerHTML = `
+    <button type="button" class="secondary" data-fill>按文件名顺序补空页</button>
+    <label hidden><input type="checkbox" id="step3-allow-overwrite"><span></span></label>`;
+  body.after(decisions);
+  const fill = decisions.querySelector('[data-fill]');
+  const overwrite = decisions.querySelector('input');
+  const label = decisions.querySelector('label');
+  const names = pages => pages.slice(0, 8).join('、') + (pages.length > 8 ? ' 等' : '');
+  let summary;
+  function update() {
+    summary = step3UploadSummary(rows, slots);
+    const { pending, targets, replace, duplicates, missing } = summary;
+    rows.forEach((row, i) => {
+      const { item, status } = controls[i];
+      const duplicate = duplicates.includes(row.page);
+      const slot = slots[row.page - 1];
+      const warning = duplicate || row.page === null;
+      item.dataset.warning = String(warning);
+      status.textContent = duplicate ? '页码重复' : row.page === 0 ? '已跳过' : !slot ? '待指定' : slot.exists ? '将覆盖' : '补空页';
+      if (slot?.exists && slot.url && !duplicate) {
+        const old = document.createElement('img');
+        old.src = slot.url;
+        old.alt = '将被替换的旧图';
+        old.loading = 'lazy';
+        status.prepend(old);
+      }
+    });
+    fill.hidden = !pending.some(row => !row.problem) || missing.length === 0;
+    label.hidden = replace.length === 0 || duplicates.length > 0;
+    label.querySelector('span').textContent = `确认覆盖第 ${names(replace)} 页，旧图存入历史`;
+    note.textContent = duplicates.length ? `第 ${names(duplicates)} 页重复，请改页码或跳过。`
+      : pending.length ? `还有 ${pending.length} 个文件待指定或跳过。`
+      : !targets.length ? '请选择至少一个目标页。'
+      : `共 ${targets.length} 张` + (missing.length ? `，仍缺第 ${names(missing)} 页` : '，上传后无缺页');
+    submit.disabled = !targets.length || !!pending.length || !!duplicates.length || (replace.length > 0 && !overwrite.checked);
+  }
+  overwrite.onchange = update;
+  fill.onclick = () => {
+    const free = [...summary.missing];
+    rows.forEach((row, i) => {
+      if (row.page !== null || row.problem || !free.length) return;
+      row.page = free.shift();
+      controls[i].select.value = String(row.page);
+    });
+    overwrite.checked = false;
+    update();
+  };
+  try {
+    update();
+    dialog.showModal();
+    return await result ? summary.targets : [];
+  } finally {
+    urls.forEach(url => URL.revokeObjectURL(url));
+    dialog.remove();
+  }
+}
+
+// Preview every mapping before any write. Freeze the reviewed slot versions
+// before posting so a later conflict cannot silently redirect the next file.
 async function handleStep3BatchUpload(e) {
   const operation = step3BatchSelection ?? step3WorkspaceOperation();
   step3BatchSelection = null;
-  const files = Array.from(e.target.files).sort((a, b) => a.lastModified - b.lastModified);
+  const files = Array.from(e.target.files);
   e.target.value = '';
-  if (!files.length || !step3CanUseSelection(operation)) return;
-  const slideIds = step3ImageOrder.slice(0, files.length).map(img => img.slide_id);
-  if (!slideIds.length) return;
-  await uploadStep3Files(operation, slideIds, files);
-}
-
-// 单张、批量共享预检与串行提交。先固定文件与槽位，再等待版本，绝不自动重试未知结果。
-async function uploadStep3Files(operation, slideIds, files) {
-  const { projectId, sessionVersion } = operation;
-  await runStep3ImageWrite(operation, step3WriteLabel(slideIds[0], '上传中'), async () => {
-    slideIds.forEach(id => step3UploadingSlides.add(id));
-    for (const [index, slideId] of slideIds.entries()) {
-      if (!isCurrentWorkspaceProject(projectId, sessionVersion)) break;
-      step3CurrentUploading = slideId;
-      renderStep3Grid();
-      try {
-        const choice = await getStep3ReplacementVersion(slideId, operation);
-        if (!step3OperationIsCurrent(operation)) return;
-        if (!choice) {
-          showInlineNotice(`${step3SlideLabel(slideId)}无法读取当前版本，未上传图片。`);
-          continue;
+  if (!files.length || !step3CanUseSelection(operation) || !step3ImageOrder.length) return;
+  const slots = step3ImageOrder.map(img => ({ ...img }));
+  const orderVersion = step3OrderVersion;
+  await runStep3ImageWrite(operation, '核对批量图片', async () => {
+    const plan = await reviewStep3BatchUpload(files, slots);
+    if (!plan.length || !step3OperationIsCurrent(operation)) return;
+    const prepared = [];
+    for (let start = 0; start < plan.length; start += 4) {
+      const part = plan.slice(start, start + 4);
+      const checks = await Promise.all(part.map(item => getStep3ReplacementVersion(item.slideId, operation)));
+      if (!step3OperationIsCurrent(operation)) return;
+      for (const [i, choice] of checks.entries()) {
+        if (!choice || choice.hasImage !== part[i].overwrite) {
+          showInlineNotice('图片已变化，本次尚未写入。请重新核对目标页。');
+          await refreshStep3Images(operation.projectId, operation.sessionVersion);
+          return;
         }
-        const formData = new FormData();
-        formData.append('slide_id', slideId);
-        formData.append('file', files[index]);
-        formData.append('disposition', choice.disposition);
-        formData.append('expected_version', choice.expected_version);
-        const res = await API.post(`/api/projects/${projectId}/steps/3/upload`, formData);
-        if (!step3OperationIsCurrent(operation)) return;
-        if (res?.success) {
-          const target = step3ImageOrder.find(item => item.slide_id === slideId);
-          if (target) {
-            target.exists = true;
-            target.url = res.image_url || `/api/projects/${projectId}/slides/${encodeURIComponent(slideId)}/image?t=${Date.now()}`;
-            target.provenance = { valid: true };
-          }
-        }
-      } catch (error) {
-        // 批量中某一项失败不阻断后续文件，API 已显示失败提示。
-        if (!step3OperationIsCurrent(operation)) return;
-      } finally {
-        if (step3ImageWrite?.operation === operation) {
-          step3UploadingSlides.delete(slideId);
-          step3CurrentUploading = null;
-        }
+        prepared.push(choice);
       }
     }
-    if (!step3OperationIsCurrent(operation)) return;
-    await refreshStep3Images(projectId, sessionVersion);
-    if (step3OperationIsCurrent(operation)) await refreshCurrentProjectStatus(3);
+    if (orderVersion) {
+      const latest = await API.get(`/api/projects/${operation.projectId}/steps/3/images`);
+      if (!step3OperationIsCurrent(operation)) return;
+      if (latest.order_version !== orderVersion) {
+        showInlineNotice('分镜或图片已变化，本次尚未写入。请重新核对目标页。');
+        await refreshStep3Images(operation.projectId, operation.sessionVersion);
+        return;
+      }
+    }
+    await submitStep3Uploads(operation, plan.map(item => item.slideId), plan.map(item => item.file), prepared);
   });
+}
+
+async function uploadStep3Files(operation, slideIds, files) {
+  await runStep3ImageWrite(operation, step3WriteLabel(slideIds[0], '上传中'), () =>
+    submitStep3Uploads(operation, slideIds, files));
+}
+
+async function submitStep3Uploads(operation, slideIds, files, prepared = null) {
+  const { projectId, sessionVersion } = operation;
+  document.querySelector('#step-panel-3 .inline-validation-notice')?.remove();
+  const failed = [], fitted = [];
+  slideIds.forEach(id => step3UploadingSlides.add(id));
+  for (const [index, slideId] of slideIds.entries()) {
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) break;
+    step3CurrentUploading = slideId;
+    renderStep3Grid();
+    try {
+      const choice = prepared ? prepared[index] : await getStep3ReplacementVersion(slideId, operation);
+      if (!step3OperationIsCurrent(operation)) return;
+      if (!choice) {
+        failed.push(step3SlideLabel(slideId));
+        continue;
+      }
+      if (!prepared && choice.hasImage) {
+        const ok = await confirmAction('替换本页图片',
+          `将用“${files[index].name}”替换${step3SlideLabel(slideId)}。旧图会存入历史，本页标注需要复核。`,
+          {confirm: '确认替换'});
+        if (!ok || !step3OperationIsCurrent(operation)) return;
+      }
+      const formData = new FormData();
+      formData.append('slide_id', slideId);
+      formData.append('file', files[index]);
+      formData.append('disposition', choice.disposition);
+      formData.append('expected_version', choice.expected_version);
+      const res = await API.post(`/api/projects/${projectId}/steps/3/upload`, formData);
+      if (!step3OperationIsCurrent(operation)) return;
+      if (res?.success) {
+        const target = step3ImageOrder.find(item => item.slide_id === slideId);
+        if (target) {
+          target.exists = true;
+          target.url = res.image_url || `/api/projects/${projectId}/slides/${encodeURIComponent(slideId)}/image?t=${Date.now()}`;
+          target.provenance = { valid: true };
+        }
+        if (res.fitted_for_subtitles) fitted.push(step3ImageOrder.findIndex(img => img.slide_id === slideId) + 1);
+      } else failed.push(step3SlideLabel(slideId));
+    } catch (error) {
+      if (!step3OperationIsCurrent(operation)) return;
+      failed.push(step3SlideLabel(slideId));
+    } finally {
+      if (step3ImageWrite?.operation === operation) {
+        step3UploadingSlides.delete(slideId);
+        step3CurrentUploading = null;
+      }
+    }
+  }
+  if (!step3OperationIsCurrent(operation)) return;
+  await refreshStep3Images(projectId, sessionVersion);
+  if (!step3OperationIsCurrent(operation)) return;
+  await refreshCurrentProjectStatus(3);
+  if (step3OperationIsCurrent(operation) && (failed.length || fitted.length)) {
+    showInlineNotice([
+      failed.length ? `这些页未确认上传成功，请核对：${failed.join('、')}。` : '',
+      fitted.length ? `第 ${fitted.join('、')} 页已等比缩小以避开字幕，原件可在“原图与历史”中下载。` : '',
+    ].join(''));
+  }
 }
 
 function applyStep3BatchStatus(job) {

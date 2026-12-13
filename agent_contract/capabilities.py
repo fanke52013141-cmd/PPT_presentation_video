@@ -67,7 +67,7 @@ from agent_contract.domains.accounts import CAPABILITIES as ACCOUNTS_CAPABILITIE
 from agent_contract.domains.annotations import CAPABILITIES as ANNOTATIONS_CAPABILITIES
 from agent_contract.domains.audio import CAPABILITIES as AUDIO_CAPABILITIES
 from agent_contract.domains.digital_human import CAPABILITIES as DIGITAL_HUMAN_CAPABILITIES
-from agent_contract.domains.images import CAPABILITIES as IMAGES_CAPABILITIES
+from agent_contract.domains.images import CAPABILITIES as IMAGES_CAPABILITIES, ImageGetRequest
 from agent_contract.domains.mask import CAPABILITIES as MASK_CAPABILITIES
 from agent_contract.domains.outputs import CAPABILITIES as OUTPUTS_CAPABILITIES
 from agent_contract.domains.project import CAPABILITIES as PROJECT_CAPABILITIES
@@ -96,21 +96,21 @@ _DOMAIN_CAPABILITIES = (
 
 CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
-        id="project.state", version="1.1", behavior_version="6", status=CapabilityStatus.stable,
-        description="Observe eight visible steps, source-owned checks, annotation decision, optional presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.",
+        id="project.state", version="1.2", behavior_version="7", status=CapabilityStatus.stable,
+        description="Observe eight visible steps, annotation coverage, separate subtitle/PPTX checks, presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.",
         request_model=BaseModel, response_model=ProjectStateResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/state",
         mcp_tool_name="ppt_project_state", cli_command="project state", service_ref="agent_workflow_service.inspect_project_state",
     ),
     AgentCapability(
-        id="operation.get", version="1.0", behavior_version="2", status=CapabilityStatus.stable,
-        description="Read an exact durable job or pipeline run by operation_id; never substitute latest.",
+        id="operation.get", version="1.1", behavior_version="3", status=CapabilityStatus.stable,
+        description="Read an exact durable job or pipeline run. For annotation batches inspect outcome and page_outcomes; render_progress reports actual video milestones.",
         request_model=BaseModel, response_model=OperationResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/operations/{operation_id}",
         mcp_tool_name="ppt_operation_get", cli_command="operation get", service_ref="agent_operation_service.AgentOperationService.get",
     ),
     AgentCapability(
-        id="operation.list", version="1.0", behavior_version="2", status=CapabilityStatus.stable,
+        id="operation.list", version="1.1", behavior_version="3", status=CapabilityStatus.stable,
         description="List project operations across durable jobs and pipeline history, with pagination.",
         request_model=OperationListRequest, response_model=OperationListResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/operations",
@@ -222,8 +222,8 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="pipeline.run",
-        version="1.2",
-        behavior_version="10",
+        version="1.3",
+        behavior_version="11",
         status=CapabilityStatus.stable,
         description="Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs.",
         request_model=PipelineRunRequest,
@@ -237,8 +237,8 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="pipeline.status",
-        version="1.1",
-        behavior_version="6",
+        version="1.2",
+        behavior_version="7",
         status=CapabilityStatus.stable,
         description="Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task.",
         request_model=BaseModel,
@@ -251,8 +251,8 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="pipeline.resume",
-        version="1.1",
-        behavior_version="9",
+        version="1.2",
+        behavior_version="10",
         status=CapabilityStatus.stable,
         description="Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume.",
         request_model=PipelineResumeRequest,
@@ -266,10 +266,10 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="pipeline.stream",
-        version="1.1",
-        behavior_version="6",
+        version="1.2",
+        behavior_version="7",
         status=CapabilityStatus.stable,
-        description="Stream progress and pending review revision and candidate; the stream closes on a safe pause, checkpoint or terminal state.",
+        description="Stream fractional stage progress and message changes, pending review revision and candidate; the stream closes on a safe pause, checkpoint or terminal state.",
         request_model=BaseModel,
         response_model=BaseModel,
         agent_api_method="GET",
@@ -337,9 +337,9 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="tts.synthesize",
-        version="2.1", behavior_version="6",
+        version="2.1", behavior_version="7",
         status=CapabilityStatus.stable,
-        description="Submit durable TTS for an entire project or exactly one selected slide. Use force to bypass reuse. A shared ownership gate rejects overlap with one-click or synchronous synthesis without leaving a phantom operation; returns operation_id.",
+        description="Submit durable TTS for an entire project or exactly one selected slide. Require valid scene timelines before enqueue, initialize narration on untouched projects and reuse current audio unless force=true. SCENE_TIMELINE_UNAVAILABLE returns repair_actions. Overlap is rejected without a phantom operation; returns operation_id.",
         request_model=TtsSynthesizeRequest,
         response_model=TtsSynthesizeResult,
         agent_api_method="POST",
@@ -351,9 +351,9 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="video.render",
-        version="2.2", behavior_version="14",
+        version="2.3", behavior_version="15",
         status=CapabilityStatus.stable,
-        description="Start a full-length rendering job pinned to the current project inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
+        description="Reject pending annotations before enqueue, then start a full rendering job pinned to current inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
         request_model=VideoRenderRequest,
         response_model=VideoRenderResult,
         agent_api_method="POST",
@@ -496,9 +496,14 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="image.get",
         version="1.0",
+        behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Download the current slide image as binary content (FileResponse stream; image/png or image/jpeg, not a JSON tool result).",
-        request_model=BaseModel,
+        description=(
+            "Download binary slide bytes, not JSON. Default variant=working returns the current PNG; "
+            "variant=original returns verified original bytes or 404. Optional archive_id selects a "
+            "historical version from image.recovery.list for this slide."
+        ),
+        request_model=ImageGetRequest,
         response_model=BaseModel,
         agent_api_method="GET",
         agent_api_path="/api/agent/v1/projects/{project_id}/slides/{slide_id}/image",

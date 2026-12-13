@@ -324,7 +324,7 @@ async function generateStep2ScriptPlan(requirement = '') {
     const response = await API.post(
       `/api/projects/${projectId}/steps/2/script/execute`,
       payload,
-      { timeoutMs: 900000 },
+      { timeoutMs: 900000, silent: true },
     );
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) {
       discardStep2RunningPhase('script');
@@ -350,7 +350,17 @@ async function generateStep2ScriptPlan(requirement = '') {
   } catch (error) {
     if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
       setStep2TaskPhase('script', 'error');
-      setStep2GenerationStatus(`演讲稿生成失败：${error?.message || error}`, 'error');
+      const detail = String(error?.message || error).replaceAll('系统设置', '模型设置');
+      setStep2GenerationStatus(`演讲稿生成失败：${detail}${requirement ? ' 补充要求已保留。' : ''}`, 'error');
+      const status = document.getElementById('step2-generation-status');
+      if (status && /未配置|模型设置|缺少.*密钥/.test(detail)) {
+        const configure = document.createElement('button');
+        configure.type = 'button';
+        configure.className = 'secondary compact-action-btn';
+        configure.textContent = '去模型设置';
+        configure.addEventListener('click', () => window.openModelManagement?.());
+        status.append(' ', configure);
+      }
     }
     return false;
   } finally {
@@ -1074,12 +1084,15 @@ async function submitStep2BatchImport(mode) {
         spoken_text: seg.speech_segment,
       });
     });
+    // 画面输入只来自可见文字/插图描述。不要把旁白再复制到视觉字段：
+    // 视觉版本仍检查标题、画面、元素与语块映射，改口播只更新配音和时序。
+    const visualBody = segments.filter(seg => seg.role !== 'title').map(seg => seg.visual_content);
     return {
       slide_id: slideId,
       main_title: item.main_title,
       subtitle: '',
-      core_message: item.narration,
-      body_content: [item.narration],
+      core_message: visualBody.join('；') || item.main_title,
+      body_content: visualBody,
       visual_groups: visualGroups,
       narration_beats: beats,
     };
@@ -1116,6 +1129,28 @@ function closeStep2GenerationModal() {
   document.getElementById('modal-step2-generate').style.display = 'none';
 }
 
+// 只在当前标签页保留未完成的补充要求；禁用浏览器存储时仍可在当前页面重试。
+const step2ScriptBriefs = new Map();
+
+function step2ScriptBriefKey() {
+  const account = document.getElementById('current-account-select')?.value || '';
+  return JSON.stringify(['ppt:script-brief', account, step2CurrentProjectId()]);
+}
+
+function readStep2ScriptBrief(key) {
+  if (step2ScriptBriefs.has(key)) return step2ScriptBriefs.get(key);
+  try { return sessionStorage.getItem(key) || ''; } catch (_) { return ''; }
+}
+
+function saveStep2ScriptBrief(key, value) {
+  if (value) step2ScriptBriefs.set(key, value);
+  else step2ScriptBriefs.delete(key);
+  try {
+    if (value) sessionStorage.setItem(key, value);
+    else sessionStorage.removeItem(key);
+  } catch (_) { /* 本轮编辑仍保留在内存中。 */ }
+}
+
 function openStep2GenerationModal() {
   const modal = document.getElementById('modal-step2-generate');
   const title = modal?.querySelector('h3');
@@ -1138,7 +1173,11 @@ function openStep2GenerationModal() {
     }
   }
   if (confirm) confirm.textContent = '生成演讲稿';
-  if (requirement) requirement.value = '';
+  if (requirement) {
+    const key = step2ScriptBriefKey();
+    requirement.value = readStep2ScriptBrief(key);
+    requirement.oninput = () => saveStep2ScriptBrief(key, requirement.value);
+  }
   if (modal) modal.style.display = 'flex';
 }
 
@@ -1151,9 +1190,13 @@ function setStep2GenerationStatus(message = '', type = '') {
 }
 
 async function confirmStep2Generation() {
-  const userRequirement = document.getElementById('step2-generation-requirement').value.trim();
+  const key = step2ScriptBriefKey();
+  const userRequirement = document.getElementById('step2-generation-requirement').value;
+  saveStep2ScriptBrief(key, userRequirement);
   closeStep2GenerationModal();
-  await generateStep2ScriptPlan(userRequirement);
+  if (await generateStep2ScriptPlan(userRequirement.trim()) && readStep2ScriptBrief(key) === userRequirement) {
+    saveStep2ScriptBrief(key, '');
+  }
 }
 
 function renderStep2EmptyState(manual, hasPage) {

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -122,8 +123,17 @@ def main() -> int:
     args = parser.parse_args()
 
     content = generate_markdown()
+    guide = OUTPUT_DIR / "current-contract-guide.md"
+    versioned_guide, count = re.subn(
+        r"(?m)^本页描述已实现的 API [0-9]+[.][0-9]+[.][0-9]+ ",
+        f"本页描述已实现的 API {AGENT_API_VERSION} ",
+        guide.read_text(encoding="utf-8"),
+    )
+    if count != 1:
+        raise ValueError("Expected one API version header in current-contract-guide.md")
     outputs = {
         OUTPUT_FILE: content,
+        guide: versioned_guide,
         Path(AGENT_CONTRACT_SNAPSHOT_PATH): json.dumps(
             {"agent_api_version": AGENT_API_VERSION, "contract_hash": get_contract_hash(),
              "capabilities": [describe_capability(cap) for cap in CAPABILITIES if cap.status != CapabilityStatus.removed]},

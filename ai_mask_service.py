@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 from typing import Any, Callable
 
@@ -64,11 +64,22 @@ class AiMaskTaskService:
                 {**settings, **settings_override}
             )
         methodology, output_structure = read_ai_mask_prompts()
+        from project_annotation_models import resolve_vision
+        from project_config_runtime import get_config_value, ProjectConfigBindingError
+
+        capabilities = self.engine_dependencies
+        if get_config_value(project, "model_bindings.ai_mask") is not None:
+            try:
+                vision = resolve_vision(project, capabilities.get_setting, role="ai_mask")
+            except ProjectConfigBindingError as exc:
+                from fastapi import HTTPException
+                raise HTTPException(409, detail=f"AI Mask：{exc}。请检查创作包的读图模型。") from exc
+            capabilities = replace(capabilities, get_setting=vision.settings(capabilities.get_setting))
         with self.dependencies.reveal_lock_for(project):
             before = read_mask_manifest(project)
             check_mask_revision(before, revision_payload or {})
             result = ai_mask_engine._annotate_project(
-                self.engine_dependencies,
+                capabilities,
                 project,
                 settings,
                 methodology,

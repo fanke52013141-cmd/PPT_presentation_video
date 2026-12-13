@@ -104,6 +104,7 @@ async function main() {
     await progress('Stale').waitFor();
     assert.ok(Number(await progress('Stale').getAttribute('aria-valuenow')) < 100);
     assert.equal(await progress('Legacy').getAttribute('aria-valuenow'), '100');
+    assert.match(await progress('Legacy').getAttribute('aria-valuetext'), /7 \/ 7/);
     await homeProject('A').click();
     await gotA.promise;
     await page.locator('#btn-back-home').click();
@@ -151,8 +152,13 @@ async function main() {
       && window.PPTStudio.runtime.state.step2ScriptPlan?.slides[0]?.narration === 'Saved before leaving');
 
     failDraft = true;
-    await script.fill('Keep this on failure');
-    await page.locator('#btn-back-home').click();
+    // Keep the edit and navigation in the same browser turn: the scenario
+    // tests a failed navigation flush, not a separate 700 ms autosave attempt.
+    await script.evaluate(input => {
+      input.value = 'Keep this on failure';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('btn-back-home').click();
+    });
     await page.locator('#btn-confirm-no').click();
     assert.equal(await script.inputValue(), 'Keep this on failure');
     assert.equal(await page.evaluate(() => window.PPTStudio.runtime.state.currentProject.id), 'B');

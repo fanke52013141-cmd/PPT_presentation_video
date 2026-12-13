@@ -448,8 +448,9 @@ def test_full_frame_resume_does_not_require_disabled_ai_annotation(monkeypatch, 
     payload = '{"slides":[{"slide_id":"slide_001"}]}'
     (tmp_path / "planning" / "visual_contract.json").write_text(payload, encoding="utf-8")
     (tmp_path / "reveal_manifest.json").write_text(payload, encoding="utf-8")
-    for fname in ("scene.json", "animation_timeline.json", "reveal_report.json"):
+    for fname in ("scene.json", "reveal_report.json"):
         (tmp_path / "slides" / "slide_001" / fname).write_text("{}", encoding="utf-8")
+    (tmp_path / "slides" / "slide_001" / "animation_timeline.json").write_text('{"events":[]}', encoding="utf-8")
     for stage in ("preflight", "storyboard", "images", "narration"):
         monkeypatch.setitem(policy.VALIDATORS, stage, lambda _project: [])
     assert policy.build_resume_plan(project, "tts")["effective_start_stage"] == "tts"

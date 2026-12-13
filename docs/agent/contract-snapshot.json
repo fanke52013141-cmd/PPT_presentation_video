@@ -1,8 +1,8 @@
 {
-  "agent_api_version": "5.2.0",
+  "agent_api_version": "5.3.0",
   "capabilities": [
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "project_id": "path"
       },
@@ -11,8 +11,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e7de07e626d20c6ccb2579a0",
-      "description": "Observe eight visible steps, source-owned checks, annotation decision, optional presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.",
+      "contract_revision": "fcff20b4d9a07077ab164f00",
+      "description": "Observe eight visible steps, annotation coverage, separate subtitle/PPTX checks, presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.",
       "destructive": false,
       "domain": "project",
       "id": "project.state",
@@ -205,10 +205,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "operation_id": "path",
         "project_id": "path"
@@ -218,8 +218,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "8ad3462e98a346d7546ee79b",
-      "description": "Read an exact durable job or pipeline run by operation_id; never substitute latest.",
+      "contract_revision": "137fc6d62f97f4812cd056c8",
+      "description": "Read an exact durable job or pipeline run. For annotation batches inspect outcome and page_outcomes; render_progress reports actual video milestones.",
       "destructive": false,
       "domain": "operation",
       "id": "operation.get",
@@ -280,6 +280,14 @@
             "title": "Artifacts",
             "type": "array"
           },
+          "blocked_slide_ids": {
+            "description": "须先补足素材的页面",
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked Slide Ids",
+            "type": "array"
+          },
           "blocking_errors": {
             "items": {
               "type": "string"
@@ -324,6 +332,35 @@
             "title": "Operation Type",
             "type": "string"
           },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "completed",
+                  "partial",
+                  "blocked",
+                  "failed",
+                  "cancelled",
+                  "interrupted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "批注任务业务结局；status 仅表示工作线程状态，不能代替逐页验收",
+            "title": "Outcome"
+          },
+          "page_outcomes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Page Outcomes",
+            "type": "array"
+          },
           "progress": {
             "default": 0,
             "maximum": 100,
@@ -339,6 +376,36 @@
             "default": "",
             "title": "Raw Status",
             "type": "string"
+          },
+          "render_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "视频任务实际阶段、完成/总页数、复用页数与降级原因",
+            "title": "Render Progress"
+          },
+          "retry_slide_ids": {
+            "description": "仅重新提交这些未执行或失败页，使用新请求键",
+            "items": {
+              "type": "string"
+            },
+            "title": "Retry Slide Ids",
+            "type": "array"
+          },
+          "review_slide_ids": {
+            "description": "已有待核候选，不可盲目重跑",
+            "items": {
+              "type": "string"
+            },
+            "title": "Review Slide Ids",
+            "type": "array"
           },
           "stage": {
             "default": "",
@@ -382,10 +449,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "limit": "query",
         "offset": "query",
@@ -396,7 +463,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "3ef47190a1bbc488acb5d1ea",
+      "contract_revision": "37eae02e8956f48c1db867dd",
       "description": "List project operations across durable jobs and pipeline history, with pagination.",
       "destructive": false,
       "domain": "operation",
@@ -448,6 +515,14 @@
                 "title": "Artifacts",
                 "type": "array"
               },
+              "blocked_slide_ids": {
+                "description": "须先补足素材的页面",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Blocked Slide Ids",
+                "type": "array"
+              },
               "blocking_errors": {
                 "items": {
                   "type": "string"
@@ -492,6 +567,35 @@
                 "title": "Operation Type",
                 "type": "string"
               },
+              "outcome": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "completed",
+                      "partial",
+                      "blocked",
+                      "failed",
+                      "cancelled",
+                      "interrupted"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "批注任务业务结局；status 仅表示工作线程状态，不能代替逐页验收",
+                "title": "Outcome"
+              },
+              "page_outcomes": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "title": "Page Outcomes",
+                "type": "array"
+              },
               "progress": {
                 "default": 0,
                 "maximum": 100,
@@ -507,6 +611,36 @@
                 "default": "",
                 "title": "Raw Status",
                 "type": "string"
+              },
+              "render_progress": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "视频任务实际阶段、完成/总页数、复用页数与降级原因",
+                "title": "Render Progress"
+              },
+              "retry_slide_ids": {
+                "description": "仅重新提交这些未执行或失败页，使用新请求键",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Retry Slide Ids",
+                "type": "array"
+              },
+              "review_slide_ids": {
+                "description": "已有待核候选，不可盲目重跑",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Review Slide Ids",
+                "type": "array"
               },
               "stage": {
                 "default": "",
@@ -603,7 +737,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "2",
@@ -2288,7 +2422,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "10",
+      "behavior_version": "11",
       "bindings": {
         "idempotency_key": "body",
         "mode": "body",
@@ -2301,7 +2435,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "4d62e425f988c48e6a08126a",
+      "contract_revision": "87b472f57862e4b28d7014f8",
       "description": "Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs.",
       "destructive": false,
       "domain": "pipeline",
@@ -2410,10 +2544,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.2"
+      "version": "1.3"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "project_id": "path"
       },
@@ -2422,7 +2556,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "13e2504a554774513cd2e160",
+      "contract_revision": "880b7077b6d72cf8c2f34e8e",
       "description": "Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task.",
       "destructive": false,
       "domain": "pipeline",
@@ -2558,10 +2692,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "10",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path",
@@ -2572,7 +2706,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6b365328e2bf68df5a802820",
+      "contract_revision": "518888c82287783797b6808b",
       "description": "Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume.",
       "destructive": false,
       "domain": "pipeline",
@@ -2663,10 +2797,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "project_id": "path"
       },
@@ -2675,8 +2809,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c23f72c912ae5ae0377e7702",
-      "description": "Stream progress and pending review revision and candidate; the stream closes on a safe pause, checkpoint or terminal state.",
+      "contract_revision": "df9649df1d8b5988e7fa0fb9",
+      "description": "Stream fractional stage progress and message changes, pending review revision and candidate; the stream closes on a safe pause, checkpoint or terminal state.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.stream",
@@ -2713,7 +2847,7 @@
       ],
       "response_kind": "event_stream",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
       "behavior_version": "3",
@@ -3131,7 +3265,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "force": "body",
         "idempotency_key": "body",
@@ -3143,8 +3277,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "467ac3cd0d7194aa3717a76c",
-      "description": "Submit durable TTS for an entire project or exactly one selected slide. Use force to bypass reuse. A shared ownership gate rejects overlap with one-click or synchronous synthesis without leaving a phantom operation; returns operation_id.",
+      "contract_revision": "c9b5fc78dfdd405b287d3d39",
+      "description": "Submit durable TTS for an entire project or exactly one selected slide. Require valid scene timelines before enqueue, initialize narration on untouched projects and reuse current audio unless force=true. SCENE_TIMELINE_UNAVAILABLE returns repair_actions. Overlap is rejected without a phantom operation; returns operation_id.",
       "destructive": false,
       "domain": "tts",
       "id": "tts.synthesize",
@@ -3243,7 +3377,7 @@
       "version": "2.1"
     },
     {
-      "behavior_version": "14",
+      "behavior_version": "15",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path"
@@ -3253,8 +3387,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e2f97db82ac60f227740a1f5",
-      "description": "Start a full-length rendering job pinned to the current project inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
+      "contract_revision": "27480a8fc0823927fce84740",
+      "description": "Reject pending annotations before enqueue, then start a full rendering job pinned to current inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
       "destructive": false,
       "domain": "video",
       "id": "video.render",
@@ -3328,7 +3462,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "2.2"
+      "version": "2.3"
     },
     {
       "behavior_version": "3",
@@ -4831,18 +4965,20 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
+        "archive_id": "query",
         "project_id": "path",
-        "slide_id": "path"
+        "slide_id": "path",
+        "variant": "query"
       },
       "cli_command": "image get",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "5ee74f9c3d90eaa0053e4684",
-      "description": "Download the current slide image as binary content (FileResponse stream; image/png or image/jpeg, not a JSON tool result).",
+      "contract_revision": "3b6136c6521b4668084a78bb",
+      "description": "Download binary slide bytes, not JSON. Default variant=working returns the current PNG; variant=original returns verified original bytes or 404. Optional archive_id selects a historical version from image.recovery.list for this slide.",
       "destructive": false,
       "domain": "image",
       "id": "image.get",
@@ -4853,6 +4989,11 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "archive_id": {
+            "default": "",
+            "description": "Optional archive_id from image.recovery.list for this slide.",
+            "type": "string"
+          },
           "project_id": {
             "description": "The project ID.",
             "minLength": 1,
@@ -4861,6 +5002,15 @@
           "slide_id": {
             "description": "The slide ID.",
             "minLength": 1,
+            "type": "string"
+          },
+          "variant": {
+            "default": "working",
+            "description": "Working slide PNG, or exact source bytes if they can be verified.",
+            "enum": [
+              "working",
+              "original"
+            ],
             "type": "string"
           }
         },
@@ -7937,7 +8087,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path"
       },
@@ -7946,8 +8096,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a2e52b69126e30fe264fa25e",
-      "description": "Synchronous TTS shares the one-click and durable-job ownership gate and rejects overlap. Prefer tts.synthesize for a durable operation_id.",
+      "contract_revision": "23502fe81ae220fa2416d652",
+      "description": "Synchronous TTS checks scene timelines before generation and rejects overlap with one-click or durable jobs. Prefer tts.synthesize for a durable operation_id.",
       "destructive": false,
       "domain": "tts",
       "id": "tts.sync_synthesize",
@@ -8037,7 +8187,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -8047,8 +8197,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b5bfa708cdd35885c974904a",
-      "description": "Confirm current generated slide audio against artifact and source hashes. Audio from a different narration or voice cannot be confirmed; confirmation cannot run against another active synthesis.",
+      "contract_revision": "bfdb8b6c0e6f1f4530508dbb",
+      "description": "Confirm current generated slide audio against artifact and source hashes. Mismatched narration, voice, or an active synthesis blocks confirmation. On SCENE_TIMELINE_UNAVAILABLE, repair the scene and retry confirmation without synthesizing again.",
       "destructive": false,
       "domain": "tts",
       "id": "tts.audio.confirm",
@@ -10100,17 +10250,21 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
-        "project_id": "path"
+        "disposition": "body",
+        "expected_version": "body",
+        "file": "body",
+        "project_id": "path",
+        "slide_id": "body"
       },
       "cli_command": "image upload",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "8d0ca2a4f78924aeb52ef204",
-      "description": "Upload one slide image as multipart/form-data (fields: slide_id, file, disposition, expected_version); an explicit identical upload can adopt an unverified legacy bitmap without replacing it; reply is JSON.",
+      "contract_revision": "9321e16ac0013ee0ed1c3156",
+      "description": "Upload an image via multipart/form-data. Stores source bytes and returns fitted_for_subtitles for a fitted working copy. An identical upload can adopt a legacy bitmap. For a storyboard-only mismatch, review the working PNG and current slide, then send that exact PNG with disposition=reconfirm and expected_version from image.change_preview.get. This does not approve annotations or replace pixels. Missing version: 428; stale or different pixels: 409.",
       "destructive": false,
       "domain": "image",
       "id": "image.upload",
@@ -10120,15 +10274,40 @@
       },
       "input_schema": {
         "additionalProperties": false,
+        "description": "Multipart fields only; this transport cannot be called with JSON.",
         "properties": {
+          "disposition": {
+            "default": "keep",
+            "enum": [
+              "keep",
+              "cleanup",
+              "reconfirm"
+            ],
+            "type": "string"
+          },
+          "expected_version": {
+            "default": "",
+            "description": "Version from image.change_preview.get; required for reconfirm.",
+            "type": "string"
+          },
+          "file": {
+            "description": "Image file. For reconfirm send the reviewed working PNG, unchanged.",
+            "format": "binary",
+            "type": "string"
+          },
           "project_id": {
             "description": "The project ID.",
             "minLength": 1,
             "type": "string"
+          },
+          "slide_id": {
+            "type": "string"
           }
         },
         "required": [
-          "project_id"
+          "file",
+          "project_id",
+          "slide_id"
         ],
         "type": "object"
       },
@@ -10150,7 +10329,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path",
         "slide_id": "path"
@@ -10160,8 +10339,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d4f5878ee1fbae9f31da5480",
-      "description": "Read the registered downstream impact preview for replacing one slide image.",
+      "contract_revision": "cfea736d25f1148a3cc4f12f",
+      "description": "Preview downstream impact, review_title and review_text. The version binds slide assets and the current storyboard.",
       "destructive": false,
       "domain": "image",
       "id": "image.change_preview.get",
@@ -10207,7 +10386,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path",
         "slide_id": "path"
@@ -10217,8 +10396,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "ef6ee11e65271d1c73b0ddfd",
-      "description": "List archived image versions available for geometry reuse on one slide.",
+      "contract_revision": "f12c3827afe080beabd552e5",
+      "description": "List history with archive_id. Current and archived original metadata (width, height, extension) is null when no verified source exists; never assume a processed PNG is the original.",
       "destructive": false,
       "domain": "image",
       "id": "image.recovery.list",
@@ -10771,7 +10950,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -10780,8 +10959,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "bd9bd1e33c92688add73b703",
-      "description": "List all slide image states including versions, candidates and confirmation state.",
+      "contract_revision": "d55dade86654df19c0ee816c",
+      "description": "List slide image states, provenance and has_history. The order_version binds the storyboard and image assignments.",
       "destructive": false,
       "domain": "image",
       "id": "image.list",
@@ -10878,7 +11057,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path"
       },
@@ -10887,8 +11066,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "8d18bb8ccf8f6cfab1502fe0",
-      "description": "Confirm Step 3 images; unblocks the mask and audio stages and validates completeness.",
+      "contract_revision": "80165e84fd08dd04cf829a0f",
+      "description": "Validate and confirm Step 3 images. In full_frame mode also build or repair static scenes and timelines, preserving the current audio. In reveal mode finish mask.result.update with build_assets=true before TTS.",
       "destructive": false,
       "domain": "image",
       "id": "image.confirm",
@@ -13380,7 +13559,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "expected_manifest_sha256": "body",
         "project_id": "path",
@@ -13392,8 +13571,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b3ca3fb3b02fb5c1d8c01b92",
-      "description": "Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. A stale supplied manifest revision is rejected before model work.",
+      "contract_revision": "04bb597618a6a912cc033706",
+      "description": "Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. Use the project’s selected AI Mask vision connection, or legacy global settings when unbound. Reject broken bindings and stale supplied manifest revisions before model work.",
       "destructive": false,
       "domain": "mask",
       "id": "mask.annotate",
@@ -14017,7 +14196,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path"
       },
@@ -14026,7 +14205,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "cc6c39ea047307c37476bd8b",
+      "contract_revision": "5a801feccd61e9630076a2c7",
       "description": "Read project annotation settings, per-slide revision and draft, confirmed, ignored and review-needed counts.",
       "destructive": false,
       "domain": "annotation",
@@ -14055,7 +14234,37 @@
       "mcp_tool": "ppt_annotation_summary_get",
       "method": "GET",
       "output_schema": {
-        "additionalProperties": true,
+        "properties": {
+          "module_state": {
+            "title": "Module State",
+            "type": "string"
+          },
+          "readiness": {
+            "additionalProperties": true,
+            "description": "can_render/阻塞页面；一键处理额外提供 auto_scope",
+            "title": "Readiness",
+            "type": "object"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "title": "Settings",
+            "type": "object"
+          },
+          "slides": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Slides",
+            "type": "array"
+          }
+        },
+        "required": [
+          "settings",
+          "slides",
+          "module_state",
+          "readiness"
+        ],
         "type": "object"
       },
       "path": "/api/agent/v1/projects/{project_id}/annotations",
@@ -14064,10 +14273,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14077,8 +14286,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b5480e9c4a1c74cb3e354b0a",
-      "description": "Update annotation settings including the enable/skip decision; commits with one database write.",
+      "contract_revision": "27dd9504272ffad04538b0f6",
+      "description": "Update annotation settings with expected_revision. Explicit opt-out wins over package automation, preserving drafts.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.settings.update",
@@ -14121,7 +14330,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "5",
@@ -14676,7 +14885,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "10",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14687,7 +14896,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "48d9e853a21211a44b61d262",
+      "contract_revision": "3a16a7a3504bd87bdbf5bc7e",
       "description": "Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.",
       "destructive": false,
       "domain": "annotation",
@@ -14737,10 +14946,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.3"
+      "version": "1.4"
     },
     {
-      "behavior_version": "11",
+      "behavior_version": "12",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14750,8 +14959,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "95c69d29346410e5e29c4264",
-      "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Obsolete inputs are not published.",
+      "contract_revision": "6e886df047cb7c852ab52eb8",
+      "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.jobs.submit",
@@ -14786,6 +14995,93 @@
       "method": "POST",
       "output_schema": {
         "additionalProperties": true,
+        "properties": {
+          "blocked_slide_ids": {
+            "description": "须先补足素材的页面",
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked Slide Ids",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "job_type": {
+            "title": "Job Type",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "completed",
+                  "partial",
+                  "blocked",
+                  "failed",
+                  "cancelled",
+                  "interrupted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "批注任务业务结局；status 仅表示工作线程状态，不能代替逐页验收",
+            "title": "Outcome"
+          },
+          "page_outcomes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Page Outcomes",
+            "type": "array"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "逐页结果或预览产物",
+            "title": "Result"
+          },
+          "retry_slide_ids": {
+            "description": "仅重新提交这些未执行或失败页，使用新请求键",
+            "items": {
+              "type": "string"
+            },
+            "title": "Retry Slide Ids",
+            "type": "array"
+          },
+          "review_slide_ids": {
+            "description": "已有待核候选，不可盲目重跑",
+            "items": {
+              "type": "string"
+            },
+            "title": "Review Slide Ids",
+            "type": "array"
+          },
+          "status": {
+            "description": "执行状态；不要用 succeeded 推断每页成功",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_type",
+          "status"
+        ],
         "type": "object"
       },
       "path": "/api/agent/v1/projects/{project_id}/annotations/jobs",
@@ -14794,10 +15090,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.3"
+      "version": "1.4"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -14807,8 +15103,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "153ba7aa8a5b4aa717575d12",
-      "description": "Read one annotation job by id; ownership is validated against the account.",
+      "contract_revision": "10d98a94efa985f5cfca1908",
+      "description": "Read one scoped job. Check outcome, page_outcomes and retry_slide_ids rather than status alone.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.jobs.get",
@@ -14843,6 +15139,93 @@
       "method": "GET",
       "output_schema": {
         "additionalProperties": true,
+        "properties": {
+          "blocked_slide_ids": {
+            "description": "须先补足素材的页面",
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked Slide Ids",
+            "type": "array"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "job_type": {
+            "title": "Job Type",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "completed",
+                  "partial",
+                  "blocked",
+                  "failed",
+                  "cancelled",
+                  "interrupted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "批注任务业务结局；status 仅表示工作线程状态，不能代替逐页验收",
+            "title": "Outcome"
+          },
+          "page_outcomes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Page Outcomes",
+            "type": "array"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "逐页结果或预览产物",
+            "title": "Result"
+          },
+          "retry_slide_ids": {
+            "description": "仅重新提交这些未执行或失败页，使用新请求键",
+            "items": {
+              "type": "string"
+            },
+            "title": "Retry Slide Ids",
+            "type": "array"
+          },
+          "review_slide_ids": {
+            "description": "已有待核候选，不可盲目重跑",
+            "items": {
+              "type": "string"
+            },
+            "title": "Review Slide Ids",
+            "type": "array"
+          },
+          "status": {
+            "description": "执行状态；不要用 succeeded 推断每页成功",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_type",
+          "status"
+        ],
         "type": "object"
       },
       "path": "/api/agent/v1/projects/{project_id}/annotations/jobs/{job_id}",
@@ -14851,7 +15234,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -20036,5 +20419,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "b089c8c9033ad0e7"
+  "contract_hash": "fb2bcb28fa37bd2f"
 }

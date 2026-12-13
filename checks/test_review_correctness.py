@@ -35,7 +35,9 @@ def test_confirm_rejects_stale_or_unresolvable_voice_before_mutation(tmp_path, m
 
 @pytest.mark.parametrize("change_during_bind", [False, True])
 def test_confirm_uses_verified_runtime_and_rechecks_after_binding(tmp_path, monkeypatch, change_during_bind):
-    project = SimpleNamespace(id="p", run_dir=str(tmp_path))
+    from checks.tts_scene_fixture import seed_scene_timelines
+    seed_scene_timelines(tmp_path, "s1")
+    project = SimpleNamespace(id="p", run_dir=str(tmp_path), get_step_status=lambda: {"6": "completed"})
     runtime = {"provider": "minimax", "voice_id": "old"}
     metadata = tmp_path / "tts_metadata.json"
     metadata.write_text(json.dumps({"provider": "minimax", "request": {"voice_id": "old"}}))

@@ -302,8 +302,18 @@ class AnnotationService:
                     enabled = False
             elif enabled:
                 decision = "none"
-            elif raw_defaults is None or (current and current.enabled):
+            elif current and current.enabled:
                 decision = "no_annotations"
+            elif raw_defaults is None and decision == "none":
+                # An equivalent legacy write is a no-op unless it interrupts
+                # active AI work. For a persistent opt-out from a fresh project,
+                # clients can send the explicit no_annotations decision.
+                from annotation_auto_state import read_scope
+                try:
+                    if read_scope(run_dir).get("phase") == "processing":
+                        decision = "no_annotations"
+                except AnnotationStoreError as exc:
+                    raise self._store_error_to_http(exc) from exc
             baseline = current or default_annotation_settings()
             if (
                 enabled == baseline.enabled

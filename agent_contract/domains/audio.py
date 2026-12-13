@@ -102,9 +102,9 @@ CAPABILITIES = [
         long_running=True,
     ),
     AgentCapability(
-        id="tts.sync_synthesize", version="1.0", behavior_version="4",
+        id="tts.sync_synthesize", version="1.0", behavior_version="5",
         status=CapabilityStatus.stable,
-        description="Synchronous TTS shares the one-click and durable-job ownership gate and rejects overlap. Prefer tts.synthesize for a durable operation_id.",
+        description="Synchronous TTS checks scene timelines before generation and rejects overlap with one-click or durable jobs. Prefer tts.synthesize for a durable operation_id.",
         request_model=BaseModel, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/tts/sync",
         mcp_tool_name="ppt_tts_sync_synthesize", cli_command="tts synthesize-sync",
@@ -121,9 +121,9 @@ CAPABILITIES = [
         service_ref="tts_service.get_tts_audio_status",
     ),
     AgentCapability(
-        id="tts.audio.confirm", version="1.0", behavior_version="3",
+        id="tts.audio.confirm", version="1.0", behavior_version="4",
         status=CapabilityStatus.stable,
-        description="Confirm current generated slide audio against artifact and source hashes. Audio from a different narration or voice cannot be confirmed; confirmation cannot run against another active synthesis.",
+        description="Confirm current generated slide audio against artifact and source hashes. Mismatched narration, voice, or an active synthesis blocks confirmation. On SCENE_TIMELINE_UNAVAILABLE, repair the scene and retry confirmation without synthesizing again.",
         request_model=TtsAudioConfirmRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/tts/confirm",
         mcp_tool_name="ppt_tts_audio_confirm", cli_command="tts confirm",

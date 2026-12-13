@@ -43,6 +43,8 @@ from annotation_contracts import (
     page_item_counts,
 )
 from annotation_store import AnnotationStore, AnnotationStoreError
+from annotation_job_store import AnnotationRequestConflict
+from annotation_job_outcome import annotation_job_outcome
 from annotation_prompt_templates import BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
 from database import Project
 from project_storage import project_run_dir as validated_project_run_dir, slide_file
@@ -72,6 +74,7 @@ class AnnotationServiceDependencies:
     # W3:规划 Prompt 存储(AnnotationPromptStore);未配置时 Prompt 端点报 503。
     prompt_store: Any = None
     prepare_playback: Any = None
+    project_ocr_error: Callable[[Any], str] | None = None
 
 
 class AnnotationService:
@@ -83,6 +86,7 @@ class AnnotationService:
         self._layout_builder = dependencies.text_layout_builder
         self._job_manager = dependencies.job_manager
         self._ocr_ready = dependencies.ocr_ready
+        self._project_ocr_error = dependencies.project_ocr_error
         self._prompt_store = dependencies.prompt_store
         self._prepare_playback = dependencies.prepare_playback
 
@@ -132,9 +136,11 @@ class AnnotationService:
         return Path(slide_file(self._run_dir(project), slide_id, filename))
 
     def _store_error_to_http(self, exc: AnnotationStoreError) -> HTTPException:
+        logger.warning("Annotation artifact unavailable: %s (%s)", exc.path, exc.code)
         if exc.code in ("corrupt", "schema"):
-            return HTTPException(status_code=500, detail=f"勾画产物损坏,请检查 {exc.path}: {exc.message}")
-        return HTTPException(status_code=500, detail=f"勾画产物读写失败: {exc.message}")
+            filename = Path(exc.path).name if exc.path else "自动勾画记录"
+            return HTTPException(status_code=500, detail=f"勾画记录损坏，请检查 {filename} 或从备份恢复。")
+        return HTTPException(status_code=500, detail="勾画记录读写失败，请检查文件访问权限后重试。")
 
     # ------------------------------------------------------------ 输入哈希
 
@@ -212,14 +218,20 @@ class AnnotationService:
                     for item in page.items
                 )
             slides.append({"slide_id": slide_id, "revision": page.revision if page else 0, "counts": counts})
-        return {
-            "settings": settings.to_dict(),
-            "slides": slides,
-            "module_state": ("stale" if self._module_state(settings, pages) == "confirmed"
-                             and not self._readiness(settings, run_dir, slide_ids, canvas)["can_render"]
-                             else self._module_state(settings, pages)),
-            "readiness": self._readiness(settings, run_dir, slide_ids, canvas),
-        }
+        readiness = self._readiness(settings, run_dir, slide_ids, canvas)
+        module_state = self._module_state(settings, pages)
+        if not readiness["can_render"] and module_state in {"confirmed", "not_started"}:
+            module_state = "editing" if readiness.get("auto_scope") else "stale"
+        scope = readiness.get("auto_scope")
+        if (module_state == "not_started" and readiness["can_render"] and scope
+                and all(row["state"] in {"empty", "manual_skip"} for row in scope)):
+            # A valid empty pass is not the same as opting out permanently.
+            module_state = "no_annotations"
+        effective = settings.to_dict()
+        if settings.decision == "no_annotations":
+            effective["enabled"] = False  # honor conflicting legacy flags without rewriting the file
+        return {"settings": effective, "slides": slides, "module_state": module_state,
+                "readiness": readiness}
 
     def _module_state(self, settings: AnnotationSettings, pages: List[Any]) -> str:
         """模块六决策态(R2 方案 3.2):与 enabled 解耦。"""
@@ -246,37 +258,11 @@ class AnnotationService:
         return "editing"
 
     def _readiness(self, settings: AnnotationSettings, run_dir: str, slide_ids: List[str], canvas: Tuple[int, int]) -> Dict[str, Any]:
-        if not settings.enabled:
-            return {"can_render": True, "reason": "", "blocking": []}
+        from annotation_readiness import annotation_readiness
         try:
-            pages = {sid: self._store.read_page(run_dir, sid, canvas=canvas) for sid in slide_ids}
+            return annotation_readiness(self._store, settings, run_dir, slide_ids, canvas)
         except AnnotationStoreError as exc:
             raise self._store_error_to_http(exc) from exc
-        from annotation_build import AnnotationBuildError, file_hash, stale_anchor_issues, stale_spatial_issues, validate_timeline
-        blocking = []
-        for slide_id, page in pages.items():
-            active = [i for i in page.items if i.status.content != "disabled"] if page else []
-            if not active:
-                continue
-            directory = Path(slide_file(run_dir, slide_id, "annotations.json")).parent
-            stale = stale_spatial_issues(active, file_hash(directory / "visual_draft.png"))
-            if stale:
-                blocking.extend({"slide_id": slide_id, **issue} for issue in stale)
-                continue
-            drafts = [i for i in active if i.status.content != "confirmed"]
-            if drafts:
-                stale = stale_anchor_issues(directory, active)
-                blocking.extend({"slide_id": slide_id, **issue} for issue in stale)
-                mismatched = {issue["annotation_id"] for issue in stale}
-                blocking.extend({"slide_id": slide_id, "annotation_id": i.annotation_id, "reason": "unconfirmed"}
-                                for i in drafts if i.annotation_id not in mismatched)
-                continue
-            try:
-                validate_timeline(directory, page, canvas=canvas)
-            except AnnotationBuildError as exc:
-                blocking.extend({"slide_id": slide_id, **issue} for issue in exc.issues)
-        reason = "unconfirmed_items" if any(i["reason"] == "unconfirmed" for i in blocking) else "annotation_not_ready" if blocking else ""
-        return {"can_render": not blocking, "reason": reason, "blocking": blocking}
 
     # ------------------------------------------------------------ 设置
 
@@ -312,6 +298,12 @@ class AnnotationService:
                 if raw_decision not in ("none", "no_annotations"):
                     raise HTTPException(status_code=422, detail="decision 必须是 none/no_annotations")
                 decision = raw_decision
+                if decision == "no_annotations":
+                    enabled = False
+            elif enabled:
+                decision = "none"
+            elif raw_defaults is None or (current and current.enabled):
+                decision = "no_annotations"
             baseline = current or default_annotation_settings()
             if (
                 enabled == baseline.enabled
@@ -955,7 +947,8 @@ class AnnotationService:
             raise
         return {"success": True, "url": f"/api/projects/{project_id}/annotations/slides/{slide_id}/export-preview/{token}"}
 
-    def confirm_slide(self, db, project_id, slide_id, payload):
+    def confirm_slide(self, db, project_id, slide_id, payload, *, auto_guard=None):
+        from annotation_auto_state import current_attempt
         from dataclasses import replace
         from annotation_build import file_hash, input_snapshot, read_json, stale_anchor_issues, stale_spatial_issues
         from pipeline_lifecycle import write_json_atomic
@@ -972,6 +965,8 @@ class AnnotationService:
         run_dir, canvas = self._run_dir(project), self._canvas_for(project)
         directory = self._slide_file(project, slide_id, "annotations.json").parent
         with self._lock_for(project):
+            if not current_attempt(run_dir, auto_guard, slide_id):
+                raise HTTPException(status_code=409, detail={"code": "annotation_attempt_stale"})
             page = self._store.read_page(run_dir, slide_id, canvas=canvas)
             revision = page.revision if page else 0
             if revision != expected:
@@ -1000,6 +995,8 @@ class AnnotationService:
             compiled = self.prepare_slide(db, project_id, slide_id, {"expected_revision": expected})["timeline"]
         impact = snapshot_impacts(run_dir, affected=("annotation geometry", "annotation timing"), slide_ids=(slide_id,))
         with self._lock_for(project):
+            if not current_attempt(run_dir, auto_guard, slide_id):
+                raise HTTPException(status_code=409, detail={"code": "annotation_attempt_stale"})
             page = self._store.read_page(run_dir, slide_id, canvas=canvas)
             if (not page or page.revision != expected
                     or any(compiled.get("inputs", {}).get(key) != value
@@ -1021,7 +1018,7 @@ class AnnotationService:
         if changed:
             self._annotation_content_changed(project, (slide_id,))
         resolve_impacts(run_dir, affected=("annotation geometry", "annotation timing"), slide_ids=(slide_id,), snapshot=impact)
-        settings = self._store.read_settings(run_dir) or default_annotation_settings()
+        settings = self._store.read_settings(run_dir)
         return {"slide_id": slide_id, "revision": page.revision,
                 "confirmed": sum(i.status.content == "confirmed" for i in page.items),
                 "timeline_built": True, "timeline_changed": changed, "build_id": compiled.get("build_id"),
@@ -1224,7 +1221,7 @@ class AnnotationService:
 
     # ------------------------------------------------------------ W3: 任务
 
-    def submit_job(self, db: Session, project_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def submit_job(self, db: Session, project_id: str, payload: Dict[str, Any], *, auto_guard=None) -> Dict[str, Any]:
         project = self._project_or_404(db, project_id)
         operation = payload.get("operation")
         if operation not in ("detect_text", "plan", "align", "preview"):
@@ -1232,7 +1229,10 @@ class AnnotationService:
         if self._job_manager is None or self._layout_builder is None:
             raise HTTPException(status_code=503, detail="勾画任务引擎尚未配置")
         if operation == "detect_text" and not self._ocr_ready():
-            raise HTTPException(status_code=503, detail="请在设置中配置百度 OCR 或支持读图的视觉模型")
+            error = (self._project_ocr_error(project) if self._project_ocr_error else
+                     "请在设置中配置百度 OCR 或支持读图的视觉模型")
+            if error:
+                raise HTTPException(status_code=503, detail=error)
         if operation == "plan" and getattr(self._job_manager, "_deps", None) is not None and self._job_manager._deps.planner is None:
             raise HTTPException(status_code=503, detail="AI 规划依赖未配置")
         slide_ids = self._slide_ids_or_404(project)
@@ -1247,6 +1247,9 @@ class AnnotationService:
             if slide_id not in slide_ids:
                 raise HTTPException(status_code=404, detail=f"Slide {slide_id} 不存在")
         request_key = payload.get("request_key")
+        if request_key is not None and (not isinstance(request_key, str) or not request_key.strip()
+                                        or len(request_key) > 256):
+            raise HTTPException(status_code=422, detail="request_key 必须是 1 到 256 字符的非空字符串")
         # Close any open caller transaction before AnnotationJobStore opens its
         # own SQLite session to insert the persistent LocalJob (prevents
         # SQLite single-writer lock deadlocks inside One-Click orchestration).
@@ -1257,6 +1260,28 @@ class AnnotationService:
                 db.rollback()
             except Exception:
                 pass
+        try:
+            return self._submit_validated_job(project, operation, requested, payload, request_key, auto_guard)
+        except AnnotationRequestConflict as exc:
+            raise HTTPException(status_code=409, detail={"code": "IDEMPOTENCY_CONFLICT",
+                                "message": str(exc)}) from exc
+
+    def _submit_validated_job(self, project, operation, requested, payload, request_key, auto_guard):
+        options = {}
+        if auto_guard:
+            from annotation_auto_state import current_attempt
+            with self._lock_for(project):
+                if not all(current_attempt(project.run_dir, auto_guard, sid) for sid in requested):
+                    raise HTTPException(409, detail={"code": "annotation_attempt_stale"})
+            if operation in {"detect_text", "plan", "align"}:
+                options["auto_guard"] = auto_guard
+        if request_key:
+            # Canonical JSON handles key order; an omitted scope is expanded
+            # before comparison. Never persist untrusted extra request fields.
+            data = {k: v for k, v in payload.items() if k != "request_key"}
+            data["slide_ids"] = requested
+            options["request_signature"] = hashlib.sha256(
+                json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         if operation == "preview":
             if len(requested) != 1:
                 raise HTTPException(status_code=422, detail="预览任务只支持单页")
@@ -1264,7 +1289,7 @@ class AnnotationService:
             if not isinstance(expected, int) or isinstance(expected, bool):
                 raise HTTPException(status_code=422, detail="expected_revision 必须是整数")
             job, _created = self._job_manager.submit_preview(project.id, requested[0],
-                {"expected_revision": expected}, self.prepare_slide, request_key=request_key)
+                {"expected_revision": expected}, self.prepare_slide, request_key=request_key, **options)
         elif operation == "detect_text":
             run_dir = self._run_dir(project)
             canvas = self._canvas_for(project)
@@ -1287,20 +1312,21 @@ class AnnotationService:
             job, _created = self._job_manager.submit_detect(
                 project.id,
                 targets,
-                request_key=request_key,
+                request_key=request_key, **options,
             )
         else:
             job, _created = self._job_manager.submit_plan(
                 project.id,
                 requested,
                 request_key=request_key,
-                operation=operation,
+                operation=operation, **options,
             )
         return {
             "job_id": job.id,
             "job_type": job.job_type,
-            "error_detail": payload.get("error_detail"),
+            "error_detail": job.get_payload().get("error_detail"),
             "status": job.status,
+            **annotation_job_outcome(job),
         }
 
     # ------------------------------------------------------------ W3: Prompt 编辑
@@ -1428,6 +1454,7 @@ class AnnotationService:
                     or any(result.get("timeline", {}).get("inputs", {}).get(key) != value
                            for key, value in input_snapshot(directory, page.items, canvas).items())):
                 raise HTTPException(status_code=409, detail={"code": "stale_preview"})
+        business = annotation_job_outcome(job)
         return {
             "job_id": job.id,
             "job_type": job.job_type,
@@ -1436,7 +1463,8 @@ class AnnotationService:
             "progress": job.progress,
             "error_detail": payload.get("error_detail"),
             "error": job.error,
-            "retryable": bool(payload.get("retryable")),
+            "retryable": bool(payload.get("retryable") or business.get("retry_slide_ids")),
+            **business,
             "result": payload.get("result"),
             "created_at": str(job.created_at or ""),
             "finished_at": str(job.finished_at or ""),

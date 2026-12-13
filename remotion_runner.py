@@ -30,8 +30,54 @@ from video_acceleration import (
     encoder_reencode_arguments,
     parse_ffmpeg_video_encoders,
     select_video_encoder,
+    available_render_cpus,
+    render_budget,
 )
 from video_contracts import VideoRenderConfig
+
+
+@dataclass(frozen=True)
+class RenderProgress:
+    """A checkpoint emitted by the coordinating thread, never a timer estimate."""
+
+    phase: str
+    completed: int
+    total: int
+    reused: int = 0
+    fallback: str = ""
+
+    @property
+    def percent(self) -> int:
+        if self.phase in {"concat", "retry"}:
+            return 84
+        return 52 + int(30 * min(self.completed, self.total) / max(1, self.total))
+
+    @property
+    def label(self) -> str:
+        stage = {"concat": "合成转场与音轨", "retry": "重新合成转场", "full": "整片渲染"}.get(
+            self.phase, "逐页渲染",
+        )
+        parts = [stage]
+        if self.phase != "full":
+            parts.append(f"已完成 {self.completed}/{self.total} 页")
+        elif self.total:
+            parts.append(f"共 {self.total} 页")
+        if self.reused:
+            parts.append(f"复用 {self.reused} 页")
+        if self.fallback:
+            parts.append(self.fallback)
+        return " · ".join(parts)
+
+
+RenderCallback = Callable[[str | RenderProgress], None]
+
+
+def _cpu_fallback(selection: VideoEncoderSelection) -> str:
+    if selection.fallback_reason == "hardware_h264_probe_failed":
+        return "GPU 试编码未通过，已切换 CPU"
+    if selection.fallback_reason == "hardware_h264_encoder_not_advertised":
+        return "未检测到硬件编码，使用 CPU"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -72,7 +118,7 @@ class RemotionRunner:
         project: Project,
         *,
         output_dir: Path,
-        set_stage: Callable[[str], None],
+        set_stage: RenderCallback,
         slide_id: str | None = None,
     ) -> RemotionRenderResult:
         encoder_selection = self._select_video_encoder(project)
@@ -106,14 +152,7 @@ class RemotionRunner:
         )
 
     def _select_video_encoder(self, project: Project) -> VideoEncoderSelection:
-        """Probe the bundled ffmpeg before starting an expensive render.
-
-        Remotion's Chromium composition is still CPU-oriented.  The selected
-        encoder is used by the ffmpeg colour-normalisation re-encode fallback;
-        keeping this probe here makes the selected capability explicit in
-        project logs and fails strict GPU mode early.
-        """
-
+        """Test one frame with the actual binary, driver and encoding options."""
         requested_acceleration = str(
             get_config_value(
                 project,
@@ -145,10 +184,34 @@ class RemotionRunner:
         else:
             probe_error = "ffmpeg_not_found"
 
+        def probe(encoder: str) -> bool:
+            # The codec list describes build flags, not driver/device availability.
+            try:
+                trial = self.dependencies.run_subprocess_bounded(
+                    [ffmpeg, "-v", "error", "-nostdin", "-f", "lavfi",
+                     "-i", "color=black:size=640x360:rate=30", "-frames:v", "1",
+                     "-pix_fmt", "yuv420p", "-c:v", encoder,
+                     *encoder_reencode_arguments(encoder), "-f", "null", "-"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout_sec=8,
+                )
+                if trial.returncode == 0:
+                    return True
+                reason = (trial.stderr or "未能启动编码器")[-400:]
+            except GenerationStopped:
+                raise
+            except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+                reason = str(exc)[-400:]
+            self.dependencies.write_project_log(
+                project, "step8_encoder_probe_failed", encoder=encoder, reason=reason,
+            )
+            return False
+
         try:
             selection = select_video_encoder(
                 requested_acceleration,
                 advertised,
+                probe=probe,
             )
         except RuntimeError as exc:
             self.dependencies.write_project_log(
@@ -169,7 +232,7 @@ class RemotionRunner:
             fallback_reason=selection.fallback_reason,
             advertised_encoders=sorted(advertised),
             probe_error=probe_error,
-            scope="ffmpeg_color_normalization",
+            scope="render_and_normalization",
         )
         return selection
 
@@ -235,7 +298,7 @@ class RemotionRunner:
     def _bind_timeline(
         self,
         project: Project,
-        set_stage: Callable[[str], None],
+        set_stage: RenderCallback,
     ) -> None:
         set_stage("binding_timeline")
         script = (
@@ -267,7 +330,7 @@ class RemotionRunner:
     def _build_remotion_props(
         self,
         project: Project,
-        set_stage: Callable[[str], None],
+        set_stage: RenderCallback,
         *,
         slide_id: str | None = None,
         job: Path | None = None,
@@ -832,7 +895,7 @@ class RemotionRunner:
         remotion_hardware_acceleration: str,
         encoder_selection: VideoEncoderSelection,
         ffmpeg: str,
-        set_stage: Callable[[str], None],
+        set_stage: RenderCallback,
     ) -> Path | None:
         original_slides = props.get("slides") or []
         fps = int(props.get("fps", RENDER_FPS) or RENDER_FPS)
@@ -901,8 +964,17 @@ class RemotionRunner:
             )
         except (TypeError, ValueError):
             configured_workers = 2
-        slide_workers = max(1, min(3, configured_workers, max(1, cache_misses)))
-        per_worker_concurrency = max(1, concurrency // slide_workers)
+        slide_workers, per_worker_concurrency = render_budget(
+            concurrency, configured_workers, cache_misses,
+        )
+
+        completed = cache_hits
+        fallback = _cpu_fallback(encoder_selection)
+
+        def checkpoint(phase: str) -> None:
+            set_stage(RenderProgress(phase, completed, len(slides), cache_hits, fallback))
+
+        checkpoint("pages")
 
         def _render_one_miss(item: tuple[dict[str, Any], str, str, Path]) -> bool:
             slide, sid, fp, clip_path = item
@@ -1000,6 +1072,8 @@ class RemotionRunner:
             for item in misses:
                 if _render_one_miss(item):
                     static_fastpath_count += 1
+                completed += 1
+                checkpoint("pages")
         else:
             with ThreadPoolExecutor(max_workers=slide_workers, thread_name_prefix="slide-render") as pool:
                 futures = [pool.submit(_render_one_miss, item) for item in misses]
@@ -1007,11 +1081,14 @@ class RemotionRunner:
                     for fut in as_completed(futures):
                         if fut.result():
                             static_fastpath_count += 1
+                        completed += 1
+                        checkpoint("pages")
                 except BaseException:
                     for pending in futures:
                         pending.cancel()
                     raise
 
+        checkpoint("concat")
         concat_started = time.time()
         crossfade_used = False
         if len(clip_paths) == 1:
@@ -1025,10 +1102,36 @@ class RemotionRunner:
                         ffmpeg, clip_paths, slides, props, output_path, encoder_selection,
                     )
                     crossfade_used = concat_ok is True
-                except Exception as exc:  # Let the full Remotion render preserve the transition.
+                except GenerationStopped:
+                    raise
+                except Exception as exc:
                     self.dependencies.write_project_log(
                         project, "step8_crossfade_concat_error", error=str(exc)[:500],
                     )
+                if concat_ok is False and encoder_selection.hardware:
+                    fallback = "GPU 合成失败，改用 CPU，无需重做页面"
+                    checkpoint("retry")
+                    # A GPU may disappear or become busy after the probe. Reuse the
+                    # verified clips and the exact same frame/audio transition graph.
+                    self.dependencies.write_project_log(
+                        project, "step8_crossfade_cpu_retry",
+                        failed_encoder=encoder_selection.encoder, total_slides=len(slides),
+                    )
+                    try:
+                        concat_ok = self._concat_slide_clips_crossfade(
+                            ffmpeg, clip_paths, slides, props, output_path,
+                            select_video_encoder("cpu", {"libx264"}),
+                        )
+                    except GenerationStopped:
+                        raise
+                    except Exception as exc:
+                        self.dependencies.write_project_log(
+                            project, "step8_crossfade_cpu_error", error=str(exc)[:500],
+                        )
+                        raise RuntimeError("转场合成失败，已保留分镜缓存。请检查剩余空间后重试。") from exc
+                    if concat_ok is False:
+                        raise RuntimeError("转场合成失败，已保留分镜缓存，请重试。")
+                    crossfade_used = concat_ok is True
                 if concat_ok is False:
                     self.dependencies.write_project_log(
                         project, "step8_crossfade_concat_fallback", total_slides=len(slides),
@@ -1081,7 +1184,7 @@ class RemotionRunner:
         props: dict[str, Any],
         public_dir: Path,
         output_dir: Path,
-        set_stage: Callable[[str], None],
+        set_stage: RenderCallback,
         encoder_selection: VideoEncoderSelection,
         *,
         slide_id: str | None = None,
@@ -1117,7 +1220,6 @@ class RemotionRunner:
         remotion_hardware_acceleration = _remotion_hardware_acceleration(
             encoder_selection
         )
-        serve_entry = self._ensure_remotion_bundle(project, remotion_dir, npx_cmd, public_dir)
         image_format = str(
             get_config_value(
                 project,
@@ -1128,12 +1230,14 @@ class RemotionRunner:
         ).strip().lower()
         if image_format not in ("png", "jpeg"):
             image_format = "jpeg"
-        default_conc = min(6, max(2, (os.cpu_count() or 4) // 2))
+        available_cpus = available_render_cpus()
+        default_conc = min(6, available_cpus, max(2, available_cpus // 2))
         try:
             concurrency = max(
                 1,
                 min(
                     12,
+                    available_cpus,
                     int(
                         get_config_value(
                             project,
@@ -1152,7 +1256,22 @@ class RemotionRunner:
             else ["--image-format=jpeg", "--jpeg-quality=96"]
         )
         ffmpeg = self.dependencies.resolve_media_tool("ffmpeg")
-        if self._slide_clip_cache_enabled(project, props, ffmpeg):
+        use_cache = self._slide_clip_cache_enabled(project, props, ffmpeg)
+        # Every static slide already has a full-size PNG and an audio track. Avoid
+        # compiling an unused web app. Keep the source entry and --public-dir
+        # available for Remotion if the native pass fails on this machine.
+        if use_cache and all(
+            self._is_pure_static_slide(props, slide, public_dir) for slide in props["slides"]
+        ):
+            serve_entry = "src/index.tsx"
+            self.dependencies.write_project_log(
+                project, "step8_bundle_skipped", reason="all_static_slides",
+            )
+        else:
+            set_stage("building_bundle")
+            serve_entry = self._ensure_remotion_bundle(project, remotion_dir, npx_cmd, public_dir)
+        full_fallback = _cpu_fallback(encoder_selection)
+        if use_cache:
             cached_out = self._render_video_with_slide_cache(
                 project=project,
                 props=props,
@@ -1171,6 +1290,7 @@ class RemotionRunner:
             )
             if cached_out is not None:
                 return cached_out, output_filename
+            full_fallback = "分段合成未通过，已切换整片渲染"
 
         args = [
             npx_cmd,
@@ -1188,7 +1308,7 @@ class RemotionRunner:
             f"--concurrency={concurrency}",
             f"--hardware-acceleration={remotion_hardware_acceleration}",
         ]
-        set_stage("rendering")
+        set_stage(RenderProgress("full", 0, len(props.get("slides") or []), fallback=full_fallback))
         started = time.time()
         self.dependencies.write_project_log(
             project,
@@ -1417,21 +1537,8 @@ class RemotionRunner:
             temporary.unlink()
 
         # Stage 1: stream copy（快）——大部分情况下能成功
-        result = self.dependencies.run_subprocess_bounded(
-            [
-                ffmpeg, "-y", "-i", str(target),
-                "-c", "copy",
-                "-color_primaries", "bt709",
-                "-color_trc", "bt709",
-                "-colorspace", "bt709",
-                "-movflags", "+faststart",
-                str(temporary),
-            ],
-            timeout_sec=self.config.color_process_timeout_sec,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+        result = self._run_ffmpeg_color_normalize(
+            ffmpeg, target, temporary, re_encode=False,
         )
 
         stage1_ok = (
@@ -1574,7 +1681,7 @@ class RemotionRunner:
         self,
         project: Project,
         output_path: Path,
-        set_stage: Callable[[str], None],
+        set_stage: RenderCallback,
         encoder_selection: VideoEncoderSelection | None = None,
     ) -> dict[str, Any]:
         set_stage("validating_color")

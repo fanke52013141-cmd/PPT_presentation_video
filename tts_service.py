@@ -53,6 +53,7 @@ from account_context import get_current_account_id, reset_current_account_id, se
 import generation_governor
 from tts_provider_service import is_minimax_async_endpoint
 from tts_silence_service import compress_staged_tts_silence
+from tts_scene_preflight import initialize_fresh_narration, require_tts_timelines, scene_error, tts_targets
 
 
 logger = logging.getLogger("PPTStudio.TTS")
@@ -921,26 +922,8 @@ def synthesize_tts_resumable(
     tts_concurrency = profile["concurrency"]
     tts_requests_per_minute = profile["requests_per_minute"]
 
-    contract_path = os.path.join(project.run_dir, "planning", "visual_contract.json")
-    if not os.path.exists(contract_path):
-        raise HTTPException(status_code=400, detail="分镜规划尚未生成，请返回确认第二步状态。")
-
-    with open(contract_path, "r", encoding="utf-8") as f:
-        contract = json.load(f)
-
-    slide_ids = [
-        str(slide["slide_id"])
-        for slide in contract.get("slides", [])
-        if isinstance(slide, dict) and slide.get("slide_id")
-    ]
-    if not slide_ids:
-        raise HTTPException(status_code=400, detail="分镜规划中没有可生成音频的页面。")
-    if only_slide_id:
-        target_slide_id = str(only_slide_id).strip()
-        if target_slide_id not in slide_ids:
-            raise HTTPException(status_code=404, detail="指定的 Slide 不存在于当前分镜中。")
-        slide_ids = [target_slide_id]
-
+    contract, slide_ids = tts_targets(project, only_slide_id, bind_timeline=bind_timeline)
+    initialize_fresh_narration(project, contract, db)
     beats_by_slide = _load_beats_by_slide(project, slide_ids, "TTS synthesis")
 
     invalidation_service.narration_synthesis_started(project)
@@ -1271,12 +1254,13 @@ def synthesize_tts_resumable(
             stderr=bind_res.stderr.strip(),
         )
         mark_step_retry_needed(project, 7, db)
+        message = scene_error(project, slide_ids, after_audio=True).detail["message"]
         return {
             "success": False,
-            "message": f"音频已生成，但时间轴绑定失败：{bind_res.stderr[-1200:]}",
+            "message": message,
             "generated": generated_slides,
             "skipped": skipped_slides,
-            "failed": [{"slide_id": "timeline_binding", "error": bind_res.stderr[-1200:]}],
+            "failed": [{"slide_id": "timeline_binding", "error": message}],
             "audio_status": [slide_tts_artifact_status(project, sid) for sid in slide_ids],
             "audio_confirmed": False,
         }
@@ -1397,6 +1381,7 @@ def _confirm_tts_audio(project: Any, db: Session, payload: Optional[Dict[str, An
     )]
     if stale:
         raise HTTPException(status_code=409, detail=f"以下页面音频与当前语音配置不匹配，请重新生成: {', '.join(stale)}")
+    require_tts_timelines(project, slide_ids)
     beats_by_slide = _load_beats_by_slide(project, slide_ids, "audio confirm")
     for slide_id in slide_ids:
         rewrite_audio_timeline_by_beats(
@@ -1407,7 +1392,7 @@ def _confirm_tts_audio(project: Any, db: Session, payload: Optional[Dict[str, An
     bind_res = _run_bind_reveal_timeline(project)
     if bind_res.returncode != 0:
         logger.error(f"Timeline binding failed during audio confirm: {bind_res.stderr}")
-        raise HTTPException(status_code=500, detail=f"时间轴绑定失败: {bind_res.stderr}")
+        raise scene_error(project, slide_ids, after_audio=True)
     confirmation_path = audio_confirmation_path(project)
     if current_tts_cache_key(project) != live_runtime:
         raise HTTPException(status_code=409, detail="确认期间语音配置已变化，请核对并重新生成音频。")
@@ -1421,6 +1406,11 @@ def _confirm_tts_audio(project: Any, db: Session, payload: Optional[Dict[str, An
             tts_runtime=live_runtime,
         ),
     )
+    # A client may have initialized the script explicitly before synthesizing.
+    # Only close this legacy pending state after confirming all current audio.
+    from tts_scene_preflight import complete_initialized_narration
+
+    complete_initialized_narration(project)
     handle_step_navigation(project, 7, db)
     resolve_impacts(
         project.run_dir, affected=("audio", "audio confirmation"), snapshot=impact_snapshot,
@@ -1586,6 +1576,7 @@ class TtsAsyncService:
             except generation_control.GenerationAlreadyRunning as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             try:
+                tts_targets(project, requested_slide_id)
                 db.add(job)
                 db.commit()
                 db.refresh(job)

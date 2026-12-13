@@ -546,7 +546,7 @@ def _load_annotation_timeline_for_render(
     if settings_path.exists():
         try:
             raw = json.loads(settings_path.read_text(encoding="utf-8-sig"))
-            enabled = bool(raw.get("enabled")) if isinstance(raw, dict) else False
+            enabled = isinstance(raw, dict) and raw.get("enabled") is True and raw.get("decision") != "no_annotations"
         except ValueError as exc:
             raise BuildError("勾画设置损坏，请检查 annotation_settings.json") from exc
     if not enabled:

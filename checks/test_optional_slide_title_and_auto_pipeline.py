@@ -321,11 +321,11 @@ def test_one_click_annotation_stage_opt_in_and_opt_out(monkeypatch) -> None:
     msg_on = one_click._run_auto_annotation_stage(proj, None, "p1", ["slide_001", "slide_002"], enabled=True)
     assert "2/2" in msg_on
     assert calls == [
-        ("update_settings", {"expected_revision": 0, "enabled": True, "decision": "none"}),
         ("submit_job", "detect_text"),
         ("submit_job", "plan"),
         ("confirm_slide", ("slide_001", 2)),
         ("confirm_slide", ("slide_002", 2)),
+        ("update_settings", {"expected_revision": 0, "enabled": True, "decision": "none"}),
     ]
 
 

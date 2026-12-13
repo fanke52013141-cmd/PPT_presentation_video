@@ -78,6 +78,9 @@ assert.equal(
 );
 
 const audioConfirmed = { ...audioGenerated, 7: 'completed' };
+assert.equal(flow.getVisibleStepState(6, { ...audioConfirmed, 6: 'pending' }, { audioConfirmed: true }), 'completed');
+assert.equal(flow.getVisibleStepState(6, { ...audioConfirmed, 6: 'pending_reconfirmation' }, { audioConfirmed: true }), 'pending_reconfirmation');
+assert.notEqual(flow.getVisibleStepState(6, { ...audioConfirmed, 6: 'pending' }, { audioConfirmed: false }), 'completed');
 assert.equal(
   flow.getVisibleStepState(6, audioConfirmed, { audioConfirmed: true }),
   'completed'

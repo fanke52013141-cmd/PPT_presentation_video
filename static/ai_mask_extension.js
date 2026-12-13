@@ -415,7 +415,15 @@
     const totalMs = ['foreground', 'components', 'vision', 'assignment', 'apply']
       .reduce((acc, k) => acc + Number(timing[k] || 0), 0);
     const secText = totalMs > 0 ? `（${(totalMs / 1000).toFixed(1)}s）` : '';
-    return `AI 标注完成 · ${modeLabel} + ${engineLabel}${secText}`;
+    const fullCount = result?.whole_page_slide_ids?.length || 0;
+    const manualCount = result?.protected_background_slide_ids?.length || 0;
+    const notes = [
+      fullCount ? `${fullCount} 页背景不适合逐步揭示，使用整页展示` : '',
+      manualCount ? `${manualCount} 页保留人工标注，请预览核对` : '',
+    ].filter(Boolean);
+    return notes.length
+      ? `AI 标注处理完成 · ${notes.join('；')}`
+      : `AI 标注完成 · ${modeLabel} + ${engineLabel}${secText}`;
   }
 
   function paramRow(def, settings) {

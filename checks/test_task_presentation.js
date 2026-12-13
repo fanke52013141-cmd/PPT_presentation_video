@@ -49,6 +49,16 @@ assert.equal(loadingBox.dataset.taskState, 'running');
 assert.match(outputText.innerText, /构建场景/);
 console.log('output queued/running presentation checks passed');
 
+ctx.updateStep8LoadingText('逐页渲染 · 已完成 1/2 页 · 复用 1 页', 20, undefined, {progress: 67, heartbeat_age_sec: 7});
+assert.match(outputText.innerText, /67%.*1\/2 页.*复用 1 页.*服务在线/);
+ctx.updateStep8LoadingText('逐页渲染', 95, undefined, {progress: 67, heartbeat_age_sec: 31});
+assert.match(outputText.innerText, /67%.*等待渲染服务响应/);
+vm.runInNewContext(outputSource.slice(outputSource.indexOf('function renderFailureText('), outputSource.indexOf('function setStep8OutputError(')), ctx);
+assert.match(ctx.renderFailureText('Error: Failed to launch browser process!\n    at /tmp/node_modules/test.js'), /浏览器/);
+assert.doesNotMatch(ctx.renderFailureText('Error: Cannot load libcuda.so.1'), /libcuda/);
+assert.equal(ctx.renderFailureText('第 2 页音频缺失'), '第 2 页音频缺失');
+console.log('Output heartbeat and safe error presentation checks passed');
+
 // A content loader reserves geometry, announces real state, and drops skeletons
 // on completion while retaining the readable completion message.
 function element() {

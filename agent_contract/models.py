@@ -23,6 +23,7 @@ import agent_contract.domains.storyboard as _storyboard
 import agent_contract.domains.system as _system
 import agent_contract.domains.video as _video
 import agent_contract.domains.workflow as _workflow
+from agent_contract.domains.annotations import AnnotationJobResult, AnnotationSummaryResult  # noqa: F401
 from agent_contract.domains.article import (  # noqa: F401
     ArticleSettingsResult,
     ArticleSettingsUpdateRequest,

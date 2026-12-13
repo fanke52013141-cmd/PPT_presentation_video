@@ -229,3 +229,26 @@ def test_sse_generator_emits_terminal_for_waiting_for_user():
 
     complete = next(frame.decode("utf-8") for frame in frames if "event: complete" in frame.decode("utf-8"))
     assert json.loads(complete.split("data: ", 1)[1])["status"] == "waiting_for_user"
+
+
+def test_sse_and_status_follow_same_render_progress_and_new_message():
+    from agent_api.domain_routes.pipeline import _sse_generator
+    from agent_contract.operations import operation_from_one_click
+
+    def update(progress, message):
+        status = _make_status("running", "render", "r")
+        status["stages"][1] = {"id": "render", "status": "running", "progress": progress, "message": message}
+        return status
+
+    first = update(.52, "逐页渲染")
+    second = update(.84, "已完成 2/2 页")
+    retry = update(.84, "已切换 CPU 合片")
+    done = _make_status("completed", "render", "r")
+    session = MagicMock()
+    with patch("one_click_orchestrator.get_one_click_status", side_effect=[first, first, second, retry, done]):
+        events = [json.loads(frame.decode().split("data: ", 1)[1]) for frame in
+                  _sse_generator("p", MagicMock(return_value=session), poll_interval=.001, max_duration=5)
+                  if frame.startswith(b"event: progress")]
+    assert [e["progress"] for e in events] == [.76, .92, .92, 1.]
+    op = operation_from_one_click(retry, "p")
+    assert op.progress == 92 and op.message == "已切换 CPU 合片"

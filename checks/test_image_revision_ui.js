@@ -32,6 +32,53 @@ function selection(...names) {
 async function run() {
   {
     const {ctx}=scope();
+    const slots=Array.from({length:12},(_,i)=>({slide_id:'S'+(i+1),exists:false}));
+    const batch=selection('slide-10.png','第０４页.png','003_slide_003.png','02.png','01.png');
+    const rows=ctx.planStep3Upload(batch.files,slots);
+    assert.deepEqual(Array.from(rows,r=>r.page),[1,2,3,4,10]);
+    assert.deepEqual(Array.from(rows,r=>r.file.name),['01.png','02.png','003_slide_003.png','第０４页.png','slide-10.png']);
+    const result=ctx.step3UploadSummary(rows,slots);
+    assert.deepEqual(Array.from(result.targets,t=>t.slideId),['S1','S2','S3','S4','S10']);
+    assert.deepEqual(Array.from(result.missing),[5,6,7,8,9,11,12]);
+    assert.equal(result.replace.length,0);
+  }
+  {
+    const {ctx}=scope();
+    const slots=Array.from({length:4},(_,i)=>({slide_id:'S'+(i+1),exists:i!==2}));
+    function summary(...names) {
+      return ctx.step3UploadSummary(ctx.planStep3Upload(selection(...names).files,slots),slots);
+    }
+    assert.deepEqual(Array.from(summary('03.png').targets,t=>t.slideId),['S3']);
+    assert.equal(summary('补图.png').targets[0].slideId,'S3');  // Only one missing, still reviewed.
+    assert.deepEqual(Array.from(summary('02.png').replace),[2]); // Never silently remap to page 3.
+    assert.equal(summary('第05页.png').pending.length,1);
+    assert.equal(summary('00.png').pending.length,1);
+    assert.equal(summary('无页码.png','另一个.png').pending.length,2);
+    assert.deepEqual(Array.from(summary('03.png','第03页.png').duplicates),[3]);
+    const bad=ctx.planStep3Upload([{name:'01.png',size:0},{name:'03.png',size:21*1024*1024}],slots);
+    assert.equal(ctx.step3UploadSummary(bad,slots).pending.length,2);
+    bad.forEach(r=>{r.page=0;});  // Explicit skip is not a target.
+    assert.equal(ctx.step3UploadSummary(bad,slots).targets.length,0);
+  }
+  for(const reason of ['cancel','became-full','order']) {
+    const {ctx,js,notices}=twoSlots();
+    js("step3OrderVersion='reviewed'");
+    let reads=0,writes=0;
+    ctx.reviewStep3BatchUpload=async files=>reason==='cancel'?[]:[
+      {file:files[0],slideId:'slide_002',overwrite:false}];
+    ctx.API.get=async url=>{
+      reads++;
+      return url.endsWith('/images')?{order_version:'stale'}:{version:'v2',has_image:reason==='became-full'};
+    };
+    ctx.API.post=async()=>{writes++;};
+    await ctx.handleStep3BatchUpload({target:selection('02.png')});
+    assert.equal(writes,0);
+    if(reason==='cancel') assert.equal(reads,0);
+    else assert.match(notices.join(' '),/尚未写入/);
+    assert.equal(ctx.step3ImageManagementBusy(),false);
+  }
+  {
+    const {ctx}=scope();
     let posts=0;
     ctx.API.get=async url=>{
       assert.match(url,/\/A\//);
@@ -162,7 +209,12 @@ async function run() {
     // Partial batch failure must not move the next file to a different slot or replay a write.
     const {ctx,js}=twoSlots();
     const writes=[],batch=selection('later.png','earlier.png');
-    ctx.API.get=async url=>({version:url.includes('slide_001')?'v1':'v2'});
+    ctx.API.get=async url=>({version:url.includes('slide_001')?'v1':'v2',has_image:url.includes('slide_001')});
+    // The user manually assigns the two unnumbered files and confirms replacement.
+    ctx.reviewStep3BatchUpload=async files=>[
+      {file:files[1],slideId:'slide_001',overwrite:true},
+      {file:files[0],slideId:'slide_002',overwrite:false}
+    ];
     ctx.API.post=async (_url,form)=>{
       const data=form.data;
       writes.push([data.slide_id,data.expected_version,data.file.name]);
@@ -227,4 +279,4 @@ async function run() {
   }
 
 }
-run().then(()=>console.log('Step 3 image revision/queue checks passed (10 scenarios)')).catch(err=>{console.error(err);process.exitCode=1;});
+run().then(()=>console.log('Step 3 image mapping, revision and queue checks passed')).catch(err=>{console.error(err);process.exitCode=1;});

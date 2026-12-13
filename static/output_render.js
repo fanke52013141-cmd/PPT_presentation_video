@@ -71,7 +71,7 @@ function showStep8PptxError(title, message) {
   setStep8Feedback('step8-pptx-error', title + '：' + (message || '请重新生成。'));
 }
 
-function updateStep8LoadingText(stageLabel, elapsedSec, queueAhead) {
+function updateStep8LoadingText(stageLabel, elapsedSec, queueAhead, details = {}) {
   const text = document.getElementById('step8-loading-text');
   const queued = queueAhead !== undefined;
   setUiTaskState(text, queued ? 'queued' : 'running', text?.textContent || '准备渲染');
@@ -88,7 +88,12 @@ function updateStep8LoadingText(stageLabel, elapsedSec, queueAhead) {
   const elapsed = (elapsedSec != null && elapsedSec > 0)
     ? `（已用 ${Math.round(elapsedSec)} 秒）`
     : '';
-  text.innerText = `${stage}${elapsed}...`;
+  const percent = Number(details.progress);
+  const progress = percent > 0 && percent < 100 ? `${Math.round(percent)}% · ` : '';
+  const heartbeat = details.heartbeat_age_sec == null ? ''
+    : Number(details.heartbeat_age_sec) >= 30 ? ' · 等待渲染服务响应' : ' · 服务在线';
+  text.innerText = `${progress}${stage}${elapsed}${heartbeat}`;
+  text.title = text.innerText;
 }
 
 async function refreshStep8DigitalHumanStatus(
@@ -185,7 +190,7 @@ function startStep8RenderPolling(
       }
 
       if (res.status === 'rendering') {
-        updateStep8LoadingText(res.stage_label, res.elapsed_sec);
+        updateStep8LoadingText(res.stage_label, res.elapsed_sec, undefined, res);
         return;
       }
 
@@ -196,11 +201,17 @@ function startStep8RenderPolling(
       updateStep8RenderButtonState(renderBtn);
 
       if (res.status === 'success') {
-        showToast('🎉 视频渲染成功！');
-        showStep8VideoResult(res.videos || (res.video ? [res.video] : []));
+        const outputs = Array.isArray(res.videos) ? [...res.videos] : [];
+        if (res.video?.url && !outputs.some(item => item.url === res.video.url)) outputs.unshift(res.video);
+        if (!res.video?.url) {
+          setStep8OutputError('成片暂时不可下载', '未找到本次任务的 MP4。请检查文件是否已移走，或重新生成；下方其他版本不是本次结果。');
+        } else {
+          showToast('成片已生成，点击“下载 MP4”保存到本地。');
+        }
+        showStep8VideoResult(outputs, res.video?.url);
         refreshCurrentProjectStatus(8).catch(() => {});
       } else if (res.status === 'error') {
-        const message = res.error || '视频渲染失败，请查看 logs/pipeline.log。';
+        const message = renderFailureText(res.error);
         setStep8OutputError('视频渲染失败', message, { showLog: true });
         showToast(`❌ 渲染失败: ${message}`, 7000);
       } else if (res.status === 'interrupted') {
@@ -237,6 +248,8 @@ async function loadStep8Data() {
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
   ensureStep8OutputFeedback();
+  const oldError = document.getElementById('step8-error-box');
+  if (oldError) oldError.style.display = 'none';
   setStep8Feedback('step8-pptx-error', '');
   setStep8RenderGate('正在检查视频输出所需的分镜和音频…');
   step8PageLabels = new Map();
@@ -296,7 +309,7 @@ async function loadStep8Data() {
       if (statusRes.status === 'queued') {
         updateStep8LoadingText(null, 0, statusRes.queue_ahead);
       } else {
-        updateStep8LoadingText(statusRes.stage_label, statusRes.elapsed_sec);
+        updateStep8LoadingText(statusRes.stage_label, statusRes.elapsed_sec, undefined, statusRes);
       }
       const renderBtn = document.getElementById('step8-btn-render');
       if (renderBtn) renderBtn.disabled = true;
@@ -310,7 +323,7 @@ async function loadStep8Data() {
     if (statusRes.success && statusRes.kind !== 'preview' && (statusRes.status === 'interrupted' || statusRes.status === 'error')) {
       setStep8OutputError(
         statusRes.status === 'interrupted' ? '视频任务已中断' : '上次视频生成失败',
-        statusRes.error || '请重新生成视频。',
+        renderFailureText(statusRes.error), { showLog: statusRes.status === 'error' },
       );
     }
 
@@ -447,7 +460,7 @@ async function runStep8Render() {
     if (res.success && res.task_id) {
       // 异步任务已启动，开始轮询
       if (res.status === 'queued') updateStep8LoadingText(null, 0, res.queue_ahead ?? null);
-      else updateStep8LoadingText(res.stage_label, res.elapsed_sec);
+      else updateStep8LoadingText(res.stage_label, res.elapsed_sec, undefined, res);
       startStep8RenderPolling(res.task_id, projectId, sessionVersion);
     } else if (res.success && res.videos) {
       // 已有渲染任务在进行中，直接显示当前视频列表
@@ -460,7 +473,7 @@ async function runStep8Render() {
   } catch(e) {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     console.error('Step 8 render start failed:', e);
-    const message = e?.message || '视频渲染启动失败，请查看项目 logs/pipeline.log。';
+    const message = renderFailureText(e?.message);
     setStep8OutputError('视频渲染失败', message, { showLog: true });
     document.getElementById('step8-loading').style.display = 'none';
     updateStep8RenderButtonState(renderBtn);
@@ -498,6 +511,21 @@ function pptxStageLabel(stage) {
     verifying: '校验 PPTX',
     completed: '生成完成',
   })[stage] || '生成 PPTX';
+}
+
+function renderFailureText(error) {
+  const raw = String(error || '').trim();
+  if (/failed to launch.*browser|chrome-headless-shell|browser.*executable/i.test(raw)) {
+    return '渲染浏览器未能启动。请检查浏览器组件是否安装完整，重启应用后重试。';
+  }
+  if (/libcuda|cannot load.*nvenc|no nvenc|cuda_error/i.test(raw)) {
+    return '当前设备无法使用 GPU 编码。请在创作配置中切换到 CPU，再重试。';
+  }
+  if (/ENOSPC|no space left/i.test(raw)) return '磁盘空间不足。请腾出空间后重试。';
+  if (!raw || raw.length > 240 || /traceback|node_modules|\n\s+at |\bError:|\[object Object\]/i.test(raw)) {
+    return '视频未能生成。请检查本地渲染组件和磁盘空间后重试。';
+  }
+  return raw;
 }
 
 function setStep8OutputError(title, message, options = {}) {
@@ -748,7 +776,7 @@ function deleteStep8Pptx(artifactId) {
   );
 }
 
-function showStep8VideoResult(videos) {
+function showStep8VideoResult(videos, requestedUrl = null) {
   document.getElementById('step8-btn-render').style.display = 'inline-flex';
   const list = document.getElementById('step8-video-list');
   if (!list) return;
@@ -756,13 +784,19 @@ function showStep8VideoResult(videos) {
   if (!items.length) {
     list.innerHTML = '<div class="soft-outline step6-empty-state ws-empty">暂无渲染记录。</div>';
   } else {
-    const firstFull = items.findIndex(item => item.kind === 'full' && item.is_current);
-    const primary = firstFull >= 0 ? firstFull : items.findIndex(item => item.kind === 'full' || (!item.kind && !item.is_speed_variant));
+    const currentFull = item => !item.is_speed_variant && (!item.kind || item.kind === 'full')
+      && item.artifact_state === 'current';
+    const requested = requestedUrl
+      ? items.findIndex(item => currentFull(item) && item.url === requestedUrl)
+      : -1;
+    const primary = requested >= 0 ? requested : items.findIndex(currentFull);
     let history = 0;
     list.innerHTML = items.map((item, idx) => {
       const label = item.kind === 'preview' ? '单页预览 (.MP4)' : item.is_speed_variant
         ? '调速视频 (.MP4)' : idx === primary ? '成片视频 (.MP4)' : `历史版本 ${++history}`;
       const url = `${item.url}?t=${Date.now()}`;
+      const downloadLabel = item.kind === 'preview' ? '下载单页预览'
+        : item.is_speed_variant ? '下载调速版' : idx === primary ? '下载 MP4' : '下载历史版本';
       const created = item.created_at ? new Date(item.created_at).toLocaleString() : '';
       const playbackRate = Number(item.playback_rate || 1);
       const speedLabel = `${playbackRate.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}×`;
@@ -807,7 +841,7 @@ function showStep8VideoResult(videos) {
             `}
             <a href="${escHtml(item.url)}" download="${escHtml(item.download_filename || item.filename || 'video.mp4')}" class="btn success" style="text-decoration: none;">
               <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 3v12"></path></svg>
-              下载 MP4
+              ${downloadLabel}
             </a>
             <button class="danger compact-action-btn step8-video-delete" type="button" data-filename="${escHtml(item.filename || '')}">
               删除视频

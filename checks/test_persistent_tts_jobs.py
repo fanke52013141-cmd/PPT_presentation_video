@@ -27,6 +27,8 @@ def _session_factory(tmp_path: Path):
 def _make_project(session_factory, tmp_path: Path, project_id: str = "project-tts") -> None:
     run_dir = tmp_path / "runs" / project_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    from checks.tts_scene_fixture import seed_scene_timelines
+    seed_scene_timelines(run_dir, "slide_001")
     session = session_factory()
     try:
         session.add(

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 from image_batch_contracts import ImageBatchLatest, ImageBatchRequest, ImageBatchStatus
@@ -10,6 +10,22 @@ from image_region_repair import ImageCandidateApplyPayload
 
 from agent_contract.registry import AgentCapability, CapabilityStatus
 from agent_contract.domains.freeform import FreeFormRequest, OptionalFreeFormRequest
+
+
+class ImageGetRequest(BaseModel):
+    variant: Literal["working", "original"] = Field(
+        "working", description="Working slide PNG, or exact source bytes if they can be verified."
+    )
+    archive_id: str = Field("", description="Optional archive_id from image.recovery.list for this slide.")
+
+
+class ImageUploadRequest(BaseModel):
+    """Multipart fields only; this transport cannot be called with JSON."""
+
+    slide_id: str
+    file: bytes = Field(description="Image file. For reconfirm send the reviewed working PNG, unchanged.")
+    disposition: Literal["keep", "cleanup", "reconfirm"] = "keep"
+    expected_version: str = Field("", description="Version from image.change_preview.get; required for reconfirm.")
 
 
 class ImageRegenerateRequest(BaseModel):
@@ -112,10 +128,16 @@ CAPABILITIES = [
         long_running=True,
     ),
     AgentCapability(
-        id="image.upload", version="1.0", behavior_version="2",
+        id="image.upload", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Upload one slide image as multipart/form-data (fields: slide_id, file, disposition, expected_version); an explicit identical upload can adopt an unverified legacy bitmap without replacing it; reply is JSON.",
-        request_model=BaseModel, response_model=BaseModel,
+        description=(
+            "Upload an image via multipart/form-data. Stores source bytes and returns fitted_for_subtitles "
+            "for a fitted working copy. An identical upload can adopt a legacy bitmap. For a storyboard-only "
+            "mismatch, review the working PNG and current slide, then send that exact PNG with disposition="
+            "reconfirm and expected_version from image.change_preview.get. This does not approve annotations "
+            "or replace pixels. Missing version: 428; stale or different pixels: 409."
+        ),
+        request_model=ImageUploadRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/images/upload",
         mcp_tool_name="ppt_image_upload", cli_command="image upload",
         service_ref="image_workflow_service.upload_slide_image",
@@ -123,18 +145,18 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     AgentCapability(
-        id="image.change_preview.get", version="1.0", behavior_version="2",
+        id="image.change_preview.get", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Read the registered downstream impact preview for replacing one slide image.",
+        description="Preview downstream impact, review_title and review_text. The version binds slide assets and the current storyboard.",
         request_model=BaseModel, response_model=BaseModel,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/images/{slide_id}/change-preview",
         mcp_tool_name="ppt_image_change_preview_get", cli_command="image change-preview",
         service_ref="image_workflow_service.get_slide_image_change_preview",
     ),
     AgentCapability(
-        id="image.recovery.list", version="1.0", behavior_version="1",
+        id="image.recovery.list", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
-        description="List archived image versions available for geometry reuse on one slide.",
+        description="List history with archive_id. Current and archived original metadata (width, height, extension) is null when no verified source exists; never assume a processed PNG is the original.",
         request_model=BaseModel, response_model=BaseModel,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/images/{slide_id}/recovery",
         mcp_tool_name="ppt_image_recovery_list", cli_command="image recovery",
@@ -212,9 +234,9 @@ CAPABILITIES = [
         destructive=True,
     ),
     AgentCapability(
-        id="image.list", version="1.0", behavior_version="1",
+        id="image.list", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
-        description="List all slide image states including versions, candidates and confirmation state.",
+        description="List slide image states, provenance and has_history. The order_version binds the storyboard and image assignments.",
         request_model=BaseModel, response_model=BaseModel,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/images",
         mcp_tool_name="ppt_image_list", cli_command="image list",
@@ -230,9 +252,9 @@ CAPABILITIES = [
         service_ref="image_workflow_service.update_step3_image_order",
     ),
     AgentCapability(
-        id="image.confirm", version="1.1", behavior_version="3",
+        id="image.confirm", version="1.1", behavior_version="4",
         status=CapabilityStatus.stable,
-        description="Confirm Step 3 images; unblocks the mask and audio stages and validates completeness.",
+        description="Validate and confirm Step 3 images. In full_frame mode also build or repair static scenes and timelines, preserving the current audio. In reveal mode finish mask.result.update with build_assets=true before TTS.",
         request_model=BaseModel, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/images/confirm",
         mcp_tool_name="ppt_image_confirm", cli_command="image confirm",

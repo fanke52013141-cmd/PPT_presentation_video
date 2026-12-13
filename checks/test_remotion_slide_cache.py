@@ -207,6 +207,7 @@ def test_slide_clip_cache_hits_on_edit_and_reorder(monkeypatch, tmp_path: Path) 
 
 
 def test_slide_clip_cache_parallel_cold_render_overlaps_and_splits_concurrency(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("video_acceleration.available_render_cpus", lambda: 6)
     public_dir = tmp_path / "public"
     run_dir = tmp_path / "run_par"
     output_dir = run_dir / "output"
@@ -427,3 +428,94 @@ def test_static_reveal_cache_and_ffmpeg_fastpath_use_real_built_scene(tmp_path: 
     ], timeout=15)
     assert len(frames) // 3 == 31 and frames[0] > frames[2]
     assert rr.RemotionRunner._is_pure_static_slide(props, {**slide, "audio_timeline": {"audio_start_sec": 0.1}}, public) is None
+
+
+def test_real_two_page_retry_reuses_clips_and_preserves_fade_and_audio(tmp_path, monkeypatch):
+    """A lost GPU during mux must not launch another browser or hard cut."""
+    import array
+    from PIL import Image
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("native ffmpeg required")
+    recorder = []
+    runner = _make_runner(tmp_path, recorder, ffmpeg)
+    project = SimpleNamespace(id="p", run_dir=str(tmp_path / "runs" / "p"))
+    props = _sample_props(tmp_path / "public", subtitles_enabled=False)
+    props.update(width=96, height=64, total_duration_sec=2.0, slides=props["slides"][:2])
+    for i, slide in enumerate(props["slides"]):
+        slide.update(start_sec=float(i), duration_sec=1.0)
+        bg = tmp_path / "public" / slide["scene"]["canvas"]["background_asset"]
+        Image.new("RGB", (96, 64), ("red", "blue")[i]).save(bg)
+        subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+                        f"sine=frequency={440 + 440*i}:duration=1:sample_rate=48000",
+                        str(tmp_path / "public" / slide["audio_file"])],
+                       check=True, timeout=20)
+    prod_run = rr.run_subprocess_killable
+    gpu = VideoEncoderSelection("h264_nvenc", "auto", True)
+    failed, static_calls = [], []
+
+    def lose_device(args, **kwargs):
+        assert args[0] == ffmpeg, "must never re-render in Remotion"
+        if "-filter_complex" in args and "h264_nvenc" in args:
+            failed.append(args)
+            return subprocess.CompletedProcess(args, 1, "", "Cannot load libcuda.so.1")
+        if "-loop" in args:
+            static_calls.append(args)
+            # This simulated device remains available until concatenation.
+            args = list(args)
+            args[args.index("-c:v") + 1:args.index("-r")] = ["libx264", "-preset", "veryfast"]
+        return prod_run(args, **kwargs)
+
+    monkeypatch.setattr(rr, "run_subprocess_killable", lose_device)
+    for index in (1, 2):
+        out = tmp_path / f"pass-{index}.mp4"
+        result = runner._render_video_with_slide_cache(
+            project=project, props=props, public_dir=tmp_path / "public",
+            output_path=out, remotion_dir=tmp_path, npx_cmd="npx", serve_entry="bundle",
+            image_format="jpeg", format_args=[], concurrency=1,
+            remotion_hardware_acceleration="if-possible", encoder_selection=gpu,
+            ffmpeg=ffmpeg, set_stage=lambda _: None,
+        )
+        assert result == out and out.stat().st_size > 0
+        assert len(static_calls) == 2
+        frames = subprocess.check_output([
+            ffmpeg, "-v", "error", "-i", str(out), "-vf", "scale=1:1",
+            "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+        ], timeout=20)
+        assert len(frames) == 60 * 3
+        assert min(frames[35 * 3], frames[35 * 3 + 2]) > 65
+        audio = array.array("h", subprocess.check_output([
+            ffmpeg, "-v", "error", "-i", str(out), "-vn", "-ac", "1", "-ar", "48000",
+            "-f", "s16le", "-",
+        ], timeout=20))
+        assert abs(len(audio) - 96_000) <= 1024
+        for start, hz in ((4800, 440), (52800, 880)):
+            chunk = audio[start:start+24000]
+            assert abs(sum(a <= 0 < b for a, b in zip(chunk, chunk[1:])) * 2 - hz) < 6
+    assert len(failed) == 2
+    summaries = [d for e, d in recorder if e == "step8_slide_clip_cache_summary"]
+    assert [d["cache_hits"] for d in summaries] == [0, 2]
+    assert all(d["crossfade_used"] for d in summaries)
+
+
+def test_static_cache_avoids_bundle_but_dynamic_slides_still_prepare_it(tmp_path, monkeypatch):
+    events = []
+    runner = _make_runner(tmp_path, events)
+    public = tmp_path / "public"
+    props = _sample_props(public, subtitles_enabled=False)
+    packed = []
+    monkeypatch.setattr(runner, "_ensure_remotion_bundle", lambda *args: "bundle")
+    monkeypatch.setattr(runner, "_render_video_with_slide_cache", lambda **kw: (
+        packed.append((kw["serve_entry"], kw["concurrency"])) or kw["output_path"]
+    ))
+    monkeypatch.setattr(rr, "available_render_cpus", lambda: 1)
+    monkeypatch.setenv("PPT_STUDIO_REMOTION_CONCURRENCY", "30")
+    project = SimpleNamespace(id="p", run_dir=str(tmp_path / "runs" / "p"))
+    stages = []
+    for enabled in (False, True):
+        props["subtitle_style"]["enabled"] = enabled
+        runner._render_video(project, props, public, tmp_path, stages.append,
+                             VideoEncoderSelection("libx264", "cpu", False))
+    assert packed == [("src/index.tsx", 1), ("bundle", 1)]
+    assert stages == ["building_bundle"]

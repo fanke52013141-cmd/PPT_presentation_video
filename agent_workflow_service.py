@@ -48,6 +48,7 @@ def inspect_project_state(project: Any, *, annotation: dict, digital_human_enabl
         if identity == "annotations":
             stage["module_state"] = annotation["module_state"]
             stage["skipped"] = annotation["module_state"] == "no_annotations"
+            stage["required"] = not stage["skipped"]
         if identity == "digital_human":
             # Presenter freshness is source-owned and must not be duplicated by
             # the Agent layer: expose the same readiness used by render gates.
@@ -61,7 +62,7 @@ def inspect_project_state(project: Any, *, annotation: dict, digital_human_enabl
     for relative in (
         "inputs/article.md", "planning/visual_contract.json", "planning/slide_script_plan.json",
         "planning/narration_beats.json", "planning/audio_confirmed.json", "reveal_manifest.json",
-        "planning/annotation_settings.json", "planning/digital_human.json",
+        "planning/annotation_settings.json", "planning/annotation_auto_scope.json", "planning/digital_human.json",
     ):
         versions[relative] = sha256_file(safe_child(root, relative))
     for identity in identities:
@@ -79,9 +80,30 @@ def inspect_project_state(project: Any, *, annotation: dict, digital_human_enabl
         {"capability_id": "project.update", "arguments": {**arguments, "expected_revision": revision}, "requires_input": True},
         {"capability_id": "source.set", "arguments": arguments, "requires_input": True},
     ])
+    if not active_jobs and identities:
+        image_checks = next(stage["checks"] for stage in stages if stage["id"] == "images")
+        if not image_checks["images"] and image_checks["confirm_images"]:
+            if not mask_enabled or not versions["reveal_manifest.json"]:
+                actions.append({"capability_id": "image.confirm", "arguments": arguments})
+            else:
+                actions.append({"capability_id": "mask.result.get", "arguments": arguments})
+        if not versions["planning/narration_beats.json"]:
+            actions.append({"capability_id": "narration.init", "arguments": arguments})
     if not active_jobs:
         actions.append({"capability_id": "project.delete", "arguments": {**arguments, "expected_revision": revision}})
-    if render_submission["can_submit"] and annotation["readiness"]["can_render"] and not active_jobs:
+    if identities:
+        # These inspect their own required inputs. An annotation failure does
+        # not invalidate an independently exportable PPTX or subtitle file.
+        actions.extend({"capability_id": cap, "arguments": arguments}
+                       for cap in ("pptx.readiness", "subtitles.readiness"))
+    gate = annotation["readiness"]
+    if not gate["can_render"]:
+        actions.append({"capability_id": "annotation.summary.get", "arguments": arguments})
+    if render_submission["can_submit"] and (not gate["can_render"] or active_jobs):
+        message = "勾画标注尚未就绪，请核对本页或明确跳过。" if not gate["can_render"] else "项目仍有任务正在运行。"
+        render_submission = {**render_submission, "can_submit": False,
+                             "blocking": [{"status_code": 409, "message": message}]}
+    if render_submission["can_submit"]:
         actions.append({"capability_id": "video.render", "arguments": arguments})
     impacts = [{key: item[key] for key in ("id", "reason", "scope", "scope_id", "affected", "generation", "status", "decision", "policy") if key in item}
                for item in list_impacts(root)]

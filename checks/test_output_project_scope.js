@@ -11,7 +11,7 @@ const defer = () => {
 };
 const drain = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture() {
+function fixture({ realCards = false } = {}) {
   const listeners = new Map(), requests = [], toasts = [], routes = new Map(), timers = [];
   const elements = new Map();
   function element(id) {
@@ -96,7 +96,13 @@ function fixture() {
   listeners.get('DOMContentLoaded')();
   const rendered = [];
   box.recordVideo = list => rendered.push([state.currentProject.id, list]);
-  vm.runInContext('showStep8VideoResult = recordVideo', ctx);
+  if (realCards) {
+    for (const id of ['step8-btn-render', 'step8-video-list', 'step8-result-box']) {
+      elements.set(id, element(id));
+    }
+  } else {
+    vm.runInContext('showStep8VideoResult = recordVideo', ctx);
+  }
   async function pickVideo() {
     elements.get('dh-upload-video-file').files = [{ name: 'placeholder.mp4' }];
     listeners.get('dh-upload-video-file:change')();
@@ -165,7 +171,35 @@ async function testSharedAudioExport() {
   assert.ok(!audio.disabled && !presenter.disabled);
 }
 
+function testPublishedVideoCards() {
+  const f = fixture({ realCards: true });
+  const current = { kind: 'full', artifact_state: 'current', filename: 'new.mp4', url: '/new.mp4' };
+  const older = { ...current, filename: 'older.mp4', url: '/older.mp4' };
+  const preview = { ...current, kind: 'preview', url: '/preview.mp4' };
+  const speed = { ...current, is_speed_variant: true, url: '/speed.mp4' };
+  const stale = { ...current, artifact_state: 'stale', url: '/stale.mp4' };
+  const render = (items, url) => {
+    f.box.showStep8VideoResult(items, url);
+    assert.equal(f.elements.get('step8-result-box').style.display, 'block');
+    return f.elements.get('step8-video-list').innerHTML;
+  };
+  const cards = [stale, preview, speed, current, older];
+  for (const requested of [null, stale.url, preview.url, speed.url, older.url]) {
+    const html = render(cards, requested);
+    const selected = requested === older.url ? older : current;
+    assert.equal(html.match(/下载 MP4/g)?.length, 1);
+    const link = html.split('<a href="').slice(1).find(a => a.split('</a>')[0].includes('下载 MP4'));
+    assert.ok(link.startsWith(selected.url + '"'), 'only a current, non-speed full MP4 may be primary');
+    assert.match(html, /下载单页预览/);
+    assert.match(html, /下载调速版/);
+    assert.match(html, /下载历史版本/);
+  }
+  assert.doesNotMatch(render([stale, preview, speed]), /下载 MP4/);
+  assert.match(render([current], current.url), /成片视频/);
+}
+
 async function main() {
+  testPublishedVideoCards();
   await testSharedAudioExport();
   const f = fixture();
   await drain();

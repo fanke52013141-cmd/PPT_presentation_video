@@ -21,12 +21,13 @@ def _poll_annotation_job_until_terminal(
     while True:
         job = ann_service.get_job(db, project_id, job_id)
         state = str(job.get("status") or "").strip().lower()
-        if state == "succeeded":
+        if state == "succeeded" or (state == "failed" and (job.get("result") or {}).get("slides")):
             return job
         if state in {"failed", "error", "cancelled", "interrupted"}:
             detail = str(job.get("error") or job.get("error_detail") or state)
             raise RuntimeError(f"勾画标注任务失败({job.get('job_type')}): {detail}")
         if time.monotonic() >= deadline:
+            ann_service.cancel_job(db, project_id, job_id)
             raise RuntimeError(f"勾画标注任务超时({job.get('job_type')}): {job_id}")
         time.sleep(0.5)
 
@@ -53,82 +54,130 @@ def _run_auto_annotation_stage(
     settings_info = summary.get("settings") if isinstance(summary.get("settings"), dict) else {}
     current_rev = int(settings_info.get("revision", 0) or 0)
 
-    if not enabled:
-        # Record an explicit "no_annotations" decision if not already enabled by user,
-        # so visible Step 6 is cleanly decided and never blocks Step 8 export.
-        if settings_info.get("enabled") is not True and settings_info.get("decision") != "no_annotations":
-            try:
-                ann_service.update_settings(
-                    db,
-                    project_id,
-                    {"expected_revision": current_rev, "enabled": False, "decision": "no_annotations"},
-                )
-            except Exception as exc:
-                logger.debug("Auto-annotation skip decision skipped for %s: %s", project_id, exc)
-        return "已跳过勾画标注（未启用 AI 勾画标注）"
-
-    if settings_info.get("enabled") is not True or settings_info.get("decision") == "no_annotations":
-        updated = ann_service.update_settings(
-            db,
-            project_id,
-            {"expected_revision": current_rev, "enabled": True, "decision": "none"},
-        )
-        current_rev = int(updated.get("revision", current_rev) or current_rev)
-        summary = ann_service.get_summary(db, project_id)
-
-    if not slide_ids:
-        return "勾画标注完成（无页面）"
-
+    from annotation_auto_state import (
+        begin_attempt, current_empty, explicitly_off, finish_attempt, read_scope,
+    )
     from fastapi import HTTPException
 
-    def run_job(operation, pages):
-        submitted = ann_service.submit_job(db, project_id, {"operation": operation, "slide_ids": pages})
-        job = _poll_annotation_job_until_terminal(ann_service, db, project_id, str(submitted["job_id"]))
-        return {row["slide_id"]: row for row in (job.get("result") or {}).get("slides", [])}
+    if explicitly_off(settings_info):
+        return "已按当前项目选择跳过勾画标注，原有内容已保留"
+    if not enabled:
+        if settings_info.get("enabled") is not True:
+            ann_service.update_settings(db, project_id, {
+                "expected_revision": current_rev, "enabled": False, "decision": "no_annotations",
+            })
+        return "已跳过勾画标注（未启用 AI 勾画标注）"
+    if not slide_ids:
+        return "勾画标注完成（无页面）"
 
     def active_items(page):
         return [item for item in page.get("items", []) if item.get("status", {}).get("content") != "disabled"]
 
+    def user_owned(item):
+        protection = item.get("protection") or {}
+        return (protection.get("source") == "manual"
+                or bool(protection.get("modified_fields")) or bool(protection.get("locked")))
+
+    run_dir = getattr(project, "run_dir", None)
+    previous = read_scope(run_dir).get("pages", {})
     pages = {sid: ann_service.get_slide(db, project_id, sid) for sid in slide_ids}
-    invalid = {row.get("slide_id") for row in summary.get("readiness", {}).get("blocking", [])}
+    invalid = {row.get("slide_id") for row in summary.get("readiness", {}).get("blocking", [])
+               if not row.get("reason", "").startswith("auto_")}
     confirmed = {
         sid for sid, page in pages.items() if sid not in invalid and active_items(page)
         and all(item.get("status", {}).get("content") == "confirmed" for item in active_items(page))
     }
-    need_plan = [sid for sid, page in pages.items() if not active_items(page)]
-    empty = set()
+    # A fully confirmed project can be resumed without rewriting a single file.
+    if (len(confirmed) == len(slide_ids) and settings_info.get("enabled") is True
+            and summary.get("readiness", {}).get("can_render", True)):
+        return f"AI 勾画标注已确认 {len(confirmed)}/{len(slide_ids)} 页，无勾画 0 页"
+
+    rows = {sid: {"state": "confirmed"} for sid in confirmed}
+    need_plan = []
+    for sid, page in pages.items():
+        if active_items(page):
+            continue
+        if page.get("items") or (run_dir and page.get("revision", 0)):
+            # A user explicitly disabled every item or removed the final one.
+            rows[sid] = {"state": "manual_skip"}
+        elif current_empty(run_dir, sid, previous.get(sid, {})):
+            rows[sid] = previous[sid]
+        else:
+            need_plan.append(sid)
+    guard = begin_attempt(run_dir, current_rev, pages, rows) if run_dir else None
+    internal = {"auto_guard": guard} if guard else {}
+
+    def run_job(operation, subset):
+        submitted = ann_service.submit_job(db, project_id, {
+            "operation": operation, "slide_ids": subset,
+        }, **internal)
+        job = _poll_annotation_job_until_terminal(ann_service, db, project_id, str(submitted["job_id"]))
+        return {row["slide_id"]: row for row in (job.get("result") or {}).get("slides", [])}
+
     errors = []
+
+    def problem(sid, reason, message):
+        rows[sid] = {"state": "review" if reason in {"review_required", "manual_draft"} else "failed",
+                     "reason": reason}
+        errors.append(f"{sid} {message}")
+
     for index in range(0, len(need_plan), 40):
         batch = need_plan[index:index + 40]
         try:
             detected = run_job("detect_text", batch)
             ready = [sid for sid in batch if detected.get(sid, {}).get("status") in {"detected", "cached"}]
-            errors.extend(f"{sid} 文字识别未完成" for sid in batch if sid not in ready)
+            for sid in batch:
+                if sid not in ready:
+                    problem(sid, "ocr_failed", "文字识别未完成，请检查页面图片和识别服务")
             planned = run_job("plan", ready) if ready else {}
-        except RuntimeError as exc:
-            errors.append(f"{'、'.join(batch)} {exc}")
+        except (RuntimeError, HTTPException) as exc:
+            for sid in batch:
+                if sid not in rows:
+                    problem(sid, "auto_plan_failed", _failure_message(exc))
             continue
         for sid in ready:
             outcome = planned.get(sid, {})
             if outcome.get("status") != "planned":
-                errors.append(f"{sid} 批注规划未完成（{outcome.get('status') or '缺少结果'}）")
+                reason = outcome.get("reason") or outcome.get("status") or "not_run"
+                message = {"missing_inputs": "缺少讲稿语块或图片，请补齐后继续",
+                           "no_text_layout": "缺少文字布局，请重新识别",
+                           "stale_input": "页面已修改，请用当前版本继续"}.get(reason, "规划未完成，请重试此页")
+                problem(sid, reason, message)
                 continue
-            pages[sid] = ann_service.get_slide(db, project_id, sid)
-            if not active_items(pages[sid]):
+            page = pages[sid] = ann_service.get_slide(db, project_id, sid)
+            if guard:
+                if outcome.get("page_revision") != page.get("revision"):
+                    problem(sid, "stale_input", "页面已修改，保留原有内容")
+                    continue
+                guard["revisions"][sid] = page["revision"]
+            if active_items(page) and (outcome.get("review_issues") or outcome.get("needs_review")):
+                # Some candidates were rejected. A subsequent resume must not
+                # silently reinterpret the surviving subset as fully validated.
+                problem(sid, "review_required", "有候选未通过，请核对保留的勾画后确认")
+                rows[sid]["partial_plan"] = True
+            elif not active_items(page):
                 if outcome.get("review_issues"):
-                    errors.append(f"{sid} 批注建议未通过（{'、'.join(outcome['review_issues'])}）")
+                    problem(sid, "review_required",
+                            f"批注建议未通过（{'、'.join(outcome['review_issues'])}）")
                 elif outcome.get("added") == 0:
-                    empty.add(sid)
+                    rows[sid] = {"state": "empty", "inputs": outcome.get("inputs")}
                 else:
-                    errors.append(f"{sid} 的批注在规划完成后发生变化")
+                    problem(sid, "stale_input", "批注在规划完成后发生变化")
 
     for sid, page in pages.items():
-        if sid in confirmed or not active_items(page):
+        if sid in rows:
+            continue
+        if previous.get(sid, {}).get("partial_plan"):
+            problem(sid, "review_required", "有候选未通过，请核对保留的勾画后确认")
+            rows[sid]["partial_plan"] = True
+            continue
+        if any(user_owned(item) for item in active_items(page)):
+            problem(sid, "manual_draft", "有手工调整，请确认后再继续")
             continue
         payload = {"expected_revision": int(page.get("revision", 0) or 0)}
         try:
             try:
-                ann_service.confirm_slide(db, project_id, sid, payload)
+                result = ann_service.confirm_slide(db, project_id, sid, payload, **internal)
             except HTTPException as exc:
                 detail = exc.detail if isinstance(exc.detail, dict) else {}
                 issues = detail.get("items", [])
@@ -138,16 +187,42 @@ def _run_auto_annotation_stage(
                 aligned = run_job("align", [sid])
                 if aligned.get(sid, {}).get("status") != "aligned":
                     raise RuntimeError("音频文字定位未完成")
-                ann_service.confirm_slide(db, project_id, sid, payload)
+                result = ann_service.confirm_slide(db, project_id, sid, payload, **internal)
+            if guard:
+                guard["revisions"][sid] = result["revision"]
             confirmed.add(sid)
+            rows[sid] = {"state": "confirmed"}
         except (HTTPException, RuntimeError) as exc:
-            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-            errors.append(f"{sid} {detail}")
+            problem(sid, "review_required", _failure_message(exc))
 
+    empty = sum(row["state"] in {"empty", "manual_skip"} for row in rows.values())
+
+    def apply():
+        if confirmed and settings_info.get("enabled") is not True:
+            ann_service.update_settings(db, project_id, {
+                "expected_revision": current_rev, "enabled": True, "decision": "none",
+            })
+
+    if guard:
+        finish_attempt(run_dir, guard, rows, None if errors else apply)
+    elif not errors:
+        apply()
     if errors:
-        raise RuntimeError(f"已确认 {len(confirmed)} 页，无勾画 {len(empty)} 页。{'；'.join(errors)}")
-    if len(empty) == len(slide_ids):
-        ann_service.update_settings(db, project_id, {
-            "expected_revision": current_rev, "enabled": False, "decision": "no_annotations",
-        })
-    return f"AI 勾画标注已确认 {len(confirmed)}/{len(slide_ids)} 页，无勾画 {len(empty)} 页"
+        raise RuntimeError(f"已确认 {len(confirmed)} 页，无勾画 {empty} 页。{'；'.join(errors)}")
+    return f"AI 勾画标注已确认 {len(confirmed)}/{len(slide_ids)} 页，无勾画 {empty} 页"
+
+
+def _failure_message(exc):
+    """Keep raw provider errors and Python dictionaries out of the editor."""
+    detail = getattr(exc, "detail", None)
+    if isinstance(detail, dict):
+        return {
+            "review_required": "候选文字或位置需核对，请打开本页确认",
+            "spatial_review_required": "图片位置已变化，请重新选中标注区域",
+            "annotation_prepare_failed": "请检查标注触发词与音频时间",
+            "annotation_attempt_stale": "项目选择已更改，保留了最新修改",
+            "revision_conflict": "页面已修改，请刷新后继续",
+        }.get(detail.get("code"), "勾画未完成，请打开本页检查")
+    if getattr(exc, "status_code", None) == 503:
+        return "勾画服务未配置，请检查模型设置或选择不使用勾画"
+    return "勾画任务未完成，请检查本页素材后重试"

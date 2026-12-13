@@ -58,9 +58,9 @@ CAPABILITIES = [
         service_ref="ai_mask_config.save_ai_mask_settings",
     ),
     AgentCapability(
-        id="mask.annotate", version="1.2", behavior_version="7",
+        id="mask.annotate", version="1.2", behavior_version="8",
         status=CapabilityStatus.stable,
-        description="Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. A stale supplied manifest revision is rejected before model work.",
+        description="Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. Use the project’s selected AI Mask vision connection, or legacy global settings when unbound. Reject broken bindings and stale supplied manifest revisions before model work.",
         request_model=MaskAnnotateRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/mask/annotate",
         mcp_tool_name="ppt_mask_annotate", cli_command="mask annotate",

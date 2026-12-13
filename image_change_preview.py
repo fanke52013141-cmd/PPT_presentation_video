@@ -60,6 +60,7 @@ def preview_image_change(run_dir: str | Path, slide_id: str) -> dict[str, Any]:
 
     version_inputs = {
         "project_storage": str(root),
+        "storyboard": sha256_file(safe_child(root, "planning", "visual_contract.json")),
         "slide_id": slide_id,
         "source": {name: sha256_file(slide / name) for name in source_names},
         "candidate": sha256_file(candidate),

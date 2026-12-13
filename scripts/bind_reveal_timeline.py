@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,27 @@ class BindError(RuntimeError):
 
 DEFAULT_SYNC_REVEAL_DURATION_SEC = 0.75
 MIN_REVEAL_DURATION_SEC = 0.05
+
+
+def bindable_timeline(value: Any, slide_id: str) -> bool:
+    """Validate inputs that would make the binder fail after a billable call.
+
+    A legacy file can omit its slide ID; static slides always have zero events.
+    """
+    if not isinstance(value, dict) or value.get("slide_id", slide_id) != slide_id:
+        return False
+    events = value.get("events")
+    if not isinstance(events, list):
+        return False
+    for event in events:
+        if not isinstance(event, dict):
+            return False
+        for key in ("at", "duration"):
+            if key in event:
+                n = event[key]
+                if type(n) not in (int, float) or not (0 <= n < math.inf):
+                    return False
+    return True
 
 
 def read_json(path: Path) -> dict[str, Any]:

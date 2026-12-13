@@ -180,6 +180,8 @@ def _run_tts_with_stub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, behavior
         ),
         encoding="utf-8",
     )
+    from checks.tts_scene_fixture import seed_scene_timelines
+    seed_scene_timelines(run_dir, "slide_001", "slide_002", "slide_003")
     project = SimpleNamespace(id="tts-project", name="T", run_dir=str(run_dir))
     rewritten: list[str] = []
     retry_marked: list[int] = []

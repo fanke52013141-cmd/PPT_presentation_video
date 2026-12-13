@@ -778,11 +778,25 @@ _RENDER_POLL_TIMEOUT_SEC = 60 * 30  # Remotion 渲染 + 数字人合成可能超
 _RENDER_TERMINAL_STATES = {"error", "failed", "interrupted", "cancelled"}
 
 
-def _render_stage_progress(stage: Any) -> float | None:
+def _render_stage_progress(stage: Any, reported: Any = None) -> float | None:
+    if type(reported) in (int, float) and 0 < reported < 100:
+        return float(reported) / 100
     mapped = RENDER_STAGE_PROGRESS.get(str(stage or ""))
     if mapped is None:
         return None
     return max(0.0, min(1.0, float(mapped) / 100.0))
+
+
+def _render_status_label(payload: dict[str, Any], default: str) -> str:
+    label = str(payload.get("stage_label") or default)
+    if payload.get("status") == "rendering" and payload.get("heartbeat_at"):
+        # One update per service heartbeat, including when a long page is rendering.
+        elapsed = int(float(payload.get("elapsed_sec") or 0) // 10) * 10
+        if elapsed:
+            label += f" · 已用 {elapsed} 秒"
+        if (payload.get("heartbeat_age_sec") or 0) >= 30:
+            label += " · 等待服务响应"
+    return label
 
 
 def _matches_render_task(payload: dict[str, Any], task_id: str) -> bool:
@@ -853,12 +867,12 @@ def _wait_for_render_terminal(
                 str(payload.get("error") or f"视频渲染任务已终止（{state}）")
             )
         stage_name = str(payload.get("stage") or "")
-        stage_label = str(payload.get("stage_label") or stage_name or "渲染排队中")
-        stage_key = f"{stage_name}|{stage_label}"
+        stage_label = _render_status_label(payload, stage_name or "渲染排队中")
+        stage_key = f"{stage_name}|{stage_label}|{payload.get('progress')}"
         if stage_key != last_stage_key:
             last_stage_key = stage_key
             item = _stage(status, "render")
-            progress = _render_stage_progress(stage_name)
+            progress = _render_stage_progress(stage_name, payload.get("progress"))
             if progress is not None:
                 item["progress"] = progress
             item["message"] = stage_label
@@ -1006,6 +1020,9 @@ def _preflight_errors(dependencies: OneClickDependencies, project: Any) -> list[
     # global settings are checked only for legacy projects or for an
     # unbound stage, preventing a valid account-specific package from being
     # rejected by an unrelated default account key.
+    from one_click_preflight import project_provider_errors
+
+    errors.extend(project_provider_errors(project, dependencies.get_setting))
     snapshot = load_project_config(project)
     text_bindings = get_config_value(project, "model_bindings", {}) or {}
     image_bound = isinstance(text_bindings, dict) and bool(text_bindings.get("image_generation"))
@@ -1123,7 +1140,8 @@ def _ai_mask_quality_errors(result: dict[str, Any], existing_mask_count: int = 0
     updated = _safe_int(result.get("updated_group_count"), 0)
     if processed == 0:
         errors.append("AI Mask 没有处理任何 slide")
-    if updated == 0 and existing_mask_count <= 0:
+    full_frame_count = len(result.get("whole_page_slide_ids") or [])
+    if updated == 0 and existing_mask_count <= 0 and not (processed and processed == full_frame_count):
         errors.append("AI Mask 没有更新任何语块，且当前 manifest 中没有可复用的已有 Mask")
     for slide in result.get("slides", []) or []:
         if not isinstance(slide, dict):
@@ -1354,7 +1372,7 @@ def _run_pipeline(
         if _pause_at_stage_boundary(project, status, project_id):
             return
 
-        if should_run("preflight") or mode == "resume":
+        if should_run("preflight") or mode == "resume" or (should_run("tts") and _should_annotate_handdrawn_markup(project)):
             _start_stage(project, status, "preflight", "检查文章、凭据、媒体工具、项目目录及 ComfyUI/IndexTTS")
             preflight_errors = _preflight_errors(dependencies, project)
             if preflight_errors:
@@ -1807,7 +1825,7 @@ def _run_pipeline(
                 visual_current_stage = "confirm_images"
                 if not begin_if_not_pausing("confirm_images", "确认整页图片并准备视频场景", parallel=parallel_av):
                     return
-                _invoke(services.confirm_images, "Step 3 confirm")
+                confirmation = _invoke(services.confirm_images, "Step 3 confirm")
                 manifest_payload = _invoke(services.mask_manifest, "Static scene manifest")
                 if manifest_payload.get("repair", {}).get("required"):
                     manifest_payload = _invoke(services.repair_mask_manifest, "Static scene repair")
@@ -1817,7 +1835,7 @@ def _run_pipeline(
                 # When ai_mask will run immediately next, skip the throwaway full-frame
                 # reveal build here (ai_mask will rewrite reveal_manifest and build once).
                 will_run_ai_mask = should_run("ai_mask") and _should_annotate_ai_mask(project)
-                if not will_run_ai_mask:
+                if not will_run_ai_mask and not confirmation.get("static_scene_ready"):
                     _invoke(lambda: services.build_mask_assets(manifest), "Build full-frame scenes")
                 _finish_stage(project, status, "confirm_images", "图片已确认，整页场景已准备")
                 if _pause_at_stage_boundary(project, status, project_id, defer=parallel_av):
@@ -1908,12 +1926,14 @@ def _run_pipeline(
                         raise RuntimeError("AI Mask 场景清单返回为空")
                     _invoke(lambda: services.build_mask_assets(manifest), "Build AI Mask scenes")
                     updated = _safe_int(result.get("updated_group_count"), 0)
-                    _finish_stage(
-                        project,
-                        status,
-                        "ai_mask",
-                        f"AI Mask 标注已完成，更新 {updated} 个语义元素",
-                    )
+                    whole_page_count = len(result.get("whole_page_slide_ids") or [])
+                    protected_count = len(result.get("protected_background_slide_ids") or [])
+                    mask_message = f"AI Mask 标注已完成，更新 {updated} 个语义元素"
+                    if whole_page_count:
+                        mask_message += f"；{whole_page_count} 页背景不适合逐步揭示，使用整页展示"
+                    if protected_count:
+                        mask_message += f"；{protected_count} 页保留人工标注，请预览核对"
+                    _finish_stage(project, status, "ai_mask", mask_message)
             if _pause_at_stage_boundary(project, status, project_id, defer=parallel_av):
                 visual_paused = True
             elif _pause_for_requested_review(project, status, "ai_mask"):
@@ -2336,8 +2356,8 @@ def _reconcile_render_status(project: Any, project_id: str, status: dict[str, An
     state = str(payload.get("status") or "idle")
     if state == "rendering":
         item = _stage(status, "render")
-        progress = _render_stage_progress(payload.get("stage")) or 0.52
-        label = str(payload.get("stage_label") or "渲染视频（已恢复跟踪）")
+        progress = _render_stage_progress(payload.get("stage"), payload.get("progress")) or 0.52
+        label = _render_status_label(payload, "渲染视频（已恢复跟踪）")
         if (status.get("status"), item.get("progress"), item.get("message")) != ("running", progress, label):
             status.update({"status": "running", "current_stage": "render", "completed_at": "", "interrupted": False})
             item.update({"status": "running", "finished_at": "", "progress": progress, "message": label, "blocking_errors": []})

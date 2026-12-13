@@ -1,6 +1,14 @@
 # 当前 Agent 契约接入
 
-本页描述已实现的 API 3.3.0 接入方式，URL 命名空间仍为 `/api/agent/v1`。旧 Agent 规范无需兼容。263 个业务入口中，262 项 complete、1 项 Web 会话切换 exempt，pending / partial 均清零；场景证据见 `feature-coverage.md`、`all-optimization-2026-10-30.md` 与 `checks/agent/test_digital_human_motion_acceptance.py`。
+本页描述已实现的 API 5.3.0 接入方式，URL 命名空间仍为 `/api/agent/v1`。能力清单与测试覆盖见 `capability-matrix.md`、`feature-coverage.md`。升级后请重新读取能力详情及其 `contract_revision`，不要用旧指纹盲目重放写操作。
+
+## 批注、自动制作与导出（自 5.3 起）
+
+- **分开判断“任务结束”和“页面可用”。** `annotation.jobs.get` 与 `operation.get`（`operation_id=job:{job_id}`）保留原 `status`；结束后另查 `outcome`（`completed`、`partial`、`blocked`、`failed`、`cancelled`、`interrupted`）和 `page_outcomes`。跳过缺语块页、未执行页或超时页不能算成功。缺少业务结果时不要推断全部完成。
+- **只补问题页。** `blocked_slide_ids` 先补素材，`review_slide_ids` 先核对候选，`retry_slide_ids` 只重试其中未成功的页。重试时把范围和新请求键放在 `annotation.jobs.submit` 的 `arguments.payload` 内，例如 `{"operation":"plan","slide_ids":["slide_002"],"request_key":"plan-2-v2"}`。省略范围代表当前项目全页，空数组不是全选。相同账号、项目、请求键及等效请求返回原任务；同键改变范围或参数返回 409 `IDEMPOTENCY_CONFLICT`。网络超时先查原任务，不要直接换键重跑。
+- **不替用户改决定。** 老项目无需迁移。用户明确关闭勾画时，一键制作不会因创作包开启勾画而覆盖该决定；手改、禁用和已确认内容受保护。自动制作只把本次成功的新结果纳入自动确认，不把人工草稿当作自动结果。检查 `annotation.summary.get` 的 `readiness.can_render`、`blocking` 和可选 `auto_scope`；批任务成功不能替代最终视频验收。
+- **分出口判断。** `video.render` 发现勾画未确认、过时或自动流程未收尾时会在入队前拒绝请求。按阻塞页修复后再提交，不要自动关闭勾画。PPTX 和字幕不依赖勾画确认，各自检查 `pptx.readiness`、`subtitles.readiness`，不要把视频阻塞当作所有导出失败。
+- **不要用百分比判断成功。** 流程事件流进度为 0–1，统一操作进度为 0–100，均计入正在运行节点的进度。视频任务可返回 `render_progress`（阶段、已完成页数、总页数、复用页数和回退标记）；旧任务没有这些字段仍可读取，最终交付以操作状态及产物为准。
 
 ## 认证与账号
 
@@ -113,7 +121,7 @@ repair_actions / trace_id`（HTTP 状态码另计）。机器处理只应依赖 
 | `IDEMPOTENCY_EXPIRED` | 409 | 7 天重放窗口已过（墓碑保留） | 换新键 |
 | `CANCELLATION_UNSUPPORTED` | 422 | 该生产者不支持精确取消（现支持 TTS/视频） | 使用生产者自身的取消/等待语义 |
 | `OPERATION_UNAVAILABLE` | 503 | 一键运行记录文件不可读/损坏 | 稍后重试；持续出现则检查运行目录 |
-| `RENDER_PRECONDITION_FAILED` | 409 | 视频渲染前置门禁未满足（音频未确认/确认记录失效/TTS 配置变更） | 按 message 回到"旁白与音频"步骤：重新确认音频后重提渲染（写操作用新幂等键） |
+| `RENDER_PRECONDITION_FAILED` | 409 | 视频渲染前置门禁未满足（音频、勾画等） | 按 message 与 repair_actions 核对阻塞页；修复后重提渲染（写操作用新幂等键） |
 | `OPERATION_FAILED` | 500 | 业务执行失败（非契约问题） | 按 message 排查；写操作按幂等规则重试 |
 | `OUTPUT_CONTRACT_ERROR` | 500 | 服务输出不符合契约（**可能已执行**，details.execution_may_have_completed=true） | 先 inspect_operation_before_retry，勿盲目重试 |
 | `HTTP_ERROR` | 任意 | 框架层兜底（未匹配路由 404、方法不允许等） | 视为调用了错误路径，核对 method/path |
@@ -274,7 +282,7 @@ JSON 参数文件作为 UTF-8 保存。密钥通过环境变量设置。通用 C
 .\.venv\Scripts\python.exe -m pytest checks/agent -q
 ```
 
-最终宣布全功能开放前，必须通过 `scripts/check_agent_coverage.py --require-complete`。当前该严格门禁预期失败，原因是分域能力尚待补齐。
+最终宣布全功能开放前，必须通过 `scripts/check_agent_coverage.py --require-complete`。部分数字人能力仍缺目标 GPU、口型同步或完整导出验收；请以 `feature-coverage.md` 中的 `partial` 标记为准，不能把契约检查通过当作真机验收。
 
 当前每项 JSON 能力必须有显式 adapter，adapter 由服务端代码登记，客户端无需增加分支。不能把任意 Python 函数名或 URL 当作外部调用目标。
 

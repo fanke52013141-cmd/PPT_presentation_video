@@ -79,6 +79,8 @@ async function main() {
   const templateSlides = savedSlides;
   for (const [index, slide] of templateSlides.entries()) {
     assert.equal(slide.visual_groups.length, 3);
+    assert.deepEqual(slide.body_content, slide.visual_groups.slice(1).map(group => group.visible_text));
+    assert.notEqual(slide.core_message, template[index].narration);
     assert.equal(slide.narration_beats.length, 3);
     assert.equal(slide.narration_beats[0].group_id, slide.visual_groups[0].id);
     assert.equal(slide.narration_beats.map(beat => beat.spoken_text).join(''), template[index].narration);

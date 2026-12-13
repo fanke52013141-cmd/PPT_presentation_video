@@ -7,6 +7,7 @@ from typing import Any, Dict, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_contract.registry import AgentCapability, CapabilityStatus
+from agent_contract.operations import AnnotationBatchOutcome
 from agent_contract.domains.freeform import FreeFormRequest
 
 
@@ -48,20 +49,36 @@ class AnnotationSlideResult(BaseModel):
         default_factory=list, description="可核验的旁白语块；所有时间以本页音频零点为准，不包含 audio_start_sec")
 
 
+class AnnotationJobResult(AnnotationBatchOutcome):
+    model_config = ConfigDict(extra="allow")
+
+    job_id: str
+    job_type: str
+    status: str = Field(description="执行状态；不要用 succeeded 推断每页成功")
+    result: dict[str, Any] | None = Field(None, description="逐页结果或预览产物")
+
+
+class AnnotationSummaryResult(BaseModel):
+    settings: dict[str, Any]
+    slides: list[dict[str, Any]]
+    module_state: str
+    readiness: dict[str, Any] = Field(description="can_render/阻塞页面；一键处理额外提供 auto_scope")
+
+
 CAPABILITIES = [
     AgentCapability(
-        id="annotation.summary.get", version="1.0", behavior_version="4",
+        id="annotation.summary.get", version="1.1", behavior_version="5",
         status=CapabilityStatus.stable,
         description="Read project annotation settings, per-slide revision and draft, confirmed, ignored and review-needed counts.",
-        request_model=BaseModel, response_model=BaseModel,
+        request_model=BaseModel, response_model=AnnotationSummaryResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/annotations",
         mcp_tool_name="ppt_annotation_summary_get", cli_command="annotation summary",
         service_ref="annotation_service.AnnotationService.get_summary",
     ),
     AgentCapability(
-        id="annotation.settings.update", version="1.0", behavior_version="1",
+        id="annotation.settings.update", version="1.1", behavior_version="2",
         status=CapabilityStatus.stable,
-        description="Update annotation settings including the enable/skip decision; commits with one database write.",
+        description="Update annotation settings with expected_revision. Explicit opt-out wins over package automation, preserving drafts.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="PUT", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/settings",
         mcp_tool_name="ppt_annotation_settings_update", cli_command="annotation settings --set",
@@ -135,7 +152,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.prepare_slide",
     ),
     AgentCapability(
-        id="annotation.slide.confirm", version="1.3", behavior_version="9",
+        id="annotation.slide.confirm", version="1.4", behavior_version="10",
         status=CapabilityStatus.stable,
         description="Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.",
         request_model=FreeFormRequest, response_model=BaseModel,
@@ -144,23 +161,24 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.3", behavior_version="11",
+        id="annotation.jobs.submit", version="1.4", behavior_version="12",
         status=CapabilityStatus.stable,
         description=(
             "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; "
-            "explicit scopes must be nonempty and unique. Obsolete inputs are not published."
+            "explicit scopes must be nonempty and unique. Replaying request_key requires the same body; "
+            "a changed body returns 409. Submit only failed pages with a new key after inspection."
         ),
-        request_model=FreeFormRequest, response_model=BaseModel,
+        request_model=FreeFormRequest, response_model=AnnotationJobResult,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/jobs",
         mcp_tool_name="ppt_annotation_jobs_submit", cli_command="annotation submit",
         service_ref="annotation_service.AnnotationService.submit_job",
         long_running=True,
     ),
     AgentCapability(
-        id="annotation.jobs.get", version="1.0", behavior_version="5",
+        id="annotation.jobs.get", version="1.1", behavior_version="6",
         status=CapabilityStatus.stable,
-        description="Read one annotation job by id; ownership is validated against the account.",
-        request_model=BaseModel, response_model=BaseModel,
+        description="Read one scoped job. Check outcome, page_outcomes and retry_slide_ids rather than status alone.",
+        request_model=BaseModel, response_model=AnnotationJobResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/jobs/{job_id}",
         mcp_tool_name="ppt_annotation_jobs_get", cli_command="annotation job",
         service_ref="annotation_service.AnnotationService.get_job",

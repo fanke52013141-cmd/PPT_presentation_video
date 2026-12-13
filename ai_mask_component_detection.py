@@ -1337,6 +1337,7 @@ def detect_elements(
                 and cached.get("source_sha256") == source_sha256
                 and cached.get("detection_settings_fingerprint") == settings_fingerprint
                 and cached.get("layout_fingerprint") == layout_fingerprint
+                and "background_guard" in cached
             ):
                 # The cached payload keeps the stage timings of the run that
                 # produced it; ``cache_hit`` says no pixel work happened here.
@@ -1605,6 +1606,13 @@ def detect_elements(
     }
     if adaptive_background is not None:
         payload["adaptive_background"] = adaptive_background
+    from mask_background_guard import evaluate_background_guard
+
+    background_guard = evaluate_background_guard(
+        exact_foreground, ow, oh, payload["foreground_pixel_count"],
+        adaptive_background,
+    )
+    payload["background_guard"] = background_guard
     if fine_grained_meta is not None:
         id_map = fine_grained_meta.pop("_component_id_map", {})
         for merge_groups in fine_grained_meta["fine_grained"]["merge_candidates"].values():

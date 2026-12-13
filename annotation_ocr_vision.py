@@ -15,6 +15,7 @@ from annotation_ocr_baidu import BaiduOcrError, BaiduOcrLine, BaiduOcrResult
 from config_store import get_setting
 from llm_concurrency import governed_llm_request
 from runtime_support import clean_json_markdown
+from project_annotation_models import VisionRuntime
 
 
 ENGINE_VERSION = "vision_ocr_line_v1"
@@ -35,7 +36,10 @@ def ready() -> bool:
     return bool(get_setting("llm_api_key") and _model())
 
 
-def cache_identity() -> str:
+def cache_identity(runtime: VisionRuntime | None = None) -> str:
+    if runtime is not None:
+        prefix = f"{runtime.connection_id}:{runtime.revision}:" if runtime.connection_id else ""
+        return f"{ENGINE_VERSION}:{prefix}{runtime.endpoint or ''}:{runtime.model}"
     if not ready():
         return ""
     return f"{ENGINE_VERSION}:{get_setting('llm_base_url') or ''}:{_model()}"
@@ -69,12 +73,12 @@ def parse_lines(payload, width: int, height: int) -> tuple[BaiduOcrLine, ...]:
     return tuple(lines)
 
 
-def recognize_text_lines(image_bytes: bytes) -> BaiduOcrResult:
-    api_key = get_setting("llm_api_key")
-    model = _model()
+def recognize_text_lines(image_bytes: bytes, *, runtime: VisionRuntime | None = None) -> BaiduOcrResult:
+    api_key = runtime.api_key if runtime else get_setting("llm_api_key")
+    model = runtime.model if runtime else _model()
     if not api_key or not model:
         raise BaiduOcrError("ocr_unavailable", "未配置可用的视觉模型", "auth", False)
-    base_url = get_setting("llm_base_url")
+    base_url = runtime.endpoint if runtime else get_setting("llm_base_url")
     started = time.monotonic()
     try:
         with Image.open(BytesIO(image_bytes)) as source:

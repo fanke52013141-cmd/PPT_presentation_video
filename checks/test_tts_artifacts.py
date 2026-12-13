@@ -28,6 +28,10 @@ def test_paths_and_incomplete_status() -> None:
         assert status["audio_exists"] is True
         assert status["complete"] is False
         assert status["audio_bytes"] == 5
+        assert status["audio_revision"] == artifact_status(run_dir, "slide_001")["audio_revision"]
+        _write(paths["audio"], "other")
+        os.utime(paths["audio"], (100, 100))
+        assert status["audio_revision"] != artifact_status(run_dir, "slide_001")["audio_revision"]
         assert status["missing_artifacts"] == ["metadata", "srt", "timeline"]
 
 

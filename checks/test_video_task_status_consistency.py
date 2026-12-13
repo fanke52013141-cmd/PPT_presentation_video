@@ -270,3 +270,65 @@ def test_render_status_prefers_persistent_terminal_over_stale_memory(
     # 内存快照仍是 queued，但持久层已是终态：查询必须以持久任务为准
     assert result["status"] == "success"
     assert result["task_id"] == "task-test"
+
+
+def test_page_progress_is_durable_but_heartbeat_is_only_live_process_state(tmp_path, monkeypatch):
+    import time
+    import video_render_service
+    from remotion_runner import RenderProgress
+
+    store = _RecordingJobStore()
+    service, project, _, _ = _build_service(tmp_path, tmp_path / "a.mp4", store)
+    _seed_queued_task(service, project.id)
+    service._set_task_status("task-test", "rendering")
+    monkeypatch.setattr(video_render_service, "RENDER_HEARTBEAT_SECONDS", 0.01)
+    with service._render_heartbeat("task-test"):
+        event = RenderProgress("pages", 2, 4, 1, "GPU 试编码未通过，已切换 CPU")
+        service._set_task_stage("task-test", event)
+        task = service._tasks["task-test"]
+        deadline = time.monotonic() + 2
+        first = task.get("heartbeat_at") or 0
+        while (task.get("heartbeat_at") or 0) <= first and time.monotonic() < deadline:
+            time.sleep(.01)
+        state = service._progress_fields(task)
+        assert state["progress"] == 67
+        assert state["heartbeat_at"] > first
+        assert "2/4 页" in state["stage_label"] and "CPU" in state["stage_label"]
+        assert state["render_progress"]["reused"] == 1
+        checkpoint = store.updates[-1]
+        assert checkpoint["progress"] == 67 and checkpoint["stage"] == "rendering"
+        assert checkpoint["payload_updates"]["progress_label"] == state["stage_label"]
+        assert "heartbeat_at" not in checkpoint["payload_updates"]
+        service._set_task_stage("task-test", RenderProgress("retry", 4, 4))
+        service._set_task_stage("task-test", RenderProgress("full", 0, 4))
+        assert service._progress_fields(task)["progress"] == 84
+    service._set_task_status("task-test", "success")
+    done = service._progress_fields(task)
+    assert done["progress"] == 100
+    assert done["heartbeat_at"] is None and done["render_progress"] is None
+
+
+def test_one_click_carries_real_page_progress_and_heartbeat_while_waiting(tmp_path, monkeypatch):
+    import one_click_orchestrator as oc
+
+    task_id = "job"
+    base = dict(task_id=task_id, status="rendering", kind="full", stage="rendering",
+                heartbeat_at=10, heartbeat_age_sec=2)
+    items = iter([
+        dict(base, progress=52, stage_label="逐页渲染 · 已完成 0/2 页", elapsed_sec=2),
+        dict(base, progress=67, stage_label="逐页渲染 · 已完成 1/2 页", elapsed_sec=10),
+        dict(base, progress=67, stage_label="逐页渲染 · 已完成 1/2 页", elapsed_sec=21),
+        dict(base, progress=84, stage_label="合成转场与音轨 · 已完成 2/2 页", elapsed_sec=23),
+        dict(base, progress=100, status="success", video={"url": "/done.mp4"}),
+    ])
+    saved = []
+    monkeypatch.setattr(oc, "_save_status", lambda _, status: saved.append(
+        dict(oc._stage(status, "render"))))
+    monkeypatch.setattr(oc, "_RENDER_POLL_INTERVAL_SEC", 0)
+    result = oc._wait_for_render_terminal(SimpleNamespace(id="p", run_dir=str(tmp_path)),
+                                         {"stages": []},
+                                         SimpleNamespace(render_video_status=lambda _: next(items)),
+                                         {"task_id": task_id})
+    assert result["video"]["url"] == "/done.mp4"
+    assert [entry["progress"] for entry in saved[1:]] == [.52, .67, .67, .84]
+    assert "20 秒" in saved[3]["message"]

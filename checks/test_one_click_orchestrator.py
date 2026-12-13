@@ -548,8 +548,9 @@ def test_resume_rewinds_render_to_tts_when_audio_is_not_confirmed() -> None:
             }),
             encoding="utf-8",
         )
-        for filename in ("scene.json", "animation_timeline.json", "reveal_report.json"):
+        for filename in ("scene.json", "reveal_report.json"):
             (slide_dir / filename).write_text("{}", encoding="utf-8")
+        (slide_dir / "animation_timeline.json").write_text('{"events":[]}', encoding="utf-8")
         narration.write_text(
             '{"slides":[{"slide_id":"slide_001","beats":[]}]}',
             encoding="utf-8",

@@ -149,7 +149,10 @@ def agent_submit_annotation_job(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     service = get_annotation_service()
-    return service.submit_job(db, project_id, payload.payload)
+    try:
+        return service.submit_job(db, project_id, payload.payload)
+    except HTTPException as exc:
+        raise_typed_http_error(exc)
 
 
 @router.get("/projects/{project_id}/annotations/jobs/{job_id}")

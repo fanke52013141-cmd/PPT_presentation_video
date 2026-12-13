@@ -67,26 +67,43 @@ async function loadStep6Data() {
     renderStep6Workspace();
     void offerArtifactRepair(res, '演讲稿数据', loadStep6Data);
   } else {
-    // 浏览未开始的步骤不触发写入或缺失依赖错误；用户可主动点击同步。
     narrationData = { slides: [] };
     renderStep6Workspace();
+    // 手动分镜已含逐页旁白，历史版本可能只保存了分镜和 MP3，缺少全局旁白。
+    // 只在上游已就绪、明确缺稿时补关联。勿在未开始的步骤、读取失败或有稿时写入。
+    const progress = state.currentProject.step_status || {};
+    if (state.currentProject.ai_mode === 'manual' && res.success === false && res.narration_sha256 === null
+      && progress['2'] === 'completed' && (progress['5'] === 'completed' || progress['7'] === 'completed')) {
+      await initStep6Narration({ onEntry: true });
+    }
   }
 }
 
-async function initStep6Narration() {
+async function initStep6Narration({ onEntry = false } = {}) {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
-  if (!projectId) return;
-  showToast('📝 正在根据视觉合约自动初始化演讲稿旁白文本...');
-  const res = await API.post(`/api/projects/${projectId}/steps/6/init`);
-  if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-  if (res.success) {
+  if (!projectId || !(await flushStep6PendingEdits())
+    || !isCurrentWorkspaceProject(projectId, sessionVersion)) return false;
+  const revision = step6EditRevision;
+  const here = () => isCurrentWorkspaceProject(projectId, sessionVersion);
+  try {
+    // 该接口在项目锁内优先复用已有稿件，不会强制还原已编辑的旁白。
+    const res = await API.post(`/api/projects/${projectId}/steps/6/init`, {}, { silent: true });
+    if (!here() || step6EditRevision !== revision || hasStep6PendingEdits()) return false;
+    if (!res.success || !res.beats?.slides?.length) throw new Error('请先确认分镜中有演讲稿。');
     narrationData = res.beats;
     step6NarrationDigest = res.narration_sha256;
     bindStep6ProjectScope(projectId, sessionVersion);
     normalizeStep6Data();
-    updateStep6AutosaveStatus('已同步模板');
     renderStep6Workspace();
+    if (!onEntry) {
+      updateStep6AutosaveStatus(res.reused ? '已载入保存的旁白' : '已同步旁白');
+      await loadStep7Data();
+    }
+    return true;
+  } catch (error) {
+    if (here()) showToast(`旁白同步未完成：${error.message || '请重试'}`, 6000);
+    return false;
   }
 }
 
@@ -157,10 +174,7 @@ async function annotateStep6Narration() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
-  if (!narrationData) {
-    await initStep6Narration();
-  }
-  if (!narrationData) return;
+  if (!narrationData?.slides?.length && !(await initStep6Narration())) return;
   if (state.step6AutoSaveTimer) {
     clearTimeout(state.step6AutoSaveTimer);
     state.step6AutoSaveTimer = null;
@@ -576,6 +590,7 @@ async function saveStep6Narration(options = {}) {
 // 本次合成任务的目标页：这些卡片显示「生成中」，任务结束后清空并重取状态。
 const step7LocalJobs = new Map();
 let step7ObservedBusy = null;
+let step7StatusRequest = 0;
 
 function step7IsBusy(projectId = state.currentProject?.id) {
   return step7LocalJobs.has(projectId) || step7ObservedBusy === projectId;
@@ -639,12 +654,17 @@ function mountNarrationAudioPlayer(slot, audioUrl, slideId) {
     seek.value = position;
     seek.style.setProperty('--audio-progress', `${duration > 0 ? position / duration * 100 : 0}%`);
     seek.setAttribute('aria-valuetext', `${clock(position)} / ${clock(duration)}`);
-    time.textContent = `${clock(position)} / ${clock(duration)}`;
-    play.setAttribute('aria-label', audio.paused ? '播放音频' : '暂停音频');
+    time.textContent = audio.error ? '读取失败，点击重试' : `${clock(position)} / ${clock(duration)}`;
+    play.setAttribute('aria-label', audio.error ? '重新加载音频' : audio.paused ? '播放音频' : '暂停音频');
     play.classList.toggle('is-playing', !audio.paused);
     mute.setAttribute('aria-pressed', String(audio.muted));
   };
   play.addEventListener('click', () => {
+    if (audio.error) {
+      // 网络中断不等于需要重做配音。重新查当前音轨版本，不重提 TTS。
+      void loadStep7Data().catch(() => showToast('音频读取失败，请检查连接后重试。'));
+      return;
+    }
     if (audio.paused) {
       // Pause synchronously: the previous player's play event may be queued.
       pauseNarrationAudio(audio);
@@ -666,7 +686,7 @@ function mountNarrationAudioPlayer(slot, audioUrl, slideId) {
     // Also cover media keys that bypass the custom play button.
     pauseNarrationAudio(audio);
   });
-  for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'ended', 'volumechange']) {
+  for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'ended', 'volumechange', 'error']) {
     audio.addEventListener(event, update);
   }
   audio.controls = false;
@@ -717,6 +737,8 @@ async function loadStep7Data() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
+  const request = ++step7StatusRequest;
+  const revision = step6EditRevision;
   const emptyState = document.getElementById('step7-empty-state');
   const synthButton = document.getElementById('step7-btn-synthesize');
   const forceAllButton = document.getElementById('step7-btn-force-all');
@@ -728,8 +750,7 @@ async function loadStep7Data() {
 
   if (!narrationData?.slides?.length) {
     showStep6AudioReadiness(null);
-    emptyState.style.display = 'block';
-    emptyState.innerText = '尚未生成音频。先准备旁白，再点击“生成音频”。';
+    emptyState.style.display = 'none';
     return;
   }
 
@@ -739,7 +760,16 @@ async function loadStep7Data() {
   ]);
   // 音频槽位按通用 slide_id 匹配（slide_001 等跨项目同名）：A 项目的音频状态
   // 响应迟到时若不守卫，会渲染进当前项目（B）的槽位。
-  if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  if (!isCurrentWorkspaceProject(projectId, sessionVersion) || request !== step7StatusRequest
+    || revision !== step6EditRevision) return;
+  if (step6EditRevision === step6SavedRevision && !state.step6AutoSaveTimer) {
+    // 包括撤销到原文的情况：仅在已保存且服务端确认音轨有效时撤掉本地标记。
+    for (const track of audioStatus.slides || []) {
+      if ((track.complete ?? audioStatus.complete) === true && !track.stale && !track.voice_config_stale) {
+        step6LocallyEditedSlides.delete(track.slide_id);
+      }
+    }
+  }
   step7ObservedBusy = (audioStatus.active_slide_ids || []).length ? projectId : null;
   showStep6AudioReadiness(audioStatus);
   syncStep7GenerationControls();
@@ -765,24 +795,29 @@ async function loadStep7Data() {
     const stateBadge = slot.closest('.step6-slide-row')?.querySelector('.step6-slide-state');
     renderStep7SlideState(stateBadge, img.slide_id, audio);
     const busy = audio?.generating || step7SlideGenerating(img.slide_id);
-    const target = audio?.audio_exists && !busy ? 'audio' : (busy ? 'busy' : 'pending');
+    const playable = audio?.audio_exists && (audio.complete ?? audioStatus.complete) === true
+      && !audio.stale && !audio.voice_config_stale && !step6LocallyEditedSlides.has(img.slide_id);
+    const target = busy ? 'busy' : playable ? 'audio' : audio?.audio_exists ? 'stale' : 'pending';
+    const trackVersion = String(audio?.audio_revision || [audio?.audio_bytes, audio?.duration_sec].join(':'));
     // 合成任务轮询每 2 秒进入本函数：槽位 DOM 只在状态切换时重建。
     // 无条件清空重建会让 <audio> 播放器与骨架屏每轮销毁重现，页面高度
     // 反复塌陷回流、动画重启，表现为整页抽搐。
     const rendered = target === 'audio'
       ? slot.querySelector('audio.step7-audio-player')
       : slot.querySelector('[data-page-task-key="audio"]');
-    if (slot.dataset.step7Rendered === target && rendered) return;
+    if (slot.dataset.step7Rendered === target && rendered
+      && (target !== 'audio' || (!rendered.error && slot.dataset.audioRevision === trackVersion))) return;
     slot.querySelector('audio.step7-audio-player')?.pause();
     if (target === 'audio') {
-      // 仅在（重新）进入已完成态时加时间戳，避免轮询期间反复穿透缓存。
-      const audioUrl = `/api/projects/${projectId}/slides/${img.slide_id}/audio?t=${Date.now()}`;
+      slot.dataset.audioRevision = trackVersion;
+      const audioUrl = `/api/projects/${encodeURIComponent(projectId)}/slides/${encodeURIComponent(img.slide_id)}/audio?v=${encodeURIComponent(trackVersion)}&t=${Date.now()}`;
       mountNarrationAudioPlayer(slot, audioUrl, img.slide_id);
       slot.classList.add('has-audio');
     } else {
       slot.innerHTML = '';
       slot.classList.remove('has-audio');
-      renderPageTaskState(slot, 'audio', busy ? 'running' : 'pending', busy ? '正在生成本页音频' : '待生成', 'audio');
+      const message = busy ? '正在生成本页音频' : target === 'stale' ? '音频已过期或不完整，请补齐音频。' : '待生成';
+      renderPageTaskState(slot, 'audio', busy ? 'running' : 'pending', message, 'audio');
     }
     slot.dataset.step7Rendered = target;
   });
@@ -832,7 +867,7 @@ async function runStep7TTS(options = {}) {
       throw new Error(submitted.message || '无法创建合成任务');
     }
     const jobId = submitted.job.id;
-    jobContext.targetSlides.clear();
+    // 提交成功不代表已替换文件；整个任务期间保留目标页，避免拉取旧音频（409）。
 
     const finalJob = await new Promise((resolve, reject) => {
       const started = Date.now();
@@ -845,11 +880,12 @@ async function runStep7TTS(options = {}) {
             { silent: true },
           );
           const job = res.job || {};
-          if (isCurrentWorkspaceProject(projectId)) await loadStep7Data().catch(() => {});
           if (['completed', 'failed', 'interrupted', 'cancelled'].includes(job.status)) {
+            jobContext.targetSlides.clear();
             resolve(job);
             return;
           }
+          if (isCurrentWorkspaceProject(projectId)) await loadStep7Data().catch(() => {});
           if (Date.now() - started > 30 * 60 * 1000) {
             reject(new Error('合成任务轮询超时（30 分钟），请稍后刷新页面查看状态。'));
             return;

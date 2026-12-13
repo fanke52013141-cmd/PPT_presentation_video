@@ -858,6 +858,7 @@ const CourseTree = (() => {
     const progressTrack = document.createElement('div');
     progressTrack.className = 'home-library-video-progress stitch-video-progress grid grid-cols-7 gap-1 h-1.5 w-full';
     progressTrack.setAttribute('role', 'progressbar');
+    progressTrack.setAttribute('aria-label', `${project.name} 完成进度`);
     progressTrack.setAttribute('aria-valuemin', '0');
     progressTrack.setAttribute('aria-valuemax', '100');
     const segments = Array.from({ length: 7 }, () => document.createElement('span'));
@@ -867,7 +868,7 @@ const CourseTree = (() => {
       progressLabel.textContent = label;
       progressValue.textContent = `${done} / 7`;
       progressTrack.classList.toggle('is-complete', done === 7);
-      progressTrack.setAttribute('aria-label', `${project.name} · ${label} · 完成进度`);
+      progressTrack.setAttribute('aria-valuetext', `${label}，${done} / 7`);
       progressTrack.setAttribute('aria-valuenow', String(progress));
       segments.forEach((segment, index) => {
         segment.className = `stitch-progress-segment rounded-full ${index < done ? 'is-complete progress-bar-fill' : 'bg-neutral-200'}`;

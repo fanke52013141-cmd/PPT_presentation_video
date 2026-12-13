@@ -3,6 +3,7 @@
 
 async function openStoryboardRulesModal(mode = 'script') {
   if (!state.currentProject) return;
+  prepareStep2PromptLayout();
   state.activeStep2PromptMode = mode === 'visual' ? 'visual' : 'script';
   const [promptRes, templateRes] = await Promise.all([
     API.get(`/api/projects/${state.currentProject.id}/steps/2/prompts`),
@@ -15,6 +16,37 @@ async function openStoryboardRulesModal(mode = 'script') {
   renderStep2PromptTemplateOptions('');
   renderStep2PromptTemplateCreation();
   document.getElementById('modal-storyboard-rules').style.display = 'flex';
+}
+
+function prepareStep2PromptLayout() {
+  const modal = document.getElementById('modal-storyboard-rules');
+  const scroll = modal?.querySelector('.config-editor-scroll');
+  if (!scroll || modal.dataset.earlyPromptLayout) return;
+  modal.dataset.earlyPromptLayout = 'true';
+  const header = scroll.querySelector('.prompt-title-row');
+  header.classList.add('early-prompt-header');
+  scroll.before(header);
+  const save = modal.querySelector('#btn-step2-prompts-save');
+  const cancel = modal.querySelector('#btn-storyboard-rules-cancel');
+  save.className = 'success';
+  cancel.after(save);
+  const remove = modal.querySelector('#btn-step2-prompt-template-delete');
+  const more = document.createElement('details');
+  more.className = 'early-template-more';
+  more.innerHTML = '<summary>更多</summary>';
+  remove.parentElement.append(more);
+  more.append(remove);
+  const fields = modal.querySelectorAll('#step2-script-prompt-section label, #step2-visual-prompt-section label');
+  fields.forEach((field, index) => {
+    const details = document.createElement('details');
+    details.className = 'early-prompt-section';
+    const summary = document.createElement('summary');
+    summary.textContent = field.querySelector('span').textContent.split(' · ').at(-1);
+    details.open = index % 3 === 0;
+    field.before(details);
+    details.append(summary, field);
+  });
+  modal.querySelector('#step2-prompt-template-select')?.addEventListener('change', () => { more.open = false; });
 }
 
 function step2PromptModeLabel(mode = state.activeStep2PromptMode) {

@@ -498,11 +498,21 @@
 #annotation-sync-preview h2 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.4; }
 #annotation-sync-preview h3 { margin: 0 0 12px; font-size: 14px; font-weight: 700; }
 #annotation-sync-preview .annotation-video-layout { display: grid; grid-template-columns: minmax(0,1fr) 288px; }
-#annotation-sync-preview .annotation-video-stage { min-width: 0; background: #fcfcf9; padding: 20px 24px; }
-#annotation-sync-preview .annotation-video-stage-heading { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 12px; font-size: 12px; color: #666660; }
+#annotation-sync-preview .annotation-video-stage { min-width: 0; background: #fcfcf9; padding: 12px 20px; }
+#annotation-sync-preview .annotation-video-stage-heading { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 12px; color: #666660; }
 #annotation-sync-preview .annotation-video-stage-heading span:first-child { font-weight: 700; color: #1e1e1c; }
 #annotation-sync-preview .annotation-video-screen { overflow: hidden; border-radius: 10px; background: #1e1e1c; border: 1px solid #e8e7e0; }
-#annotation-sync-preview .annotation-video-transport { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+#annotation-sync-preview .annotation-video-screen:not(:fullscreen) #annotation-player-root {
+  /* Preserve the slide ratio while leaving room for the tools and fixed frame controls. */
+  --annotation-preview-picture-height: clamp(150px, calc(100dvh - 284px), 680px);
+  width: min(100%, calc(var(--annotation-preview-picture-height) * var(--annotation-preview-ratio, 1.777778)));
+  margin-inline: auto;
+}
+#annotation-sync-preview .shared-video-tools select[aria-label="音量增强"] {
+  width: 92px;
+  min-width: 92px;
+}
+#annotation-sync-preview .annotation-video-transport { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
 #annotation-sync-preview .annotation-video-frame-actions, #annotation-sync-preview .annotation-video-geometry-actions { display: flex; gap: 8px; }
 #annotation-sync-preview #annotation-video-clock { color: #666660; font: 12px/1.5 Consolas, monospace; font-variant-numeric: tabular-nums; }
 #annotation-sync-preview .annotation-video-hint { margin: 12px 0 0; color: #666660; font-size: 13px; line-height: 1.6; }
@@ -515,15 +525,51 @@
 #annotation-sync-preview .annotation-video-section .ppt-select-menu { width: 100%; margin-bottom: 16px !important; }
 #annotation-sync-preview .annotation-video-section > button { width: 100%; }
 #annotation-sync-preview .annotation-video-geometry-actions > button { flex: 1; min-width: 0; }
-#annotation-sync-preview .annotation-video-footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-top: 1px solid #e8e7e0; padding: 16px 24px; background: #fff; }
+#annotation-sync-preview .annotation-video-footer {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  border-top: 1px solid #e8e7e0;
+  padding: 12px 20px;
+  background: #fff;
+}
+#annotation-sync-preview .annotation-video-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+#annotation-sync-preview .annotation-video-footer-actions > button { flex-shrink: 0; }
 #annotation-sync-preview .annotation-video-footer span { font-size: 13px; color: #666660; }
 #annotation-sync-preview #annotation-video-change { margin: 0; font-size: 13px; line-height: 1.6; }
 #annotation-sync-preview #annotation-video-change:empty { display: none; }
 #annotation-sync-preview button.secondary, #annotation-sync-preview button.primary { min-height: 36px; padding: 8px 12px; margin: 0; font-size: 12px; line-height: 18px; border-radius: 8px; box-shadow: none; white-space: nowrap; justify-content: center; transition: background .15s, transform .15s; }
 #annotation-sync-preview button.secondary { color: #666660; border: 1px solid #e8e7e0; background: #fff; }
 #annotation-sync-preview button.secondary:hover { background: #fcfcf9; color: #1e1e1c; }
-#annotation-sync-preview button.primary { color: #fff !important; border: 1px solid #1e1e1c !important; background: #1e1e1c !important; }
-#annotation-sync-preview button.primary:hover { background: #3d3d39 !important; }
+#annotation-sync-preview #annotation-video-refresh {
+  border: 1px solid var(--sb-line, #e8e7e0) !important;
+  border-radius: 999px !important;
+  background: var(--sb-surface-low, #fcfcf9) !important;
+  color: var(--sb-ink-2, #666660) !important;
+}
+#annotation-sync-preview #annotation-video-refresh:enabled {
+  border-color: var(--sb-primary-container, #ffe066) !important;
+  background: var(--sb-primary-container, #ffe066) !important;
+  color: var(--sb-ink, #1e1e1c) !important;
+}
+#annotation-sync-preview #annotation-video-refresh:enabled:hover {
+  border-color: var(--sb-accent, #f5c518) !important;
+  background: var(--sb-accent, #f5c518) !important;
+}
+#annotation-sync-preview #annotation-video-refresh:focus-visible {
+  outline: 2px solid var(--sb-primary, #946200) !important;
+  outline-offset: 2px !important;
+}
 #annotation-sync-preview button:focus-visible, #annotation-sync-preview select:focus-visible { outline: 2px solid #ffe066; outline-offset: 3px; }
 /* Remotion owns these controls; undo global white-button/icon rules. */
 #annotation-player-root button { min-height: 0 !important; min-width: 0 !important; padding: 0 !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; background: transparent !important; color: #fff !important; transform: none !important; }
@@ -539,6 +585,7 @@
   #annotation-sync-preview h2 { font-size: 18px; }
   #annotation-sync-preview button.secondary, #annotation-sync-preview button.primary { min-height: 44px; }
   #annotation-sync-preview .annotation-video-footer { align-items: stretch; flex-direction: column; gap: 12px; }
+  #annotation-sync-preview .annotation-video-footer-actions { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   #annotation-sync-preview button { transition: none !important; }
@@ -555,5 +602,6 @@
    .annotation-video-layout 内滚（滚动条被对话框圆角裁剪），并禁止横向
    滚动。
    ======================================================================= */
-#annotation-sync-preview { display: flex; flex-direction: column; overflow: hidden !important; }
+#annotation-sync-preview[open] { display: flex; flex-direction: column; overflow: hidden !important; }
+#annotation-sync-preview:not([open]) { display: none !important; }
 #annotation-sync-preview .annotation-video-layout { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }

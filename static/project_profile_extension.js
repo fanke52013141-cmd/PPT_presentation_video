@@ -66,10 +66,11 @@
 
   function optionCards(items, field, selectedId) {
     return (items || []).map(item => `
-      <div class="project-profile-card-option ${item.id === selectedId ? 'active' : ''}" data-profile-option="${esc(field)}" data-value="${esc(item.id)}">
+      <label class="project-profile-card-option ${item.id === selectedId ? 'active' : ''}" data-profile-option="${esc(field)}" data-value="${esc(item.id)}">
+        <input class="project-profile-choice-input" type="radio" name="project-profile-${esc(field)}" value="${esc(item.id)}" ${item.id === selectedId ? 'checked' : ''}>
         <strong>${esc(item.name)}</strong>
         ${item.detail ? `<span>${esc(item.detail)}</span>` : ''}
-      </div>
+      </label>
     `).join('');
   }
 
@@ -141,24 +142,25 @@
       </header>
       <div class="project-profile-scroll">
         <div id="create-running-hint" class="project-profile-running-hint" hidden></div>
+        <p id="create-project-destination" class="project-profile-destination"></p>
         <section class="project-profile-section">
           <h4>1. 基础信息</h4>
-          <label>项目名称</label>
+          <label for="input-project-name">项目名称</label>
           <input type="text" id="input-project-name" placeholder="例如：AI 大模型原理解析">
-          <label>项目描述</label>
+          <label for="input-project-desc">项目描述</label>
           <textarea id="input-project-desc" rows="1" placeholder="可选：说明项目用途、受众或备注。"></textarea>
-          <label>可选文章内容</label>
-          <textarea id="input-project-article" rows="4" placeholder="可选：创建后自动导入为 Step 1 文章；留空则稍后手动导入。"></textarea>
+          <label for="input-project-article">可选文章内容</label>
+          <textarea id="input-project-article" rows="4" placeholder="可选：创建后自动导入文章；留空则稍后手动导入。"></textarea>
         </section>
         <section class="project-profile-section" id="create-creation-config-section">
           <h4>2. 创作配置包</h4>
           <span class="project-profile-field-label">选择创作配置包</span>
           <select id="input-creation-config" class="project-profile-native-select" data-select-menu-native="true" aria-label="选择创作配置包">${creationConfigOptions(creationConfigs)}</select>
         </section>
-        <section class="project-profile-section">
+        <section class="project-profile-section" id="create-target-duration-section">
           <h4>3. 目标视频时长</h4>
           <label for="input-project-target-duration">时长</label>
-          <select id="input-project-target-duration" class="project-profile-native-select" data-select-menu-native="true">
+          <select id="input-project-target-duration">
             <option value="" selected>不设置（默认）</option>
             <option value="600">10 分钟</option><option value="570">9 分 30 秒</option><option value="540">9 分钟</option>
             <option value="510">8 分 30 秒</option><option value="480">8 分钟</option><option value="450">7 分 30 秒</option>
@@ -180,7 +182,7 @@
         </section>
         <section class="project-profile-section project-profile-aspect-section">
           <h4>5. 画面比例</h4>
-          <div class="project-profile-mode-grid">
+          <div class="project-profile-mode-grid" role="radiogroup" aria-label="画面比例">
             ${optionCards([
               { id: 'landscape_16_9', name: '横屏 16:9' },
               { id: 'portrait_9_16', name: '竖屏 9:16' },
@@ -199,7 +201,9 @@
 
   function activateOption(field, value) {
     document.querySelectorAll(`[data-profile-option="${field}"]`).forEach(card => {
-      card.classList.toggle('active', card.dataset.value === value);
+      const checked = card.dataset.value === value;
+      card.classList.toggle('active', checked);
+      card.querySelector('input[type="radio"]').checked = checked;
     });
   }
 
@@ -209,7 +213,7 @@
 
   function bindModalEvents() {
     document.querySelectorAll('[data-profile-option]').forEach(card => {
-      card.addEventListener('click', () => {
+      card.addEventListener('change', () => {
         const field = card.getAttribute('data-profile-option');
         activateOption(field, card.dataset.value);
         if (field === 'ai_mode') PROFILE_STATE.aiModeTouched = true;
@@ -238,8 +242,12 @@
     if (PROFILE_STATE.aiModeTouched) return;
     const packageId = document.getElementById('input-creation-config')?.value || '';
     if (!packageId) return;
+    const request = (PROFILE_STATE.aiModeRequest || 0) + 1;
+    PROFILE_STATE.aiModeRequest = request;
     try {
       const response = await apiGet(`/api/creation-configs/${encodeURIComponent(packageId)}`);
+      if (request !== PROFILE_STATE.aiModeRequest || PROFILE_STATE.aiModeTouched ||
+          document.getElementById('input-creation-config')?.value !== packageId) return;
       const versions = Array.isArray(response?.package?.versions) ? response.package.versions : [];
       if (!versions.length) return;
       const latest = versions.reduce((max, item) => (
@@ -309,6 +317,7 @@
       await apiPut(`/api/projects/${encodeURIComponent(project.id)}/project-profile`, { profile });
 
       window.__pendingProjectParent = null;
+      window.__pendingProjectParentName = null;
 
       if (article) {
         if (button) button.textContent = '导入文章...';
@@ -364,7 +373,13 @@
   async function enhanceCreateModal(resetDraft = false) {
     // Clear immediately, before account configuration requests can finish.
     renderModal(PROFILE_STATE.creationConfigs || []);
+    const destination = document.getElementById('create-project-destination');
+    if (destination) destination.textContent = `保存到：${window.__pendingProjectParentName || '独立视频'}`;
     if (resetDraft) {
+      PROFILE_STATE.aiModeTouched = false;
+      PROFILE_STATE.aiModeRequest = (PROFILE_STATE.aiModeRequest || 0) + 1;
+      activateOption('ai_mode', 'auto');
+      activateOption('canvas_profile', 'landscape_16_9');
       ['input-project-name', 'input-project-desc', 'input-project-article'].forEach(id => {
         const input = document.getElementById(id);
         if (input) input.value = '';
@@ -376,7 +391,6 @@
     renderModal(creationConfigs);
     refreshCreationConfigChoices(creationConfigs, { preferDefault: true });
     // 每次打开弹窗都先按选中创作包同步一次"创建方式"，再刷新运行任务提示。
-    PROFILE_STATE.aiModeTouched = false;
     syncAiModeFromSelectedCreationConfig();
     refreshRunningAutomationHint();
   }

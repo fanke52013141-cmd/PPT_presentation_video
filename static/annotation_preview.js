@@ -81,6 +81,11 @@ function annotationPrepareError(error) {
     manual_calibration_stale: '音频已变化，旧人工起笔点需要重新试听。请记录当前播放位置后再次保存。',
     target_not_ready: '讲到所选内容时，画面目标尚未出现。请提前该内容的出现时间。',
     target_visibility_unresolved: '无法确定目标何时出现，请检查区域与 Mask 内容组的对应关系。',
+    manual_audio_unavailable: '本页音频不可用，请先生成旁白。',
+    manual_audio_range_out_of_bounds: '批注超出本页音频，请调整选区。',
+    manual_audio_range_too_short: '区间太短，无法画完全部笔迹，请延长区间。',
+    manual_audio_range_no_page_hold: '请提前画完，给完整笔迹留出至少 0.2 秒。',
+    audio_range_duration_mismatch: '请重新选择起笔和画完时间。',
     insufficient_draw_window: '页尾没有足够时间完整绘制，请缩短笔迹或提前起笔。',
     audio_timeline_missing: '本页没有音频时间轴，请先生成音频。',
     text_layout_missing: '文字布局缺失，请重新识别文字。',
@@ -99,7 +104,11 @@ function annotationPrepareError(error) {
   if (items.length) return items.map(item => {
     const times = item.reason === 'target_not_ready' && Number.isFinite(item.delay_sec)
       ? ` 讲稿 ${item.phrase_start_sec.toFixed(2)} 秒，目标 ${item.target_ready_sec.toFixed(2)} 秒，晚 ${item.delay_sec.toFixed(2)} 秒。` : '';
-    return `${item.annotation_id || '本页'}：${reasons[item.reason] || item.reason}${times}`;
+    const range = Number.isFinite(item.minimum_draw_sec)
+      ? ` 最少需 ${Math.ceil(item.minimum_draw_sec * 100) / 100} 秒。`
+      : Number.isFinite(item.max_audio_end_sec) ? ` 请在 ${Math.floor(item.max_audio_end_sec * 100) / 100} 秒前画完。` : '';
+    const index = typeof ANNOTATIONS_WS !== 'undefined' ? ANNOTATIONS_WS.page.items.findIndex(i => i.annotation_id === item.annotation_id) : -1;
+    return `${index >= 0 ? '批注 ' + (index + 1) : '本页'}：${reasons[item.reason] || item.reason}${times}${range}`;
   }).join('\n');
   return error.message || '预览准备失败';
 }
@@ -138,11 +147,34 @@ async function prepareAnnotationPreview() {
   return ANNOTATION_PREVIEW.prepared;
 }
 
+function annotationPreviewItemLabel(item, index) {
+  const quote = String(item.anchor?.quote || '').trim().replace(/\s+/gu, ' ');
+  if (quote) {
+    const words = [...quote];
+    return `第 ${index + 1} 条 · ${words.slice(0, 28).join('')}${words.length > 28 ? '…' : ''}`;
+  }
+  const kind = item.target?.path_strokes?.length || item.target?.path_points?.length
+    ? '手绘'
+    : item.target?.kind === 'region' ? '框选' : '批注';
+  const timing = item.timing || {};
+  const start = timing.manual_start_sec;
+  if (timing.trigger_mode !== 'manual' || !Number.isFinite(start)) return `第 ${index + 1} 条${kind}`;
+  const source = timing.time_reference === 'audio' ? '旁白' : '页面';
+  const end = timing.manual_end_sec;
+  const range = Number.isFinite(end) && end > start ? `–${end.toFixed(2)}` : '';
+  return `第 ${index + 1} 条${kind} · ${source} ${start.toFixed(2)}${range} 秒`;
+}
+
 async function showAnnotationSyncPreview() {
   if (ANNOTATION_PREVIEW.busy) return;
   ANNOTATION_PREVIEW.busy = true;
-  const generation = ++ANNOTATION_PREVIEW.generation;
+  window.AnnotationTimeline?.pause();
   try {
+    // Flush may refresh the editing overlay and cancel an older player. Capture
+    // the generation only after that barrier, otherwise first-click preview
+    // is silently cancelled when a just-completed stroke is being saved.
+    await flushAnnotationsSave();
+    const generation = ++ANNOTATION_PREVIEW.generation;
     const prepared = await prepareAnnotationPreview();
     await loadAnnotationPlayer();
     if (generation !== ANNOTATION_PREVIEW.generation) return;
@@ -175,14 +207,10 @@ async function showAnnotationSyncPreview() {
           <section class="annotation-video-stage" aria-label="同步视频">
             <div class="annotation-video-stage-heading"><span>视频预览</span></div>
             <div class="annotation-video-screen"><div id="annotation-player-root"></div></div>
-            <div class="annotation-video-transport"><div class="annotation-video-frame-actions">
-              <button type="button" id="annotation-video-prev" class="secondary">前一帧</button>
-              <button type="button" id="annotation-video-next" class="secondary">后一帧</button>
-            </div><output id="annotation-video-clock" aria-live="off"></output></div>
           </section>
           <aside class="annotation-video-inspector" aria-label="标注修正">
             <section class="annotation-video-section"><h3>当前标注</h3>
-              <label for="annotation-video-item">关联的讲稿内容</label><select id="annotation-video-item"></select>
+              <label for="annotation-video-item">要校准的批注</label><select id="annotation-video-item"></select>
               <button type="button" id="annotation-video-jump" class="secondary">跳到起笔前</button>
             </section>
             <section class="annotation-video-section"><h3>校准起笔时间</h3>
@@ -194,8 +222,18 @@ async function showAnnotationSyncPreview() {
             </section>
           </aside>
         </div>
-        <footer class="annotation-video-footer"><div><p id="annotation-video-change" role="status"></p></div>
-          <button type="button" id="annotation-video-refresh" class="primary">保存并更新预览</button>
+        <footer class="annotation-video-footer">
+          <div class="annotation-video-transport" role="group" aria-label="逐帧预览">
+            <div class="annotation-video-frame-actions">
+              <button type="button" id="annotation-video-prev" class="secondary">前一帧</button>
+              <button type="button" id="annotation-video-next" class="secondary">后一帧</button>
+            </div>
+            <output id="annotation-video-clock" aria-live="off"></output>
+          </div>
+          <div class="annotation-video-footer-actions">
+            <p id="annotation-video-change" role="status"></p>
+            <button type="button" id="annotation-video-refresh" class="primary">保存并更新预览</button>
+          </div>
         </footer>`;
       dialog.querySelector('#annotation-video-close').onclick = () => dialog.close();
       dialog.addEventListener('close', () => {
@@ -217,6 +255,7 @@ async function showAnnotationSyncPreview() {
       finally { button.disabled = false; button.textContent = '下载预览 MP4'; }
     };
     const [width, height] = timeline.canvas;
+    if (width > 0 && height > 0) dialog.style.setProperty('--annotation-preview-ratio', String(width / height));
     window.AnnotationPlayer.mount(document.getElementById('annotation-player-root'), {
       subtitle_style: subtitleSettings.subtitle_style,
       slides: [{slide_id: slideId, start_sec: 0, duration_sec: timeline.slide_duration_sec,
@@ -225,13 +264,14 @@ async function showAnnotationSyncPreview() {
     }, timeline.fps, timeline.slide_duration_sec, width, height);
     dialog.querySelector('.shared-video-tools')?.remove();
     window.attachVideoTools?.(dialog.querySelector('.annotation-video-screen'), {rate: n => window.AnnotationPlayer.rate(n), media: () => Array.from(dialog.querySelectorAll('audio,video'))});
-    document.getElementById('annotation-calibration-audio')?.pause();
+    window.AnnotationTimeline?.pause();
     const select = dialog.querySelector('#annotation-video-item');
-    select.replaceChildren(...ANNOTATIONS_WS.page.items.filter(item => item.status?.content !== 'disabled').map(item => {
+    select.replaceChildren(...ANNOTATIONS_WS.page.items.filter(item => item.status?.content !== 'disabled').map((item, index) => {
       const option = document.createElement('option'); option.value = item.annotation_id;
-      option.textContent = item.anchor?.quote || item.annotation_id; return option;
+      option.textContent = annotationPreviewItemLabel(item, index); return option;
     }));
-    select.value = ANNOTATIONS_WS.selectedAnnotationId || select.options[0]?.value || '';
+    const activeId = ANNOTATIONS_WS.selectedAnnotationId;
+    select.value = [...select.options].some(option => option.value === activeId) ? activeId : (select.options[0]?.value || '');
     const validContext = () => prepared.projectId === ANNOTATIONS_WS.projectId && prepared.slideId === ANNOTATIONS_WS.page.slide_id;
     const selected = () => ANNOTATIONS_WS.page.items.find(item => item.annotation_id === select.value);
     const seek = frame => {window.AnnotationPlayer.pause(); window.AnnotationPlayer.seek(Math.max(0, Math.min(Math.ceil(timeline.slide_duration_sec * timeline.fps) - 1, frame)));};
@@ -260,8 +300,11 @@ async function showAnnotationSyncPreview() {
     };
     clearInterval(ANNOTATION_PREVIEW.clockTimer);
     ANNOTATION_PREVIEW.clockTimer = setInterval(() => {
-      const pageTime = window.AnnotationPlayer.frame() / timeline.fps;
-      dialog.querySelector('#annotation-video-clock').textContent = `视频 ${pageTime.toFixed(3)} 秒 · 语音 ${(pageTime - Number(result.audio_timeline.audio_start_sec || 0)).toFixed(3)} 秒`;
+      const frame = window.AnnotationPlayer.frame();
+      const pageTime = frame / timeline.fps;
+      const t = annotationVideoAudioTime(frame, timeline.fps, result.audio_timeline, timeline.slide_duration_sec);
+      const audioLabel = t === null ? (pageTime < Number(result.audio_timeline.audio_start_sec || 0) ? '语音未开始' : '语音已结束') : `语音 ${t.toFixed(3)} 秒`;
+      dialog.querySelector('#annotation-video-clock').textContent = `视频 ${pageTime.toFixed(3)} 秒 · ${audioLabel}`;
     }, 100);
     if (!dialog.open) dialog.showModal();
   } catch (error) {

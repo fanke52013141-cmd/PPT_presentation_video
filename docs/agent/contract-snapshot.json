@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "4.4.2",
+  "agent_api_version": "4.5.0",
   "capabilities": [
     {
       "behavior_version": "4",
@@ -13666,7 +13666,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path",
         "slide_id": "path"
@@ -13676,8 +13676,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "03c8fae252215ba27566c003",
-      "description": "Read one slide's structured annotation state and revision.",
+      "contract_revision": "050d32d46ce716c4a32ed455",
+      "description": "Read one slide's annotation state and revision, including probed audio duration and slide duration when available.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.get",
@@ -13720,10 +13720,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -13734,8 +13734,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "43adcf1839921af570a9ba90",
-      "description": "Apply a structured annotation patch (operations, undo) with revision-conflict handling; commits once.",
+      "contract_revision": "db6e7200e5513a74d090f391",
+      "description": "Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Unsupported intervals are rejected.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.patch",
@@ -13784,7 +13784,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
       "behavior_version": "2",
@@ -14028,7 +14028,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14039,8 +14039,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "1b2204527c473e10dca281b4",
-      "description": "Prepare one slide for annotation review (scene context binding).",
+      "contract_revision": "4dc3939de1a0a56df5064293",
+      "description": "Prepare one slide for review; explicit audio intervals are validated without silent compression or deferment.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.prepare",
@@ -14092,7 +14092,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14103,8 +14103,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a7112a3e56913879c0f01224",
-      "description": "Confirm one slide's annotations; the confirmation binds the reviewed revision and commits once.",
+      "contract_revision": "b9a306209250fa62326c6a5f",
+      "description": "Confirm one slide's annotations against the current revision and inputs; invalid explicit audio intervals block confirmation.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.confirm",
@@ -14156,7 +14156,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14166,8 +14166,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "221c8ccd877e3257dac78c49",
-      "description": "Submit an OCR/annotation planning job. OCR may fall back to line-level localization using the configured vision model.",
+      "contract_revision": "424da2df0d4384b8b0241230",
+      "description": "Submit an OCR, planning, or annotation prepare job. OCR may fall back to line-level vision localization; prepare jobs enforce explicit audio interval boundaries.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.jobs.submit",
@@ -14327,7 +14327,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14338,8 +14338,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "251fcdd18ceb9f838c5a6e7a",
-      "description": "Export an annotation preview video for one slide; returns a token addressable by the download transport.",
+      "contract_revision": "3b40008bae04fb6e046a4369",
+      "description": "Export a slide annotation preview using the validated timeline; returns a token for download.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.preview.export",
@@ -19246,5 +19246,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "ff4203d420d52e57"
+  "contract_hash": "66c86ece454ad447"
 }

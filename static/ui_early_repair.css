@@ -1,0 +1,510 @@
+/* Workspace steps 1–3. Common form/select/overlay behavior stays in ui_component_contract. */
+html body.workspace-open #workspace-main #step-panel-1 #step1-topic-input {
+  height: auto !important;
+  min-height: 58px !important;
+  max-height: 132px !important;
+  field-sizing: content;
+  overflow-y: auto !important;
+  padding: 9px 12px !important;
+  line-height: 20px !important;
+  resize: none;
+  box-sizing: border-box;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-topic-input-row { align-items: flex-start; }
+html body.workspace-open #workspace-main #step-panel-1 .step1-topic-input-wrap {
+  min-width: 0;
+  height: auto !important;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.step1-topic-character-count {
+  display: block;
+  padding: 0 12px 5px;
+  color: var(--sb-ink-2);
+  font-size: 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#step1-empty-hint { color: var(--sb-ink-2); font-size: 12px; white-space: nowrap; }
+#step1-empty-hint[hidden] { display: none !important; }
+
+/* Utility bars should grow across complete rows, never expose a clipped button. */
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+  :is(#step-panel-3, #step-panel-2).step-panel .workflow-header :is(.workflow-toolbar, .workflow-titlebar-actions) {
+  flex-wrap: wrap !important;
+  overflow: visible !important;
+  justify-content: flex-end !important;
+  margin-inline-end: 0 !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main #step-panel-2.step-panel .workflow-titlebar {
+  align-items: flex-start !important;
+  overflow: visible !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main #step-panel-2 .workflow-titlebar-actions {
+  flex: 1 1 0;
+  justify-content: flex-start !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+  #step-panel-3.step-panel .workflow-header .workflow-toolbar:has(> .ws-primary:not([hidden], [style*="display: none"])) {
+  flex: 1 1 0;
+  margin-inline-end: 0 !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main #step-panel-3.step-panel .step3-toolbar-row.workflow-header {
+  align-items: flex-start !important;
+  overflow: visible !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+  #step-panel-3 .workflow-toolbar > .ws-primary,
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+  #step-panel-2 #step2-btn-next {
+  position: static !important;
+  inset: auto !important;
+  margin: 0 !important;
+  width: auto !important;
+}
+html body.workspace-open #workspace-main > #step-panel-2 #step2-thumbs[hidden],
+html body.workspace-open #workspace-main :is(#step-panel-2, #step-panel-3) .workflow-header button[hidden],
+html body.workspace-open #workspace-main #step-panel-3 .workflow-toolbar > [hidden],
+html #modal-step2-batch-import .config-editor-actions button[hidden],
+html #step2-empty-state[hidden],
+html #step3-repair-instructions[hidden],
+html #step3-repair-clear[hidden],
+html #step3-preview-box > [hidden] { display: none !important; }
+
+html #step2-empty-state {
+  min-height: 180px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+#step2-empty-state p { margin: 0; color: var(--sb-ink-2); }
+#step2-empty-state strong { color: var(--sb-ink); }
+html body.workspace-open #workspace-main #step-panel-2 .step2-diagram-layout-field .ppt-select-menu-trigger { min-height: 42px; }
+#step2-empty-state > div { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+html body.workspace-open #workspace-main #step-panel-2 #step2-thumbs.step2-batch-delete-mode .step2-slide-thumb {
+  gap: 7px !important;
+  padding-inline: 10px 4px !important;
+  height: auto !important;
+  min-height: 38px;
+}
+html body.workspace-open #workspace-main #step-panel-2 #step2-thumbs.step2-batch-delete-mode .step2-thumb-delete {
+  position: static !important;
+  inset: auto !important;
+  width: 28px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  transform: none !important;
+  border: 1px solid #eecdc7 !important;
+  color: #a8271d !important;
+  background: #fff4f1 !important;
+  -webkit-text-fill-color: currentColor !important;
+  border-radius: 7px !important;
+  display: grid !important;
+  place-items: center;
+}
+html #step-panel-2 #step2-thumbs .step2-thumb-delete svg { color: currentColor !important; }
+html body.workspace-open #workspace-main #step-panel-2 .step2-script-slide textarea[data-script-field="slide_title"] {
+  min-height: 42px;
+  box-sizing: border-box;
+  resize: none;
+  overflow: hidden;
+  line-height: 1.55;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+html #step-panel-2 .step2-visual-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+html #step-panel-2 .step2-visual-pending p { margin: 0; }
+html #step-panel-2 .step2-visual-pending button {
+  min-height: 34px;
+  color: var(--sb-ink);
+}
+html #step-panel-2 #step2-visual-task-status[data-task-state="pending"] {
+  color: #514c40 !important;
+  background: #f3efe2 !important;
+}
+html body #modal-step2-batch-import .step2-batch-import-actions > :is(button, label.btn) {
+  min-height: 40px !important;
+  height: 40px !important;
+  padding: 0 14px !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  font: 600 13px/1 var(--sb-font-body) !important;
+  gap: 8px;
+}
+.step2-batch-import-error details { margin-top: 8px; font-size: 12px; }
+.step2-batch-import-error summary { cursor: pointer; width: fit-content; }
+.step2-batch-import-error code { display: block; overflow-wrap: anywhere; margin-top: 4px; }
+
+/* One scroll region for long prompts. Attributes/IDs and saved data stay intact. */
+html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-step3-prompt-settings, #modal-ip-character, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) > .modal-content.config-editor-modal {
+  overflow: hidden !important;
+}
+html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-step3-prompt-settings, #modal-ip-character, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) .early-prompt-header {
+  position: static !important;
+  inset: auto !important;
+  display: flex !important;
+  gap: 8px !important;
+  flex: 0 0 auto;
+  margin: 0 !important;
+  align-items: center;
+  padding: 8px clamp(14px, 3vw, 28px) !important;
+  border-bottom: 1px solid var(--sb-line);
+  background: #fff;
+}
+html body .early-prompt-header :is(.icon-button, .modal-corner-close) {
+  position: static !important;
+  inset: auto !important;
+  margin-inline-start: auto !important;
+}
+html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-step3-prompt-settings, #modal-ip-character, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) .config-editor-scroll {
+  min-height: 0 !important;
+  flex: 1 1 auto;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 12px clamp(14px, 3vw, 28px) 16px !important;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #9d9588 #f5f2eb;
+  scroll-padding-block: 10px;
+}
+html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-step3-prompt-settings, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) .config-editor-scroll textarea {
+  field-sizing: content;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: auto !important;
+  min-height: 112px !important;
+  max-height: none !important;
+  overflow: hidden !important;
+  resize: none !important;
+  padding-block: 10px !important;
+}
+.early-prompt-section {
+  margin: 0 0 10px;
+  border: 1px solid var(--sb-line);
+  background: var(--sb-surface-lowest);
+  border-radius: 10px;
+  min-width: 0;
+}
+.early-prompt-section > summary {
+  cursor: pointer;
+  display: list-item;
+  padding: 9px 12px;
+  color: var(--sb-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.early-prompt-section > label,
+.early-prompt-section > textarea {
+  padding: 0 10px 10px;
+  margin: 0 !important;
+}
+.early-prompt-section > label > span { display: none; }
+html #modal-storyboard-rules .early-template-more {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  align-self: start;
+  min-width: 68px;
+}
+html #modal-storyboard-rules .early-template-more summary {
+  cursor: pointer;
+  border: 1px solid var(--sb-line);
+  border-radius: var(--sb-radius-control);
+  padding: 0 10px;
+  font: 600 13px/38px var(--sb-font-body);
+  text-align: center;
+  white-space: nowrap;
+}
+html body #modal-storyboard-rules .template-manager-bar.step2-prompt-template-bar {
+  display: flex !important;
+  gap: 8px !important;
+  flex-wrap: wrap;
+  align-items: flex-start !important;
+}
+html #modal-storyboard-rules .step2-prompt-template-bar > label { flex: 1 1 220px; }
+html body #modal-storyboard-rules .step2-prompt-template-bar :is(button.secondary, button.danger, .ppt-select-menu-trigger) {
+  min-height: 40px !important;
+  height: 40px !important;
+  font-size: 13px !important;
+}
+html body #modal-storyboard-rules .step2-prompt-template-bar button.danger:disabled {
+  color: var(--sb-ink-2) !important;
+  -webkit-text-fill-color: var(--sb-ink-2) !important;
+  background: var(--sb-surface-low) !important;
+  border-color: var(--sb-line) !important;
+}
+html body #modal-step2-generate .modal-content.ai-generation-modal .early-generation-header {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  direction: ltr;
+  min-height: 52px;
+  border-bottom: 1px solid var(--sb-line);
+  margin-bottom: 14px;
+  padding: 0 !important;
+}
+html body #modal-step2-generate .early-generation-header > h3.highlight-title {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  text-align: left !important;
+  margin: 0 !important;
+  font: 650 20px/1.3 var(--sb-font-display) !important;
+}
+html body #modal-step2-generate .early-generation-header .modal-corner-close { position: static !important; grid-column: 2; grid-row: 1; justify-self: end; }
+html body #modal-step2-generate .ai-requirement-field {
+  width: 100% !important;
+  margin: 0 !important;
+}
+html body #modal-step2-generate .ai-requirement-field > span { font-size: 14px !important; font-weight: 600 !important; }
+html body #modal-step2-generate .ai-requirement-field > textarea {
+  width: 100% !important;
+  max-width: none !important;
+  font-size: 14px !important;
+  font-weight: 400 !important;
+  line-height: 1.6;
+  box-sizing: border-box;
+}
+
+/* Step 3: truthful state chips and keyboard-accessible upload in the empty canvas. */
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .step3-card-status[data-task-state="pending"] {
+  background: #f0efea !important;
+  color: #5b564c !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .step3-card-status:is([data-task-state="queued"], [data-task-state="running"]) {
+  background: #fff0c7 !important;
+  color: #6f4800 !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .step3-card-status[data-task-state="done"] {
+  background: #e0eee4 !important;
+  color: #236742 !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+html body.workspace-open #workspace-main #step-panel-3 .step3-empty-image-upload {
+  width: 100% !important;
+  height: 100% !important;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  border: 0 !important;
+  background: #fcfaf2 !important;
+  color: #534b3c !important;
+  -webkit-text-fill-color: currentColor !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+html body.workspace-open #workspace-main #step-panel-3 .step3-empty-image-upload:is(:hover,:focus-visible) {
+  background: #fff0ba !important;
+  outline: 2px solid #947000;
+  outline-offset: -3px;
+}
+.step3-empty-image-upload svg { width: 20px; height: 20px; }
+#modal-step3-ai .step3-editor-preview-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  background: #f3f1e9;
+  color: #4a453d;
+}
+html #modal-step3-ai #step3-prompt-additions {
+  width: 100%;
+  min-height: 104px;
+  padding: 10px 12px !important;
+  box-sizing: border-box;
+}
+html #modal-step3-ai #step3-prompt-details > #step3-prompt-input {
+  margin: 0 8px 8px !important;
+  padding: 10px 12px !important;
+  width: calc(100% - 16px);
+  min-height: 110px;
+}
+#modal-step3-ai .step3-help-copy, #modal-step3-ai #step3-repair-hint {
+  margin: 6px 0;
+  font: 13px/1.55 var(--sb-font-body);
+  color: var(--sb-ink-2);
+}
+#modal-step3-ai #step3-repair-instructions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 4px 10px;
+  margin-top: 8px;
+  background: var(--sb-tertiary-container);
+  border-radius: 8px;
+}
+html #modal-step3-ai #step3-preview-box { position: relative; }
+
+/* Avoid an inner crop/scroll in the IP checklist; all option overlays use the shared menu. */
+html body #modal-ip-character .ip-character-settings-card,
+html body #modal-ip-character .ip-character-card { overflow: visible !important; }
+html body #modal-ip-character .ip-character-slide-checklist {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  max-height: none;
+  overflow: visible;
+}
+html #modal-ip-character .ip-character-slide-item > span {
+  display: grid;
+  gap: 2px;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+html #modal-ip-character .ip-character-slide-item strong { font-weight: 600; }
+html #modal-ip-character .ip-character-slide-item small { color: var(--sb-ink-2); font-size: 11px; }
+html #modal-ip-character .config-editor-actions #ip-character-btn-add {
+  width: auto !important;
+  margin: 0 auto 0 0 !important;
+  min-width: 90px;
+}
+html #modal-ip-character .config-editor-actions { flex-wrap: wrap; }
+
+/* Image style settings: fluid panels and a durable action row at the top of each mode. */
+html body #modal-style-reference-manager .style-ref-workbench {
+  overflow-x: hidden !important;
+  padding: 0 16px 14px;
+  min-height: 0;
+  scrollbar-gutter: stable;
+  scrollbar-color: #9d9588 #f5f2eb;
+  scrollbar-width: thin;
+}
+html body #modal-style-reference-manager .style-ref-view {
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr) !important;
+  min-width: 0;
+  gap: 12px;
+}
+html body #modal-style-reference-manager .style-workbench-panel {
+  box-sizing: border-box;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  padding: 14px;
+}
+html #modal-style-reference-manager .style-ref-output-head {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+html #modal-style-reference-manager .early-style-action-head { margin-top: 0; }
+html #modal-style-reference-manager #style-panel-system-content { min-height: 146px; height: 180px; }
+html #modal-style-reference-manager #style-panel-reverse-requirement { min-height: 84px; height: 94px; }
+html #modal-style-reference-manager .style-reverse-upload-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 6px;
+}
+html #modal-style-reference-manager .style-reverse-upload-grid > * {
+  aspect-ratio: var(--project-aspect-ratio, 16 / 9);
+  box-sizing: border-box;
+  height: auto !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  width: 100% !important;
+}
+html #modal-style-reference-manager .style-reverse-upload-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  padding: 4px !important;
+  font-size: 12px;
+  line-height: 1.15;
+}
+html #modal-style-reference-manager .style-reverse-upload-empty span { margin: 0; font-size: 18px; }
+html #modal-style-reference-manager #style-reverse-file-count { color: var(--sb-ink-2); font-weight: 500; }
+
+/* Background video: settings alone scroll; full-size preview and readable footer persist. */
+html body #modal-storyboard-background .storyboard-bg-body {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+  overflow: hidden !important;
+  min-height: 0 !important;
+}
+html body #modal-storyboard-background .storyboard-bg-column {
+  padding: 14px clamp(12px, 2vw, 24px);
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+}
+html body #modal-storyboard-background .storyboard-bg-options {
+  max-height: min(66dvh, 580px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #9d9588 #f5f2eb;
+  scroll-padding-block: 12px;
+}
+html body #modal-storyboard-background .storyboard-bg-section { margin-bottom: 14px; }
+html body #modal-storyboard-background .storyboard-bg-section-title { margin-bottom: 8px; }
+html body #modal-storyboard-background .storyboard-bg-choice-grid { gap: 8px; }
+html body #modal-storyboard-background .storyboard-bg-choice {
+  min-height: 0;
+  padding: 10px 28px 10px 10px;
+}
+html body #modal-storyboard-background .storyboard-bg-choice input { width: 15px; height: 15px; right: 6px; top: 7px; }
+html body #modal-storyboard-background .storyboard-bg-choice-icon { font-size: 18px; margin-bottom: 4px; }
+html body #modal-storyboard-background .storyboard-bg-choice strong { font-size: 14px; margin: 0 0 2px; }
+html body #modal-storyboard-background .storyboard-bg-choice small { font-size: 11px; }
+html body #modal-storyboard-background .storyboard-bg-hex {
+  height: 46px;
+  grid-template-columns: 36px minmax(0, 1fr) 48px;
+}
+html body #modal-storyboard-background .storyboard-bg-hex:focus-within {
+  border-color: var(--sb-primary);
+  outline: 1px solid var(--sb-primary);
+}
+html body #modal-storyboard-background .storyboard-bg-dropzone {
+  height: 62px;
+  font-size: 12px;
+}
+html body #modal-storyboard-background .storyboard-bg-dropzone strong,
+html body #modal-storyboard-background .storyboard-bg-dropzone span { margin: 0; font-size: inherit; }
+html body #modal-storyboard-background .storyboard-bg-preview {
+  max-height: min(47dvh, 450px);
+}
+html body #modal-storyboard-background .storyboard-bg-preview-placeholder {
+  background: #fffdf6;
+  color: #3d362c;
+  border-radius: 10px;
+  padding: 10px 14px;
+  max-width: calc(100% - 24px);
+}
+html body #modal-storyboard-background .storyboard-bg-preview-placeholder > strong { color: inherit; }
+html body #modal-storyboard-background .storyboard-bg-footer #btn-storyboard-bg-save {
+  color: var(--sb-ink) !important;
+  -webkit-text-fill-color: var(--sb-ink) !important;
+  background: var(--sb-primary-container) !important;
+  border: 1px solid var(--sb-primary-container) !important;
+}
+html body #modal-storyboard-background .storyboard-bg-footer #btn-storyboard-bg-save:disabled {
+  color: var(--sb-ink-2) !important;
+  -webkit-text-fill-color: var(--sb-ink-2) !important;
+  background: var(--sb-surface-low) !important;
+  border-color: var(--sb-line) !important;
+}
+@media (max-width: 760px) {
+  html body #modal-style-reference-manager .style-ref-view { grid-template-columns: minmax(0, 1fr) !important; }
+  html body #modal-storyboard-background .storyboard-bg-body { grid-template-columns: minmax(0, 1fr) !important; overflow-y: auto !important; }
+  html body #modal-storyboard-background .storyboard-bg-options { overflow: visible; max-height: none; }
+  html body #modal-ip-character .ip-character-slide-checklist { grid-template-columns: minmax(0, 1fr) !important; }
+}

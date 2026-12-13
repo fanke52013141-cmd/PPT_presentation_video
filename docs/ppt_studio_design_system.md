@@ -5,6 +5,10 @@ description: "Unifies PPT Studio's bright, cheerful sunny butter yellow (明媚�
 
 ## Overview
 
+For binding interactions and review steps, see [DESIGN.md](DESIGN.md) and
+[UI page specifications](ui-spec.md). The current app uses the light palette;
+the exported dark token examples below do not establish a dark-mode requirement.
+
 PPT Studio is a desktop AI courseware and micro-lecture video studio where educators and creators turn articles, topics, or slides into short-video series and micro-courses.
 
 The visual direction adopts **明媚鹅黄 · 纯净白底 (Bright Sunny Butter & Crisp White)**: pure white and ultra-clean warm-white surfaces (`#FFFFFF`, `#FCFCF9`, `#FDFBF3`), crisp charcoal ink (`#1E1E1C`), bright sunny butter yellow (`#FFE066` primary pills, `#F5C518` accents/progress bars, `#FFF6CC` soft active tints) as the single unmistakable focal color, and minimal muted green (`#2F7A4D`) reserved strictly for completion checkmarks, paired with `Material Symbols Rounded` for friendly, approachable iconography.
@@ -16,7 +20,7 @@ The palette pairs crisp pure white and neutral-gray surfaces (`#FFFFFF`, `#FCFCF
 Use pale warm ivory (`#FDFBF3`) for subtle surfaces, including narration audio players. In AI Mask, show selection controls in a non-modal dialog so the canvas remains available for adding points and drawing boxes.
 
 - **Primary (Bright Sunny Butter):** Cheerful `#FFE066` sunny butter pill with `#1E1E1C` charcoal text (`primary-container` / `on-primary-container`) reserved **exclusively** for the workflow's **"进入下一步"** progression CTA (`进入分镜规划`, `进入图片生成`, `进入AI标注`, `进入旁白与音频`, `进入勾画标注`, `进入数字人讲解`, `进入作品输出`, `生成 MP4`), the home CTA (`新建视频`), and modal confirm actions (`保存设置`), paired with `#F5C518` (`accent`) for bright progress bars and `#FFF6CC` (`tertiary-container` / `surface-variant`) tints for active workflow steps.
-- Home video cards use `#2563A8` for in-progress counters and filled segments, `#2F7A4D` for completed counters and segments, and a neutral track for unfilled segments. The sidebar’s 全部视频 filter uses the warm neutral low surface with 16px above and below.
+- Home video cards use `#F5C518` for in-progress segments and readable `#946200` counts; completed counts and segments use `#2F7A4D`. Unfilled tracks stay neutral. The sidebar’s 全部视频 is a transparent navigation row when inactive; any current marker is a single light tint.
 - **Secondary (Crisp White & Neutral Gray):** Used for all other toolbar, sidebar, and action buttons (`一键生成视频`, `批量生成`, `AI 语义分块`, `生成视频`, `AI Mask 标注设置`, `生图设置`, etc. via `bg-light-surface-container-lowest` with `border-light-outline-variant`) so nothing competes with the single "进入下一步" sunny yellow focal button.
 - **Tertiary (Minimal Completion Green):** Reserved strictly for `已完成` checkmarks and status dots.
 
@@ -199,7 +203,7 @@ typography:
 
 ## Layout & Spacing
 
-The desktop studio shell uses a **sticky viewport-fitted layout** (`min-h-screen`) with a `240px` left workflow/library rail, a `56px` global top bar, and a structured main workspace. Content never floats above empty vertical voids: primary actions (`一键生成视频`) are pinned cleanly in the sidebar footer, and dense toolbars are split into a clear title row plus grouped action clusters.
+The desktop studio shell uses a **sticky viewport-fitted layout** (`min-h-screen`) with a `240px` workflow rail (`256px` library rail on desktop), a `56px` global top bar, and a structured main workspace. The white outlined secondary `一键生成视频` action is pinned in the workflow rail footer, and dense toolbars keep the current primary action and feedback visible when secondary groups wrap.
 
 ```yaml
 spacing:
@@ -270,6 +274,8 @@ Component implementations live as individual HTML sticker sheet files in
 
 ## Workspace controls
 
-Use 16px centered workflow headings and 13px action labels. The yellow one-click action sits at the foot of the rail. Keep the active configuration tab flat with a light yellow fill and a transparent border. Leave 12px between the select chevron and the right edge. Keep scrollable dialog bodies operable with scrollbars hidden.
+Use the workspace heading, action and footer sizes in [ui-spec.md](ui-spec.md).
+The one-click rail action is secondary, not yellow. The active configuration tab uses a light yellow fill and a readable brown outline.
+Keep the select chevron pinned at the trailing edge (12px, compact 8px). Dialog chrome stays fixed and genuinely scrolling content has a visible affordance. See [DESIGN.md](DESIGN.md) for focus, overlay, scroll, and trigger behavior.
 
 Group speed and generation on the left of the output row, download and deletion on the right. Use a two-row action grid in the selection dialog, with cancel and generate on the final row. Keep the audio interval selector above the annotation list.

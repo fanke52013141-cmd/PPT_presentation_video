@@ -1115,7 +1115,7 @@ function startSmartSelection(idx) {
   selectStep5MaskBox(idx);
   ensureSmartActionBar();
   redrawCanvas();
-  Toast.show('点击要保留的区域。按 Alt 点击或右键标记要排除的位置，也可拖拽框选', 'info');
+  showToast('点击要保留的区域。按 Alt 点击或右键标记要排除的位置，也可拖拽框选', 4800);
 }
 
 function cancelSmartSelection() {
@@ -1221,13 +1221,13 @@ async function generateSmartSelection() {
   if (conceptInput) smart.textPrompt = String(conceptInput.value || '').trim();
   const hasBox = !!(smart.bbox && (smart.bbox.x2 - smart.bbox.x1) >= 4 && (smart.bbox.y2 - smart.bbox.y1) >= 4);
   if (!smart.positive.length && !hasBox && !smart.textPrompt) {
-    Toast.show('请至少放置正点、拖拽框选区域或输入概念提示词', 'warning');
+    showToast('请至少放置正点、拖拽框选区域或输入概念提示词', 4800);
     return;
   }
   const project = state.currentProject;
   const slide = getCurrentManifestSlide();
   if (!project?.id || !slide?.slide_id) {
-    Toast.show('当前项目或页面信息缺失', 'error');
+    showToast('当前项目或页面信息缺失', 4800);
     return;
   }
   smart.loading = true;
@@ -1257,16 +1257,16 @@ async function generateSmartSelection() {
       selectStep5MaskBox(idx);
       scheduleStep5Autosave();
       const engineName = result.engine === 'sam3' ? 'SAM 3.1' : result.engine === 'sam2' ? 'SAM 2' : '智能分割';
-      Toast.show(`智能选区完成（${engineName}），约 ${result.pixel_count} 像素`, 'success');
+      showToast(`智能选区完成（${engineName}），约 ${result.pixel_count} 像素`, 2500);
     } else {
       smart.loading = false;
       updateSmartActionBar();
-      Toast.show('选区数据异常，请重试', 'error');
+      showToast('选区数据异常，请重试', 4800);
     }
   } catch (error) {
     smart.loading = false;
     updateSmartActionBar();
-    Toast.show(error?.message || '智能选区失败，请确认 GPU 机器 ComfyUI 已启动', 'error');
+    showToast(error?.message || '智能选区失败，请确认 GPU 机器 ComfyUI 已启动', 4800);
   }
 }
 
@@ -1311,6 +1311,9 @@ function renderSmartPoints(ctx) {
 function ensureSmartActionBar() {
   const bar = document.getElementById('step5-smart-bar');
   if (bar) {
+    const sidebar = document.querySelector('#step-panel-5 .workspace-right');
+    const heading = sidebar?.querySelector('.step5-side-header');
+    if (heading && bar.parentElement !== sidebar) heading.after(bar);
     if (!bar.open) bar.show();
     updateSmartActionBar();
     if (bar.dataset.bound) return;
@@ -1342,6 +1345,9 @@ function updateSmartActionBar() {
   const smart = smartSelectState();
   const bar = document.getElementById('step5-smart-bar');
   if (!bar) return;
+  const title = document.getElementById('step5-smart-title');
+  if (title) title.textContent = Number.isInteger(smart.boxIndex) && smart.boxIndex >= 0
+    ? '智能选区 · 语块 ' + (smart.boxIndex + 1) : '智能选区';
   const count = document.getElementById('step5-smart-count');
   const boxTag = smart.bbox ? ' · 已框选' : '';
   if (count) count.textContent = `保留点 ${smart.positive.length} · 排除点 ${smart.negative.length}${boxTag}`;

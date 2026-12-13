@@ -54,11 +54,17 @@ async function main() {
   assert.match(guide, /最终只输出一个标准 JSON 数组/);
   assert.match(guide, /不编造数据/);
   assert.ok(guide.endsWith(vm.runInContext('STEP2_BATCH_TEMPLATE', scope)));
-  assert.match(read(guide), /不是 JSON 数组/);
+  const guideError = read(guide);
+  assert.match(guideError, /不是 JSON 数组/);
+  assert.match(guideError, /<details><summary>查看技术详情<\/summary>/);
   assert.equal(pending(), null);
+  scope.openStep2BatchImportModal();
+  assert.equal(nodes.get('btn-step2-batch-import-overwrite').hidden, true);
   read('\uFEFF' + JSON.stringify(template));
   assert.equal(pending().length, 2);
-  await scope.submitStep2BatchImport('overwrite');
+  assert.equal(nodes.get('btn-step2-batch-import-append').textContent, '导入 2 页');
+  assert.equal(nodes.get('btn-step2-batch-import-overwrite').hidden, true);
+  await scope.submitStep2BatchImport('append');
   const templateSlides = savedSlides;
   for (const [index, slide] of templateSlides.entries()) {
     assert.equal(slide.visual_groups.length, 3);
@@ -77,6 +83,8 @@ async function main() {
 
   // Append standard pages without overwriting existing pages or reusing IDs.
   read([template[0]]);
+  assert.equal(nodes.get('btn-step2-batch-import-append').textContent, '追加导入');
+  assert.equal(nodes.get('btn-step2-batch-import-overwrite').hidden, false);
   await scope.submitStep2BatchImport('append');
   assert.deepEqual(savedSlides.slice(0, 2), templateSlides);
   assert.equal(savedSlides.length, 3);
@@ -148,7 +156,9 @@ async function main() {
   delete missingType[0].segments[1].visual_type;
   assert.match(read(missingType), /字段不符合标准格式/);
   const fenced = '```json\n' + JSON.stringify(template) + '\n```';
-  assert.match(read(fenced), /不是 JSON 数组/);
+  const fenceError = read(fenced);
+  assert.match(fenceError, /不是 JSON 数组/);
+  assert.match(fenceError, /请删除 Markdown 代码围栏/);
   assert.equal(pending(), null);
   read(template);
   scope.openStep2BatchImportModal();

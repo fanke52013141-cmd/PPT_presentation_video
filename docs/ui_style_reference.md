@@ -1,23 +1,28 @@
 # UI Style Reference
 
+> **Historical reference only:** this file describes the older Stitch/CSS layers.
+> The current visual and interaction rules are [DESIGN.md](DESIGN.md),
+> [ui-spec.md](ui-spec.md), and the Sunny Butter design system. The orange
+> palette, dark actions and 7-step rail here are not current directions.
+>
 > Workspace-shell rule update (2026-09-29): the approved 分镜规划 reference
 > is now codified in `docs/ui-spec.md` — logo, 8-step rail, bottom CTA,
 > 返回首页, per-step header buttons, slide tabs, and auto-height content
-> cards. For workspace-shell questions that document wins over this file;
-> this file remains authoritative for the home/course-library surfaces.
+> cards. That update is historical context; this file does not set current
+> requirements for the workspace or home/course-library surfaces.
 
-This project's application UI is a 1:1 implementation of the supplied Stitch
-design code. The Stitch export is the visual authority. The former global
-blue-purple "Soft Pastel Studio" mandate and the older black-outline sketch
-layer are retired; do not use either as the visual direction for new UI work.
+This describes an earlier implementation of the supplied Stitch design.
+The former global blue-purple "Soft Pastel Studio" mandate and black-outline
+sketch layer are retired. Use the current Sunny Butter export specified above.
 
-## Source of truth
+## Historical implementation layers
 
-Inspect and modify the application UI using these files in this order:
+Use this list to trace legacy selectors and ownership, not to decide
+precedence or geometry for new work:
 
 1. `references/ui_extract/stitch_extract/stitch_web_ui_style_extractor/*/code.html`
-   - The approved Stitch design screens. When CSS layers disagree, these
-     files win.
+   - The older design screens. The active set is specifically
+     `ppt_studio_sunny_butter`, not every export under this directory.
 2. `static/stitch.css`
    - Deliberately loaded after `static/style.css` by `static/index.html` so
      legacy compatibility rules cannot change the exported geometry. It only
@@ -41,7 +46,7 @@ Inspect and modify the application UI using these files in this order:
    - Own workspace entry/exit, visible-step routing, and the single shared
      DOMContentLoaded boot entry.
 
-## Current visual direction
+## Historical visual direction
 
 The intended product UI is:
 

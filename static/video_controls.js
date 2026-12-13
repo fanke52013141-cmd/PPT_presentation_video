@@ -99,6 +99,10 @@
         metadata.textContent = `${video.videoWidth} × ${video.videoHeight} · ${duration}`;
         metadata.hidden = false;
       };
+      const fallbackTools = () => window.attachVideoTools(host, {
+        rate: value => { video.playbackRate = value; },
+        media: () => [video],
+      });
       const mount = async () => {
         if (video.dataset.outputPlayer || !Number.isFinite(video.duration) || video.duration <= 0) return;
         video.dataset.outputPlayer='loading';
@@ -109,12 +113,21 @@
           video.pause();video.hidden=true;video.style.display='none';
           host.insertBefore(node,video);
           const adapter=window.OutputVideoPlayer.mount(node,video.currentSrc||video.src,video.duration,video.videoWidth||1920,video.videoHeight||1080);
-          const speedSelect = host.closest('.step8-video-card').querySelector('.step8-speed-select');
-          if (speedSelect) speedSelect.addEventListener('change', () => adapter.rate(Number(speedSelect.value || 1)));
-          host.querySelector(':scope > .shared-video-tools')?.remove();
+          // Preview controls affect playback only. The output card's separate
+          // export selector is used when generating a new speed-variant file.
+          window.attachVideoTools(host, {
+            rate: value => adapter.rate(value),
+            media: () => [...node.querySelectorAll('video, audio')],
+          });
           video.dataset.outputPlayer='ready';
           requestAnimationFrame(() => fitOutputPreview(host, video));
-        } catch(error) {delete video.dataset.outputPlayer;showToast(error.message);}
+        } catch(error) {
+          delete video.dataset.outputPlayer;
+          host.querySelector(':scope > .output-composition-player')?.remove();
+          video.hidden = false; video.style.removeProperty('display');
+          fallbackTools();
+          showToast(error.message);
+        }
       };
       video.addEventListener('loadedmetadata', showMetadata, { once: true });
       video.addEventListener('loadedmetadata',mount,{once:true});

@@ -30,6 +30,9 @@
   // 防止刚上传的视频还未把 enabled/mode 持久化就开始渲染。
   var dhPendingConfigSave = Promise.resolve();
   var dhUploadInFlight = Promise.resolve();
+  var dhHealthSequence = 0;
+  var dhConfigReadSequence = 0;
+  var dhConfigWriteRevision = 0;
 
   function projectId() {
     return (state && state.currentProject && state.currentProject.id) || null;
@@ -44,9 +47,18 @@
   async function loadConfig() {
     var pid = projectId();
     if (!pid) return;
+    var readSequence = ++dhConfigReadSequence;
+    var writeRevision = dhConfigWriteRevision;
+    var ownsCurrentConfig = function () {
+      return projectId() === pid && readSequence === dhConfigReadSequence && writeRevision === dhConfigWriteRevision;
+    };
     try {
+      // Read after queued writes, but do not apply a response overtaken by a
+      // newer read or by an input that the user changed while it was pending.
+      await dhPendingConfigSave.catch(function () {});
+      if (!ownsCurrentConfig()) return;
       var res = await API.get(base() + "/config", { silent: true });
-      if (projectId() !== pid) return;
+      if (!ownsCurrentConfig()) return;
       if (res && res.config) {
         dhState.config = res.config;
         if (!dhState.config.circle) dhState.config.circle = { cx: 0.85, cy: 0.76, r: 0.12 };
@@ -148,19 +160,24 @@
   function switchMode(mode) {
     dhState.config.mode = mode;
     updateModeTabs();
+    updateAudioStatus();
     loadHealth();
     return saveConfig().then(loadConfig);
   }
 
-  function saveConfig() {
+  function saveConfig(enabledOnly) {
     var pid = projectId();
     if (!pid) return Promise.resolve();
+    var revision = ++dhConfigWriteRevision;
+    var ownsCurrentWrite = function () { return projectId() === pid && revision === dhConfigWriteRevision; };
     var enabledEl = document.getElementById("dh-enabled");
     dhState.config.enabled = enabledEl ? enabledEl.checked : false;
     dhState.config.mode = dhState.config.mode || "latentsync";
     // 保存调用可能来自滑块、开关和上传完成回调。复制当前值后再排队，
     // 避免较早的请求在网络较慢时覆盖后一次用户修改。
-    var payload = {
+    // A toggle may arrive before the initial GET. Do not overwrite other
+    // persisted settings with defaults when changing only the enabled field.
+    var payload = enabledOnly === true ? { enabled: dhState.config.enabled } : {
         enabled: dhState.config.enabled,
         mode: dhState.config.mode,
         shape: dhState.config.shape || "circle",
@@ -173,6 +190,7 @@
       };
     dhPendingConfigSave = dhPendingConfigSave.catch(function () {}).then(async function () {
       await API.put(PROJECT_PREFIX + "/" + encodeURIComponent(pid) + "/digital-human/config", payload);
+      if (!ownsCurrentWrite()) return;
       showToast("数字人讲解设置已保存");
       if (typeof window.__dhMarkEnabled === "function") {
         window.__dhMarkEnabled(!!payload.enabled);
@@ -180,6 +198,10 @@
     }).catch(function (e) {
       console.error("[DH] saveConfig failed:", e);
       throw e;
+    }).finally(function () {
+      // Reconcile the toggle with the server after either success or failure.
+      // Keep write failures visible to callers waiting before export.
+      if (enabledOnly === true && ownsCurrentWrite()) loadConfig();
     });
     // 多数滑块/开关事件不直接 await；注册旁路处理器避免浏览器把已记录的
     // 保存失败再报为未处理 Promise，同时仍让显式 await 的上传和渲染入口失败。
@@ -195,31 +217,39 @@
 
   async function loadHealth() {
     var el = document.getElementById("dh-service-status");
-    if (!el) return;
-    if (!projectId()) return;  // 首页无选中项目时跳过，避免 404 "项目不存在"
-    if (dhState.config.enabled && dhState.config.mode === "upload") {
-      el.textContent = "导入视频模式：本地合成";
-      el.className = "dh-service-status dh-ok";
+    var pid = projectId();
+    if (!el || !pid) return;
+    var request = ++dhHealthSequence;
+    var isCurrent = function () { return request === dhHealthSequence && projectId() === pid; };
+    el.setAttribute("role", "status");
+
+    if (!dhState.config.enabled || dhState.config.mode === "upload") {
+      // Neither skipping this optional step nor importing an existing video
+      // requires a running lip-sync service.
+      el.className = "dh-service-status";
+      delete el.dataset.taskState;
+      el.removeAttribute("aria-busy");
+      el.textContent = dhState.config.enabled ? "直接上传 · 本地合成" : "未启用，可直接进入作品输出";
       return;
     }
-    setUiTaskState(el, 'loading', '正在连接数字人服务');
+
+    el.className = "dh-service-status";
+    setUiTaskState(el, 'loading', '正在检查对口型服务');
     try {
-      // This is a passive status probe.  Its result is shown inline in the
-      // panel, so a temporarily stopped local service must not create a new
-      // blocking error toast every time the optional step is opened/refreshed.
       var res = await API.get(base() + "/health", { silent: true });
-      if (res) {
-        el.textContent = res.latentsync_ready ? "LatentSync 1.6 已就绪" : "LatentSync 1.6 运行文件未就绪";
-        el.className = "dh-service-status " + (res.latentsync_ready ? "dh-ok" : "dh-warn");
-      } else {
-        el.textContent = "模型状态未知";
-        el.className = "dh-service-status dh-warn";
-      }
+      if (!isCurrent()) return;
+      el.textContent = res?.latentsync_ready ? "LatentSync 1.6 已就绪"
+        : res ? "对口型服务缺少模型文件" : "对口型服务状态未知";
+      el.className = "dh-service-status " + (res?.latentsync_ready ? "dh-ok" : "dh-warn");
     } catch (e) {
-      el.textContent = "数字人服务未启动（需先启动 :9001）";
+      if (!isCurrent()) return;
+      el.textContent = "对口型服务未启动，仍可直接上传成品视频";
       el.className = "dh-service-status dh-error";
     } finally {
-      setUiTaskState(el, el.classList.contains("dh-error") ? "error" : el.classList.contains("dh-ok") ? "done" : "pending", el.textContent);
+      if (isCurrent()) {
+        setUiTaskState(el, el.classList.contains("dh-error") ? "error"
+          : el.classList.contains("dh-ok") ? "done" : "pending", el.textContent);
+      }
     }
   }
 
@@ -287,6 +317,15 @@
 
     var c = canvasSize();
     var D = Math.max(24, circle.r * 2 * Math.min(c.w, c.h));
+    var canvas = document.getElementById("dh-circle-canvas");
+    var edge = document.getElementById("dh-preview-boundary-status");
+    if (canvas && edge) {
+      var x = circle.cx * c.w, y = circle.cy * c.h;
+      var clipped = x - D / 2 < -.5 || x + D / 2 > c.w + .5
+        || y - D / 2 < -.5 || y + D / 2 > c.h + .5;
+      edge.hidden = !clipped;
+      canvas.classList.toggle("is-frame-cropped", clipped);
+    }
     var shape = dhState.config.shape === "rect" ? "rect" : "circle";
     layer.style.left = circle.cx * c.w - D / 2 + "px";
     layer.style.top = circle.cy * c.h - D / 2 + "px";
@@ -651,6 +690,15 @@
     if (!el) return;
     var ready = dhState.audioReadyCount || 0;
     var total = dhState.totalSlides || 0;
+    if (dhState.config.mode === "upload") {
+      var prefix = total ? "旁白音频 " + ready + " / " + total + " 页就绪。" : "请先准备分镜和旁白。";
+      el.replaceChildren();
+      var hint = document.createElement("p");
+      hint.className = "dh-slide-status-note";
+      hint.textContent = prefix + (total && ready < total ? "请到第 5 步补齐旁白音频。" : "");
+      el.append(hint);
+      return;
+    }
     var slides = dhState.config.slides || {};
     var labels = { queued: "排队中", processing: "生成中", waiting_external: "等待原任务结果", done: "完成", failed: "失败" };
 
@@ -677,9 +725,9 @@
     if (total === 0) {
       chips = '<span class="dh-slide-status-note">尚未导入文章或生成故事板</span>';
     } else if (ready === 0) {
-      chips = '<span class="dh-slide-status-note">⚠️ 尚无已合成的旁白音频（0/' + total + ' 页）。请先完成第 5 步「旁白与音频」。</span>';
+      chips = '<span class="dh-slide-status-note">⚠️ 尚无已合成的旁白音频（0 / ' + total + ' 页）。请先完成第 5 步「旁白与音频」。</span>';
     } else {
-      chips = '<span class="dh-slide-status-note">音频就绪：' + ready + '/' + total + ' 页（点击下方按钮将合并为一整段音频并生成单个数字人视频）</span>';
+      chips = '<span class="dh-slide-status-note">音频就绪：' + ready + '/' + total + ' 页。生成整段讲师视频时会合并这些旁白。</span>';
     }
     el.innerHTML = chips;
   }
@@ -769,7 +817,7 @@
     var ready = dhState.audioReadyCount || 0;
     var total = dhState.totalSlides || 0;
     if (!ready) {
-      showToast("尚无已合成的旁白音频（0/" + total + " 页），请先完成音频合成");
+      showToast("尚无已合成的旁白音频（0 / " + total + " 页），请先完成音频合成");
       return;
     }
 
@@ -837,6 +885,15 @@
   function init() {
     var panel = document.getElementById("digital-human-panel");
     if (!panel) return;
+    var preview = panel.querySelector("#dh-circle-canvas");
+    if (preview && !document.getElementById("dh-preview-boundary-status")) {
+      var boundary = document.createElement("p");
+      boundary.id = "dh-preview-boundary-status";
+      boundary.setAttribute("role", "status");
+      boundary.hidden = true;
+      boundary.textContent = "画框部分超出画面，成片会裁掉超出部分。可移动或缩小画框。";
+      preview.after(boundary);
+    }
 
     var enabledEl = document.getElementById("dh-enabled");
     var btnGenAll = document.getElementById("dh-btn-generate-all");
@@ -847,7 +904,10 @@
       enabledEl.addEventListener("change", function () {
         var body = document.getElementById("dh-panel-body");
         if (body) body.style.display = enabledEl.checked ? "" : "none";
-        saveConfig();
+        dhState.config.enabled = enabledEl.checked;
+        loadHealth();
+        updateAudioStatus();
+        saveConfig(true);
       });
     }
     // 数值精调滑块
@@ -1095,7 +1155,8 @@
       return {
         enabled: true,
         canRender: true,
-        message: "数字人已启用，" + sourceLabel + "已就绪；本次生成 MP4 将包含数字人。",
+        message: "数字人素材已就绪。满足视频输出条件后，成片将包含数字人。",
+        whenOutputReadyMessage: "数字人素材已就绪，本次生成 MP4 将包含数字人。",
       };
     },
   };

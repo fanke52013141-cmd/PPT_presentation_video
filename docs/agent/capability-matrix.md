@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 4.4.2
-- **Contract Hash**: `ff4203d420d52e57`
+- **Agent API Version**: 4.5.0
+- **Contract Hash**: `66c86ece454ad447`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -183,8 +183,8 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `mask.smart_selection` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/slides/{slide_id}/smart-selection` | `ppt_mask_smart_selection` | Yes | `mask smart-select` | `ai_mask_segmentation_backend.run_smart_selection` | No | No |
 | `annotation.summary.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations` | `ppt_annotation_summary_get` | Yes | `annotation summary` | `annotation_service.AnnotationService.get_summary` | No | No |
 | `annotation.settings.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/annotations/settings` | `ppt_annotation_settings_update` | Yes | `annotation settings --set` | `annotation_service.AnnotationService.update_settings` | No | No |
-| `annotation.slide.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}` | `ppt_annotation_slide_get` | Yes | `annotation slide` | `annotation_service.AnnotationService.get_slide` | No | No |
-| `annotation.slide.patch` | 1.1 | stable | PATCH | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}` | `ppt_annotation_slide_patch` | Yes | `annotation slide --patch` | `annotation_service.AnnotationService.patch_slide` | No | No |
+| `annotation.slide.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}` | `ppt_annotation_slide_get` | Yes | `annotation slide` | `annotation_service.AnnotationService.get_slide` | No | No |
+| `annotation.slide.patch` | 1.2 | stable | PATCH | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}` | `ppt_annotation_slide_patch` | Yes | `annotation slide --patch` | `annotation_service.AnnotationService.patch_slide` | No | No |
 | `annotation.text_layout.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/text-layout` | `ppt_annotation_text_layout_get` | Yes | `annotation text-layout` | `annotation_service.AnnotationService.get_text_layout` | No | No |
 | `annotation.text_layout.patch` | 1.2 | stable | PATCH | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/text-layout` | `ppt_annotation_text_layout_patch` | Yes | `annotation text-layout --patch` | `annotation_service.AnnotationService.patch_text_layout` | No | No |
 | `annotation.prompts.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/prompts` | `ppt_annotation_prompts_get` | Yes | `annotation prompts` | `annotation_service.AnnotationService.get_prompts` | No | No |
@@ -450,18 +450,18 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_mask_smart_selection` — Generate an exact single-object mask from positive/negative points, optional bbox, and/or concept text prompt via SAM 3.1 / SAM 2 backend; returns 503 when no segmentation backend is available.
 - `ppt_annotation_summary_get` — Read the project annotation summary: enable decision, per-slide revision and confirm state.
 - `ppt_annotation_settings_update` — Update annotation settings including the enable/skip decision; commits with one database write.
-- `ppt_annotation_slide_get` — Read one slide's structured annotation state and revision.
-- `ppt_annotation_slide_patch` — Apply a structured annotation patch (operations, undo) with revision-conflict handling; commits once.
+- `ppt_annotation_slide_get` — Read one slide's annotation state and revision, including probed audio duration and slide duration when available.
+- `ppt_annotation_slide_patch` — Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Unsupported intervals are rejected.
 - `ppt_annotation_text_layout_get` — Read one slide's OCR text layout used for annotation anchoring.
 - `ppt_annotation_text_layout_patch` — Patch one slide's text layout; index units follow annotations_core conventions.
 - `ppt_annotation_prompts_get` — Read annotation prompts with an optional slide filter.
 - `ppt_annotation_prompts_update` — Update annotation prompts.
-- `ppt_annotation_slide_prepare` — Prepare one slide for annotation review (scene context binding).
-- `ppt_annotation_slide_confirm` — Confirm one slide's annotations; the confirmation binds the reviewed revision and commits once.
-- `ppt_annotation_jobs_submit` — Submit an OCR/annotation planning job. OCR may fall back to line-level localization using the configured vision model.
+- `ppt_annotation_slide_prepare` — Prepare one slide for review; explicit audio intervals are validated without silent compression or deferment.
+- `ppt_annotation_slide_confirm` — Confirm one slide's annotations against the current revision and inputs; invalid explicit audio intervals block confirmation.
+- `ppt_annotation_jobs_submit` — Submit an OCR, planning, or annotation prepare job. OCR may fall back to line-level vision localization; prepare jobs enforce explicit audio interval boundaries.
 - `ppt_annotation_jobs_get` — Read one annotation job by id; ownership is validated against the account.
 - `ppt_annotation_jobs_cancel` — Request cancellation of one annotation job at a safe boundary.
-- `ppt_annotation_preview_export` — Export an annotation preview video for one slide; returns a token addressable by the download transport.
+- `ppt_annotation_preview_export` — Export a slide annotation preview using the validated timeline; returns a token for download.
 - `ppt_digital_human_slide_generate` — Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.
 - `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal; stale marks a result built from changed footage, quality or audio inputs.
 - `ppt_digital_human_slide_compose` — Compose the slide video with the digital-human presenter overlay.

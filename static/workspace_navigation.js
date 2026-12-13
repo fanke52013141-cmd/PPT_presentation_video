@@ -90,7 +90,27 @@ function syncProjectCanvasCssVars(project = state.currentProject) {
   root.style.setProperty('--project-aspect-ratio-scale', String(geometry.width / geometry.height));
 }
 
+// 离开勾画页前完成可保存的笔迹；任何仍失败/冲突的草稿留在原页，
+// 避免项目切换时由 resetAnnotationsProjectState() 清空未保存内容。
+async function guardAnnotationNavigation() {
+  if (!document.body.classList.contains('workspace-open')
+      || normalizeVisibleStep(state.currentStep) !== 10) return true;
+  if (window.AnnotationTimeline?.canLeave() === false) return false;
+  try {
+    await window.flushAnnotationsSave?.();
+  } catch (error) {
+    if (typeof showToast === 'function') showToast('勾画标注保存失败，请重试后离开。');
+    return false;
+  }
+  if (window.AnnotationTimeline?.hasUnsaved?.() === true) {
+    if (typeof showToast === 'function') showToast('勾画标注尚未保存，请修正或重试。');
+    return false;
+  }
+  return true;
+}
+
 async function enterWorkspace(projectId) {
+  if (!(await guardAnnotationNavigation())) return;
   // 先冲刷旧项目防抖窗口内的编辑,再切版本号与复位(冲刷依赖旧项目上下文)。
   await flushProjectPendingEdits();
   const entryVersion = ++workspaceNavigationVersion;
@@ -144,6 +164,7 @@ async function enterWorkspace(projectId) {
 }
 
 async function exitWorkspace() {
+  if (!(await guardAnnotationNavigation())) return;
   document.querySelector('#annotation-range audio')?.pause();
   await flushProjectPendingEdits();
   ++workspaceNavigationVersion;
@@ -345,17 +366,9 @@ async function refreshCurrentProjectStatus(activeStep = state.currentStep) {
 
 // 步骤面板切换
 async function navigateToStep(step) {
-  const navigationVersion = ++workspaceNavigationVersion;
   step = normalizeVisibleStep(step);
-  // 离开勾画标注(可选步骤 10)前等待自动保存落盘;失败保留本地编辑并提示
-  if (normalizeVisibleStep(state.currentStep) === 10 && step !== 10
-      && typeof window.flushAnnotationsSave === 'function') {
-    try {
-      await window.flushAnnotationsSave();
-    } catch (error) {
-      if (typeof showToast === 'function') showToast('勾画标注尚未保存成功,已保留本地编辑。');
-    }
-  }
+  if (!(await guardAnnotationNavigation())) return;
+  const navigationVersion = ++workspaceNavigationVersion;
   // 目标面板不存在时就近兜底：数字人未启用时没有 step-panel-9，回退到
   // 作品输出；其余异常目标保持当前面板，避免所有面板被隐藏后工作区空白。
   if (!document.getElementById(`step-panel-${step}`)) {

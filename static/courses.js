@@ -179,6 +179,7 @@ const CourseTree = (() => {
 
     const navigation = document.createElement('aside');
     navigation.className = 'home-library-navigation stitch-home-sidebar w-72 bg-white border-r border-line-subtle flex flex-col justify-between shrink-0';
+    navigation.classList.toggle('has-bulk-actions', bulk.active);
     navigation.setAttribute('aria-label', '课程与视频导航');
 
     const navigationBody = document.createElement('div');
@@ -248,7 +249,10 @@ const CourseTree = (() => {
     footerCreate.type = 'button';
     footerCreate.className = 'stitch-sidebar-create-video w-full';
     footerCreate.innerHTML = `${ICON.circlePlusLarge}<span>新建视频</span>`;
-    footerCreate.addEventListener('click', createStandaloneVideoFromLibrary);
+    const destination = currentCreationDestination();
+    footerCreate.querySelector('span').textContent = destination.type === 'chapter' ? '在此章节新建视频' : destination.type === 'course' ? '在此课程新建视频' : '新建视频';
+    footerCreate.setAttribute('aria-label', `新建视频 · ${destination.label}`);
+    footerCreate.addEventListener('click', () => createVideoInDestination(destination));
     navigationFooter.appendChild(bulk.active ? renderBulkFooter() : footerCreate);
     navigation.appendChild(navigationFooter);
 
@@ -291,15 +295,31 @@ const CourseTree = (() => {
       setTimeout(() => cards.classList.remove('first-paint'), 900);
     }
     const visibleRecords = filterVideoRecords(videoRecords);
-    if (!bulk.active) cards.appendChild(renderNewVideoCard());
+    const hasSearch = Boolean(librarySearchQuery.trim());
     visibleRecords.forEach(record => cards.appendChild(renderLibraryVideoCard(record)));
-    if (bulk.active && !visibleRecords.length) {
-      const empty = document.createElement('p');
-      empty.className = 'library-bulk-empty';
-      empty.textContent = librarySearchQuery.trim() ? '没有匹配的独立视频' : '暂无独立视频';
+    if (!visibleRecords.length) {
+      const empty = document.createElement('div');
+      empty.className = 'home-library-empty-state';
+      const title = document.createElement('h3');
+      title.textContent = hasSearch ? '没有找到匹配的视频' : bulk.active ? '暂无独立视频' : libraryFilter.type === 'all' ? '当前账号还没有视频项目' : '此处还没有视频';
+      const hint = document.createElement('p');
+      hint.textContent = hasSearch ? '试试其他关键词，或清除搜索查看当前范围。' : bulk.active ? '有独立视频时可在这里批量管理。' : '新建第一个视频，即可开始整理文章或分镜。';
+      empty.append(title, hint);
+      if (hasSearch) {
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'secondary';
+        clear.textContent = '清除搜索';
+        clear.disabled = bulk.busy;
+        clear.addEventListener('click', clearLibrarySearch);
+        empty.appendChild(clear);
+      }
       cards.appendChild(empty);
     }
-    // 空课程或章节只保留首张“新建视频”卡片；这就是唯一需要的下一步。
+    if (!bulk.active && !hasSearch) {
+      if (visibleRecords.length) cards.prepend(renderNewVideoCard());
+      else cards.appendChild(renderNewVideoCard());
+    }
     main.appendChild(cards);
 
     layout.append(navigation, main);
@@ -320,6 +340,7 @@ const CourseTree = (() => {
 
   function selectLibraryFilter(nextFilter) {
     if (bulk.busy) return;
+    if (!bulk.active && libraryFilter.type === nextFilter.type && libraryFilter.id === nextFilter.id) return;
     resetBulkSelection();
     libraryFilter = nextFilter;
     render();
@@ -625,11 +646,30 @@ const CourseTree = (() => {
     }
   }
 
+  function currentCreationDestination() {
+    if (libraryFilter.type === 'chapter') {
+      const chapter = findChapter(libraryFilter.id)?.chapter;
+      if (chapter) return { type: 'chapter', id: chapter.id, label: chapter.name };
+    }
+    if (libraryFilter.type === 'course') {
+      const course = findCourse(libraryFilter.id);
+      if (course) return { type: 'course', id: course.id, label: course.name };
+    }
+    return { type: 'standalone', id: null, label: '独立视频' };
+  }
+
+  function createVideoInDestination(destination) {
+    if (destination.type === 'chapter') return createProjectInChapter(destination.id);
+    if (destination.type === 'course') return createProjectInCourse(destination.id);
+    return createStandaloneVideoFromLibrary();
+  }
+
   function renderNewVideoCard() {
+    const destination = currentCreationDestination();
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'home-library-video-card home-library-new-video-card stitch-new-video-card';
-    card.setAttribute('aria-label', '新建视频');
+    card.setAttribute('aria-label', `新建视频 · ${destination.label}`);
 
     const preview = document.createElement('span');
     preview.className = 'stitch-new-video-icon';
@@ -643,18 +683,18 @@ const CourseTree = (() => {
     name.textContent = '新建视频';
     const hint = document.createElement('span');
     hint.className = 'stitch-new-video-hint';
-    hint.textContent = '导入文章或输入话题创建';
+    hint.textContent = `保存到：${destination.label}`;
+    hint.title = hint.textContent;
     content.append(name, hint);
     card.append(preview, content);
-    card.addEventListener('click', createStandaloneVideoFromLibrary);
+    card.addEventListener('click', () => createVideoInDestination(destination));
     return card;
   }
 
   function createStandaloneVideoFromLibrary() {
-    // 课程/章节入口会预设目标父级；首页首卡明确对应独立视频，避免
-    // 已取消的嵌套创建意外影响本次新建。
     pendingProjectParent = null;
     window.__pendingProjectParent = null;
+    window.__pendingProjectParentName = '独立视频';
     const createButton = document.getElementById('btn-create-project');
     if (!createButton) {
       showToast('新建视频弹窗未就绪');
@@ -736,7 +776,10 @@ const CourseTree = (() => {
     menu.addEventListener('mouseleave', closeMenu);
     const play = document.createElement('span');
     play.className = 'stitch-video-play w-10 h-10 rounded-full';
-    play.innerHTML = msr('play_arrow', '<svg class="stitch-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>');
+    // The library card always opens the editor, even after export.
+    play.innerHTML = msr('edit', ICON.edit);
+    play.title = '继续编辑';
+    play.setAttribute('aria-hidden', 'true');
     const pattern = document.createElement('span');
     pattern.className = 'stitch-video-pattern';
     if (bulk.active) preview.append(pattern);
@@ -877,6 +920,7 @@ const CourseTree = (() => {
       if (!trigger || !menu || trigger.__treeOverflowBound) return;
       trigger.__treeOverflowBound = true;
       let menuPortalized = false;
+      let pinned = false;
       const restoreMenu = () => {
         if (!menuPortalized) return;
         overflow.appendChild(menu);
@@ -911,6 +955,7 @@ const CourseTree = (() => {
         trigger.setAttribute('aria-expanded', 'true');
       };
       const close = () => {
+        pinned = false;
         menu.classList.remove('is-open');
         trigger.setAttribute('aria-expanded', 'false');
         restoreMenu();
@@ -924,7 +969,7 @@ const CourseTree = (() => {
       const scheduleClose = () => {
         cancelClose();
         // 菜单与触发器之间有视觉间距，留出进入菜单的时间，避免刚移过去就消失。
-        closeTimer = window.setTimeout(close, 260);
+        if (!pinned) closeTimer = window.setTimeout(close, 260);
       };
       overflow.addEventListener('mouseenter', () => { cancelClose(); open(); });
       overflow.addEventListener('mouseleave', scheduleClose);
@@ -932,9 +977,24 @@ const CourseTree = (() => {
       menu.addEventListener('mouseleave', scheduleClose);
       trigger.addEventListener('click', (event) => {
         event.stopPropagation();
-        const willOpen = !menu.classList.contains('is-open');
-        if (willOpen) open(); else close();
+        cancelClose();
+        if (pinned && menu.classList.contains('is-open')) {
+          close();
+          return;
+        }
+        // A click after hover pins the open menu rather than closing it.
+        pinned = true;
+        open();
       });
+      const closeOnEscape = event => {
+        if (event.key !== 'Escape' || !menu.classList.contains('is-open')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        trigger.focus();
+      };
+      menu.addEventListener('keydown', closeOnEscape);
+      trigger.addEventListener('keydown', closeOnEscape);
     });
     if (!document.__treeOverflowDismissBound) {
       document.__treeOverflowDismissBound = true;
@@ -1265,11 +1325,14 @@ const CourseTree = (() => {
   // 由 createProject() 在确认后读取 pendingProjectParent 完成挂载
   function createProjectInCourse(courseId) {
     pendingProjectParent = { course_id: courseId, chapter_id: null };
+    window.__pendingProjectParentName = findCourse(courseId)?.name || '当前课程';
     openCreateProjectModal();
   }
 
   function createProjectInChapter(chapterId) {
     pendingProjectParent = { chapter_id: chapterId };
+    const target = findChapter(chapterId);
+    window.__pendingProjectParentName = [target?.course?.name, target?.chapter?.name].filter(Boolean).join(' › ') || '当前章节';
     openCreateProjectModal();
   }
 
@@ -1300,11 +1363,31 @@ const CourseTree = (() => {
     const oldText = nameEl.textContent;
     const fontSize = window.getComputedStyle(nameEl).fontSize;
 
+    if (nameEl.querySelector('input.inline-rename-input')) return;
     const renameHost = nameEl.closest('.course-card-header, .chapter-node-header');
+    const nameLabel = type === 'course' ? '筛选课程' : '筛选章节';
     renameHost?.classList.add('is-inline-renaming');
+    nameEl.removeAttribute('role');
+    nameEl.removeAttribute('aria-label');
+    nameEl.removeAttribute('tabindex');
+    const finishRename = (text, restoreFocus = false) => {
+      nameEl.textContent = text;
+      nameEl.setAttribute('role', 'button');
+      nameEl.setAttribute('aria-label', `${nameLabel}：${text}`);
+      nameEl.tabIndex = 0;
+      renameHost?.classList.remove('is-inline-renaming');
+      if (restoreFocus) nameEl.focus();
+    };
     nameEl.innerHTML = `<input type="text" class="inline-rename-input${isNew ? ' is-new-entity' : ''}" value="${escHtml(oldText)}" style="font-size:${fontSize};" />`;
     const input = nameEl.querySelector('input');
     if (!input) return;
+    const hint = document.createElement('span');
+    hint.id = `rename-${type}-hint`;
+    hint.className = 'home-inline-rename-hint';
+    hint.textContent = 'Enter 保存 · Esc 取消';
+    input.setAttribute('aria-label', type === 'course' ? '课程名称' : '章节名称');
+    input.setAttribute('aria-describedby', hint.id);
+    nameEl.append(hint);
 
     input.focus();
     input.select();
@@ -1316,33 +1399,29 @@ const CourseTree = (() => {
       committed = true;
       const newName = input.value.trim();
       if (!newName || newName === oldText) {
-        nameEl.textContent = oldText;
-        renameHost?.classList.remove('is-inline-renaming');
+        finishRename(oldText);
         return;
       }
       try {
         const url = type === 'course' ? `/api/courses/${id}` : `/api/chapters/${id}`;
         await API.patch(url, { name: newName });
-        nameEl.textContent = newName;
-        renameHost?.classList.remove('is-inline-renaming');
+        finishRename(newName);
         showToast(type === 'course' ? '课程已重命名' : '章节已重命名');
       } catch (e) {
-        nameEl.textContent = oldText;
-        renameHost?.classList.remove('is-inline-renaming');
+        finishRename(oldText);
       }
     };
 
     const cancel = () => {
       if (committed) return;
       committed = true;
-      nameEl.textContent = oldText;
-      renameHost?.classList.remove('is-inline-renaming');
+      finishRename(oldText, true);
     };
 
     input.addEventListener('blur', commit);
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
-      else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); input.blur(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
     });
   }
 
@@ -1358,7 +1437,7 @@ const CourseTree = (() => {
           showToast('课程已删除');
           await load();
         } catch (e) { showToast('删除失败'); }
-      }, { danger: true }
+      }, null, { danger: true, confirm: '删除课程' }
     );
   }
 
@@ -1386,7 +1465,7 @@ const CourseTree = (() => {
           showToast('项目已删除');
           await load();
         } catch (e) { showToast('删除失败'); }
-      }, { danger: true }
+      }, null, { danger: true, confirm: '永久删除' }
     );
   }
 
@@ -1690,7 +1769,24 @@ function openEditProjectModal(project) {
   document.getElementById('edit-project-desc').value = project.description || '';
   const modeSelect = document.getElementById('edit-project-ai-mode');
   if (modeSelect) modeSelect.value = project.ai_mode || 'auto';
+  const title = modal.querySelector('h3');
+  const dialog = modal.querySelector('.modal-content');
+  if (title && dialog) {
+    title.id = 'edit-project-title';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', title.id);
+  }
+  ['edit-project-name', 'edit-project-desc', 'edit-project-ai-mode'].forEach(id => {
+    const input = document.getElementById(id);
+    const label = input?.closest('div[style]')?.querySelector('label');
+    if (label) label.htmlFor = id;
+  });
+  const notice = modal.querySelector('.home-edit-project-status');
+  if (notice) notice.textContent = '';
+  modal.returnFocus = document.activeElement;
   modal.style.display = 'flex';
+  document.getElementById('edit-project-name').focus();
 }
 
 async function saveEditProject() {
@@ -1699,14 +1795,36 @@ async function saveEditProject() {
   const description = document.getElementById('edit-project-desc').value.trim();
   const aiMode = (document.getElementById('edit-project-ai-mode')?.value || 'auto').trim();
 
-  if (!name) { showToast('项目名称不能为空'); return; }
-
-  const result = await API.put(`/api/projects/${id}`, { name, description, ai_mode: aiMode });
-  if (!result || !result.success) { showToast('修改失败'); return; }
-
-  document.getElementById('modal-edit-project').style.display = 'none';
-  showToast('项目设定已更新');
-  await CourseTree.load();
+  const modal = document.getElementById('modal-edit-project');
+  const submit = document.getElementById('btn-edit-submit');
+  if (!modal || !submit || submit.disabled) return;
+  let notice = modal.querySelector('.home-edit-project-status');
+  if (!notice) {
+    notice = document.createElement('p');
+    notice.className = 'home-edit-project-status';
+    notice.setAttribute('role', 'status');
+    submit.parentElement.before(notice);
+  }
+  if (!name) {
+    notice.textContent = '请填写项目名称。';
+    document.getElementById('edit-project-name').focus();
+    return;
+  }
+  const original = submit.textContent;
+  notice.textContent = '';
+  submit.disabled = true;
+  submit.textContent = '保存中…';
+  try {
+    const result = await API.put(`/api/projects/${id}`, { name, description, ai_mode: aiMode });
+    if (!result?.success) throw new Error('项目修改未保存');
+    modal.style.display = 'none';
+    await CourseTree.load();
+  } catch (error) {
+    notice.textContent = `保存失败：${error?.message || '请重试'}`;
+  } finally {
+    submit.disabled = false;
+    submit.textContent = original;
+  }
 }
 
 window.openEditProjectModal = openEditProjectModal;

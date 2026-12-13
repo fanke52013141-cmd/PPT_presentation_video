@@ -369,16 +369,32 @@ class AnnotationService:
         scene = read_json(self._slide_file(project, slide_id, "scene.json"), optional=True) or {}
         mask_groups = [{"id": layer["target_group_id"], "label": layer.get("visible_text") or layer["target_group_id"]}
                        for layer in scene.get("layers", []) if layer.get("target_group_id")]
-        from annotation_build import file_hash
+        from annotation_build import AnnotationBuildError, annotation_audio_clock, file_hash
         from annotation_alignment import calibration_locator, calibration_audio_delay
+        try:
+            alignment = read_json(self._slide_file(project, slide_id, "word_alignment.json"), optional=True)
+        except AnnotationBuildError:
+            alignment = None
         locator = calibration_locator(page.items if page else [],
-            read_json(self._slide_file(project, slide_id, "word_alignment.json"), optional=True),
+            alignment,
             audio_hash=file_hash(self._slide_file(project, slide_id, "voice.mp3")),
             narration_hash=self._narration_hash(project, slide_id))
-        audio_timeline = read_json(self._slide_file(project, slide_id, "audio_timeline.json"), optional=True) or {}
+        audio_path = self._slide_file(project, slide_id, "audio_timeline.json")
+        audio_timeline = None
+        clock = None
+        try:
+            audio_timeline = read_json(audio_path, optional=True)
+            if audio_timeline is not None:
+                animation = read_json(audio_path.with_name("animation_timeline.json"), optional=True)
+                clock = annotation_audio_clock(audio_path.parent, audio_timeline, animation)
+        except AnnotationBuildError:
+            # A corrupt derived audio/animation must not hide the saved ink.
+            pass
         return {
             "audio_locator": locator,
             "audio_start_sec": calibration_audio_delay(audio_timeline),
+            "audio_content_duration_sec": clock.audio_duration_sec if clock else None,
+            "slide_duration_sec": clock.slide_duration_sec if clock and clock.slide_duration_sec > 0 else None,
             "mask_groups": mask_groups,
             "slide_id": slide_id,
             "revision": page.revision if page else 0,
@@ -444,6 +460,10 @@ class AnnotationService:
                 if len(items) > LIMITS["max_items_per_slide"]:
                     issues.append(Issue(f"operations[{index}]", "too_many", f"每页条目超过 {LIMITS['max_items_per_slide']}"))
 
+            if not issues:
+                self._validate_changed_manual_audio_ranges(
+                    self._slide_file(project, slide_id, "annotations.json").parent, page, items, issues,
+                )
             if issues:
                 raise HTTPException(status_code=422, detail={"code": "validation_failed", "issues": collect_issues(issues)})
 
@@ -475,6 +495,55 @@ class AnnotationService:
             "revision": updated_page.revision,
             "items": self._items_with_strokes(run_dir, slide_id, updated_page.items),
         }
+
+    @staticmethod
+    def _validate_changed_manual_audio_ranges(directory, previous_page, items, issues):
+        """Validate an interval or stroke edit before replacing the saved draft."""
+        from annotation_build import AnnotationBuildError, annotation_audio_clock, item_strokes, read_json
+        from annotation_target_resolver import TargetResolutionError
+        from annotation_timeline import validate_manual_audio_interval
+
+        previous = {item.annotation_id: item for item in previous_page.items} if previous_page else {}
+        changed = [
+            item for item in items
+            if item.timing.manual_end_sec is not None and not item.timing.calibration_stale
+            and item.status.content != "disabled"
+            and (item.annotation_id not in previous or
+                 previous[item.annotation_id].status.content == "disabled" or
+                 (item.timing, item.target) != (previous[item.annotation_id].timing, previous[item.annotation_id].target))
+        ]
+        if not changed:
+            return
+        try:
+            audio = read_json(directory / "audio_timeline.json", optional=True)
+            animation = read_json(directory / "animation_timeline.json", optional=True)
+            clock = annotation_audio_clock(directory, audio, animation) if audio is not None else None
+        except AnnotationBuildError:
+            clock = None
+        for item in changed:
+            path = f"items.{item.annotation_id}.timing"
+            if clock is None or clock.audio_duration_sec is None:
+                issues.append(Issue(path, "manual_audio_unavailable", "无法读取本页旁白时长，请重新生成或检查本地音频"))
+                continue
+            try:
+                layout = read_json(directory / "text_layout.json", optional=True) if item.target.kind == "text" else None
+                strokes = item_strokes(item, layout)
+            except (ValueError, TargetResolutionError):
+                issues.append(Issue(path, "strokes_invalid", "无法从当前批注生成有效画笔"))
+                continue
+            _, issue = validate_manual_audio_interval(
+                item.timing, strokes=strokes, audio_duration_sec=clock.audio_duration_sec,
+                slide_duration=clock.slide_duration_sec, audio_start_sec=clock.audio_start_sec, fps=30,
+            )
+            if issue:
+                reason = issue["reason"]
+                if reason == "manual_audio_range_too_short":
+                    message = f"当前笔画至少需要 {issue['minimum_draw_sec']:.3f} 秒，请延长选区"
+                elif reason == "manual_audio_range_no_page_hold":
+                    message = f"画完后须留至少 0.2 秒展示，请在音频 {issue['max_audio_end_sec']:.3f} 秒前画完"
+                else:
+                    message = f"起笔和画完须在本页音频 0–{clock.audio_duration_sec:.3f} 秒内"
+                issues.append(Issue(path, reason, message))
 
     def _apply_operation(
         self,
@@ -639,6 +708,12 @@ class AnnotationService:
                 if new_style.to_dict() != target_item.style.to_dict():
                     modified.append("style")
                 replacements["style"] = new_style
+        if (
+            not issues and ("target" in replacements or "anchor" in replacements)
+            and replacements.get("target", target_item.target).kind == "text"
+            and replacements.get("anchor", target_item.anchor) is None
+        ):
+            issues.append(Issue(f"{path}.patch.anchor", "required", "文字目标必须关联讲稿锚点"))
         if "timing" in patch:
             new_timing = AnnotationTiming.from_payload(patch["timing"], issues, path=f"{path}.patch.timing")
             if new_timing is not None:
@@ -692,7 +767,7 @@ class AnnotationService:
         # R4-004: 已确认条目的内容(target/anchor/style/timing)真实变化时,
         # 重置为 draft 并由调用方删除派生时间轴——旧笔迹不得通过导出门禁。
         # 相同值的保存不产生 modified,不触发重置;locked 等非像素变化同样豁免。
-        if events is not None and "confirmed_reset" not in events:
+        if events is not None:
             content_fields = {"target", "anchor", "style", "timing"}
             if modified and (content_fields & set(modified)) and updated.status.content == "confirmed":
                 events["confirmed_reset"] = True

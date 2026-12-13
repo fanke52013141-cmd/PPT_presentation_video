@@ -31,6 +31,7 @@ __all__ = [
     "TimelineEvent",
     "build_annotation_timeline",
     "timeline_hash",
+    "validate_manual_audio_interval",
 ]
 
 TIMELINE_SCHEMA_VERSION = 2
@@ -141,19 +142,58 @@ def schedule_strokes(strokes, draw_duration, fps=30):
     return tuple(result)
 
 
+def _minimum_draw_frames(strokes, fps):
+    """Each stroke needs two visible frames; lifts round up to a whole frame."""
+    gaps = sum(math.ceil(max(0.0, float(s.get("start_offset_sec", 0))) * fps) for s in strokes)
+    return max(2, len(strokes) * 2 + gaps)
+
+
+def validate_manual_audio_interval(timing, *, strokes, audio_duration_sec, slide_duration,
+                                   audio_start_sec, fps, target_ready_sec=0.0):
+    """Validate a selected audio range without changing either of its endpoints.
+
+    Both endpoints use the first frame at/after the requested time. This is
+    ordinary frame quantization, not permission to shift or shorten a range to
+    accommodate a reveal, a pen lift, or the end of the page.
+    """
+    start, end = float(timing.manual_start_sec), float(timing.manual_end_sec)
+    bounds = {"audio_start_sec": start, "audio_end_sec": end}
+    if audio_duration_sec is None or not math.isfinite(audio_duration_sec) or audio_duration_sec <= 0:
+        return None, {"reason": "manual_audio_unavailable", **bounds}
+    if not (0 <= start < end <= audio_duration_sec + 1e-7):
+        return None, {"reason": "manual_audio_range_out_of_bounds", "max_audio_end_sec": audio_duration_sec, **bounds}
+    start_frame = math.ceil((start + audio_start_sec) * fps - 1e-7)
+    end_frame = math.ceil((end + audio_start_sec) * fps - 1e-7)
+    minimum_frames = _minimum_draw_frames(strokes, fps)
+    if (end - start + 1e-7 < minimum_frames / fps or end_frame - start_frame < minimum_frames):
+        return None, {"reason": "manual_audio_range_too_short", "minimum_draw_sec": minimum_frames / fps, **bounds}
+    slide_frames = math.floor(slide_duration * fps + 1e-7)
+    minimum_hold_frames = max(2, math.ceil(0.2 * fps - 1e-7))
+    if end_frame + minimum_hold_frames > slide_frames:
+        max_end = max(0.0, min(audio_duration_sec, (slide_frames - minimum_hold_frames) / fps - audio_start_sec))
+        return None, {"reason": "manual_audio_range_no_page_hold", "max_audio_end_sec": max_end, **bounds}
+    if target_ready_sec is None:
+        return None, {"reason": "target_visibility_unresolved"}
+    if math.ceil(target_ready_sec * fps - 1e-7) > start_frame:
+        return None, {"reason": "target_not_ready", "phrase_start_sec": start + audio_start_sec,
+                      "target_ready_sec": target_ready_sec, **bounds}
+    return (start_frame, end_frame), None
+
+
 def build_annotation_timeline(
     *, slide_id, items, canvas=DEFAULT_CANVAS, beat_times, slide_duration,
     image_hash, narration_hash, audio_hash, confirmed_input_hashes,
     audio_start_sec=0.0, anchor_times=None, target_ready_times=None,
     require_precise=False, fps=30, max_concurrent_draws=2,
-    max_ready_defer_sec=0.15,
+    max_ready_defer_sec=0.15, audio_duration_sec=None,
 ):
     """Compile audio-relative anchors into a deterministic slide clock.
 
     The production caller requires measured anchors. Legacy sentence timing is
     available only to explicit offline callers and is labelled sentence_fallback.
     Manual starts default to the legacy slide clock; new audio calibration
-    declares its reference. Fade/hold may shrink, but strokes are never cut off.
+    declares its reference. Old fade/hold may shrink, but a selected manual
+    audio interval fails validation instead of moving or compressing a stroke.
     """
     events, issues = [], []
     anchor_times, target_ready_times = anchor_times or {}, target_ready_times or {}
@@ -194,29 +234,43 @@ def build_annotation_timeline(
             continue
         nominal_start = max(0.0, start)
         ready = target_ready_times.get(item.annotation_id, 0.0)
-        if ready is None:
-            issues.append({"annotation_id": item.annotation_id, "reason": "target_visibility_unresolved"})
-            continue
-        ready_limit = max(0.15, float(max_ready_defer_sec or 0.15))
-        if ready - nominal_start > ready_limit + 1e-7:
-            issues.append({"annotation_id": item.annotation_id, "reason": "target_not_ready",
-                           "phrase_start_sec": nominal_start, "target_ready_sec": ready,
-                           "delay_sec": ready - nominal_start})
-            continue
-        deferred_to_ready = ready - nominal_start > 0.15 + 1e-7
-        start = math.ceil(max(nominal_start, ready) * fps - 1e-7) / fps
         strokes = tuple(getattr(item, "strokes", ()) or ())
-        gaps = sum(math.ceil(max(0, float(s.get("start_offset_sec", 0))) * fps) / fps for s in strokes)
-        minimum_draw = max(2 / fps, len(strokes) * 2 / fps + gaps)
-        available = slide_duration - start - minimum_hold
-        if available + 1e-7 < minimum_draw:
-            issues.append({"annotation_id": item.annotation_id, "reason": "insufficient_draw_window"})
-            continue
-        requested_draw = max(minimum_draw, float(item.timing.draw_duration_sec))
-        draw_frames = min(math.ceil(requested_draw * fps - 1e-7),
-                          math.floor(available * fps + 1e-7))
-        draw_end = start + draw_frames / fps
         timing = item.timing
+        if timing.manual_end_sec is not None:
+            window, issue = validate_manual_audio_interval(
+                timing, strokes=strokes, audio_duration_sec=audio_duration_sec, slide_duration=slide_duration,
+                audio_start_sec=delay, fps=fps, target_ready_sec=ready,
+            )
+            if issue:
+                issues.append({"annotation_id": item.annotation_id, **issue})
+                continue
+            start_frame, draw_end_frame = window
+            start, draw_end = start_frame / fps, draw_end_frame / fps
+            draw_frames = draw_end_frame - start_frame
+            note = "frame_aligned" if (abs(start - nominal_start) > 1e-7 or
+                                      abs(draw_end - (timing.manual_end_sec + delay)) > 1e-7) else ""
+        else:
+            if ready is None:
+                issues.append({"annotation_id": item.annotation_id, "reason": "target_visibility_unresolved"})
+                continue
+            ready_limit = max(0.15, float(max_ready_defer_sec or 0.15))
+            if ready - nominal_start > ready_limit + 1e-7:
+                issues.append({"annotation_id": item.annotation_id, "reason": "target_not_ready",
+                               "phrase_start_sec": nominal_start, "target_ready_sec": ready,
+                               "delay_sec": ready - nominal_start})
+                continue
+            deferred_to_ready = ready - nominal_start > 0.15 + 1e-7
+            start = math.ceil(max(nominal_start, ready) * fps - 1e-7) / fps
+            minimum_draw = _minimum_draw_frames(strokes, fps) / fps
+            available = slide_duration - start - minimum_hold
+            if available + 1e-7 < minimum_draw:
+                issues.append({"annotation_id": item.annotation_id, "reason": "insufficient_draw_window"})
+                continue
+            requested_draw = max(minimum_draw, float(timing.draw_duration_sec))
+            draw_frames = min(math.ceil(requested_draw * fps - 1e-7),
+                              math.floor(available * fps + 1e-7))
+            draw_end = start + draw_frames / fps
+            note = "compressed" if draw_frames / fps + 1e-7 < requested_draw else ("deferred_to_ready" if deferred_to_ready else "")
         beat_end = beat_times.get(item.anchor.beat_id, (None, None))[1] if item.anchor else None
         if timing.hold_mode == "beat_end":
             if beat_end is None:
@@ -236,7 +290,6 @@ def build_annotation_timeline(
         if source != "manual" and len(active) >= max_concurrent_draws:
             issues.append({"annotation_id": item.annotation_id, "reason": "drawing_concurrency_exceeded"})
             continue
-        note = "compressed" if draw_frames / fps + 1e-7 < requested_draw else ("deferred_to_ready" if deferred_to_ready else "")
         persist_to_slide_end = (
             timing.hold_mode == "slide_end" and max(0.0, float(timing.exit_duration_sec)) <= 0.0
         )

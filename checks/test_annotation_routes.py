@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 import uuid
+import wave
 from pathlib import Path
 
 import pytest
@@ -583,6 +585,167 @@ def test_confirm_gate_flow(client, project):
     resp = client.post(f"{base}/slides/slide_001/confirm", json={"expected_revision": 2})
     assert resp.status_code == 200
     assert resp.json()["revision"] == 2
+
+
+@pytest.fixture
+def manual_audio_page(project, monkeypatch):
+    project_id, run_root = project
+    slide_dir = run_root / "slides" / "slide_001"
+    _seed_manual_audio(slide_dir, monkeypatch)
+    return f"/api/projects/{project_id}/annotations/slides/slide_001", slide_dir
+
+
+def _seed_manual_audio(slide_dir, monkeypatch):
+    # A local 8-second audio fixture, independent of online TTS. Deliberately
+    # inaccurate declared duration and no beat/word alignment.
+    with wave.open(str(slide_dir / "voice.mp3"), "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        audio.writeframes(bytes(8 * 8000 * 2))
+    if shutil.which("ffprobe") is None:
+        def probe_test_wav(path):
+            if not path.is_file():
+                return None
+            with wave.open(str(path), "rb") as audio:
+                return audio.getnframes() / audio.getframerate()
+        monkeypatch.setattr("scripts.build_remotion_props.probe_audio_duration_sec", probe_test_wav)
+    write_json_atomic(slide_dir / "audio_timeline.json", {
+        "audio_content_duration_sec": 7.9, "audio_start_sec": 0.5, "segments": [],
+    })
+    write_json_atomic(slide_dir / "animation_timeline.json", {
+        "events": [{"at": 8.5, "duration": 0.5, "target": "unused_fixture_layer", "action": "show"}],
+    })
+
+
+def _selected_audio_item(start=3.0, end=5.0, **timing_overrides):
+    return {
+        **MANUAL_REGION_ITEM,
+        "target": {
+            **MANUAL_REGION_ITEM["target"],
+            "path_strokes": [[[100, 200], [350, 200]], [[100, 214], [350, 214]]],
+        },
+        "timing": {
+            "trigger_mode": "manual", "time_reference": "audio", "manual_start_sec": start,
+            "manual_end_sec": end, "draw_duration_sec": round(end - start, 6),
+            "offset_sec": 0, "hold_mode": "slide_end", "exit_duration_sec": 0, **timing_overrides,
+        },
+    }
+
+
+def test_selected_audio_range_draft_apply_and_edit_roundtrip(client, manual_audio_page):
+    base, directory = manual_audio_page
+    detail = client.get(base).json()
+    assert detail["audio_content_duration_sec"] == 8.0
+    assert detail["slide_duration_sec"] == 9.0
+    assert detail["audio_start_sec"] == 0.5
+    item = _selected_audio_item()
+    added = client.patch(base, json={"expected_revision": 0, "operations": [{"op": "add", "item": item}]})
+    assert added.status_code == 200, added.text
+    draft, = client.get(base).json()["items"]
+    assert draft["anchor"] is None and draft["status"]["content"] == "draft"
+    assert draft["timing"] == item["timing"]
+    assert draft["target"]["path_strokes"] == item["target"]["path_strokes"]
+
+    # Application must build the same timeline even without opening preview
+    # or relying on a stale word-alignment artifact.
+    (directory / "word_alignment.json").write_text("{obsolete", encoding="utf-8")
+    confirmed = client.post(base + "/confirm", json={"expected_revision": 1})
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["revision"] == 2
+    timeline_path = directory / "annotation_timeline.json"
+    timeline = json.loads(timeline_path.read_text(encoding="utf-8"))
+    event, = timeline["events"]
+    assert (event["start_sec"], event["draw_end_sec"], event["hold_end_sec"]) == (3.5, 5.5, 9.0)
+    assert event["persist_to_slide_end"] and len(event["strokes"]) == 2
+    state = client.get(base).json()
+    assert state["items"][0]["status"]["content"] == "confirmed"
+    assert state["settings"]["enabled"] is False
+
+    no_op = client.patch(base, json={"expected_revision": 2, "operations": [{
+        "op": "update", "annotation_id": "ann_001", "patch": {"timing": item["timing"]},
+    }]})
+    assert no_op.status_code == 200, no_op.text
+    assert no_op.json()["revision"] == 2 and timeline_path.is_file()
+
+    changed = client.patch(base, json={"expected_revision": 2, "operations": [{
+        "op": "update", "annotation_id": "ann_001", "patch": {"timing": _selected_audio_item(end=6)["timing"]},
+    }]})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["revision"] == 3
+    assert changed.json()["items"][0]["status"]["content"] == "draft"
+    assert changed.json()["items"][0]["target"]["path_strokes"] == item["target"]["path_strokes"]
+    assert not timeline_path.exists()
+    prepared = client.post(base + "/prepare", json={"expected_revision": 3})
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["timeline"]["events"][0]["draw_end_sec"] == 6.5
+
+
+@pytest.mark.parametrize(
+    "item,code",
+    [
+        (_selected_audio_item(3, 5, draw_duration_sec=1), "audio_range_duration_mismatch"),
+        (_selected_audio_item(3, 5, hold_mode="duration", hold_duration_sec=2), "invalid_audio_range_mode"),
+        (_selected_audio_item(3, 13.01), "out_of_range"),
+        (_selected_audio_item(7.7, 8.1), "manual_audio_range_out_of_bounds"),
+        (_selected_audio_item(3, 3.11), "manual_audio_range_too_short"),
+    ],
+)
+def test_selected_audio_range_invalid_edit_keeps_saved_draft(client, manual_audio_page, item, code):
+    base, directory = manual_audio_page
+    original = _selected_audio_item()
+    saved = client.patch(base, json={"expected_revision": 0, "operations": [{"op": "add", "item": original}]})
+    assert saved.status_code == 200, saved.text
+    saved_state = (directory / "annotations.json").read_bytes()
+    invalid = client.patch(base, json={"expected_revision": 1, "operations": [{
+        "op": "update", "annotation_id": "ann_001", "patch": {"timing": item["timing"]},
+    }]})
+    assert invalid.status_code == 422, invalid.text
+    assert code in [issue["code"] for issue in invalid.json()["detail"]["issues"]]
+    assert (directory / "annotations.json").read_bytes() == saved_state
+    assert client.get(base).json()["revision"] == 1
+
+
+def test_selected_audio_range_requires_playable_file(client, manual_audio_page):
+    base, directory = manual_audio_page
+    (directory / "voice.mp3").unlink()
+    assert client.get(base).json()["audio_content_duration_sec"] is None
+    response = client.patch(base, json={"expected_revision": 0, "operations": [{
+        "op": "add", "item": _selected_audio_item(),
+    }]})
+    assert response.status_code == 422
+    assert response.json()["detail"]["issues"][0]["code"] == "manual_audio_unavailable"
+    assert not (directory / "annotations.json").exists()
+
+
+def test_corrupt_audio_metadata_does_not_hide_existing_ink(client, manual_audio_page):
+    base, directory = manual_audio_page
+    saved = client.patch(base, json={"expected_revision": 0, "operations": [{
+        "op": "add", "item": _selected_audio_item(),
+    }]})
+    assert saved.status_code == 200, saved.text
+    (directory / "audio_timeline.json").write_text("{broken", encoding="utf-8")
+    loaded = client.get(base)
+    assert loaded.status_code == 200, loaded.text
+    state = loaded.json()
+    assert state["revision"] == 1 and state["audio_content_duration_sec"] is None
+    assert state["items"][0]["target"]["path_strokes"] == _selected_audio_item()["target"]["path_strokes"]
+
+
+def test_batch_timing_edits_reset_each_confirmed_item(client, manual_audio_page):
+    base, directory = manual_audio_page
+    saved = client.patch(base, json={"expected_revision": 0, "operations": [
+        {"op": "add", "item": _selected_audio_item(3.0, 3.2)},
+        {"op": "add", "item": _selected_audio_item(4.0, 4.2)},
+    ]})
+    assert saved.status_code == 200, saved.text
+    confirmed = client.post(base + "/confirm", json={"expected_revision": 1})
+    assert confirmed.status_code == 200, confirmed.text
+    updated = client.patch(base, json={"expected_revision": 2, "operations": [
+        {"op": "update", "annotation_id": "ann_001", "patch": {"timing": _selected_audio_item(3.0, 3.3)["timing"]}},
+        {"op": "update", "annotation_id": "ann_002", "patch": {"timing": _selected_audio_item(4.0, 4.3)["timing"]}},
+    ]})
+    assert updated.status_code == 200, updated.text
+    assert [item["status"]["content"] for item in updated.json()["items"]] == ["draft", "draft"]
+    assert not (directory / "annotation_timeline.json").exists()
 
 
 def test_confirm_requires_explicit_review_acceptance(client, project):

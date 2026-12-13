@@ -42,18 +42,22 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.update_settings",
     ),
     AgentCapability(
-        id="annotation.slide.get", version="1.0", behavior_version="2",
+        id="annotation.slide.get", version="1.1", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Read one slide's structured annotation state and revision.",
+        description="Read one slide's annotation state and revision, including probed audio duration and slide duration when available.",
         request_model=BaseModel, response_model=BaseModel,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}",
         mcp_tool_name="ppt_annotation_slide_get", cli_command="annotation slide",
         service_ref="annotation_service.AnnotationService.get_slide",
     ),
     AgentCapability(
-        id="annotation.slide.patch", version="1.1", behavior_version="3",
+        id="annotation.slide.patch", version="1.2", behavior_version="4",
         status=CapabilityStatus.stable,
-        description="Apply a structured annotation patch (operations, undo) with revision-conflict handling; commits once.",
+        description=(
+            "Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets "
+            "timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to "
+            "their difference and hold_mode=slide_end (no offset or exit). Unsupported intervals are rejected."
+        ),
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="PATCH", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}",
         mcp_tool_name="ppt_annotation_slide_patch", cli_command="annotation slide --patch",
@@ -96,27 +100,30 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.put_prompts",
     ),
     AgentCapability(
-        id="annotation.slide.prepare", version="1.3", behavior_version="6",
+        id="annotation.slide.prepare", version="1.3", behavior_version="7",
         status=CapabilityStatus.stable,
-        description="Prepare one slide for annotation review (scene context binding).",
+        description="Prepare one slide for review; explicit audio intervals are validated without silent compression or deferment.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/prepare",
         mcp_tool_name="ppt_annotation_slide_prepare", cli_command="annotation prepare",
         service_ref="annotation_service.AnnotationService.prepare_slide",
     ),
     AgentCapability(
-        id="annotation.slide.confirm", version="1.3", behavior_version="6",
+        id="annotation.slide.confirm", version="1.3", behavior_version="7",
         status=CapabilityStatus.stable,
-        description="Confirm one slide's annotations; the confirmation binds the reviewed revision and commits once.",
+        description="Confirm one slide's annotations against the current revision and inputs; invalid explicit audio intervals block confirmation.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/confirm",
         mcp_tool_name="ppt_annotation_slide_confirm", cli_command="annotation confirm",
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.3", behavior_version="8",
+        id="annotation.jobs.submit", version="1.3", behavior_version="9",
         status=CapabilityStatus.stable,
-        description="Submit an OCR/annotation planning job. OCR may fall back to line-level localization using the configured vision model.",
+        description=(
+            "Submit an OCR, planning, or annotation prepare job. OCR may fall back to line-level vision localization; "
+            "prepare jobs enforce explicit audio interval boundaries."
+        ),
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/jobs",
         mcp_tool_name="ppt_annotation_jobs_submit", cli_command="annotation submit",
@@ -142,9 +149,9 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.cancel_job",
     ),
     AgentCapability(
-        id="annotation.preview.export", version="1.3", behavior_version="6",
+        id="annotation.preview.export", version="1.3", behavior_version="7",
         status=CapabilityStatus.stable,
-        description="Export an annotation preview video for one slide; returns a token addressable by the download transport.",
+        description="Export a slide annotation preview using the validated timeline; returns a token for download.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/export-preview",
         mcp_tool_name="ppt_annotation_preview_export", cli_command="annotation export-preview",

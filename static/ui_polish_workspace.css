@@ -1,0 +1,462 @@
+/* Sunny Butter workspace refinements.
+   The stepper uses internal IDs (5 = Mask, 6 = audio, 10 = annotation).
+   Leave the annotation workspace, fullscreen tools, home and dialogs alone.
+   Scope shell changes to an open non-annotation step. Earlier theme sheets
+   set many !important declarations, so match them only where necessary. */
+html body.workspace-open #page-workspace:has(.step-item.active:not([data-step="10"])) .sidebar
+  :is(.step-item:not(.completed, .active) :is(.step-label, .step-num), .step-state-legend span:last-child) {
+  color: var(--sb-ink-2) !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace:has(.step-item.active:not([data-step="10"])) #workspace-main {
+  scroll-padding-block: 64px 16px;
+  padding-bottom: var(--sb-gutter-sm) !important;
+}
+/* The first header's collapsed 8px margin is part of the viewport. */
+html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main > :is(#step-panel-1, #step-panel-3, #step-panel-6, #step-panel-9, #step-panel-8) {
+  min-height: calc(100% - var(--sb-gutter-sm));
+}
+html body.workspace-open #page-workspace #workspace-main > .step-panel:not(#step-panel-10)
+  :is(button, a[href], input[type="range"], [role="tab"]):focus-visible {
+  outline: 2px solid var(--sb-primary) !important;
+  outline-offset: 2px;
+}
+
+/* Keep the title and the next step visible. The action strip, not the page,
+   scrolls on smaller displays. "safe" prevents left-aligned overflow from
+   being stranded before scrollLeft = 0 in an end-aligned flex row. */
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+  :is(#step-panel-1, #step-panel-2, #step-panel-3, #step-panel-5, #step-panel-6, #step-panel-9, #step-panel-8)
+  :is(.workflow-header:not(.step2-sticky-header), .workflow-titlebar) {
+  flex-flow: row nowrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: var(--sb-gutter-sm) !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+  .step-panel:not(#step-panel-10) .workflow-header .workflow-title {
+  flex: none !important;
+  font-size: 14px !important;
+  line-height: 20px !important;
+  white-space: nowrap;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+  .step-panel:not(#step-panel-10) .workflow-header :is(button, label, .btn-label) {
+  font-size: 12px !important;
+  flex-shrink: 0 !important;
+  white-space: nowrap;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+  .step-panel:not(#step-panel-10) .workflow-header :is(.workflow-toolbar, .workflow-titlebar-actions, .step1-heading-actions) {
+  min-width: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  flex-flow: row nowrap !important;
+  justify-content: safe flex-end !important;
+  align-items: center !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scroll-padding-inline: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sb-ink-3) var(--sb-surface-low);
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+  .step-panel:not(#step-panel-10) .workflow-toolbar::-webkit-scrollbar {
+  display: block;
+  height: 6px;
+}
+/* The three long strips contain the CTA. Reserve a lane beside their
+   scrollport so a focused tool can never land underneath a sticky button. */
+@media (max-width: 1365px) {
+  html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+    :is(#step-panel-3, #step-panel-5, #step-panel-6) .workflow-toolbar:has(> .ws-primary:not([hidden], [style*="display: none"])) {
+    --workspace-next: 136px;
+    position: static !important;
+    margin-inline-end: calc(var(--workspace-next) + var(--sb-gutter-sm)) !important;
+  }
+  html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
+    :is(#step-panel-3, #step-panel-5, #step-panel-6) .workflow-toolbar > .ws-primary {
+    position: absolute !important;
+    inset: 0 12px 0 auto !important;
+    width: var(--workspace-next) !important;
+    margin: auto 0 !important;
+  }
+}
+html body.workspace-open #page-workspace #workspace-main .step-panel:not(#step-panel-10)
+  :is(.workflow-header, .workflow-tabs) button:focus-visible {
+  outline-offset: -2px;
+}
+html body.workspace-open #page-workspace #workspace-main .step-panel:not(#step-panel-10)
+  :is(.workflow-header, .step8-section-heading) button:disabled {
+  background: var(--sb-surface) !important;
+  border-color: var(--sb-line) !important;
+  color: var(--sb-ink-2) !important;
+  opacity: 1 !important;
+  cursor: not-allowed;
+}
+html body.workspace-open #page-workspace #workspace-main .step-panel:not(#step-panel-10)
+  .ws-empty {
+  color: var(--sb-ink-2);
+}
+
+/* Article: let the editor, not an oversized child behind a clipped card,
+   own the scroll area. Preserve natural document flow in topic mode. */
+html body.workspace-open #workspace-main #step-panel-1 .step1-mode-switch {
+  border: 1px solid var(--sb-line) !important;
+  border-radius: var(--sb-radius-control) !important;
+  background: var(--sb-surface-low) !important;
+  box-shadow: none !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-mode-button:not(.active) {
+  color: var(--sb-ink-2) !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-mode-switch .step1-mode-button.active {
+  background: var(--sb-surface-lowest) !important;
+  color: var(--sb-primary) !important;
+  box-shadow: 0 0 0 1px var(--sb-line) !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-content-card {
+  box-shadow: none !important;
+  margin-bottom: 0 !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-content-card:not(.is-topic) {
+  height: calc(100dvh - 182px) !important;
+  min-height: 260px !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 :is(.step1-import-view, .step1-topic-view) {
+  min-height: 0 !important;
+  padding: clamp(16px, 1.8vw, 24px) !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-import-view {
+  height: 100% !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-import-view .step1-editor-shell {
+  min-height: 0 !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-content-card:not(.is-topic):focus-within,
+html body.workspace-open #workspace-main #step-panel-1 .step1-topic-input-wrap:focus-within {
+  border-color: var(--sb-primary) !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-topic-input-wrap:focus-within {
+  outline: 1px solid var(--sb-primary);
+  outline-offset: -1px;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-topic-result-header:has(#step1-copy-article:disabled)
+  :is(#step1-article-count, #step1-copy-article) {
+  border-color: var(--sb-line) !important;
+  color: var(--sb-ink-2) !important;
+  background: var(--sb-surface-low) !important;
+  opacity: 1 !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 #step1-markdown-editor {
+  color: var(--sb-ink) !important;
+  font: 15px/1.8 var(--sb-font-body);
+  caret-color: var(--sb-primary);
+  overflow-wrap: anywhere;
+}
+
+/* Storyboard: match the manual form to the AI review cards. White editable
+   fields and warm read-only fields distinguish asking from reviewing. */
+html body.workspace-open #workspace-main #step-panel-2 #step2-slide-card {
+  border-color: var(--sb-line) !important;
+  box-shadow: none !important;
+}
+html body.workspace-open #workspace-main #step-panel-2 #step2-slide-fields > label > span {
+  font: 600 14px/20px var(--sb-font-display);
+  color: var(--sb-ink);
+}
+html body.workspace-open #workspace-main #step-panel-2 #step2-slide-fields .step2-soft-input:not([aria-invalid="true"]) {
+  background-color: var(--sb-surface-lowest) !important;
+  border: 1px solid var(--sb-line) !important;
+  border-radius: var(--sb-radius-control) !important;
+  box-shadow: none !important;
+  color: var(--sb-ink) !important;
+  padding: 10px 14px !important;
+  font: 15px/24px var(--sb-font-body) !important;
+}
+html body.workspace-open #workspace-main #step-panel-2 #step2-slide-fields .step2-soft-input:is([readonly], :disabled) {
+  background-color: var(--sb-surface-low) !important;
+  color: var(--sb-ink-2) !important;
+}
+html body.workspace-open #workspace-main #step-panel-2 #step2-slide-fields .step2-soft-input:focus:not([aria-invalid="true"]) {
+  border-color: var(--sb-primary) !important;
+  outline: none;
+}
+html body.workspace-open #workspace-main #step-panel-2 #step2-narration-source-hint {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--sb-ink-2) !important;
+}
+
+/* Image management: a real grab target, separate from the status badge.
+   Keep destructive actions neutral until deliberately hovered/focused. */
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .slide-drag-handle {
+  flex: 0 0 28px !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 4px !important;
+  border-radius: 8px !important;
+  color: var(--sb-ink-2) !important;
+}
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .slide-drag-handle svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .slide-drag-handle:enabled:hover {
+  background: var(--sb-tertiary-container) !important;
+  cursor: grab;
+}
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .step3-image-card:focus-within {
+  border-color: var(--sb-primary) !important;
+}
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .step3-card-header {
+  flex-wrap: wrap;
+  row-gap: var(--sb-gutter-sm);
+}
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .step3-card-status[data-task-state="done"] {
+  color: var(--sb-success) !important;
+}
+html body.workspace-open #workspace-main #step-panel-3
+  :is(.step3-delete-action, #step3-btn-delete-all-images):enabled:is(:hover, :focus-visible) {
+  background: #fff4f4 !important;
+  border-color: #f3c6c0 !important;
+  color: #b42318 !important;
+}
+
+/* Mask: use the space beside the canvas before dropping the block list
+   below it. All coordinates and full-screen drawing remain app-owned. */
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main #step-panel-5
+  .step5-toolbar :is(button:not(.ws-primary), .step5-brush-control) {
+  padding-inline: 7px !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main #step-panel-5 .step5-toolbar {
+  gap: 6px !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel-5 .workspace-right .step5-side-header {
+  border-bottom-color: var(--sb-line) !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel-5 .workspace-right .step5-side-header h3 {
+  color: var(--sb-ink) !important;
+  font-size: 14px !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel-5 #step5-boxes-list .mask-empty-state {
+  background: var(--sb-surface-low) !important;
+  padding: 16px !important;
+  line-height: 1.7;
+  color: var(--sb-ink-2) !important;
+  border: 1px dashed var(--sb-line) !important;
+  border-radius: var(--sb-radius-control) !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel-5 #step5-btn-new-block {
+  background: var(--sb-surface-lowest) !important;
+  border: 1px solid var(--sb-line) !important;
+  border-radius: var(--sb-radius-control) !important;
+  font: 600 14px/20px var(--sb-font-display);
+  color: var(--sb-ink) !important;
+}
+html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel-5 #step5-btn-new-block:hover {
+  background: var(--sb-tertiary-container) !important;
+}
+@media (min-width: 992px) and (max-width: 1050px) {
+  html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel-5 .workspace-split {
+    grid-template-columns: minmax(0, 1.5fr) minmax(284px, 1fr) !important;
+    gap: 12px !important;
+  }
+  html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel-5 .workspace-right {
+    width: auto !important;
+    min-width: 0 !important;
+    height: auto !important;
+  }
+}
+
+/* Narration: keep six visible pixels of track inside a 24px scrub target.
+   Active playback and mute can be read at a glance even after focus moves. */
+html body.workspace-open #workspace-main #step-panel-6 .step6-beat-row {
+  border-color: var(--sb-line) !important;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-beat-row:focus-within {
+  border-color: var(--sb-primary) !important;
+  background: var(--sb-surface-low) !important;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-slide-row-head .step6-generate-slide {
+  min-height: 28px !important;
+  border-radius: var(--sb-radius-control) !important;
+  color: var(--sb-ink) !important;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-audio-transport > input[type="range"] {
+  box-sizing: border-box;
+  height: 24px !important;
+  border: 0 !important;
+  padding: 9px 0 !important;
+  background-clip: content-box !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-audio-transport > input::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-audio-transport > input::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-audio-transport > button:is(:hover, .is-playing, [aria-pressed="true"]) {
+  background: var(--sb-primary-container) !important;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-slide-row:has(.step6-audio-play.is-playing) {
+  border-color: var(--sb-accent) !important;
+}
+
+/* Digital presenter: let status and toggle share the row without competing
+   with the optional settings beneath. Hidden settings remain hidden. */
+html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel {
+  box-shadow: none !important;
+  padding: var(--sb-gutter-md) !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel .dh-panel-header {
+  flex-wrap: wrap;
+  min-height: 40px;
+  gap: 12px;
+  padding: 0 !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+  border: 0 !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel .dh-panel-title {
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel .dh-panel-title h3 {
+  font-size: 15px !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 #dh-service-status.dh-error {
+  color: #b42318 !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 #dh-panel-body {
+  margin-top: 16px;
+  padding-top: 16px !important;
+  border-top: 1px solid var(--sb-line);
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-enable-toggle {
+  min-height: 32px;
+  cursor: pointer;
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-enable-toggle:has(input:focus-visible) .dh-switch-slider {
+  outline: 2px solid var(--sb-primary);
+  outline-offset: 3px;
+}
+
+/* Never let the full-width control card cover the lower half of the preview.
+   Use one named row per card in compact mode; keep both wide columns. */
+@media (min-width: 901px) and (max-width: 1200px) {
+  html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel .dh-grid {
+    grid-template-areas: "preview source" "position position";
+  }
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-grid
+  :is(.dh-drag-hint, .dh-lock-status:not(.dh-lock-on), .dh-tab-btn:not(.dh-tab-active), .dh-shape-toggle button:not(.dh-shape-active)) {
+  color: var(--sb-ink-2) !important;
+  overflow-wrap: anywhere;
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-source-card label.dh-field-label {
+  display: block;
+  margin: 10px 0 6px;
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-grid
+  :is(.dh-file-button, .dh-upload-btn, #dh-btn-lock:not(.dh-locked)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 6px 10px !important;
+  border: 1px solid var(--sb-line) !important;
+  border-radius: var(--sb-radius-control) !important;
+  color: var(--sb-ink) !important;
+  background: var(--sb-surface-lowest) !important;
+  font: 600 13px/18px var(--sb-font-display);
+  cursor: pointer;
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-grid
+  :is(.dh-file-button, .dh-upload-btn, #dh-btn-lock:not(.dh-locked)):hover {
+  background: var(--sb-surface-low) !important;
+  border-color: var(--sb-accent) !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 #dh-btn-generate-all {
+  margin-top: 8px !important;
+}
+
+/* Output: same text baseline and action column for all formats. */
+html body.workspace-open #workspace-main #step-panel-8 #step8-digital-human-status,
+html body.workspace-open #workspace-main #step-panel-8 .step8-export-section .step8-section-heading {
+  display: flex;
+  justify-content: space-between !important;
+  align-items: center !important;
+  flex-wrap: wrap;
+  gap: var(--sb-gutter-md) !important;
+  box-shadow: none !important;
+}
+html body.workspace-open #workspace-main #step-panel-8 .step8-digital-human-copy {
+  display: grid !important;
+  gap: 4px !important;
+  min-width: 0;
+}
+html body.workspace-open #workspace-main #step-panel-8 :is(.step8-digital-human-copy strong, .step8-section-heading h3) {
+  font: 600 15px/22px var(--sb-font-display) !important;
+}
+html body.workspace-open #workspace-main #step-panel-8 :is(.step8-digital-human-copy, .step8-section-heading) p {
+  font: 400 13px/20px var(--sb-font-body) !important;
+  color: var(--sb-ink-2) !important;
+  margin: 0 !important;
+}
+html body.workspace-open #workspace-main #step-panel-8
+  :is(#step8-btn-open-digital-human, #step8-btn-pptx, #step8-btn-download-srt) {
+  min-width: 120px !important;
+  min-height: 36px !important;
+  height: auto !important;
+  padding: 8px 12px !important;
+  border: 1px solid var(--sb-line) !important;
+  border-radius: var(--sb-radius-control) !important;
+  font: 600 13px/18px var(--sb-font-display) !important;
+}
+html body.workspace-open #workspace-main #step-panel-8
+  :is(#step8-btn-open-digital-human, #step8-btn-pptx, #step8-btn-download-srt):enabled {
+  background: var(--sb-surface-lowest) !important;
+  color: var(--sb-ink) !important;
+}
+html body.workspace-open #workspace-main #step-panel-8
+  :is(#step8-btn-open-digital-human, #step8-btn-pptx, #step8-btn-download-srt):enabled:hover {
+  border-color: var(--sb-accent) !important;
+  background: var(--sb-surface-low) !important;
+}
+
+/* Do not force the legacy 900px desktop canvas onto smaller windows.
+   Keep the 240px rail at desktop widths; retain labels in compact mode. */
+@media (max-width: 991px) {
+  html:has(body.workspace-open #page-workspace .step-item.active:not([data-step="10"])),
+  html body.workspace-open:has(#page-workspace .step-item.active:not([data-step="10"])) {
+    min-width: 0 !important;
+  }
+  html body.workspace-open:has(#page-workspace .step-item.active:not([data-step="10"])) .app-header {
+    flex-flow: row nowrap !important;
+    padding-inline: 16px !important;
+    gap: 12px !important;
+  }
+  html body.workspace-open:has(#page-workspace .step-item.active:not([data-step="10"])) #project-info-header {
+    order: 0 !important;
+    min-width: 0;
+    max-width: min(28vw, 240px) !important;
+  }
+  html body.workspace-open:has(#page-workspace .step-item.active:not([data-step="10"])) #page-workspace .sidebar {
+    width: 192px !important;
+    min-width: 192px !important;
+    flex-basis: 192px !important;
+    padding-inline: 10px !important;
+  }
+  html body.workspace-open:has(#page-workspace .step-item.active:not([data-step="10"])) #page-workspace .step-state-legend {
+    gap: 4px !important;
+  }
+  html body.workspace-open #page-workspace #workspace-main #step-panel-3 .step3-image-card {
+    padding: 12px !important;
+  }
+}

@@ -20,6 +20,8 @@
     editingVersion: null,
     editingConnectionId: null,
     activeModelKind: 'text',
+    editorDraftRevision: 0,
+    pendingEditorDefaultsRevision: null,
   };
 
   const PROMPT_MODULES = [
@@ -150,7 +152,23 @@
       restore.textContent = '恢复默认';
       restore.title = `将${label}的提示词恢复为系统默认值`;
       restore.addEventListener('click', () => restorePromptModule(key, label));
-      headingRow.append(title, restore);
+      const actions = document.createElement('div');
+      actions.className = 'home-prompt-heading-actions';
+      const expand = document.createElement('button');
+      expand.type = 'button';
+      expand.className = 'secondary home-prompt-expand';
+      expand.textContent = '展开编辑';
+      expand.setAttribute('aria-expanded', 'false');
+      expand.setAttribute('aria-label', `展开编辑${label}的提示词`);
+      expand.setAttribute('aria-controls', `creation-config-prompt-${key}-system-content creation-config-prompt-${key}-output-example`);
+      expand.addEventListener('click', () => {
+        const open = section.classList.toggle('home-prompt-expanded');
+        expand.textContent = open ? '收起编辑' : '展开编辑';
+        expand.setAttribute('aria-expanded', String(open));
+        expand.setAttribute('aria-label', `${open ? '收起' : '展开'}编辑${label}的提示词`);
+      });
+      actions.append(expand, restore);
+      headingRow.append(title, actions);
       const systemLabel = document.createElement('label');
       systemLabel.textContent = key === 'image_generation' ? '创作指引' : '系统提示词';
       const system = document.createElement('textarea');
@@ -183,9 +201,29 @@
       labelNode.append(title, select);
       bindingTarget.append(labelNode);
     });
+    const note = document.createElement('div');
+    note.id = 'creation-config-bindings-empty';
+    note.className = 'home-model-binding-note';
+    note.hidden = true;
+    const text = document.createElement('span');
+    text.textContent = '缺少可绑定的模型？先到模型设置新建，返回后即可选择。';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'secondary';
+    open.textContent = '打开模型设置';
+    open.addEventListener('click', () => {
+      state.creationConfigBindingTrigger = open;
+      state.pendingEditorDefaultsRevision = null;
+      const config = element('modal-creation-config-management');
+      if (config) config.style.display = 'none';
+      openModelManagement();
+    });
+    note.append(text, open);
+    bindingTarget.after(note);
   }
 
   function renderConnectionSelectors() {
+    let missingKinds = 0;
     MODEL_BINDING_GROUPS.forEach(([key, , kind]) => {
       const select = element(`creation-config-binding-${key}`);
       if (!select) return;
@@ -207,7 +245,10 @@
           select.append(option);
         });
       if ([...select.options].some(option => option.value === selected)) select.value = selected;
+      if (select.options.length <= 1) missingKinds += 1;
     });
+    const note = element('creation-config-bindings-empty');
+    if (note) note.hidden = missingKinds === 0;
   }
 
   function connectionValue(reference) {
@@ -368,9 +409,11 @@
       const name = document.createElement('strong');
       name.textContent = item.name || '未命名风格';
       const pick = () => {
+        state.editorDraftRevision += 1;
         select.value = item.id;
         updateImageStyleSummary();
         renderImageStyleCards();
+        Array.from(target.querySelectorAll('[role="radio"]')).find(option => option.getAttribute('aria-checked') === 'true')?.focus({ preventScroll: true });
       };
       card.addEventListener('click', pick);
       // 内置与自定义风格统一渲染参考图缩略图（2026-10-06 用户裁决：风格资源必须呈现图片）。
@@ -387,6 +430,13 @@
         card.append(preview);
       }
       copy.append(name);
+      if (active) {
+        const chosen = document.createElement('span');
+        chosen.className = 'home-image-style-selected';
+        chosen.textContent = '已选用';
+        chosen.setAttribute('aria-hidden', 'true');
+        copy.append(chosen);
+      }
       wrap.append(card, copy);
       target.append(wrap);
     });
@@ -427,6 +477,7 @@
     element('creation-config-style-system-content').value = '';
     const files = element('creation-config-style-reference-files');
     if (files) files.value = '';
+    refreshHomeFileStatus(files);
     renderCreationConfigStyleReferencePreview();
     modal.style.display = 'flex';
     window.setTimeout(() => element('creation-config-style-name')?.focus(), 0);
@@ -533,6 +584,7 @@
   }
 
   function restorePromptModule(key, label) {
+    state.editorDraftRevision += 1;
     const defaults = objectValue(objectValue(state.defaultPayload).prompts)[key];
     const module = objectValue(defaults);
     setStringField(`creation-config-prompt-${key}-system-content`, module.system_content);
@@ -815,8 +867,13 @@
       item.className = 'creation-config-package-card';
       const heading = document.createElement('div');
       heading.className = 'creation-config-package-card-heading';
-      const title = document.createElement('strong');
+      const title = document.createElement('button');
+      title.type = 'button';
+      title.className = 'home-package-edit-by-name';
+      title.setAttribute('aria-label', `编辑配置包：${packageItem.name || '未命名配置包'}`);
+      title.setAttribute('aria-pressed', String(state.editingPackageId === packageItem.id));
       title.textContent = packageItem.name || '未命名配置包';
+      title.addEventListener('click', () => editPackage(packageItem));
       heading.append(title);
       const actions = document.createElement('div');
       actions.className = 'creation-config-package-card-actions';
@@ -862,7 +919,7 @@
     if (!connections.length) {
       const empty = document.createElement('p');
       empty.className = 'config-editor-note';
-      empty.textContent = `暂无${labels[kind]}。在下方填写一次，即可在创作配置中关联使用。`;
+      empty.textContent = `暂无${labels[kind]}。填写“新增模型”表单后，即可在创作配置中关联使用。`;
       target.append(empty);
       return;
     }
@@ -874,6 +931,7 @@
       heading.className = 'model-library-card-heading';
       const title = document.createElement('strong');
       title.textContent = connection.name || '未命名模型';
+      title.title = title.textContent;
       heading.append(title);
       const actions = document.createElement('div');
       actions.className = 'model-library-card-actions';
@@ -1051,10 +1109,11 @@
       renderPackages();
       renderConnections();
       renderCredentials();
-      if (!state.editingPackageId) {
-        // 管理页打开时始终进入“新建配置包”空白态；编辑已有包（包括账号
-        // 默认包）必须从列表显式点击“编辑”，避免把自动载入的默认包误当
-        // 成新建配置而直接保存覆盖。
+      // The network refresh manages lists; it must not replace an active
+      // draft. Only a pristine, newly opened editor can receive late defaults.
+      const pendingRevision = state.pendingEditorDefaultsRevision;
+      state.pendingEditorDefaultsRevision = null;
+      if (pendingRevision !== null && pendingRevision === state.editorDraftRevision && !state.editingPackageId) {
         resetCreationConfigEditor();
       }
       // The management screen communicates state through its lists and
@@ -1090,6 +1149,10 @@
 
   async function editPackage(packageItem) {
     if (!packageItem?.id) return;
+    if (state.editingPackageId === packageItem.id) {
+      element('creation-config-package-name')?.focus();
+      return;
+    }
     try {
       const response = await window.API.get(`/api/creation-configs/${encodeURIComponent(packageItem.id)}`);
       const current = response?.package;
@@ -1100,6 +1163,7 @@
       }
       state.editingPackageId = current.id;
       state.editingVersion = Number(version.version);
+      renderPackages();
       const name = element('creation-config-package-name');
       const payload = element('creation-config-package-payload');
       if (name) { name.value = current.name || ''; name.readOnly = false; }
@@ -1344,6 +1408,11 @@
     setStringField('model-form-seed-audio-volume', '1');
     setStringField('model-form-seed-audio-pitch', '0');
     setStringField('model-form-seed-audio-prompt-prefix', '参考此音频中的人物音色。一个人在做口播短视频，内容如下：');
+    ['model-form-comfyui-reference', 'model-form-seed-audio-reference'].forEach(id => {
+      const file = element(id);
+      if (file) file.value = '';
+      refreshHomeFileStatus(file);
+    });
     const genericSecret = element('model-form-api-key');
     const minimaxSecret = element('model-form-minimax-token');
     if (genericSecret) genericSecret.placeholder = '保存后不会再次显示';
@@ -1596,6 +1665,10 @@
   function openCreationConfigManagement() {
     const modal = element('modal-creation-config-management');
     if (!modal) return;
+    if (modal.style.display === 'none' && !state.editingPackageId) {
+      resetCreationConfigEditor();
+      state.pendingEditorDefaultsRevision = ++state.editorDraftRevision;
+    }
     modal.style.display = 'flex';
     refreshCreationConfigManagement();
   }
@@ -1607,7 +1680,39 @@
     refreshCreationConfigManagement();
   }
 
+  function refreshHomeFileStatus(input) {
+    if (!input?.__homeFileStatus) return;
+    const files = Array.from(input.files || []);
+    input.__homeFileStatus.textContent = !files.length ? '未选择文件' : files.length > 1 ? `已选择 ${files.length} 个文件` : files[0].name;
+    input.__homeFileStatus.title = files.map(file => file.name).join('\n');
+  }
+
+  function localizeHomeFileInput(id, text) {
+    const input = element(id);
+    if (!input || input.__homeFileStatus) return;
+    const row = document.createElement('span');
+    row.className = 'home-file-input-row';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary';
+    button.textContent = text;
+    const status = document.createElement('span');
+    status.id = `${id}-visible-status`;
+    status.className = 'home-file-input-status';
+    status.setAttribute('role', 'status');
+    button.setAttribute('aria-describedby', status.id);
+    row.append(button, status);
+    input.after(row);
+    input.classList.add('home-localized-file-source');
+    input.tabIndex = -1;
+    input.__homeFileStatus = status;
+    button.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => refreshHomeFileStatus(input));
+    refreshHomeFileStatus(input);
+  }
+
   function closeCreationConfigManagement() {
+    state.pendingEditorDefaultsRevision = null;
     const modal = element('modal-creation-config-management');
     if (modal) modal.style.display = 'none';
   }
@@ -1634,8 +1739,53 @@
   }
 
   function initCreationConfigManagementEvents() {
+    const configEditor = element('modal-creation-config-management');
+    const markDraftChanged = event => {
+      if (event.target.matches('input, textarea, select')) state.editorDraftRevision += 1;
+    };
+    configEditor?.addEventListener('input', markDraftChanged, true);
+    configEditor?.addEventListener('change', markDraftChanged, true);
     buildStructuredEditor();
     renderConnectionSelectors();
+    localizeHomeFileInput('creation-config-style-reference-files', '选择参考图');
+    localizeHomeFileInput('model-form-comfyui-reference', '选择参考音频');
+    localizeHomeFileInput('model-form-seed-audio-reference', '选择参考音频');
+    const styleBody = document.querySelector('#modal-creation-config-style .creation-config-style-body');
+    const styleFiles = element('creation-config-style-reference-files')?.closest('label');
+    if (styleBody && styleFiles && !element('home-style-reference-jump')) {
+      const jump = document.createElement('button');
+      jump.id = 'home-style-reference-jump';
+      jump.type = 'button';
+      jump.className = 'secondary home-style-reference-jump';
+      jump.textContent = '跳到参考图上传';
+      jump.addEventListener('click', () => {
+        styleFiles.scrollIntoView({ block: 'nearest' });
+        styleFiles.querySelector('.home-file-input-row button')?.focus({ preventScroll: true });
+      });
+      styleBody.firstElementChild?.after(jump);
+    }
+    const referencePolicy = document.querySelector('.creation-config-policy-row');
+    if (referencePolicy && !element('home-reference-policy-heading')) {
+      const heading = document.createElement('h6');
+      heading.id = 'home-reference-policy-heading';
+      heading.className = 'home-reference-policy-heading';
+      heading.textContent = '参考图使用方式';
+      referencePolicy.before(heading);
+      referencePolicy.setAttribute('aria-labelledby', heading.id);
+    }
+    const jsonEditor = document.querySelector('#modal-creation-config-management .creation-config-json-editor');
+    jsonEditor?.addEventListener('toggle', () => {
+      if (jsonEditor.open) requestAnimationFrame(() => element('creation-config-package-payload')?.scrollIntoView({ block: 'nearest' }));
+    });
+    const modelModal = element('modal-model-management');
+    if (modelModal) new MutationObserver(() => {
+      const trigger = state.creationConfigBindingTrigger;
+      if (!trigger || modelModal.style.display !== 'none') return;
+      state.creationConfigBindingTrigger = null;
+      const config = element('modal-creation-config-management');
+      if (config) config.style.display = 'flex';
+      requestAnimationFrame(() => trigger.focus({ preventScroll: true }));
+    }).observe(modelModal, { attributes: true, attributeFilter: ['style'] });
     element('btn-open-creation-config-management')?.addEventListener('click', openCreationConfigManagement);
     element('btn-open-model-management')?.addEventListener('click', openModelManagement);
     element('btn-creation-config-management-close')?.addEventListener('click', closeCreationConfigManagement);

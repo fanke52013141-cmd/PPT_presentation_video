@@ -105,12 +105,15 @@ earlier layer. The earlier orange
 only — visible surfaces are styled by the appended layers.
 
 The butter pill is reserved for progression CTAs (进入…, 生成 MP4), the home
-新建视频 action and modal confirms; every other action is a white secondary
-button with a 1px `#E8E7E0` outline. Use `#946200` when a brand colour is
+新建视频 action and non-destructive modal confirms; ordinary secondary actions are
+white with a 1px `#E8E7E0` outline. Destructive confirms use the documented
+error color and explicit action text (see `docs/DESIGN.md` D09). Use `#946200` when a brand colour is
 needed for text on a light surface, never `#F5C518`/`#FFE066`. Home video cards
 follow p01: a 16:9 cover (`aspect-ratio`), 14/10 content padding and 6px between
-the single-line `text-overflow: ellipsis` title and the progress block; do not
-reintroduce the two-line clamp or a fixed-height cover.
+the title and the progress block. Keep the default single-line visual intent;
+for long titles, permit up to two lines or an equivalent visible full-name
+entry without shifting the cover or progress baseline (H01). Do not use a
+fixed-height cover. See `docs/DESIGN.md` D06 for the current acceptance rule.
 
 Parity rules are restated from the design code with its own tokens (gutter
 4/8/16/24, radius 12/16/20, DM Sans labels, Noto Sans SC body, JetBrains Mono
@@ -122,9 +125,12 @@ in `courses.js` keeps the stroke SVG as fallback) and `event_bindings.js` adds
 shows raw ligature names. Modal grammar follows m01/m09/m10: a 24/16 header
 with a 36px outlined close button, one-layer focus (brand border, no halo),
 32px outlined secondary buttons with a 12px radius, and the butter pill for
-the confirm.
+the non-destructive confirm. Review live Chromium at 1366×768 and 1024×650
+with the relevant menu expanded, actual mouse scroll to the last option,
+input focus and repeated close/reopen; an accessible DOM or static screenshot
+alone is not a visual acceptance result. See `docs/DESIGN.md` D04–D11.
 
-### Workspace shell spec (docs/ui-spec.md)
+### Workspace shell spec (docs/DESIGN.md and docs/ui-spec.md)
 
 The workspace shell (yellow gradient Möbius logo, 8-step rail states, secondary bottom CTA,
 首页 button, per-step title card with 28px buttons, segmented page tabs on a

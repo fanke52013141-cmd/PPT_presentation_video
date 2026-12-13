@@ -10,7 +10,7 @@ function refreshStep2TaskStates() {
   const visual = step2TaskPhases.visual || (state.step2VisualExists && !state.step2VisualStale ? 'done' : 'pending');
   const labels = {running: '生成中', done: '已生成', pending: '待生成', error: '生成失败', paused: '已停止'};
   setUiTaskState(document.getElementById('step2-script-task-status'), script, labels[script]);
-  setUiTaskState(document.getElementById('step2-visual-task-status'), visual, labels[visual]);
+  setUiTaskState(document.getElementById('step2-visual-task-status'), visual, visual === 'pending' && state.step2VisualStale ? '待更新' : labels[visual]);
 }
 function setStep2TaskPhase(phase, status) {
   if (status === 'done') delete step2TaskPhases[phase];
@@ -91,7 +91,7 @@ function buildStep2DiagramLayoutOptionsHtml(selectedValue = '') {
   groups.forEach((entries, family) => {
     optionsHtml.push(
       `<optgroup label="${escHtml(family)}">${entries.map(
-        entry => `<option value="${escHtml(entry.id)}"${current === entry.id ? ' selected' : ''}>${escHtml(entry.label)}（${escHtml(entry.id)}）</option>`,
+        entry => `<option value="${escHtml(entry.id)}"${current === entry.id ? ' selected' : ''}>${escHtml(entry.label)}</option>`,
       ).join('')}</optgroup>`,
     );
   });
@@ -406,7 +406,10 @@ function renderStep2ScriptVisualStage(planSlide) {
       container.prepend(bar);
     }
   } else if (state.step2VisualStale && state.step2VisualExists) {
-    container.innerHTML = '<p class="step2-visual-pending">演讲稿已修改，请点击工具栏“重新生成可视化”更新本页画面与演讲片段。</p>';
+    container.innerHTML = '<div class="step2-visual-pending"><p>演讲稿已修改，原有画面与演讲片段待更新。</p><button type="button" class="secondary step2-refresh-visual">重新生成可视化</button></div>';
+    const action = container.querySelector('.step2-refresh-visual');
+    action.disabled = !step2VisualButtonReady() || step2TaskPhases.visual === 'running';
+    action.addEventListener('click', () => document.getElementById('step2-btn-generate-visual')?.click());
   } else {
     container.innerHTML = '<p class="step2-visual-pending">本页尚未生成。点击工具栏“内容可视化”，生成第二步画面与演讲片段。</p>';
   }
@@ -432,7 +435,7 @@ function renderStep2ScriptReview() {
     <article class="step2-script-slide" data-script-slide-index="${slideIndex}">
       <label class="step2-script-field step2-script-field--title">
         <span>页面标题</span>
-        <input type="text" data-script-field="slide_title" aria-label="第 ${pageNumber} 页标题" value="${escHtml(planSlide.slide_title || '')}">
+        <textarea rows="1" data-script-field="slide_title" aria-label="第 ${pageNumber} 页标题">${escHtml(planSlide.slide_title || '')}</textarea>
       </label>
       <div class="step2-script-field step2-script-field--narration">
         <div class="step2-script-field-head">
@@ -457,13 +460,15 @@ function renderStep2ScriptReview() {
       slide[input.dataset.scriptField] = input.value;
       if (visualButton) visualButton.disabled = !step2VisualButtonReady();
       state.step2VisualStale = state.step2VisualExists;
+      refreshStep2TaskStates();
       if (state.step2VisualStale) {
+        setStep2ButtonLabel(visualButton, '重新生成可视化');
         renderStep2ScriptVisualStage(slide);
         const nextButton = document.getElementById('step2-btn-next');
         if (nextButton) nextButton.disabled = true;
       }
+      if (input.tagName === 'TEXTAREA') autoResizeNarrationTextarea(input);
       if (input.dataset.scriptField === 'narration') {
-        autoResizeNarrationTextarea(input);
         const count = document.querySelector('[data-step2-word-count]');
         if (count) count.textContent = `共 ${String(input.value || '').trim().length} 字`;
       }
@@ -780,8 +785,13 @@ function openStep2BatchImportModal() {
   document.getElementById('step2-batch-import-preview').style.display = 'none';
   document.getElementById('step2-batch-import-preview').innerHTML = '';
   document.getElementById('step2-batch-import-file').value = '';
-  document.getElementById('btn-step2-batch-import-append').disabled = true;
-  document.getElementById('btn-step2-batch-import-overwrite').disabled = true;
+  const append = document.getElementById('btn-step2-batch-import-append');
+  const overwrite = document.getElementById('btn-step2-batch-import-overwrite');
+  const hasPages = !!state.slides?.length;
+  append.disabled = true;
+  append.textContent = hasPages ? '追加导入' : '导入分镜';
+  overwrite.disabled = true;
+  overwrite.hidden = !hasPages;
   document.getElementById('modal-step2-batch-import').style.display = 'flex';
   step2BatchImportPending = null;
 }
@@ -817,16 +827,21 @@ function handleStep2BatchImportFile(event) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
+    if (event.target.files?.[0] !== file) return;
+    const content = String(reader.result || '').replace(/^\uFEFF/, '').trim();
     let parsed = null;
     let parseError = '';
     try {
-      parsed = JSON.parse(String(reader.result || '').replace(/^\uFEFF/, ''));
+      parsed = JSON.parse(content);
     } catch (e) {
       parseError = String(e.message || e);
     }
     if (!Array.isArray(parsed)) {
       previewEl.style.display = 'block';
-      previewEl.innerHTML = `<div class="step2-batch-import-error">❌ 文件内容不是 JSON 数组${parseError ? '：' + escHtml(parseError) : ''}</div>`;
+      const advice = content.startsWith('```') ? '导入文件不是 JSON 数组。请删除 Markdown 代码围栏，只保留以 [ 开头、以 ] 结尾的 JSON 数组。'
+        : '导入文件不是 JSON 数组。请按模板检查：以 [ 开头、以 ] 结尾，不要包含说明文字。';
+      previewEl.innerHTML = `<div class="step2-batch-import-error" role="alert">${advice}${parseError
+        ? `<details><summary>查看技术详情</summary><code>${escHtml(parseError)}</code></details>` : ''}</div>`;
       return;
     }
     const slides = [];
@@ -941,11 +956,15 @@ function handleStep2BatchImportFile(event) {
           ${slides.slice(0, 5).map((s, i) => `<li>第 ${i + 1} 页 · ${escHtml(s.main_title)}</li>`).join('')}
           ${slides.length > 5 ? `<li>... 还有 ${slides.length - 5} 页</li>` : ''}
         </ul>
-        <div class="step2-batch-import-hint">当前已有 ${currentCount} 页。追加导入后将变成 ${currentCount + slides.length} 页；覆盖导入将清空现有分镜后导入 ${slides.length} 页。</div>
+        <div class="step2-batch-import-hint">${currentCount
+          ? `当前已有 ${currentCount} 页。追加后共 ${currentCount + slides.length} 页；覆盖会替换原有分镜。`
+          : `导入后共有 ${slides.length} 页分镜。`}</div>
       </div>
     `;
     appendBtn.disabled = false;
-    overwriteBtn.disabled = false;
+    appendBtn.textContent = currentCount ? '追加导入' : `导入 ${slides.length} 页`;
+    overwriteBtn.hidden = !currentCount;
+    overwriteBtn.disabled = !currentCount;
   };
   reader.onerror = () => {
     previewEl.style.display = 'block';
@@ -1031,7 +1050,22 @@ function openStep2GenerationModal() {
   const title = modal?.querySelector('h3');
   const confirm = document.getElementById('btn-step2-generation-confirm');
   const requirement = document.getElementById('step2-generation-requirement');
-  if (title) title.textContent = '生成演讲稿';
+  if (title) {
+    title.textContent = '生成演讲稿';
+    title.id = 'step2-generation-heading';
+    if (!title.parentElement.classList.contains('early-generation-header')) {
+      const dialog = title.parentElement;
+      const close = dialog.querySelector('.modal-corner-close');
+      const header = document.createElement('header');
+      header.className = 'early-generation-header';
+      dialog.prepend(header);
+      header.append(title);
+      if (close) header.append(close);
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', title.id);
+    }
+  }
   if (confirm) confirm.textContent = '生成演讲稿';
   if (requirement) requirement.value = '';
   if (modal) modal.style.display = 'flex';
@@ -1049,6 +1083,28 @@ async function confirmStep2Generation() {
   const userRequirement = document.getElementById('step2-generation-requirement').value.trim();
   closeStep2GenerationModal();
   await generateStep2ScriptPlan(userRequirement);
+}
+
+function renderStep2EmptyState(manual, hasPage) {
+  const thumbs = document.getElementById('step2-thumbs');
+  let empty = document.getElementById('step2-empty-state');
+  if (!empty) {
+    empty = document.createElement('section');
+    empty.id = 'step2-empty-state';
+    empty.className = 'card ws-empty step2-empty-state';
+    thumbs.after(empty);
+  }
+  empty.hidden = hasPage;
+  if (hasPage) return;
+  const marking = state.step2BatchDeleteMode;
+  empty.innerHTML = marking
+    ? '<p>所有页面均已标记删除。请确认或取消。</p>'
+    : manual
+      ? '<strong>还没有分镜</strong><p>添加第一页开始，或一次导入多个页面。</p><div><button type="button" class="success" data-step2-empty="add-slide">添加第一页</button><button type="button" class="secondary" data-step2-empty="batch-import">批量导入</button></div>'
+      : '<strong>还没有演讲稿</strong><p>先生成演讲稿，再将每段内容转成画面。</p><div><button type="button" class="success" data-step2-empty="generate-script">生成演讲稿</button></div>';
+  empty.querySelectorAll('[data-step2-empty]').forEach(button => {
+    button.addEventListener('click', () => document.getElementById(`step2-btn-${button.dataset.step2Empty}`)?.click());
+  });
 }
 
 function renderStep2Workspace() {
@@ -1098,7 +1154,9 @@ function renderStep2Workspace() {
   // 批量删除/保存按钮在工具栏中（批量导入右侧）常显，方便随时进入删除模式
   // 批量删除/保存按钮在工具栏中（批量导入右侧）常显，方便随时进入删除模式；
   // 删除模式下即使页已删空也要保留按钮，否则删空后没有确认入口。
-  document.getElementById('step2-btn-save').style.display = (state.step2BatchDeleteMode || step2TabSourceSlides().length) ? 'inline-flex' : 'none';
+  const batchSave = document.getElementById('step2-btn-save');
+  batchSave.hidden = !state.step2BatchDeleteMode && !step2TabSourceSlides().length;
+  batchSave.style.display = batchSave.hidden ? 'none' : 'inline-flex';
   const step2NextButton = document.getElementById('step2-btn-next');
   step2NextButton.style.display = hasSlides ? 'inline-flex' : 'none';
   const visualizationNeedsRefresh = !manual && (state.step2WorkflowPending || state.step2VisualStale);
@@ -1109,7 +1167,9 @@ function renderStep2Workspace() {
   // 渲染二级菜单 Tab（分页）：自动模式与手动模式共用同一数据源。
   const thumbsContainer = document.getElementById('step2-thumbs');
   const tabSource = step2TabSourceSlides();
+  thumbsContainer.hidden = !tabSource.length;
   thumbsContainer.style.display = tabSource.length ? 'flex' : 'none';
+  renderStep2EmptyState(manual, !!tabSource.length);
   if (!thumbsContainer.dataset.horizontalWheelBound) {
     thumbsContainer.dataset.horizontalWheelBound = 'true';
     thumbsContainer.addEventListener('wheel', event => {
@@ -1121,21 +1181,16 @@ function renderStep2Workspace() {
   thumbsContainer.classList.toggle('step2-batch-delete-mode', state.step2BatchDeleteMode);
   thumbsContainer.innerHTML = '';
 
-  if (!tabSource.length) {
-    thumbsContainer.style.display = 'flex';
-    thumbsContainer.style.display = 'none';
-  }
-
   tabSource.forEach((slide, idx) => {
     const thumb = document.createElement('div');
     thumb.className = `slide-thumbnail-card step2-slide-thumb tab-item ${idx === state.activeSlideIndex ? 'active' : ''}`;
     // 二级菜单 Tab（UI 规范 §5）：胶囊样式与动效由样式层接管；
     // 页码常显，主标题放悬停提示。
     const pageLabel = `第 ${idx + 1} 页`;
-    thumb.tabIndex = 0;
-    thumb.setAttribute('role', 'button');
+    thumb.tabIndex = state.step2BatchDeleteMode ? -1 : 0;
+    if (!state.step2BatchDeleteMode) thumb.setAttribute('role', 'button');
     thumb.setAttribute('aria-label', `${pageLabel}，${slide.main_title || slide.slide_title || '未命名'}。Alt 加左右方向键调整顺序`);
-    thumb.setAttribute('aria-pressed', String(idx === state.activeSlideIndex));
+    if (!state.step2BatchDeleteMode) thumb.setAttribute('aria-pressed', String(idx === state.activeSlideIndex));
     thumb.addEventListener('keydown', event => {
       if (event.target !== thumb) return;
       if (event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
@@ -1155,7 +1210,7 @@ function renderStep2Workspace() {
       <span class="step2-thumb-handle" aria-hidden="true">⠿</span>
       <span class="step2-thumb-label">${escHtml(pageLabel)}</span>
       ${state.step2BatchDeleteMode ? `
-        <button class="step2-thumb-delete" type="button" aria-label="删除此分镜"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9"/></svg></button>
+        <button class="step2-thumb-delete" type="button" aria-label="标记第 ${idx + 1} 页待删除" title="标记第 ${idx + 1} 页待删除"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9"/></svg></button>
       ` : ''}
     `;
     thumb.addEventListener('click', () => {
@@ -1208,16 +1263,8 @@ function renderStep2Workspace() {
       titleInput.setAttribute('aria-readonly', titleInput.readOnly ? 'true' : 'false');
       titleInput.value = slide.main_title || '';
     }
-    if (narrationInput) {
-      // 只有纯手动分镜可直接编辑该字段；AI 映射中的旁白是演讲稿的只读引用。
-      narrationInput.readOnly = !manual || structuredManualSlide;
-      narrationInput.setAttribute('aria-readonly', narrationInput.readOnly ? 'true' : 'false');
-      narrationInput.value = step2NarrationText(slide);
-    }
-    const narrationHint = document.getElementById('step2-narration-source-hint');
-    if (narrationHint) narrationHint.textContent = narrationInput?.readOnly
-      ? '演讲稿以第一步生成的版本为准。需要修改时请返回该阶段编辑并重新执行内容可视化。'
-      : '手动模式：直接在此输入本页要朗读的演讲稿，可多行。';
+    if (narrationInput) narrationInput.value = step2NarrationText(slide);
+    updateStep2NarrationSourceHint(slide);
     [titleInput, narrationInput].forEach(input => {
       if (!input || input.dataset.boundStep2SimpleEditor === '1') return;
       input.dataset.boundStep2SimpleEditor = '1';
@@ -1406,13 +1453,29 @@ async function copyStep2Prompts() {
 function updateStep2BatchDeleteButton() {
   const btn = document.getElementById('step2-btn-save');
   if (!btn) return;
+  let cancel = document.getElementById('step2-batch-delete-cancel');
+  if (!cancel) {
+    cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.id = 'step2-batch-delete-cancel';
+    cancel.className = 'secondary';
+    cancel.textContent = '取消删除';
+    cancel.addEventListener('click', exitStep2BatchDelete);
+    btn.after(cancel);
+  }
+  cancel.hidden = !state.step2BatchDeleteMode;
   if (state.step2BatchDeleteMode) {
+    const original = !isManualMode() && state.step2BatchOriginalScriptPlan
+      ? state.step2BatchOriginalScriptPlan.slides.length : (state.step2BatchOriginalSlides || []).length;
+    const marked = Math.max(0, original - step2TabSourceSlides().length);
     btn.className = 'success';
     btn.innerHTML = `
       <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
-      保存
+      ${marked ? `确认删除（${marked} 页）` : '先标记要删除的页面'}
     `;
+    btn.disabled = !marked;
   } else {
+    btn.disabled = false;
     btn.className = 'secondary';
     btn.innerHTML = `
       <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 14H6L5 6"></path></svg>
@@ -1440,7 +1503,7 @@ async function handleStep2BatchDeleteButton() {
     state.step2BatchDeleteMode = true;
     state.step2DeleteSelection = new Set();
     renderStep2Workspace();
-    showToast('已进入批量删除模式。点卡片右上角删除，此处只临时移除，点击保存后生效。');
+    showToast('已进入批量删除模式。点页签上的×标记，确认后才会删除。');
     return;
   }
   saveStep2BatchDelete();
@@ -1799,7 +1862,7 @@ function renderStep2EditableBeat(beat, index = 0, total = 1) {
   const beatId = String(beat?.id || '');
   return `<div class="vn-beat" data-beat-id="${escHtml(beatId)}">
     <label class="vn-edit-field" aria-label="演讲片段"${total > 1 ? ` title="演讲片段 ${index + 1}（应合并为一段）"` : ''}>
-      <textarea readonly aria-readonly="true" title="演讲稿请在第一步“演讲稿”中编辑" data-step2-beat-id="${escHtml(beatId)}" data-step2-beat-field="spoken_text">${escHtml(beat?.spoken_text || '')}</textarea>
+      <textarea readonly aria-readonly="true" title="${isManualMode() ? '片段来自导入文件；修改后重新导入 TXT。' : '演讲稿请在本步骤「演讲稿」编辑。'}" data-step2-beat-id="${escHtml(beatId)}" data-step2-beat-field="spoken_text">${escHtml(beat?.spoken_text || '')}</textarea>
     </label>
   </div>`;
 }
@@ -1846,7 +1909,7 @@ function resizeStep2MapRows(root) {
 document.addEventListener('step2WorkspaceRendered', bindStep2TextareaAutoResize);
 window.addEventListener('load', bindStep2TextareaAutoResize);
 window.addEventListener('resize', () => {
-  document.querySelectorAll('.step2-script-slide textarea[data-script-field="narration"]').forEach(textarea => {
+  document.querySelectorAll('.step2-script-slide textarea[data-script-field]').forEach(textarea => {
     if (typeof autoResizeNarrationTextarea === 'function') autoResizeNarrationTextarea(textarea);
     else autoResizeTextarea(textarea);
   });
@@ -1910,20 +1973,27 @@ function handleStep2MapEditorChange(event) {
   scheduleStep2AutoSave();
 }
 
+function updateStep2NarrationSourceHint(slide) {
+  const narration = document.getElementById('step2-slide-narration-input');
+  const hint = document.getElementById('step2-narration-source-hint');
+  const structuredManual = isManualMode() && step2SlideHasStructuredVisuals(slide);
+  if (narration) {
+    narration.readOnly = !isManualMode() || structuredManual;
+    narration.setAttribute('aria-readonly', String(narration.readOnly));
+  }
+  if (hint) hint.textContent = structuredManual
+    ? '从 TXT 导入的整页演讲稿在此只读。修改演讲稿请编辑原 TXT 后重新导入。'
+    : !isManualMode() ? '演讲稿以本步骤「演讲稿」为准。修改后请重新生成可视化。'
+      : '手动模式：直接在此输入本页要朗读的演讲稿，可多行。';
+}
+
 function syncStep2SummaryInputs(slide) {
   const titleInput = document.getElementById('step2-slide-title-input');
   const narrationInput = document.getElementById('step2-slide-narration-input');
   const heading = document.getElementById('step2-current-slide-title');
   if (titleInput && document.activeElement !== titleInput) titleInput.value = slide.main_title || '';
   if (heading) heading.textContent = slide.main_title || '未命名 Slide';
-  if (narrationInput) {
-    narrationInput.readOnly = !isManualMode();
-    narrationInput.setAttribute('aria-readonly', narrationInput.readOnly ? 'true' : 'false');
-    const hint = document.getElementById('step2-narration-source-hint');
-    if (hint) hint.textContent = isManualMode()
-      ? '手动模式：直接在此输入本页要朗读的演讲稿，可多行。'
-      : '标题和演讲稿以第一步生成的版本为准。请返回该阶段修改，自动保存后再执行内容可视化。';
-  }
+  updateStep2NarrationSourceHint(slide);
   if (narrationInput && document.activeElement !== narrationInput) {
     narrationInput.value = step2NarrationText(slide);
     autoResizeTextarea(narrationInput);

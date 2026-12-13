@@ -1,0 +1,284 @@
+/* Second-round home QA. Keep local controls on the existing Sunny Butter tokens. */
+html body:not(.workspace-open) #page-home #project-list .stitch-video-card .stitch-video-name {
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  min-block-size: 2.7em !important;
+  max-block-size: 2.7em !important;
+  line-height: 1.35 !important;
+}
+html #page-home #project-list .stitch-new-video-hint {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html #page-home #project-list .home-library-empty-state {
+  grid-column: 1 / -1;
+  padding: 18px 22px;
+  border: 1px solid var(--sb-line);
+  border-radius: var(--sb-radius-card, 14px);
+  background: var(--sb-surface);
+}
+html #page-home #project-list .home-library-empty-state h3 { margin: 0; font-size: 1rem; }
+html #page-home #project-list .home-library-empty-state p { margin: 6px 0 0; color: var(--sb-ink-2); }
+html #page-home #project-list .home-library-empty-state button { margin-top: 12px !important; }
+html #page-home #project-list .home-library-navigation.has-bulk-actions .home-library-navigation-body {
+  box-sizing: border-box;
+  min-block-size: 0 !important;
+  overflow-y: auto !important;
+  padding-block-end: 20px !important;
+  scroll-padding-block-end: 16px;
+  scrollbar-gutter: stable;
+}
+html #page-home #project-list .home-library-navigation.has-bulk-actions > .home-library-navigation-footer {
+  position: static !important;
+  flex: 0 0 auto !important;
+}
+html #page-home #project-list .library-bulk-card-check {
+  inline-size: 24px !important;
+  block-size: 24px !important;
+  border-color: var(--sb-ink-2) !important;
+  border-width: 1.5px !important;
+  background: var(--sb-surface, #fff) !important;
+}
+html body:not(.workspace-open) #page-home #project-list .library-bulk-checkbox {
+  box-sizing: border-box;
+  width: 22px !important;
+  height: 22px !important;
+  min-width: 22px !important;
+  flex: 0 0 22px !important;
+}
+html #page-home #project-list .is-bulk-selected .library-bulk-card-check {
+  border-color: var(--sb-primary) !important;
+  background: var(--sb-primary-container) !important;
+}
+html #page-home #project-list :is(.stitch-course-header, .stitch-chapter-header).is-inline-renaming .home-inline-rename-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--sb-ink-2);
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+html #page-home #project-list :is(.stitch-course-header, .stitch-chapter-header).is-inline-renaming {
+  min-block-size: 52px !important;
+}
+html body:has(#modal-edit-project) #modal-edit-project > .modal-content :is(#btn-edit-cancel, #btn-edit-submit) {
+  box-sizing: border-box;
+  min-height: 36px !important;
+  height: 36px !important;
+  padding: 0 16px !important;
+  margin: 0 !important;
+  align-self: center;
+}
+html #modal-edit-project .home-edit-project-status:empty, .home-agent-copy-status:empty { display: none; }
+html #modal-edit-project .home-edit-project-status {
+  margin-block: 0 12px;
+  font-size: 13px;
+  color: var(--sb-error, #9b3029);
+}
+html #modal-create .project-profile-destination {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: var(--sb-radius-control, 12px);
+  background: var(--sb-tertiary-container);
+  color: var(--sb-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+html #modal-create label.project-profile-card-option {
+  position: relative;
+  align-content: center;
+  margin: 0 !important;
+}
+html #modal-create .project-profile-choice-input {
+  position: absolute;
+  inline-size: 1px !important;
+  block-size: 1px !important;
+  opacity: 0;
+  clip-path: inset(50%);
+}
+html #modal-create .project-profile-card-option:has(input:focus-visible) {
+  outline: 2px solid var(--sb-primary);
+  outline-offset: 2px;
+}
+html #modal-create #create-target-duration-section .ppt-select-menu[data-select-menu-for="input-project-target-duration"] {
+  min-inline-size: 0;
+  width: 100%;
+}
+html header.app-header #account-picker-menu {
+  inline-size: clamp(224px, 30vw, 320px) !important;
+  max-inline-size: calc(100vw - 32px) !important;
+  left: auto;
+  right: 0;
+}
+html header.app-header #account-picker-menu .account-picker-option-copy,
+html header.app-header #account-picker-menu .account-picker-option-copy strong {
+  white-space: normal !important;
+  text-overflow: clip !important;
+  overflow: visible !important;
+  overflow-wrap: anywhere;
+}
+html header.app-header #btn-config-export {
+  position: relative;
+  column-gap: 4px !important;
+}
+html header.app-header .home-config-export-badge {
+  border-radius: 4px;
+  background: var(--sb-tertiary-container);
+  color: var(--sb-primary);
+  padding: 1px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+html header.app-header .home-config-export-warning {
+  display: none;
+  position: absolute;
+  z-index: 2000;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  inline-size: 232px;
+  max-inline-size: calc(100vw - 32px);
+  padding: 8px 10px;
+  border: 1px solid var(--sb-line);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px #241e1018;
+  white-space: normal;
+  text-align: left;
+  color: var(--sb-ink);
+  background: var(--sb-surface, #fff);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  pointer-events: none;
+}
+html header.app-header #btn-config-export:is(:hover, :focus-visible) .home-config-export-warning { display: block; }
+html #modal-confirm #confirm-message { white-space: pre-line; overflow-wrap: anywhere; }
+html #agent-token-dialog .home-agent-token-hint,
+html #agent-token-dialog .home-agent-copy-status {
+  color: var(--sb-ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+html #agent-token-dialog .home-agent-token-hint {
+  margin-block: 0;
+  padding: 9px 12px;
+  background: var(--sb-tertiary-container);
+  border-radius: var(--sb-radius-control, 12px);
+}
+html #modal-creation-config-management .home-model-binding-note:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block-start: 12px;
+  color: var(--sb-ink-2);
+  font-size: 13px;
+}
+html #modal-creation-config-management .creation-config-image-style-copy {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+html #modal-creation-config-management .home-image-style-selected {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sb-primary);
+  background: var(--sb-tertiary-container);
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+html #modal-creation-config-management .home-reference-policy-heading {
+  margin: 18px 0 7px;
+  font-size: 13px;
+  color: var(--sb-ink);
+}
+html body:has(#modal-creation-config-management) #modal-creation-config-management :is(.creation-config-output-options, .creation-config-options-row) > .creation-config-check.creation-config-check {
+  gap: 7px !important;
+  padding-inline: 10px !important;
+}
+html #modal-creation-config-management .home-prompt-heading-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+html #modal-creation-config-management .home-prompt-expanded textarea {
+  min-height: 0 !important;
+  height: clamp(138px, 27vh, 235px) !important;
+}
+html #modal-creation-config-management .creation-config-json-editor textarea {
+  font-family: ui-monospace, Consolas, monospace !important;
+  font-weight: 400 !important;
+  scroll-margin-block: 12px;
+}
+html #modal-creation-config-management #creation-config-package-list .home-package-edit-by-name {
+  display: block !important;
+  width: 100%;
+  min-height: 28px !important;
+  margin: 0 !important;
+  padding: 0 4px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--sb-ink) !important;
+  text-align: left !important;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.3;
+  font-size: 13px !important;
+  font-weight: 600;
+}
+html #modal-creation-config-management #creation-config-package-list .home-package-edit-by-name:is(:hover, [aria-pressed="true"]) {
+  background: var(--sb-tertiary-container) !important;
+  color: var(--sb-primary) !important;
+}
+html #modal-model-management #model-library-list .model-library-card-heading strong {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+html :is(#modal-model-management, #modal-creation-config-style) .home-localized-file-source {
+  display: none !important;
+}
+html :is(#modal-model-management, #modal-creation-config-style) .home-file-input-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 36px;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--sb-line);
+  border-radius: var(--sb-radius-control, 12px);
+  background: var(--sb-surface, #fff);
+}
+html :is(#modal-model-management, #modal-creation-config-style) .home-file-input-status {
+  font-size: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--sb-ink-2);
+}
+html #modal-creation-config-style .home-style-reference-jump { justify-self: start; }
+html #modal-creation-config-style .creation-config-style-body,
+html #modal-creation-config-management #creation-config-editor-scroll,
+html #modal-model-management .config-editor-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sb-ink-3, #8d8375) var(--sb-surface-low);
+  scrollbar-gutter: stable;
+}
+@media (max-height: 735px) {
+  html #modal-creation-config-style .creation-config-style-body { gap: 9px; padding: 15px 22px; }
+  html #modal-creation-config-style .creation-config-style-body textarea {
+    min-height: 80px !important;
+    height: 90px !important;
+  }
+}

@@ -9,6 +9,7 @@ let narrationData = null;
 // 那是切换项目后把 A 项目旁白 PUT 到 B 项目（并误清 B 音频确认）的根源。
 // 归属由 loadStep6Data/initStep6Narration 绑定，随 resetStep6ProjectState 清空。
 let narrationProjectScope = null;
+const step6LocallyEditedSlides = new Set();
 
 function bindStep6ProjectScope(projectId, sessionVersion) {
   narrationProjectScope = { projectId, sessionVersion };
@@ -23,6 +24,11 @@ function resetStep6ProjectState() {
   state.step6AutoSavePromise = null;
   narrationData = null;
   narrationProjectScope = null;
+  step6LocallyEditedSlides.clear();
+  const status = document.getElementById('step6-autosave-status');
+  const lane = document.getElementById('step6-async-feedback');
+  if (status && lane) { lane.appendChild(status); status.textContent = ''; }
+  setStep6NextState('打开项目后检查音频。');
 }
 window.resetStep6ProjectState = resetStep6ProjectState;
 // 供工作区导航在切换/退出项目前冲刷防抖窗口内的旁白编辑。
@@ -232,9 +238,82 @@ function normalizeStep6Data() {
   }
 }
 
+function installStep6WorkspaceFeedback() {
+  const header = document.querySelector('#step-panel-6 .step6-compact-header');
+  const strip = header?.querySelector('.step6-header-actions');
+  if (!header || !strip) return;
+  if (!header.querySelector('.step6-primary-actions')) {
+    const actions = document.createElement('div');
+    actions.className = 'step6-primary-actions';
+    for (const id of ['step6-btn-save-and-tts', 'step6-btn-audio-confirm-next']) {
+      const button = document.getElementById(id);
+      if (button) actions.appendChild(button);
+    }
+    header.appendChild(actions);
+  }
+  if (typeof installMidlateToolstrip === 'function') {
+    installMidlateToolstrip(header, 'step6-tools');
+  }
+  if (!document.getElementById('step6-async-feedback')) {
+    const lane = document.createElement('div');
+    lane.id = 'step6-async-feedback';
+    const savedStatus = document.getElementById('step6-autosave-status');
+    if (savedStatus) {
+      savedStatus.setAttribute('role', 'status');
+      lane.appendChild(savedStatus);
+    }
+    const nextStatus = document.createElement('p');
+    nextStatus.id = 'step6-next-status';
+    nextStatus.className = 'midlate-context-status';
+    nextStatus.setAttribute('role', 'status');
+    nextStatus.hidden = true;
+    header.parentElement.insertBefore(lane, document.getElementById('step7-empty-state'));
+    lane.after(nextStatus);
+    document.getElementById('step6-btn-audio-confirm-next')
+      ?.setAttribute('aria-describedby', nextStatus.id);
+  }
+}
+
+function setStep6NextState(reason = '') {
+  const status = document.getElementById('step6-next-status');
+  if (status) { status.textContent = reason; status.hidden = !reason; }
+  const next = document.getElementById('step6-btn-audio-confirm-next');
+  if (next) {
+    next.dataset.inputBlocked = reason ? 'true' : 'false';
+    next.disabled = Boolean(reason) || next.dataset.generationBusy === 'true';
+  }
+}
+
+function showStep6AudioReadiness(audioStatus) {
+  if (!narrationData?.slides?.length) {
+    setStep6NextState('请先准备各页旁白，再生成音频。');
+    return;
+  }
+  const listed = new Map((audioStatus?.slides || []).map(item => [item.slide_id, item]));
+  const unmet = narrationData.slides
+    .map((slide, index) => {
+      const audio = listed.get(slide.slide_id);
+      return !audio?.complete || step6LocallyEditedSlides.has(slide.slide_id) ? index + 1 : null;
+    })
+    .filter(Boolean);
+  if (audioStatus?.complete !== true || unmet.length) {
+    const location = unmet.length ? '第 ' + unmet.slice(0, 4).join('、')
+      + (unmet.length > 4 ? ' 等 ' + unmet.length : '') + ' 页' : '部分页面';
+    setStep6NextState(location + '音频未就绪。请生成或更新，再逐页试听。');
+  } else if (state.currentProject?.step_status?.['7'] === 'pending_reconfirmation') {
+    setStep6NextState('音频已变更。请先更新音频，再进入勾画标注。');
+  } else {
+    setStep6NextState('');
+  }
+}
+
 function renderStep6Workspace() {
   const container = document.getElementById('step6-beats-list');
   if (!container) return;
+  installStep6WorkspaceFeedback();
+  const saveStatus = document.getElementById('step6-autosave-status');
+  const defaultLane = document.getElementById('step6-async-feedback');
+  if (saveStatus && defaultLane) defaultLane.appendChild(saveStatus);
   container.innerHTML = '';
 
   if (!narrationData?.slides?.length) {
@@ -277,6 +356,10 @@ function renderStep6Workspace() {
       const textarea = row.querySelector('textarea');
       textarea.addEventListener('input', (event) => {
         autoResizeNarrationTextarea(event.target);
+        const saveStatus = document.getElementById('step6-autosave-status');
+        if (saveStatus && !slideRow.contains(saveStatus)) {
+          slideRow.querySelector('.step6-slide-heading')?.appendChild(saveStatus);
+        }
         updateNarrationBeatText(slideIndex, beatIndex, event.target.value);
       });
       beatsContainer.appendChild(row);
@@ -304,6 +387,17 @@ function _resizeNarrationTextarea(textarea) {
 function updateNarrationBeatText(slideIndex, beatIndex, val) {
   const slide = narrationData.slides[slideIndex];
   if (slide && slide.beats[beatIndex]) {
+    if (String(slide.beats[beatIndex].tts_text || '').trim() !== String(val).trim()) {
+      step6LocallyEditedSlides.add(slide.slide_id);
+      const card = [...document.querySelectorAll('.step6-slide-row')]
+        .find(row => row.dataset.slideId === slide.slide_id);
+      if (card?.querySelector('.step6-slide-audio.has-audio')) {
+        renderStep7SlideState(card.querySelector('.step6-slide-state'), slide.slide_id, {
+          audio_exists: true, stale: true,
+        });
+      }
+      setStep6NextState('第 ' + (slideIndex + 1) + ' 页旁白已修改；试听前请更新音频。');
+    }
     syncStep6BeatText(slide.beats[beatIndex], val);
     scheduleStep6Autosave();
   }
@@ -408,6 +502,9 @@ async function saveStep6Narration(options = {}) {
         updateStep6AutosaveStatus('已自动保存');
         if (!silent) showToast('🎉 演讲稿修改保存成功！');
         refreshCurrentProjectStatus(6).catch(() => {});
+        if (document.querySelector('#page-workspace .step-item.active[data-step="6"]')) {
+          void loadStep7Data().catch(() => {});
+        }
       }
       return true;
     }
@@ -495,7 +592,7 @@ function renderStep7SlideState(stateBadge, slideId, audio) {
     setUiTaskState(stateBadge, 'running', '生成中');
     return;
   }
-  if (audio?.audio_exists && !audio?.stale) {
+  if (audio?.audio_exists && audio?.complete === true && !audio?.stale && !step6LocallyEditedSlides.has(slideId)) {
     stateBadge.hidden = false;
     stateBadge.classList.add('is-done');
     setUiTaskState(stateBadge, 'done', '已完成');
@@ -503,10 +600,14 @@ function renderStep7SlideState(stateBadge, slideId, audio) {
   }
   stateBadge.hidden = false;
   stateBadge.classList.add('is-pending');
-  setUiTaskState(stateBadge, 'pending', '待生成');
+  const label = audio?.audio_exists
+    ? (audio.stale || step6LocallyEditedSlides.has(slideId) ? '旧音频 · 待更新' : '已有音频 · 请试听后确认')
+    : '待生成';
+  setUiTaskState(stateBadge, 'pending', label);
   stateBadge.title = audio?.voice_config_stale
     ? '语音配置已变更，需重新生成'
-    : audio?.stale ? '旁白已修改，需重新生成' : '音频尚未生成';
+    : audio?.stale || step6LocallyEditedSlides.has(slideId) ? '旁白已修改，需更新音频'
+      : audio?.audio_exists ? '可试听已有音频；生成完整音频后才可继续' : '音频尚未生成';
 }
 
 // 清空全部音频槽位（仅在确需整体重置时调用；轮询刷新禁止整体清空重建）。
@@ -529,11 +630,11 @@ async function loadStep7Data() {
   const step7Status = state.currentProject?.step_status?.['7'] || 'pending';
   const stepAllowsAudio = ['in_progress', 'completed', 'pending_reconfirmation'].includes(step7Status);
 
-  // 确认按钮常驻可点，未就绪时在点击处 Toast 提示，不在标题栏挂提示文字。
   synthButton.style.display = stepAllowsAudio ? 'inline-flex' : 'none';
   if (forceAllButton) forceAllButton.style.display = stepAllowsAudio ? 'inline-flex' : 'none';
 
   if (!narrationData?.slides?.length) {
+    showStep6AudioReadiness(null);
     emptyState.style.display = 'block';
     emptyState.innerText = '尚未生成音频。先准备旁白，再点击“生成音频”。';
     return;
@@ -546,6 +647,7 @@ async function loadStep7Data() {
   // 音频槽位按通用 slide_id 匹配（slide_001 等跨项目同名）：A 项目的音频状态
   // 响应迟到时若不守卫，会渲染进当前项目（B）的槽位。
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  showStep6AudioReadiness(audioStatus);
   const hasExistingAudio = (audioStatus.slides || []).some(item => item?.audio_exists);
   const canLoadAudio = stepAllowsAudio || hasExistingAudio || (audioStatus.active_slide_ids || []).length > 0;
   synthButton.style.display = canLoadAudio ? 'inline-flex' : 'none';
@@ -568,7 +670,7 @@ async function loadStep7Data() {
     const stateBadge = slot.closest('.step6-slide-row')?.querySelector('.step6-slide-state');
     renderStep7SlideState(stateBadge, img.slide_id, audio);
     const busy = audio?.generating || step7ActiveTtsSlides.has(img.slide_id);
-    const target = audio?.audio_exists && !audio?.stale && !busy ? 'audio' : (busy ? 'busy' : 'pending');
+    const target = audio?.audio_exists && !busy ? 'audio' : (busy ? 'busy' : 'pending');
     // 合成任务轮询每 2 秒进入本函数：槽位 DOM 只在状态切换时重建。
     // 无条件清空重建会让 <audio> 播放器与骨架屏每轮销毁重现，页面高度
     // 反复塌陷回流、动画重启，表现为整页抽搐。
@@ -589,27 +691,12 @@ async function loadStep7Data() {
     slot.dataset.step7Rendered = target;
   });
 
-  const allAudioComplete = audioStatus.complete === true;
-  // 确认按钮常驻可点：未就绪时点击给出 Toast 提示（验收 2026-10-06：标题栏不再挂提示文字）。
-  if (!allAudioComplete) {
-    // Each slide already shows its actionable audio state.  Do not repeat a
-    // long, non-actionable missing-slide list above the editor.
-    emptyState.style.display = 'none';
-    emptyState.innerText = '';
-  } else if (step7Status === 'pending_reconfirmation') {
-    emptyState.style.display = 'none';
-    emptyState.innerText = '';
-  } else {
-    emptyState.style.display = 'none';
-    // 命名统一为「进入勾画标注」（UI 审查第四轮：进入类按钮不带「确认」）。
-    // 音频未就绪时由后端门控拦截，完整语义保留在按钮 title 上。
-    const confirmLabel = document.getElementById('step6-audio-confirm-label');
-    confirmLabel.innerText = '进入勾画标注';
-    const confirmBtn = document.getElementById('step6-btn-audio-confirm-next');
-    if (confirmBtn) confirmBtn.title = state.currentProject.audio_confirmed
-      ? '进入勾画标注'
-      : '确认当前音频已就绪，进入勾画标注步骤；勾画标注默认不需要，可跳过';
-  }
+  emptyState.style.display = 'none';
+  emptyState.innerText = '';
+  const confirmBtn = document.getElementById('step6-btn-audio-confirm-next');
+  if (confirmBtn) confirmBtn.title = state.currentProject.audio_confirmed
+    ? '进入勾画标注'
+    : '确认当前音频后进入可选的勾画标注步骤';
 }
 
 async function runStep7TTS(options = {}) {
@@ -628,6 +715,7 @@ async function runStep7TTS(options = {}) {
   synthButton.disabled = true;
   saveAndTtsButton.disabled = true;
   if (forceAllButton) forceAllButton.disabled = true;
+  confirmButton.dataset.generationBusy = 'true';
   confirmButton.disabled = true;
   document.querySelectorAll('.step6-generate-slide').forEach(button => { button.disabled = true; });
 
@@ -701,6 +789,8 @@ async function runStep7TTS(options = {}) {
     }
 
     if (finalJob.status === 'completed') {
+      if (targetSlideId) step6LocallyEditedSlides.delete(targetSlideId);
+      else step6LocallyEditedSlides.clear();
       await refreshCurrentProjectStatus(6);
       await loadStep7Data();
       return true;
@@ -727,7 +817,8 @@ async function runStep7TTS(options = {}) {
     if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
     synthButton.disabled = false;
     saveAndTtsButton.disabled = false;
-    confirmButton.disabled = false;
+    delete confirmButton.dataset.generationBusy;
+    confirmButton.disabled = confirmButton.dataset.inputBlocked === 'true';
     if (forceAllButton) forceAllButton.disabled = false;
     document.querySelectorAll('.step6-generate-slide').forEach(button => { button.disabled = false; });
     }
@@ -741,6 +832,7 @@ async function confirmForceRegenerateAllTTS() {
       '将忽略现有音频缓存，重新合成所有页面。新音频生成成功后才会替换旧文件，合成失败时仍保留旧文件。',
       () => resolve(true),
       () => resolve(false),
+      { confirm: '重新生成全部音频' },
     );
   });
   if (!confirmed) return false;
@@ -759,6 +851,7 @@ async function confirmStep7Audio() {
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return false;
   const confirmButton = document.getElementById('step6-btn-audio-confirm-next');
+  if (confirmButton?.disabled) return false;
   if (!narrationData?.slides?.length) {
     showToast('请先准备旁白并生成音频');
     return false;
@@ -769,12 +862,12 @@ async function confirmStep7Audio() {
     const audioStatus = await API.get(`/api/projects/${projectId}/steps/7/audio-status`);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return false;
     if (audioStatus?.complete !== true) {
-      showToast('请先生成全部页面音频，并逐页试听');
+      showStep6AudioReadiness(audioStatus);
       return false;
     }
     const step7Status = state.currentProject?.step_status?.['7'] || 'pending';
     if (step7Status === 'pending_reconfirmation') {
-      showToast('音频已变更，请先重新生成后再确认');
+      showStep6AudioReadiness(audioStatus);
       return false;
     }
     const res = await API.post(`/api/projects/${projectId}/steps/7/confirm`, {});
@@ -790,7 +883,7 @@ async function confirmStep7Audio() {
     }
     return false;
   } finally {
-    confirmButton.disabled = false;
+    confirmButton.disabled = confirmButton.dataset.inputBlocked === 'true' || confirmButton.dataset.generationBusy === 'true';
   }
   return false;
 }

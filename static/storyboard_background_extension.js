@@ -94,7 +94,7 @@
           <button id="btn-storyboard-bg-x" class="storyboard-bg-close" type="button" aria-label="关闭"><span aria-hidden="true">×</span></button>
         </header>
         <div class="storyboard-bg-body">
-          <div class="storyboard-bg-column">
+          <div class="storyboard-bg-column storyboard-bg-options">
             <section class="storyboard-bg-section">
               <h4 class="storyboard-bg-section-title">1. 选择背景类型</h4>
               <div class="storyboard-bg-choice-grid">
@@ -121,7 +121,7 @@
                   <label class="storyboard-bg-choice" data-fit-card="cover"><input type="radio" name="storyboard-bg-fit-choice" value="cover"><span class="storyboard-bg-choice-icon">▣</span><strong>铺满画面</strong><small>等比放大铺满整个画布，超出边缘会被裁剪</small></label>
                   <label class="storyboard-bg-choice" data-fit-card="contain"><input type="radio" name="storyboard-bg-fit-choice" value="contain"><span class="storyboard-bg-choice-icon">▭</span><strong>完整显示</strong><small>完整显示图片，留白区域使用背景色补齐</small></label>
                 </div>
-                <select id="storyboard-bg-fit" hidden><option value="cover">铺满画面</option><option value="contain">完整显示</option></select>
+                <input id="storyboard-bg-fit" type="hidden" value="cover">
               </section>
               <section class="storyboard-bg-section">
                 <h4 class="storyboard-bg-section-title">3. 上传背景图片</h4>
@@ -132,7 +132,7 @@
               </section>
             </div>
           </div>
-          <div class="storyboard-bg-column">
+          <div class="storyboard-bg-column storyboard-bg-preview-column">
             <h4 class="storyboard-bg-preview-title">效果预览</h4>
             <span class="storyboard-bg-preview-meta">${canvasAspectLabel()} 预览</span>
             <div id="storyboard-bg-preview" class="storyboard-bg-preview"></div>
@@ -143,7 +143,11 @@
       </div>`;
     document.body.appendChild(modal);
 
-    const close = () => { modal.style.display = 'none'; };
+    const close = () => {
+      if (modal.dataset.previewObjectUrl) URL.revokeObjectURL(modal.dataset.previewObjectUrl);
+      modal.dataset.previewObjectUrl = '';
+      modal.style.display = 'none';
+    };
     modal.addEventListener('click', event => { if (event.target === modal) close(); });
     modal.querySelector('#btn-storyboard-bg-cancel').addEventListener('click', close);
     modal.querySelector('#btn-storyboard-bg-x').addEventListener('click', close);
@@ -221,10 +225,10 @@
     const color = normalizedColor();
     const preview = modal.querySelector('#storyboard-bg-preview');
     const imageUrl = modal.dataset.previewObjectUrl || background?.image_url || modal.dataset.imageUrl || '';
-    const red = parseInt(color.slice(1, 3), 16);
-    const green = parseInt(color.slice(3, 5), 16);
-    const blue = parseInt(color.slice(5, 7), 16);
-    preview.style.color = ((red * 299 + green * 587 + blue * 114) / 1000) > 155 ? '#344054' : '#FFFFFF';
+    const components = [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16) / 255);
+    const [r, g, b] = components.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4);
+    const luminance = .2126 * r + .7152 * g + .0722 * b;
+    preview.style.color = luminance > .179 ? '#000000' : '#FFFFFF';
     modal.querySelectorAll('[data-fit-card]').forEach(card => {
       const active = card.dataset.fitCard === fit;
       card.classList.toggle('active', active);
@@ -245,6 +249,8 @@
     if (!projectId) return toast('请先打开项目。');
     const modal = ensureModal();
     modal.dataset.projectId = String(projectId);
+    if (modal.dataset.previewObjectUrl) URL.revokeObjectURL(modal.dataset.previewObjectUrl);
+    modal.dataset.previewObjectUrl = '';
     modal.style.display = 'flex';
     try {
       const result = await apiGet(`/api/projects/${encodeURIComponent(projectId)}/storyboard-background`);

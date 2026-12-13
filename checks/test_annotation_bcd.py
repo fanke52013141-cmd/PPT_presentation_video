@@ -73,3 +73,28 @@ def test_explicit_group_can_bind_blank_handwritten_region(tmp_path):
     assert target_ready_times(tmp_path, [item], (1920, 1080))[item.annotation_id] == pytest.approx(1.4)
     bad = replace(item, target=replace(item.target, mask_group_ids=("deleted",)))
     assert target_ready_times(tmp_path, [bad], (1920, 1080))[item.annotation_id] is None
+
+
+def test_freehand_audio_range_on_blank_background_has_no_reveal_dependency(tmp_path):
+    import json
+    from PIL import Image, ImageDraw
+
+    original = _item(beat_id=None, trigger="manual", manual_start=3, draw=2, hold="slide_end", exit=0)
+    freehand = replace(original, target=replace(original.target, path_points=((100, 220), (350, 220))),
+                       timing=replace(original.timing, time_reference="audio", manual_end_sec=5))
+    canvas = (420, 300)
+    image = Image.new("RGBA", canvas)
+    ImageDraw.Draw(image).rectangle((100, 80, 350, 150), fill=(0, 0, 0, 255))
+    image.save(tmp_path / "body.png")
+    (tmp_path / "scene.json").write_text(json.dumps({"layers": [
+        {"id": "body_layer", "target_group_id": "body", "asset": "body.png"},
+    ]}))
+    (tmp_path / "animation_timeline.json").write_text(json.dumps({"events": [
+        {"target": "body_layer", "action": "fade_in", "at": 4, "duration": .4},
+    ]}))
+    assert target_ready_times(tmp_path, [freehand], canvas)[freehand.annotation_id] == 0.0
+    assert target_ready_times(tmp_path, [original], canvas)[original.annotation_id] is None
+    explicit = replace(freehand, target=replace(freehand.target, mask_group_ids=("body",)))
+    assert target_ready_times(tmp_path, [explicit], canvas)[explicit.annotation_id] == pytest.approx(4.4)
+    (tmp_path / "body.png").unlink()
+    assert target_ready_times(tmp_path, [freehand], canvas)[freehand.annotation_id] is None

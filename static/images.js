@@ -68,6 +68,7 @@ function normalizeStep3ToolbarOrder() {
   const order = [
     'step3-btn-prompt-settings',
     'step3-btn-style',
+    'step3-btn-image-style-panel',
     'step3-btn-ip-character',
     'step3-btn-background-settings',
     'step3-batch-upload-label',
@@ -96,7 +97,11 @@ function updateStep3BatchButton() {
     stop.disabled = step3BatchStopRequested || !step3BatchJobId;
     stop.textContent = step3BatchStopRequested ? '正在停止…' : '停止后续排队';
   }
-  const hasSlides = step3ImageOrder.length > 0;
+  const hasSlides = step3ImageOrder.length > 0 && step3LoadState !== 'loading' && step3LoadState !== 'error';
+  ['step3-btn-batch-generate', 'step3-batch-upload-label', 'step3-btn-copy-prompts', 'step3-btn-download-all-images', 'step3-btn-delete-all-images'].forEach(id => {
+    const control = document.getElementById(id);
+    if (control) control.hidden = !hasSlides;
+  });
   const generationInProgress = step3BatchGenerating || step3GeneratingSlides.size > 0;
   const uploadInProgress = step3UploadingSlides.size > 0;
   setDisabledReason(button, !hasSlides || step3BatchGenerating || generationInProgress || uploadInProgress);
@@ -109,6 +114,8 @@ function updateStep3BatchButton() {
   if (deleteAllButton) {
     setDisabledReason(deleteAllButton, generationInProgress || uploadInProgress || !step3ImageOrder.some(item => item.exists));
     ensureStep3BatchDownloadButton(deleteAllButton);
+    const download = document.getElementById('step3-btn-download-all-images');
+    if (download) download.hidden = !hasSlides;
   }
   button.innerHTML = step3BatchGenerating
     ? `<span class="step3-button-spinner" aria-hidden="true"></span> 批量生图中 ${step3BatchCompleted}/${step3BatchTotal}`
@@ -329,7 +336,7 @@ function renderStep3Grid() {
     const statusDone = !statusBusy && img.exists && provenanceReady;
     const statusClass = statusBusy ? 'is-generating' : (statusDone ? 'is-done' : 'is-pending');
     const imageConfirmed = state.currentProject?.step_status?.['4'] === 'completed';
-    const statusLabel = statusBusy ? (isQueued || isUploadQueued ? '排队中' : isUploading ? '上传中' : '生成中') : (statusDone ? imageConfirmed ? '完成' : '已生成' : '待生成');
+    const statusLabel = statusBusy ? (isQueued || isUploadQueued ? '排队中' : isUploading ? '上传中' : '生成中') : (statusDone ? imageConfirmed ? '完成' : '已有图片' : img.exists ? '待更新' : '待生成');
     const statusTitle = !statusBusy && img.exists && !provenanceReady ? '图片来源已过期，需重新生成或上传' : '';
     const previewHtml = isCurrentUploading
       ? step3GeneratingPreviewHtml('上传中', '正在处理并裁剪这张图片...')
@@ -341,10 +348,10 @@ function renderStep3Grid() {
       ? step3GeneratingPreviewHtml('排队中', '等待上一张生成完成...')
       : img.exists
       ? `<img src="${escHtml(img.url)}" style="width: 100%; height: 100%; object-fit: contain; display: block;" alt="${escHtml(slideTitle)}">`
-      : `<div style="width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.3rem; color: #888; background: #fffdf5;">
-           <svg class="icon" viewBox="0 0 24 24" style="width: 20px; height: 20px; color: #aaa;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"></path></svg>
-           <span style="font-size: 0.75rem; font-weight: 500;">暂无图片，点击上传/生成</span>
-         </div>`;
+      : `<button type="button" class="step3-empty-image-upload" aria-label="上传第 ${idx + 1} 页图片">
+           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"></path></svg>
+           <span>上传本页图片</span>
+         </button>`;
 
     const previous = previousCards.get(String(img.slide_id));
     const previewKey = JSON.stringify([previewHtml, geometry.aspectRatio]);
@@ -372,7 +379,7 @@ function renderStep3Grid() {
           <span class="step3-card-status ${statusClass} ui-task-state" role="status" aria-live="polite" aria-busy="${statusBusy}" data-task-state="${statusBusy ? isQueued || isUploadQueued ? 'queued' : 'running' : statusDone ? 'done' : 'pending'}"${statusTitle ? ` title="${escHtml(statusTitle)}"` : ''}>${statusLabel}</span>
         </div>
         <div class="step3-card-actions">
-          <button class="danger step3-card-action step3-delete-action" data-slide-id="${escHtml(img.slide_id)}" ${isBusy ? 'disabled' : ''}>删除</button>
+          ${img.exists ? `<button type="button" class="danger step3-card-action step3-delete-action" data-slide-id="${escHtml(img.slide_id)}" ${isBusy ? 'disabled' : ''}>删除</button>` : ''}
           <label class="btn secondary step3-card-action step3-upload-action ${isBusy ? 'is-disabled' : ''}">
             ${isUploading ? '上传中' : '上传'}
             <input class="step3-upload-input" data-slide-id="${escHtml(img.slide_id)}" type="file" accept="image/*" ${isBusy ? 'disabled' : ''} style="display: none;">
@@ -393,6 +400,11 @@ function renderStep3Grid() {
     `;
     if (previous?.dataset.previewKey === previewKey) {
       card.querySelector('.img-preview-container').replaceWith(previous.querySelector('.img-preview-container'));
+    }
+    const emptyUpload = card.querySelector('.step3-empty-image-upload');
+    if (emptyUpload && !emptyUpload.dataset.bound) {
+      emptyUpload.dataset.bound = 'true';
+      emptyUpload.addEventListener('click', event => event.currentTarget.closest('.step3-image-card')?.querySelector('.step3-upload-input')?.click());
     }
     const dragHandle = card.querySelector('.slide-drag-handle');
     card.querySelector('.step3-ai-action')?.addEventListener('click', (event) => {
@@ -489,7 +501,94 @@ async function reorderStep3Images(draggedIdx, targetIdx) {
   }
 }
 
+function prepareStep3ImageEditor() {
+  const original = document.getElementById('step3-prompt-input');
+  const box = document.getElementById('step3-preview-box');
+  if (!original || document.getElementById('step3-prompt-additions')) return;
+  const heading = original.previousElementSibling;
+  const additions = document.createElement('textarea');
+  additions.id = 'step3-prompt-additions';
+  additions.rows = 4;
+  additions.placeholder = '例如：增大标题字号，保留插图和颜色。';
+  additions.setAttribute('aria-describedby', 'step3-prompt-additions-help');
+  const hint = document.createElement('p');
+  hint.id = 'step3-prompt-additions-help';
+  hint.className = 'step3-help-copy';
+  hint.textContent = '系统会保留本页提示词，并附加这次的修改要求。';
+  const details = document.createElement('details');
+  details.id = 'step3-prompt-details';
+  details.className = 'early-prompt-section';
+  details.innerHTML = '<summary>查看或编辑完整提示词</summary>';
+  heading.querySelector('label').htmlFor = additions.id;
+  heading.querySelector('label').textContent = '本次修改要求（可选）';
+  original.before(additions, hint, details);
+  original.setAttribute('aria-label', '完整生图提示词');
+  details.append(original);
+
+  const repair = document.createElement('div');
+  repair.id = 'step3-repair-instructions';
+  repair.hidden = true;
+  repair.innerHTML = '<p id="step3-repair-hint" role="status" aria-live="polite"></p><button id="step3-repair-clear" type="button" class="secondary" hidden>清除选区</button>';
+  box.after(repair);
+}
+
+function refreshStep3RepairControls() {
+  const wrapper = document.getElementById('step3-repair-instructions');
+  const check = document.getElementById('step3-repair-only-region');
+  const apply = document.getElementById('step3-btn-apply-candidate');
+  if (!wrapper || !apply) return;
+  const active = step3CandidateReady && !!check?.checked;
+  const img = document.querySelector('#step3-preview-box img');
+  wrapper.hidden = !active;
+  wrapper.querySelector('#step3-repair-clear').hidden = !step3RepairRegion;
+  wrapper.querySelector('#step3-repair-hint').textContent = step3RepairRegion
+    ? '已框选。可以拖动重画，或清除选区。框外保留原图。'
+    : '在候选图片上拖动，框出要替换的区域。框外保留原图。';
+  apply.disabled = !step3CandidateReady || !img?.complete || !img.naturalWidth || (active && !step3RepairRegion);
+}
+
+function renderStep3EditorPreview(url, alt, onReady = null) {
+  const box = document.getElementById('step3-preview-box');
+  if (!url) {
+    box.innerHTML = '<span class="step3-editor-preview-state">暂无图片</span>';
+    return null;
+  }
+  const img = document.createElement('img');
+  const progress = document.createElement('div');
+  progress.className = 'step3-editor-preview-state';
+  progress.setAttribute('role', 'status');
+  img.alt = alt;
+  img.hidden = true;
+  const load = () => {
+    img.hidden = true;
+    progress.hidden = false;
+    progress.textContent = '图片加载中…';
+    img.src = url;
+  };
+  img.addEventListener('load', () => {
+    img.hidden = false;
+    progress.hidden = true;
+    onReady?.();
+  });
+  img.addEventListener('error', () => {
+    img.hidden = true;
+    progress.hidden = false;
+    progress.textContent = '图片加载失败。';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'secondary';
+    retry.textContent = '重试';
+    retry.addEventListener('click', load);
+    progress.append(retry);
+    onReady?.();
+  });
+  box.replaceChildren(progress, img);
+  load();
+  return img;
+}
+
 function openStep3AI(slideId) {
+  prepareStep3ImageEditor();
   resetStep3CandidateRepair();
   state.activeSlideIndex = step3ImageOrder.findIndex(img => img.slide_id === slideId);
   step3CandidateReady = false;
@@ -503,21 +602,15 @@ function openStep3AI(slideId) {
   const slideDisplay = `第 ${state.activeSlideIndex + 1} 页${slideTitle ? ` · ${slideTitle}` : ''}`;
   document.getElementById('step3-slide-display-label').innerText = slideDisplay;
   document.getElementById('step3-prompt-input').value = pInfo ? pInfo.prompt : '';
+  document.getElementById('step3-prompt-details').open = false;
+  document.getElementById('step3-prompt-additions').value = '';
   const imgInfo = step3ImageOrder.find(img => img.slide_id === slideId);
-  const prevEl = document.getElementById('step3-preview-box');
   document.getElementById('step3-preview-label').innerText = '当前图片预览';
   document.getElementById('step3-candidate-status').style.display = 'none';
   document.getElementById('step3-btn-apply-candidate').style.display = 'none';
-  if (imgInfo && imgInfo.exists) {
-    prevEl.innerHTML = `<img src="${imgInfo.url}" alt="${slideId} 当前图片">`;
-  } else {
-    prevEl.innerHTML = '<span>暂无图片</span>';
-  }
+  renderStep3EditorPreview(imgInfo?.exists ? imgInfo.url : '', `${slideDisplay} · 当前图片`);
   document.getElementById('modal-step3-ai').style.display = 'flex';
-  const promptField = document.getElementById('step3-prompt-input');
-  promptField.focus();
-  promptField.setSelectionRange(0, 0);
-  promptField.scrollTop = 0;
+  document.getElementById('step3-prompt-additions').focus({ preventScroll: true });
 }
 
 window.openStep3AI = openStep3AI;
@@ -876,10 +969,12 @@ async function generateAllStep3Images() {
 async function generateStep3Image() {
   const projectId = state.currentProject.id;
   const slideId = document.getElementById('step3-slide-id-label').innerText;
-  const prompt = document.getElementById('step3-prompt-input').value.trim();
-  
+  const basePrompt = document.getElementById('step3-prompt-input').value.trim();
+  const userPrompt = document.getElementById('step3-prompt-additions').value.trim();
+  const prompt = [basePrompt, userPrompt ? `本次生成要求：\n${userPrompt}` : ''].filter(Boolean).join('\n\n');
+
   if (!prompt) {
-    showFieldError(document.getElementById('step3-prompt-input'), '提示词不能为空');
+    showFieldError(document.getElementById('step3-prompt-additions'), '请填写生图提示词或本次修改要求');
     return;
   }
 
@@ -912,10 +1007,10 @@ async function generateStep3Image() {
       generated = true;
       document.getElementById('step3-preview-label').innerText = 'AI 候选图片预览';
       document.getElementById('step3-candidate-status').style.display = 'inline-flex';
-      document.getElementById('step3-preview-box').innerHTML =
-        `<img src="${res.candidate_url}" alt="${slideId} AI 候选图片">`;
+      renderStep3EditorPreview(res.candidate_url, 'AI 候选图片', refreshStep3RepairControls);
       document.getElementById('step3-btn-apply-candidate').style.display = 'inline-flex';
       bindStep3CandidateRepair(res);
+      refreshStep3RepairControls();
     }
   } catch(e) {
     if (state.currentProject?.id !== projectId) return;
@@ -931,15 +1026,15 @@ async function generateStep3Image() {
       if (!generated && modalOpen && activeSlideId === slideId) {
         const image = step3ImageOrder.find(item => item.slide_id === slideId);
         document.getElementById('step3-preview-label').innerText = '当前图片预览';
-        document.getElementById('step3-preview-box').innerHTML = image?.exists
-          ? `<img src="${image.url}" alt="${slideId} 当前图片">`
-          : '<span>暂无图片</span>';
+        renderStep3EditorPreview(image?.exists ? image.url : '', '当前图片');
       }
     }
   }
 }
 
 async function applyStep3Candidate() {
+  if (!step3CandidateReady || document.getElementById('step3-btn-apply-candidate')?.disabled) return;
+  if (document.getElementById('step3-repair-only-region')?.checked && !step3RepairRegion) return;
   const projectId = state.currentProject.id;
   const repairPayload = step3RegionalRepairPayload();
   const slideId = document.getElementById('step3-slide-id-label').innerText;
@@ -991,6 +1086,8 @@ function resetStep3CandidateRepair() {
   const label = document.getElementById('step3-apply-label');
   if (label) label.textContent = '替换原图';
   document.getElementById('step3-repair-selection')?.remove();
+  const hint = document.getElementById('step3-repair-instructions');
+  if (hint) hint.hidden = true;
 }
 
 function step3RegionalRepairPayload() {
@@ -1021,20 +1118,26 @@ function bindStep3CandidateRepair(result) {
     return { x: Math.max(0, Math.min(img.naturalWidth, (event.clientX - left) / scale)),
       y: Math.max(0, Math.min(img.naturalHeight, (event.clientY - top) / scale)), left, top, scale };
   }
-  input.onchange = () => {
+  const clear = () => {
     step3RepairRegion = null;
     selection.style.display = 'none';
+    refreshStep3RepairControls();
+  };
+  const reset = document.getElementById('step3-repair-clear');
+  if (reset) reset.onclick = clear;
+  input.onchange = () => {
+    clear();
     img.style.cursor = input.checked ? 'crosshair' : '';
     img.style.touchAction = input.checked ? 'none' : '';
     const label = document.getElementById('step3-apply-label');
     if (label) label.textContent = input.checked ? '应用框选区域' : '替换原图';
-    if (input.checked) showToast('在候选图片上拖动框选区域，区域外保留原图。');
+    refreshStep3RepairControls();
   };
   img.ondragstart = () => false;
   img.onpointerdown = event => {
     if (!input.checked || (event.pointerType === 'mouse' && event.button !== 0)) return;
     start = point(event);
-    if (start) { event.preventDefault(); img.setPointerCapture(event.pointerId); }
+    if (start) { clear(); event.preventDefault(); img.setPointerCapture(event.pointerId); }
   };
   img.onpointermove = event => {
     if (!start) return;
@@ -1048,6 +1151,6 @@ function bindStep3CandidateRepair(result) {
       left: `${end.left - parent.left + region[0] * end.scale}px`, top: `${end.top - parent.top + region[1] * end.scale}px`,
       width: `${(region[2] - region[0]) * end.scale}px`, height: `${(region[3] - region[1]) * end.scale}px` });
   };
-  img.onpointerup = () => { start = null; };
-  img.onpointercancel = () => { start = null; step3RepairRegion = null; selection.style.display = 'none'; };
+  img.onpointerup = () => { start = null; refreshStep3RepairControls(); };
+  img.onpointercancel = () => { start = null; clear(); };
 }

@@ -4,7 +4,10 @@ manual 不重排、越界 needs_review、确定性哈希。"""
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -73,7 +76,7 @@ def _mk(annotation_id, target, anchor, style, timing, content):
     )
 
 
-def _build(items, beat_times=None, slide_duration=SLIDE_DURATION, canvas=(1920, 1080)):
+def _build(items, beat_times=None, slide_duration=SLIDE_DURATION, canvas=(1920, 1080), **kwargs):
     return build_annotation_timeline(
         slide_id="slide_001",
         items=items,
@@ -84,6 +87,7 @@ def _build(items, beat_times=None, slide_duration=SLIDE_DURATION, canvas=(1920, 
         narration_hash="b" * 64,
         audio_hash="c" * 64,
         confirmed_input_hashes={},
+        **kwargs,
     )
 
 
@@ -197,6 +201,86 @@ def test_manual_timing_not_rescheduled():
     assert by_id["ann_002"]["start_sec"] == 1.2
     assert by_id["ann_002"]["timing_source"] == "manual"
     assert by_id["ann_002"]["scheduling_note"] == ""
+
+
+def _audio_range(start, end, *, strokes=()):
+    item = _item(beat_id=None, trigger="manual", manual_start=start, draw=end - start, hold="slide_end", exit=0)
+    item = replace(item, timing=replace(item.timing, time_reference="audio", manual_end_sec=end))
+    return _with_strokes(item, strokes)
+
+
+def test_selected_audio_interval_maps_once_and_stays_until_flip():
+    strokes = (
+        {"points": [[100, 100], [170, 100]], "start_offset_sec": 0.0},
+        {"points": [[100, 105], [170, 105]], "start_offset_sec": 0.06},
+    )
+    payload, issues = _build(
+        [_audio_range(3, 5, strokes=strokes)], beat_times={}, require_precise=True,
+        audio_duration_sec=8.0, audio_start_sec=0.5, slide_duration=9.0,
+    )
+    assert issues == []
+    event, = payload["events"]
+    assert event["beat_id"] is None and event["timing_source"] == "manual"
+    assert (event["start_sec"], event["draw_end_sec"], event["hold_end_sec"], event["exit_end_sec"]) == (3.5, 5.5, 9.0, 9.0)
+    assert (event["start_frame"], event["draw_end_frame"]) == (105, 165)
+    assert event["persist_to_slide_end"] is True
+    assert event["scheduling_note"] == ""
+    first, second = event["strokes"]
+    assert first["draw_start_offset_sec"] == 0
+    assert first["draw_end_offset_sec"] < second["draw_start_offset_sec"]
+    assert second["draw_end_offset_sec"] == 2
+
+
+@pytest.mark.parametrize(
+    "start,end,slide_duration,ready,reason",
+    [
+        (7.5, 8.01, 9.0, 0.0, "manual_audio_range_out_of_bounds"),
+        (3.0, 3.1, 9.0, 0.0, "manual_audio_range_too_short"),
+        (6.0, 7.5, 8.1, 0.0, "manual_audio_range_no_page_hold"),
+        (3.0, 5.0, 9.0, 3.6, "target_not_ready"),
+    ],
+)
+def test_selected_audio_interval_refuses_retiming(start, end, slide_duration, ready, reason):
+    strokes = (
+        {"points": [[100, 100], [170, 100]], "start_offset_sec": 0.0},
+        {"points": [[100, 105], [170, 105]], "start_offset_sec": 0.06},
+    )
+    payload, issues = _build(
+        [_audio_range(start, end, strokes=strokes)], beat_times={}, require_precise=True,
+        audio_duration_sec=8.0, audio_start_sec=0.5, slide_duration=slide_duration,
+        target_ready_times={"ann_001": ready},
+    )
+    assert not payload["events"]
+    assert [issue["reason"] for issue in issues] == [reason]
+    assert issues[0]["audio_start_sec"] == start
+    assert issues[0]["audio_end_sec"] == end
+
+
+def test_selected_audio_interval_reports_subframe_quantization():
+    payload, issues = _build(
+        [_audio_range(3.014, 5.021)], beat_times={}, require_precise=True,
+        audio_duration_sec=8.0, audio_start_sec=0.5, slide_duration=9.0,
+    )
+    assert issues == []
+    event, = payload["events"]
+    assert event["scheduling_note"] == "frame_aligned"
+    assert (event["start_frame"], event["draw_end_frame"]) == (106, 166)
+    assert 0 <= event["start_sec"] - 3.514 < 1 / 30
+    assert 0 <= event["draw_end_sec"] - 5.521 < 1 / 30
+
+
+def test_legacy_manual_audio_start_still_keeps_original_timing_rules():
+    item = _item(beat_id=None, trigger="manual", manual_start=3.0, draw=2.0, hold="slide_end", exit=0.0)
+    item = replace(item, timing=replace(item.timing, time_reference="audio"))
+    payload, issues = _build(
+        [item], audio_duration_sec=None, audio_start_sec=0.5, slide_duration=5.0,
+    )
+    assert issues == []
+    event, = payload["events"]
+    assert event["start_sec"] == 3.5
+    assert event["draw_end_sec"] == 4.8
+    assert event["hold_end_sec"] == 5.0
+    assert event["scheduling_note"] == "compressed"
 
 
 def test_insufficient_draw_window_reported():

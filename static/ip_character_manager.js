@@ -91,12 +91,12 @@
     container.innerHTML = slides.map(function (slide, index) {
       var sid = slide.slide_id || ("slide_" + String(index + 1).padStart(3, "0"));
       var title = slide.main_title || "";
-      var label = title ? (sid + " \u00b7 " + title) : sid;
+      var label = title || "未命名分镜";
       var checked = selectedSet[sid] ? " checked" : "";
       return (
         '<label class="ip-character-slide-item">' +
         '<input type="checkbox" value="' + escHtml(sid) + '" class="ip-character-slide-check"' + checked + ">" +
-        "<span>" + escHtml(label) + "</span>" +
+        "<span><strong>" + escHtml(label) + "</strong><small>第 " + (index + 1) + " 页</small></span>" +
         "</label>"
       );
     }).join("");
@@ -105,8 +105,14 @@
   function openModal() {
     const modal = document.getElementById("modal-ip-character");
     if (!modal) return;
-    // 必须用 flex，与 .modal-overlay 的 display:flex 保持一致，
-    // 否则 align-items/justify-content 居中会失效。
+    if (!modal.dataset.earlyIPLayout) {
+      modal.dataset.earlyIPLayout = 'true';
+      const scroll = modal.querySelector('.config-editor-scroll');
+      const header = scroll.querySelector('.prompt-title-row');
+      header.classList.add('early-prompt-header');
+      scroll.before(header);
+      document.getElementById('btn-ip-character-save-config')?.before(document.getElementById('ip-character-btn-add'));
+    }
     modal.style.display = "flex";
     loadConfig();
   }
@@ -165,7 +171,7 @@
     if (!container) return;
     const characters = (ipManifest && ipManifest.characters) || [];
     if (characters.length === 0) {
-      container.innerHTML = '<div class="ip-character-empty">暂无 IP 形象角色，点击下方"+ 添加角色"按钮创建。</div>';
+      container.innerHTML = '<div class="ip-character-empty">暂无 IP 形象角色。使用底部的「添加角色」开始设置。</div>';
       return;
     }
     container.innerHTML = characters.map(renderCharacterCard).join("");

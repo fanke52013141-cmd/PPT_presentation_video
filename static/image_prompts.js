@@ -61,9 +61,27 @@ function updateStep3PromptFullPreview() {
   if (protectedPreview) protectedPreview.value = String(settings.protected_rules || '').trim();
 }
 
+function prepareStep3PromptLayout(modal) {
+  const scroll = modal.querySelector('.config-editor-scroll');
+  if (!scroll || modal.dataset.earlyPromptLayout) return;
+  modal.dataset.earlyPromptLayout = 'true';
+  const header = scroll.querySelector('.prompt-title-row');
+  header.classList.add('early-prompt-header');
+  scroll.before(header);
+  scroll.querySelectorAll('label:has(textarea[readonly])').forEach(field => {
+    const details = document.createElement('details');
+    details.className = 'early-prompt-section';
+    const summary = document.createElement('summary');
+    summary.textContent = field.querySelector('span').textContent;
+    field.before(details);
+    details.append(summary, field);
+  });
+}
+
 async function openStep3PromptSettingsModal() {
   if (!state.currentProject?.id) return;
   const modal = document.getElementById('modal-step3-prompt-settings');
+  prepareStep3PromptLayout(modal);
   const systemInput = document.getElementById('step3-image-system-prompt');
   const inputPreview = document.getElementById('step3-image-input-preview');
   const fullPreview = document.getElementById('step3-image-full-prompt');

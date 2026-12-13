@@ -1,0 +1,274 @@
+/* Sunny Butter repair sheet: audited workspace panels and their dialogs only. */
+
+/* The preview grid is inside the modal's bounded flex body. A real grid row
+   and stretch, not an auto-height grid item, make the right column scroll. */
+html body #modal-subtitle-settings .subtitle-settings-layout {
+  grid-template-rows: minmax(0, 1fr) !important;
+}
+html body #modal-subtitle-settings .subtitle-settings-controls {
+  align-self: stretch !important;
+  min-height: 0 !important;
+  overscroll-behavior: contain;
+  padding-bottom: 12px !important;
+}
+html body #modal-subtitle-settings .subtitle-settings-controls,
+html body #modal-ai-mask-settings .ai-mask-modal-scroll,
+html body #modal-step6-ai-prompt .config-editor-scroll {
+  scrollbar-width: thin !important;
+  scrollbar-color: var(--sb-ink-3) var(--sb-surface-low);
+}
+html body :is(#modal-subtitle-settings, #modal-ai-mask-settings, #modal-step6-ai-prompt)
+  :is(.subtitle-settings-controls, .ai-mask-modal-scroll, .config-editor-scroll)::-webkit-scrollbar {
+  display: block !important;
+  width: 6px;
+}
+html body #modal-ai-mask-settings #ai-mask-settings-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+html body #modal-ai-mask-settings #ai-mask-settings-grid .ai-mask-param-row {
+  grid-template-columns: minmax(92px, .77fr) minmax(0, 1.23fr) auto !important;
+  gap: 8px !important;
+}
+html body #modal-ai-mask-settings .ai-mask-param-row :is(.ppt-select-menu, .ai-mask-setting-input:not(select)) { min-width: 0; max-width: 100%; }
+@media (max-width: 850px) {
+  html body #modal-ai-mask-settings #ai-mask-settings-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* Tool controls keep their order. The panel shows a cue only if tools spill
+   out of the keyboard-focusable, pointer-scrollable single-line lane. */
+html body.workspace-open #workspace-main :is(#step-panel-5, #step-panel-6) .midlate-toolstrip-hint:not([hidden]) {
+  margin: 0 0 8px !important;
+  text-align: end;
+  color: var(--sb-ink-2) !important;
+  font: 400 12px/18px var(--sb-font-body);
+}
+html body.workspace-open #workspace-main :is(#step-panel-5, #step-panel-6) .workflow-toolbar:focus-visible {
+  outline: 2px solid var(--sb-primary);
+  outline-offset: -2px;
+  border-radius: var(--sb-radius-control);
+}
+html body.workspace-open #workspace-main :is(#step-panel-5, #step-panel-6) .workflow-toolbar {
+  overscroll-behavior-inline: contain;
+}
+
+/* Mask properties use one bounded scroller. Resist legacy shrink-to-fit on
+   cards: any number of masks must expose both their caption and narration. */
+html body.workspace-open #workspace-main #step-panel-5 .workspace-right {
+  overflow: hidden !important;
+}
+html body.workspace-open #workspace-main #step-panel-5 #step5-boxes-list {
+  overscroll-behavior: contain;
+  scrollbar-width: thin !important;
+  scrollbar-color: var(--sb-ink-3) var(--sb-surface-low);
+  overflow: hidden auto !important;
+  min-height: 0 !important;
+}
+html body.workspace-open #workspace-main #step-panel-5 #step5-boxes-list > :is(.mask-block-card, .mask-empty-state, #step5-btn-new-block) {
+  flex: 0 0 auto !important;
+  min-height: min-content;
+}
+html body.workspace-open #workspace-main #step-panel-5 .mask-block-card .mask-narration-text {
+  overflow-wrap: anywhere;
+}
+html body.workspace-open #workspace-main #step-panel-5 .workspace-right #step5-smart-bar[open] {
+  position: relative !important;
+  inset: auto !important;
+  flex: 0 0 auto;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  padding: 12px !important;
+  z-index: auto !important;
+  border-color: var(--sb-accent) !important;
+}
+html body.workspace-open #workspace-main #step-panel-5 #step5-smart-bar .step5-smart-actions {
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto !important;
+  gap: 4px;
+}
+
+/* Give the Prompt modal one main scroll owner. Long, natively editable
+   fields expand with the text on browsers supporting field-sizing. */
+@supports (field-sizing: content) {
+  html body #modal-step6-ai-prompt .config-editor-scroll
+    :is(#step6-ai-system-prompt, #step6-ai-output-example, #step6-ai-full-prompt) {
+    field-sizing: content;
+    height: auto !important;
+    min-height: 104px !important;
+    max-height: none !important;
+    overflow-y: hidden !important;
+    resize: none;
+  }
+}
+html body #modal-step6-ai-prompt .config-editor-scroll {
+  scroll-padding-block: 56px 16px;
+}
+
+/* Narration: one compact action cluster never gets clipped by the tools. */
+html body.workspace-open #page-workspace #workspace-main #step-panel-6 .step6-compact-header .step6-header-actions {
+  flex: 1 1 auto;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-primary-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-slide-heading,
+html body.workspace-open #workspace-main #step-panel-6 .step6-slide-row-head {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-slide-heading .step6-autosave-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--sb-line);
+  color: var(--sb-ink-2) !important;
+}
+html body.workspace-open #workspace-main #step-panel-6 .step6-slide-state.is-pending {
+  white-space: normal;
+}
+
+/* Contextual statuses appear alongside the resource or control affected. */
+html body.workspace-open #workspace-main :is(#step-panel-6, #step-panel-8) .midlate-context-status:not([hidden]) {
+  margin: 0 0 8px !important;
+  padding: 8px 12px;
+  background: var(--sb-surface-low);
+  color: var(--sb-ink-2);
+  border: 1px solid var(--sb-line);
+  border-radius: var(--sb-radius-control);
+  font: 500 13px/19px var(--sb-font-body);
+}
+html body.workspace-open #workspace-main #step-panel-8 .step8-section-heading .midlate-context-status:not([hidden]) {
+  display: block;
+  margin: 6px 0 0 !important;
+}
+html body.workspace-open #workspace-main #step-panel-6 #step6-async-feedback.step6-autosave-status:empty {
+  display: none;
+}
+
+/* Digital human: the setup is optional and the preview describes real crop. */
+html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel {
+  isolation: isolate;
+}
+html body.workspace-open #workspace-main #step-panel-9 > .step9-header.workflow-header {
+  z-index: 42 !important;
+  isolation: isolate;
+  background: var(--sb-surface-lowest) !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 .step9-header > .workflow-title {
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-source-card #dh-upload-start {
+  min-height: 36px !important;
+  padding: 7px 12px !important;
+  border: 1px solid var(--sb-line) !important;
+  border-radius: var(--sb-radius-control) !important;
+  font: 400 14px/20px var(--sb-font-body);
+  box-sizing: border-box;
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-source-card #dh-upload-start:focus {
+  border-color: var(--sb-primary) !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 #dh-preview-boundary-status:not([hidden]) {
+  margin: 8px 0 0;
+  font: 500 13px/19px var(--sb-font-body);
+  color: var(--sb-primary);
+}
+html body.workspace-open #workspace-main #step-panel-9 #dh-circle-canvas.is-frame-cropped {
+  border-color: var(--sb-primary) !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-slide-status-note {
+  color: var(--sb-ink-2);
+}
+
+/* Keep progress/error information in its own export section. */
+html body.workspace-open #workspace-main #step-panel-8 #step8-pptx-result-box #step8-pptx-loading {
+  align-items: center;
+  flex-flow: row nowrap !important;
+  justify-content: flex-start !important;
+  gap: 10px;
+  width: 100%;
+  min-height: 0 !important;
+  margin: 8px 0 0 !important;
+  padding: 10px 12px !important;
+  border: 1px solid var(--sb-line) !important;
+  border-radius: var(--sb-radius-control);
+  text-align: left;
+}
+html body.workspace-open #workspace-main #step-panel-8 #step8-pptx-result-box #step8-pptx-loading .loading-spinner {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  flex: 0 0 16px;
+  margin: 0;
+}
+html body.workspace-open #workspace-main #step-panel-8 .step8-pptx-error:not([hidden]) {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border: 1px solid #f3d4ce;
+  border-radius: var(--sb-radius-control);
+  background: #fff4f4;
+  color: #9d2d20;
+  font: 500 13px/20px var(--sb-font-body);
+  overflow-wrap: anywhere;
+}
+html body.workspace-open #workspace-main #step-panel-8 .step8-video-card .step8-video-actions {
+  row-gap: 8px !important;
+}
+html body.workspace-open #workspace-main #step-panel-8 .step8-video-card .video-preview-box .shared-video-tools {
+  display: flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 0;
+}
+html body.workspace-open #workspace-main #step-panel-8 .shared-video-tools select {
+  min-width: 68px;
+}
+
+
+/* Parameter option descriptions carry meaning even when their menu is closed. */
+html body #modal-ai-mask-settings #ai-mask-settings-grid .ai-mask-param-row .ppt-select-menu-trigger {
+  height: auto !important;
+  min-height: 36px !important;
+  padding-block: 7px !important;
+}
+html body #modal-ai-mask-settings #ai-mask-settings-grid .ai-mask-param-row .ppt-select-menu-label {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  line-height: 17px;
+}
+
+/* Target the checkbox type rather than its old ordinal; both checkbox rows
+   are full width, while paging and line count use a normal paired grid row. */
+html body #modal-subtitle-settings .subtitle-settings-controls label:has(#subtitle-max-lines) {
+  grid-column: auto !important;
+  min-height: 76px !important;
+  border-color: var(--sb-line) !important;
+  background: var(--sb-surface-lowest) !important;
+}
+html body #modal-subtitle-settings .subtitle-settings-controls label.subtitle-checkbox-label {
+  grid-column: 1 / -1 !important;
+  min-height: 44px !important;
+  border-color: var(--sb-tertiary-container) !important;
+  background: var(--sb-surface-low) !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 > .step9-header.workflow-header {
+  box-shadow: 0 -8px 0 0 var(--workspace-canvas-bg, #fcfcf9) !important;
+}
+
+/* Matching footer target heights: the secondary control must not collapse
+   into a smaller pill next to the existing primary button. */
+html body :is(#modal-subtitle-settings, #modal-animation-settings, #modal-ai-mask-settings, #modal-step6-ai-prompt)
+  .modal-content .config-editor-actions > button,
+html body:has(.modal-overlay) :is(#modal-subtitle-settings, #modal-animation-settings, #modal-ai-mask-settings, #modal-step6-ai-prompt)
+  .modal-content .config-editor-actions > button:is(#btn-subtitle-settings-reset, #btn-animation-settings-reset, #btn-ai-mask-settings-cancel, #btn-step6-ai-prompt-cancel).secondary.secondary.secondary:not(:disabled) {
+  height: 32px !important;
+  min-height: 32px !important;
+  box-sizing: border-box;
+}

@@ -1,34 +1,61 @@
-// Accessible in-page menus for ordinary single-value selects.  Native selects
-// stay as the form/state source, so existing API payloads and inline handlers
-// keep working while the browser's platform popup is no longer the visible UI.
+// Native single-value selects remain the form/state source. The enhanced
+// interface uses an anchored listbox that can escape scroll and stacking clips.
 (function () {
   'use strict';
 
   const menus = new Set();
-  let refreshQueued = false;
+  const EDGE = 8, GAP = 6, MAX_HEIGHT = 320;
+  let active = null, serial = 0, refreshQueued = false, positionQueued = false, initialized = false;
+
+  function explicitlyHidden(node) {
+    return node.hidden || node.classList.contains('hidden') || node.getAttribute('aria-hidden') === 'true'
+      || node.style.display === 'none' || node.style.visibility === 'hidden';
+  }
 
   function eligible(select) {
-    return select instanceof HTMLSelectElement
-      && !select.multiple
-      && !select.dataset.selectMenuNative
+    return select instanceof HTMLSelectElement && !select.multiple && select.size <= 1
+      && !select.dataset.selectMenuNative && !explicitlyHidden(select)
       && !select.classList.contains('creation-config-native-select')
-      && !select.classList.contains('account-select-native')
-      && select.getAttribute('aria-hidden') !== 'true';
+      && !select.classList.contains('account-select-native');
   }
 
-  function selectedLabel(select) {
-    const option = select.selectedOptions?.[0];
-    return option?.textContent?.trim() || select.options[0]?.textContent?.trim() || '请选择';
+  function optionLabel(option) {
+    return option ? option.label.trim() : '';
   }
 
-  function closeOthers(current) {
-    menus.forEach(menu => {
-      if (menu !== current) menu.close();
+  function controlLabel(select) {
+    const aria = select.getAttribute('aria-label');
+    if (aria) return aria;
+    const labelled = (select.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+      .map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(' ');
+    if (labelled) return labelled;
+    return [...(select.labels || [])].map(label => {
+      const copy = label.cloneNode(true);
+      copy.querySelectorAll('.ppt-select-menu, select, input, textarea, button').forEach(node => node.remove());
+      return copy.textContent.trim();
+    }).filter(Boolean).join(' ');
+  }
+
+  function viewport() {
+    const view = window.visualViewport;
+    return {
+      left: view?.offsetLeft || 0, top: view?.offsetTop || 0,
+      width: view?.width || document.documentElement.clientWidth,
+      height: view?.height || window.innerHeight,
+    };
+  }
+
+  function queuePosition() {
+    if (!active || positionQueued) return;
+    positionQueued = true;
+    window.requestAnimationFrame(() => {
+      positionQueued = false;
+      active?.position();
     });
   }
 
   function decorate(select) {
-    if (!eligible(select)) return null;
+    if (!eligible(select) || !select.parentNode) return;
     const wrapper = document.createElement('div');
     wrapper.className = 'ppt-select-menu';
     wrapper.dataset.selectMenuFor = select.id || 'anonymous';
@@ -43,90 +70,277 @@
     chevron.className = 'ppt-select-menu-chevron';
     chevron.setAttribute('aria-hidden', 'true');
     trigger.append(label, chevron);
+
     const list = document.createElement('div');
-    list.className = 'ppt-select-menu-list';
+    list.className = 'ppt-select-menu-list ppt-select-menu-popover';
+    list.id = 'ppt-select-options-' + ++serial;
     list.setAttribute('role', 'listbox');
     list.hidden = true;
+    trigger.setAttribute('aria-controls', list.id);
 
     select.dataset.selectMenuNative = 'true';
-    select.parentNode?.insertBefore(wrapper, select);
+    select.tabIndex = -1;
+    select.before(wrapper);
     wrapper.append(select, trigger, list);
+    let lastSignature = '', nativePopover = false, naturalWidth = null, typeAhead = '', lastType = 0;
+    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(queuePosition) : null;
 
     const menu = {
-      select,
-      wrapper,
-      trigger,
-      list,
-      lastSignature: '',
-      close() {
+      wrapper, trigger, list,
+      options() {
+        return [...list.querySelectorAll('[role=option]:not(:disabled)')];
+      },
+      visible() {
+        return wrapper.isConnected && !wrapper.hidden && !trigger.disabled
+          && !wrapper.closest('[hidden], [aria-hidden="true"], [inert], dialog:not([open])')
+          && trigger.getClientRects().length > 0 && getComputedStyle(trigger).visibility === 'visible';
+      },
+      close(restoreFocus = false) {
+        if (active !== this) return;
+        active = null;
+        resizeObserver?.disconnect();
+        if (nativePopover && list.matches(':popover-open')) list.hidePopover();
         list.hidden = true;
+        wrapper.append(list);
         trigger.setAttribute('aria-expanded', 'false');
+        typeAhead = '';
+        if (restoreFocus && this.visible()) trigger.focus({ preventScroll: true });
+      },
+      position() {
+        if (active !== this) return;
+        if (!this.visible()) return this.close();
+        const box = trigger.getBoundingClientRect();
+        const vp = viewport();
+        const right = vp.left + vp.width, bottom = vp.top + vp.height;
+        if (box.bottom <= vp.top || box.top >= bottom || box.right <= vp.left || box.left >= right) return this.close();
+
+        // Close if scrolling keeps the anchor in the viewport but covers it
+        // behind a sticky header/footer or clips it out of its own scroll area.
+        const x = Math.max(vp.left, Math.min(right - 1, box.left + box.width / 2));
+        const y = Math.max(vp.top, Math.min(bottom - 1, box.top + box.height / 2));
+        const hit = document.elementFromPoint(x, y);
+        if (hit && !trigger.contains(hit) && !list.contains(hit)) return this.close();
+
+        if (naturalWidth === null) {
+          list.style.width = 'max-content';
+          list.style.maxWidth = 'none';
+          naturalWidth = list.getBoundingClientRect().width;
+        }
+        // Retain room for a platform scrollbar as well as full-width text.
+        const scrollReserve = list.scrollHeight > list.clientHeight + 1 ? 16 : 0;
+        const width = Math.min(Math.max(0, vp.width - EDGE * 2), Math.max(box.width, naturalWidth + scrollReserve));
+        const left = Math.max(vp.left + EDGE, Math.min(box.left, right - EDGE - width));
+        list.style.width = width + 'px';
+        list.style.maxWidth = 'none';
+        list.style.left = left + 'px';
+
+        const down = Math.max(0, bottom - EDGE - box.bottom - GAP);
+        const up = Math.max(0, box.top - GAP - vp.top - EDGE);
+        const preferredHeight = Math.min(MAX_HEIGHT, list.scrollHeight + 2);
+        const openBelow = down >= preferredHeight || down >= up;
+        const room = openBelow ? down : up;
+        if (room < 36) return this.close();
+        const heightLimit = Math.min(MAX_HEIGHT, room);
+        list.style.maxHeight = heightLimit + 'px';
+        list.dataset.scrollable = String(list.scrollHeight > list.clientHeight + 1);
+        // Find the largest shared row boundary from both ends, including
+        // optgroup headings and wrapped rows. Briefly seeing an edge during a
+        // wheel gesture is fine; the true top and bottom shouldn't cut text.
+        if (list.dataset.scrollable === 'true') {
+          const rows = [...list.querySelectorAll('.ppt-select-menu-option, .ppt-select-menu-group-label')];
+          const rects = rows.map(row => row.getBoundingClientRect());
+          if (rects.length > 1) {
+            const start = rects[0].top, end = rects[rects.length - 1].bottom;
+            const style = getComputedStyle(list);
+            const frameHeight = list.offsetHeight - list.clientHeight
+              + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+            const floor = Math.max(frameHeight + 32, heightLimit - 64);
+            const endHeights = rects.map(rect => end - rect.top + frameHeight);
+            const aligned = rects.map(rect => rect.bottom - start + frameHeight).reverse()
+              .find(height => height <= heightLimit && height >= floor
+                && endHeights.some(other => Math.abs(height - other) < 1.1));
+            if (aligned) list.style.maxHeight = aligned + 'px';
+          }
+        }
+        list.style.top = (openBelow ? box.bottom + GAP : box.top - GAP - list.getBoundingClientRect().height) + 'px';
+        list.dataset.placement = openBelow ? 'bottom' : 'top';
+      },
+      focusOption(item) {
+        if (!item) return;
+        item.focus({ preventScroll: true });
+        const frame = list.getBoundingClientRect(), box = item.getBoundingClientRect();
+        if (box.top < frame.top + 4) list.scrollTop -= frame.top + 4 - box.top;
+        if (box.bottom > frame.bottom - 4) list.scrollTop += box.bottom - frame.bottom + 4;
+      },
+      open(fromEnd = false) {
+        this.sync();
+        if (!this.visible()) return;
+        active?.close();
+        // Native dialogs are top-layer boundaries. Keep the popup inside the
+        // active dialog's focus scope even though it itself enters top layer.
+        const host = trigger.closest('dialog[open]') || trigger.closest('.modal-overlay')
+          || document.fullscreenElement || document.body;
+        list.hidden = false;
+        list.style.top = '0px';
+        list.style.left = '0px';
+        list.style.maxHeight = MAX_HEIGHT + 'px';
+        nativePopover = typeof list.showPopover === 'function';
+        if (nativePopover) list.setAttribute('popover', 'manual');
+        host.append(list);
+        if (nativePopover) {
+          try { list.showPopover(); } catch {
+            list.removeAttribute('popover');
+            nativePopover = false;
+          }
+        }
+        active = this;
+        trigger.setAttribute('aria-expanded', 'true');
+        list.scrollTop = 0;
+        naturalWidth = null;
+        this.position();
+        if (active !== this) return;
+        const options = this.options();
+        const choice = options.find(item => item.getAttribute('aria-selected') === 'true')
+          || (fromEnd ? options[options.length - 1] : options[0]);
+        if (choice) this.focusOption(choice);
+        else list.focus({ preventScroll: true });
+        resizeObserver?.observe(trigger);
+      },
+      choose(index) {
+        const option = select.options[index];
+        if (!option || option.disabled || option.parentElement?.disabled || option.hidden || trigger.disabled) return;
+        const sourceId = select.id;
+        select.selectedIndex = index;
+        this.close(true);
+        select.dispatchEvent(new Event('input', { bubbles: true }));
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        this.sync();
+        // Several editors rebuild their choice row on change. Restore focus
+        // to its replacement only if the app has not focused another control.
+        if (sourceId && !trigger.isConnected && document.activeElement === document.body) {
+          const source = document.getElementById(sourceId);
+          decorate(source);
+          const replacement = source?.parentElement?.querySelector(':scope > .ppt-select-menu-trigger');
+          if (replacement?.getClientRects().length && !replacement.disabled) replacement.focus({ preventScroll: true });
+        }
       },
       sync() {
-        const signature = [...select.options].map(option => `${option.value}|${option.textContent}|${option.disabled}|${option.selected}`).join('\u0001');
-        if (signature === this.lastSignature && label.textContent === selectedLabel(select)) {
-          trigger.disabled = select.disabled;
-          return;
-        }
-        this.lastSignature = signature;
-        label.textContent = selectedLabel(select);
-        trigger.disabled = select.disabled;
-        list.replaceChildren();
-        [...select.options].forEach(option => {
+        const hidden = explicitlyHidden(select);
+        if (wrapper.hidden !== hidden) wrapper.hidden = hidden;
+        const disabled = select.matches(':disabled');
+        if (trigger.disabled !== disabled) trigger.disabled = disabled;
+        if (active === this && !this.visible()) this.close();
+        const selected = optionLabel(select.selectedOptions[0]) || '请选择';
+        if (label.textContent !== selected) label.textContent = selected;
+        if (trigger.title !== selected) trigger.title = selected;
+        const name = controlLabel(select);
+        const accessibleName = name ? name + '：' + selected : selected;
+        if (trigger.getAttribute('aria-label') !== accessibleName) trigger.setAttribute('aria-label', accessibleName);
+        if (list.getAttribute('aria-label') !== (name || '选项')) list.setAttribute('aria-label', name || '选项');
+        const signature = JSON.stringify([...select.options].map(option => [
+          option.value, optionLabel(option), option.index, option.selected, option.disabled,
+          option.hidden, option.style.display, option.parentElement?.label,
+          option.parentElement?.disabled, option.parentElement?.hidden,
+        ]));
+        if (signature === lastSignature) return;
+        lastSignature = signature;
+        naturalWidth = null;
+        const focusedIndex = list.contains(document.activeElement) ? document.activeElement.dataset.optionIndex : null;
+        const fragment = document.createDocumentFragment();
+        function renderOption(option, root) {
+          if (option.hidden || option.style.display === 'none') return;
           const item = document.createElement('button');
           item.type = 'button';
           item.className = 'ppt-select-menu-option';
-          item.textContent = option.textContent;
-          item.disabled = option.disabled;
+          item.tabIndex = -1;
+          item.dataset.optionIndex = option.index;
+          item.disabled = option.disabled || Boolean(option.parentElement?.disabled);
           item.setAttribute('role', 'option');
           item.setAttribute('aria-selected', String(option.selected));
-          if (option.selected) item.classList.add('is-selected');
-          item.addEventListener('click', () => {
-            if (option.disabled) return;
-            select.value = option.value;
-            select.dispatchEvent(new Event('input', { bubbles: true }));
-            select.dispatchEvent(new Event('change', { bubbles: true }));
-            this.lastSignature = '';
-            this.sync();
-            this.close();
-          });
-          list.append(item);
-        });
+          const text = document.createElement('span');
+          text.className = 'ppt-select-menu-option-label';
+          text.textContent = optionLabel(option);
+          item.append(text);
+          root.append(item);
+        }
+        for (const child of select.children) {
+          if (child instanceof HTMLOptGroupElement && !child.hidden) {
+            const group = document.createElement('div');
+            group.className = 'ppt-select-menu-group';
+            group.setAttribute('role', 'group');
+            group.setAttribute('aria-label', child.label);
+            const title = document.createElement('div');
+            title.className = 'ppt-select-menu-group-label';
+            title.setAttribute('aria-hidden', 'true');
+            title.textContent = child.label;
+            group.append(title);
+            for (const option of child.children) if (option instanceof HTMLOptionElement) renderOption(option, group);
+            if (group.children.length > 1) fragment.append(group);
+          } else if (child instanceof HTMLOptionElement) renderOption(child, fragment);
+        }
+        list.replaceChildren(fragment);
+        if (active === this) {
+          this.position();
+          const options = this.options();
+          this.focusOption(options.find(item => item.dataset.optionIndex === focusedIndex)
+            || options.find(item => item.getAttribute('aria-selected') === 'true') || options[0]);
+        }
       },
     };
+    list.tabIndex = -1;
     trigger.addEventListener('click', () => {
-      menu.sync();
-      const open = list.hidden;
-      closeOthers(menu);
-      list.hidden = !open;
-      trigger.setAttribute('aria-expanded', String(open));
-      if (open) list.querySelector('.is-selected, .ppt-select-menu-option:not([disabled])')?.focus();
+      if (active === menu) menu.close();
+      else menu.open();
     });
     trigger.addEventListener('keydown', event => {
-      if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        trigger.click();
-      }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      event.preventDefault();
+      menu.open(event.key === 'ArrowUp');
     });
+    list.addEventListener('click', event => {
+      const item = event.target.closest('[role=option]');
+      if (item && !item.disabled) menu.choose(Number(item.dataset.optionIndex));
+    });
+    list.addEventListener('wheel', event => {
+      if (list.scrollHeight <= list.clientHeight + 1) event.preventDefault();
+    }, { passive: false });
     list.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
+      const options = menu.options();
+      const current = options.indexOf(document.activeElement);
+      const key = event.key;
+      if (key === 'Enter' || key === ' ') {
         event.preventDefault();
-        menu.close();
-        trigger.focus();
+        if (current >= 0) menu.choose(Number(options[current].dataset.optionIndex));
+        return;
       }
+      let next;
+      if (key === 'Home') next = options[0];
+      else if (key === 'End') next = options[options.length - 1];
+      else if (key === 'ArrowDown') next = options[Math.min(current + 1, options.length - 1)];
+      else if (key === 'ArrowUp') next = options[Math.max(0, current - 1)];
+      else if (key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
+        const now = Date.now(), character = key.toLocaleLowerCase();
+        typeAhead = now - lastType > 500 || typeAhead === character ? character : typeAhead + character;
+        lastType = now;
+        const ordered = [...options.slice(current + 1), ...options.slice(0, current + 1)];
+        next = ordered.find(item => item.textContent.trim().toLocaleLowerCase().startsWith(typeAhead));
+      } else return;
+      event.preventDefault();
+      menu.focusOption(next);
     });
-    select.addEventListener('change', () => { menu.lastSignature = ''; menu.sync(); });
+    select.addEventListener('change', () => menu.sync());
     menus.add(menu);
     menu.sync();
-    return menu;
   }
 
   function refresh() {
     refreshQueued = false;
     document.querySelectorAll('select').forEach(decorate);
     menus.forEach(menu => {
-      if (!document.contains(menu.wrapper)) menus.delete(menu);
-      else menu.sync();
+      if (!menu.wrapper.isConnected) {
+        menu.close();
+        menus.delete(menu);
+      } else menu.sync();
     });
   }
 
@@ -137,26 +351,56 @@
   }
 
   function init() {
+    if (initialized) return;
+    initialized = true;
     refresh();
-    document.addEventListener('click', event => {
-      menus.forEach(menu => {
-        if (!menu.wrapper.contains(event.target)) menu.close();
-      });
+    const dismissOutside = event => {
+      if (active && !active.wrapper.contains(event.target) && !active.list.contains(event.target)) active.close();
+    };
+    document.addEventListener('pointerdown', dismissOutside, true);
+    document.addEventListener('focusin', dismissOutside);
+    // Runs before the application's document-level modal trap. Escape first
+    // dismisses the list; Tab starts from the trigger's original form order.
+    window.addEventListener('keydown', event => {
+      if (!active || !active.list.contains(event.target) && !active.wrapper.contains(event.target)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        active.close(true);
+      } else if (event.key === 'Tab') active.close(true);
+    }, true);
+    document.addEventListener('close', queuePosition, true);
+    document.addEventListener('scroll', event => {
+      if (!active?.list.contains(event.target)) queuePosition();
+    }, true);
+    window.addEventListener('resize', queuePosition);
+    window.visualViewport?.addEventListener('resize', queuePosition);
+    window.visualViewport?.addEventListener('scroll', queuePosition);
+    new MutationObserver(records => {
+      const sourceSelector = 'select, option, optgroup, fieldset';
+      let refreshNeeded = false, repositionNeeded = false;
+      for (const record of records) {
+        const target = record.target instanceof Element ? record.target : record.target.parentElement;
+        if (target?.closest('.ppt-select-menu-popover')) continue;
+        if (target?.matches(sourceSelector) || (active && target?.contains(active.wrapper))) {
+          refreshNeeded = true;
+          repositionNeeded = true;
+        } else if (record.type === 'childList' && [...record.addedNodes, ...record.removedNodes].some(node =>
+          node instanceof Element && (node.matches('select, .ppt-select-menu') || node.querySelector('select')))) {
+          refreshNeeded = true;
+        }
+      }
+      if (refreshNeeded) scheduleRefresh();
+      if (repositionNeeded) queuePosition();
+    }).observe(document.body, {
+      childList: true, subtree: true, characterData: true, attributes: true,
+      attributeFilter: ['disabled', 'selected', 'hidden', 'aria-hidden', 'inert', 'open', 'class', 'style', 'label', 'value'],
     });
-    document.addEventListener('keydown', event => {
-      if (event.key === 'Escape') menus.forEach(menu => menu.close());
-    });
-    new MutationObserver(scheduleRefresh).observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['disabled', 'selected', 'hidden'],
-    });
-    // A few legacy modules set select.value without dispatching an event.
-    // This tiny reconciliation keeps their visual trigger accurate.
+    // Some legacy modules assign select.value without dispatching change.
     window.setInterval(scheduleRefresh, 500);
   }
 
   window.initPptSelectMenus = init;
-  document.addEventListener('DOMContentLoaded', init, { once: true });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+  else init();
 })();

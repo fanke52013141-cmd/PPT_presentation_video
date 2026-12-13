@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import threading
 from pathlib import Path
 from dataclasses import dataclass
 
-from annotation_alignment import beat_times_from_alignment, resolve_anchor_times
+from annotation_alignment import beat_times_from_alignment, calibration_audio_delay, resolve_anchor_times
 from annotation_geometry import FragmentInput, GeometryInputV2, build_manual_path_stroke, build_strokes_v2
 from annotation_ink import INK_VERSION, InkRequest, cached_ink_metadata, frames_needed, render_and_write
 from annotation_target_resolver import compute_side_pads, resolve_phrase_target
@@ -32,6 +33,39 @@ class AnnotationBuildError(ValueError):
     def __init__(self, issues):
         self.issues = issues
         super().__init__(issues[0]["reason"] if issues else "annotation_build_failed")
+
+
+@dataclass(frozen=True)
+class AnnotationAudioClock:
+    audio_duration_sec: float | None
+    audio_start_sec: float
+    slide_duration_sec: float
+
+
+def annotation_audio_clock(slide_dir, audio, animation, *, fps=30):
+    """Share the preview/confirmation clock with the editor, using actual media."""
+    from scripts.build_remotion_props import compute_slide_presentation_duration, align_audio_timeline_to_voice
+
+    delay = calibration_audio_delay(audio)
+    effective_audio = dict(audio or {})
+    # The alignment helper may modify its input in-place; the page timeline
+    # itself stays immutable. A previously probed value is not evidence that
+    # the current file still exists or is valid.
+    effective_audio.pop("probed_audio_duration_sec", None)
+    if not isinstance(effective_audio.get("segments"), list):
+        effective_audio["segments"] = []
+    effective_audio = align_audio_timeline_to_voice(effective_audio, Path(slide_dir) / "voice.mp3")
+    actual_duration = effective_audio.get("probed_audio_duration_sec")
+    if not isinstance(actual_duration, (int, float)) or not math.isfinite(actual_duration) or actual_duration <= 0:
+        actual_duration = None
+    if isinstance(effective_audio.get("audio_content_duration_sec"), (int, float)):
+        effective_audio["duration_sec"] = float(effective_audio["audio_content_duration_sec"]) + delay
+    if animation is not None and not isinstance(animation.get("events", []), list):
+        raise AnnotationBuildError([{"reason": "animation_timeline_invalid"}])
+    slide_duration = compute_slide_presentation_duration(effective_audio, animation or {})
+    if not math.isfinite(slide_duration) or slide_duration < 0:
+        slide_duration = 0.0
+    return AnnotationAudioClock(actual_duration, delay, math.floor(slide_duration * fps + 1e-7) / fps)
 
 
 def read_json(path, *, optional=False):
@@ -142,6 +176,7 @@ def target_ready_times(slide_dir, items, canvas):
         for polygon in item.target.polygons:
             draw.polygon(list(map(tuple, polygon)), fill=255)
         found = []
+        all_inspected = len(layers) == len(dynamic)
         for layer in layers:
             selected = bool(item.target.mask_group_ids and layer.get("target_group_id") in item.target.mask_group_ids)
             if not item.target.mask_group_ids:
@@ -151,10 +186,21 @@ def target_ready_times(slide_dir, items, canvas):
                         alpha = image.convert("RGBA").getchannel("A")
                         if alpha.size == region.size:
                             selected = ImageChops.multiply(alpha, region).getbbox() is not None
+                        else:
+                            all_inspected = False
+                else:
+                    all_inspected = False
             if selected:
                 event = dynamic[str(layer["id"])]
                 found.append(max(0.0, float(event.get("at", 0))) + max(0.0, float(event.get("duration", 0))))
-        result[item.annotation_id] = max(found) if found else None
+        freehand_without_reveal = (
+            all_inspected and item.timing.manual_end_sec is not None and not item.target.mask_group_ids
+            and (item.target.path_strokes or item.target.path_points)
+        )
+        # A checked freehand region with no dynamic pixels is already visible
+        # from page start (e.g. a line below, not over, text). Explicit group
+        # references and unresolved assets still require a review.
+        result[item.annotation_id] = max(found) if found else 0.0 if freehand_without_reveal else None
     return result
 
 
@@ -186,16 +232,24 @@ def compile_slide(slide_dir, page, *, canvas, fps=30, alignment=None, cancel_eve
     audio = read_json(slide_dir / "audio_timeline.json", optional=True)
     if audio is None:
         raise AnnotationBuildError([{"reason": "audio_timeline_missing"}])
+    legacy_timing = any(item.timing.manual_end_sec is None for item in active)
     try:
         beat_times, _ = beat_times_from_alignment(None, audio)
     except ValueError as exc:
-        raise AnnotationBuildError([{"reason": "audio_timeline_invalid"}]) from exc
-    alignment = alignment or read_json(slide_dir / "word_alignment.json", optional=True)
-    if alignment is None and isinstance(audio.get("words"), list):
-        alignment = {"tokens": audio["words"], "audio_hash": snapshot["audio_hash"],
-                     "narration_hash": snapshot["narration_hash"], "time_reference": "audio"}
-    anchors = resolve_anchor_times(active, alignment, audio_hash=snapshot["audio_hash"],
-                                   narration_hash=snapshot["narration_hash"])
+        # An explicit audio interval has no dependency on the transcript's
+        # beat or word alignment. Mixed pages must still satisfy the rules
+        # that applied to their legacy or anchored annotations.
+        if legacy_timing:
+            raise AnnotationBuildError([{"reason": "audio_timeline_invalid"}]) from exc
+        beat_times = {}
+    anchors = {}
+    if legacy_timing:
+        alignment = alignment or read_json(slide_dir / "word_alignment.json", optional=True)
+        if alignment is None and isinstance(audio.get("words"), list):
+            alignment = {"tokens": audio["words"], "audio_hash": snapshot["audio_hash"],
+                         "narration_hash": snapshot["narration_hash"], "time_reference": "audio"}
+        anchors = resolve_anchor_times(active, alignment, audio_hash=snapshot["audio_hash"],
+                                       narration_hash=snapshot["narration_hash"])
     layout = read_json(slide_dir / "text_layout.json", optional=True)
     wrapped = []
     for item in active:
@@ -208,17 +262,14 @@ def compile_slide(slide_dir, page, *, canvas, fps=30, alignment=None, cancel_eve
         if not strokes:
             raise AnnotationBuildError([{"annotation_id": item.annotation_id, "reason": "strokes_missing"}])
         wrapped.append(_WithStrokes(item, tuple(strokes)))
-    from scripts.build_remotion_props import compute_slide_presentation_duration, align_audio_timeline_to_voice
     animation = read_json(slide_dir / "animation_timeline.json", optional=True) or {}
-    delay = float(audio.get("audio_start_sec", 0) or 0)
-    effective_audio = align_audio_timeline_to_voice(audio, slide_dir / "voice.mp3")
-    if isinstance(effective_audio.get("audio_content_duration_sec"), (int, float)):
-        effective_audio["duration_sec"] = float(effective_audio["audio_content_duration_sec"]) + delay
+    clock = annotation_audio_clock(slide_dir, audio, animation, fps=fps)
     payload, issues = build_annotation_timeline(
         slide_id=page.slide_id, items=wrapped, canvas=canvas, beat_times=beat_times,
-        slide_duration=compute_slide_presentation_duration(effective_audio, animation),
+        slide_duration=clock.slide_duration_sec,
         image_hash=snapshot["image_hash"], narration_hash=snapshot["narration_hash"],
-        audio_hash=snapshot["audio_hash"], confirmed_input_hashes={}, audio_start_sec=delay,
+        audio_hash=snapshot["audio_hash"], confirmed_input_hashes={}, audio_start_sec=clock.audio_start_sec,
+        audio_duration_sec=clock.audio_duration_sec,
         anchor_times=anchors, target_ready_times=target_ready_times(slide_dir, active, canvas),
         require_precise=True, fps=fps, max_ready_defer_sec=2.0,
     )

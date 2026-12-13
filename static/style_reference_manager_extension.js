@@ -133,10 +133,9 @@
           </section>
           <section class="style-ref-view" data-style-view="manual" hidden>
             <div class="style-workbench-panel">
-              <h4>System Content</h4>
+              <div class="style-ref-output-head early-style-action-head"><h4>System Content</h4><div class="style-ref-actions"><button id="btn-style-panel-clear-system" class="secondary" type="button">清空内容</button><button id="btn-style-ref-regenerate" class="style-ref-primary" type="button">生成 3 张预览图</button></div></div>
               <div class="style-ref-field"><label class="style-panel-label" for="style-panel-template-name">模板名称（可选）</label><input id="style-panel-template-name" class="style-ref-input" type="text" maxlength="120" placeholder="例如：极简自然产品风格"></div>
               <textarea id="style-panel-system-content" class="style-system-textarea" rows="16" spellcheck="false" placeholder="写入图片生成的 System Content，例如风格、光线、色彩、构图、材质、氛围和适用场景。"></textarea>
-              <div class="style-ref-two-actions"><button id="btn-style-panel-clear-system" class="secondary" type="button">清空内容</button><button id="btn-style-ref-regenerate" class="style-ref-primary" type="button">生成3张预览图</button></div>
               <button id="btn-style-panel-save-system" type="button" hidden>保存 System Content</button>
             </div>
             <div class="style-workbench-panel">
@@ -147,13 +146,12 @@
           </section>
           <section id="style-panel-reverse-section" class="style-ref-view" data-style-view="reverse" hidden>
             <div class="style-workbench-panel">
-              <div class="style-ref-output-head"><h4>上传参考图（最多3张）</h4><div class="style-ref-actions"><button id="btn-style-panel-reverse-prompt" class="secondary" type="button">反推 Prompt</button><button class="prompt-help-button" type="button" data-prompt-help="style-reverse" aria-label="查看参考图反推 Prompt 的输入输出示例">?</button></div></div>
+              <div class="style-ref-output-head"><h4>上传参考图 <small id="style-reverse-file-count">0 / 3</small></h4><div class="style-ref-actions"><button id="btn-style-panel-reverse-run" class="style-ref-primary" type="button">反推 System Content</button><button id="btn-style-panel-reverse-prompt" class="secondary" type="button">反推 Prompt</button><button class="prompt-help-button" type="button" data-prompt-help="style-reverse" aria-label="查看参考图反推 Prompt 的输入输出示例">?</button></div></div>
               <input id="style-panel-reverse-files" type="file" accept="image/*" multiple>
               <div id="style-panel-reverse-preview" class="style-reverse-upload-grid"></div>
               <p class="style-reverse-help">上传图片会以 ${projectCanvasLabel()}卡片展示，反推时保留画面风格而不照抄内容。</p>
               <label class="style-panel-label" for="style-panel-reverse-requirement">补充要求（可选）</label>
               <textarea id="style-panel-reverse-requirement" class="style-system-textarea" rows="5" placeholder="请输入希望保留或偏好的风格特征，例如：光线、色调、构图、材质等。"></textarea>
-              <div class="style-ref-two-actions"><button id="btn-style-panel-reverse-run" class="style-ref-primary" type="button">反推 System Content</button></div>
               <label hidden><input id="style-panel-reverse-generate-refs" type="checkbox">反推后生成参考图</label>
             </div>
             <div class="style-workbench-panel">
@@ -216,8 +214,8 @@
     modal.style.display = 'none';
     modal.innerHTML = `
       <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="style-reverse-prompt-title">
+        <div class="prompt-title-row early-prompt-header"><h3 id="style-reverse-prompt-title" class="highlight-title">参考图反推 · Prompt</h3><button class="prompt-help-button" type="button" data-prompt-help="style-reverse" aria-label="查看参考图反推的输入输出示例">?</button><button id="btn-style-reverse-prompt-x" type="button" class="icon-button" aria-label="关闭">×</button></div>
         <div class="config-editor-scroll">
-          <div class="prompt-title-row"><h3 id="style-reverse-prompt-title" class="highlight-title">参考图反推 · Prompt</h3><button class="prompt-help-button" type="button" data-prompt-help="style-reverse" aria-label="查看参考图反推的输入输出示例">?</button></div>
           <p class="config-editor-note">这里定义模型如何从参考图抽取可复用视觉语言。生产白底、Mask 和画布规则由程序另行追加，不需要写入本 Prompt。</p>
           <label>System Content</label>
           <textarea id="style-reverse-system-prompt" rows="14" spellcheck="false"></textarea>
@@ -235,6 +233,7 @@
     document.body.appendChild(modal);
     modal.addEventListener('click', event => { if (event.target === modal) modal.style.display = 'none'; });
     modal.querySelector('#btn-style-reverse-prompt-cancel').addEventListener('click', () => { modal.style.display = 'none'; });
+    modal.querySelector('#btn-style-reverse-prompt-x').addEventListener('click', () => { modal.style.display = 'none'; });
     modal.querySelector('#style-reverse-system-prompt').addEventListener('input', updateReversePromptPreview);
     modal.querySelector('#style-reverse-output-example').addEventListener('input', updateReversePromptPreview);
     modal.querySelector('#btn-style-reverse-prompt-reset').addEventListener('click', () => {
@@ -286,8 +285,8 @@
     modal.style.display = 'none';
     modal.innerHTML = `
       <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="style-reference-generation-prompt-title">
+        <div class="prompt-title-row early-prompt-header"><h3 id="style-reference-generation-prompt-title" class="highlight-title">风格预览图 · Prompt</h3><button class="prompt-help-button" type="button" data-prompt-help="style-reference-generation" aria-label="查看风格预览图的输入输出示例">?</button><button id="btn-style-reference-generation-x" class="icon-button" type="button" aria-label="关闭">×</button></div>
         <div class="config-editor-scroll">
-          <div class="prompt-title-row"><h3 id="style-reference-generation-prompt-title" class="highlight-title">风格预览图 · Prompt</h3><button class="prompt-help-button" type="button" data-prompt-help="style-reference-generation" aria-label="查看风格预览图的输入输出示例">?</button></div>
           <p class="config-editor-note">这里定义预览图如何展示当前视觉风格。具体风格、场景和不可覆盖的白底/画布规则由程序在运行时追加。</p>
           <label>System Content</label>
           <textarea id="style-reference-generation-system-prompt" rows="14" spellcheck="false"></textarea>
@@ -303,6 +302,7 @@
     document.body.appendChild(modal);
     modal.addEventListener('click', event => { if (event.target === modal) modal.style.display = 'none'; });
     modal.querySelector('#btn-style-reference-generation-cancel').addEventListener('click', () => { modal.style.display = 'none'; });
+    modal.querySelector('#btn-style-reference-generation-x').addEventListener('click', () => { modal.style.display = 'none'; });
     modal.querySelector('#btn-style-reference-generation-reset').addEventListener('click', () => {
       modal.querySelector('#style-reference-generation-system-prompt').value = modal._promptDefaults?.system_content || '';
     });
@@ -566,7 +566,9 @@
       const url = URL.createObjectURL(file);
       return `<article class="style-reverse-input-card"><img src="${esc(url)}" data-object-url="${esc(url)}" alt="${esc(file.name)}"></article>`;
     });
-    if (cards.length < 3) cards.push('<label class="style-reverse-upload-empty" for="style-panel-reverse-files"><span>＋</span>上传图片<br><small>继续上传（最多3张）</small></label>');
+    const count = document.getElementById('style-reverse-file-count');
+    if (count) count.textContent = `${selected.length} / 3`;
+    if (cards.length < 3) cards.push('<label class="style-reverse-upload-empty" for="style-panel-reverse-files"><span aria-hidden="true">＋</span>上传参考图</label>');
     while (cards.length < 3) cards.push(`<article class="style-ref-card"><div class="style-ref-empty-slot">${projectCanvasLabel()} 参考图位置</div></article>`);
     preview.innerHTML = cards.join('');
   }

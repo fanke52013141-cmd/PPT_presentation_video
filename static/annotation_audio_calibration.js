@@ -1,7 +1,7 @@
 // Audio-only calibration UI; never used to redraw slide content.
 (function (root) {
   'use strict';
-  function attach({audio, canvas, status, initialTime = 0, markers = []}) {
+  function attach({audio, canvas, status, initialTime = 0, markers = [], passive = false, onUnavailable}) {
     let disposed = false, peaks = null, duration = 0;
     const abort = new AbortController();
     const timeout = setTimeout(() => abort.abort(), 30000);
@@ -10,12 +10,12 @@
       if (disposed || !context) return;
       const width = canvas.width, height = canvas.height;
       context.clearRect(0, 0, width, height);
-      context.fillStyle = '#777';
+      context.fillStyle = passive ? '#807556' : '#777';
       if (peaks) peaks.forEach((peak, i) => {
         const h = Math.max(1, peak * (height - 8));
         context.fillRect(i * width / peaks.length, (height - h) / 2, 1, h);
       });
-      if (duration > 0) {
+      if (duration > 0 && !passive) {
         markers.forEach(marker => {
           if (!Number.isFinite(marker.start) || marker.start < 0 || marker.start >= duration) return;
           context.fillStyle = marker.color || '#777';
@@ -27,7 +27,7 @@
         context.fillStyle = '#f46a38';
         context.fillRect(audio.currentTime / duration * width, 0, 2, height);
       }
-      status.textContent = `${audio.currentTime.toFixed(3)} 秒${duration ? ' / ' + duration.toFixed(3) + ' 秒' : ''}`;
+      if (status) status.textContent = `${audio.currentTime.toFixed(3)} 秒${duration ? ' / ' + duration.toFixed(3) + ' 秒' : ''}`;
     }
     function restorePosition() {
       if (Number.isFinite(initialTime) && Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -44,11 +44,13 @@
         (event.clientX - rect.left) / rect.width * audio.duration));
       draw();
     }
-    canvas.addEventListener('click', seek);
-    audio.addEventListener('timeupdate', draw);
-    audio.addEventListener('seeked', draw);
-    audio.addEventListener('loadedmetadata', restorePosition);
-    if (audio.readyState >= 1) restorePosition();
+    if (!passive) {
+      canvas.addEventListener('click', seek);
+      audio.addEventListener('timeupdate', draw);
+      audio.addEventListener('seeked', draw);
+      audio.addEventListener('loadedmetadata', restorePosition);
+      if (audio.readyState >= 1) restorePosition();
+    }
     async function load() {
       let decoder;
       try {
@@ -62,16 +64,21 @@
         const buffer = await decoder.decodeAudioData(bytes);
         if (disposed) return;
         duration = buffer.duration;
-        const data = buffer.getChannelData(0), count = 800;
+        const data = buffer.getChannelData(0), count = canvas.width || 800;
         peaks = Array.from({length: count}, (_, i) => {
           let peak = 0;
           for (let j = Math.floor(i * data.length / count); j < Math.floor((i + 1) * data.length / count); j++)
             peak = Math.max(peak, Math.abs(data[j]));
           return peak;
         });
+        if (passive) {
+          const peak = Math.max(.001, ...peaks);
+          peaks = peaks.map(value => value / peak);
+        }
         draw();
       } catch (error) {
-        if (!disposed) status.textContent = '波形暂不可用，可继续用播放器试听定位。';
+        if (!disposed) onUnavailable?.();
+        if (!disposed && status) status.textContent = '波形暂不可用，可继续用播放器试听定位。';
       } finally { clearTimeout(timeout); if (decoder) await decoder.close(); }
     }
     load();

@@ -505,8 +505,9 @@ class AnnotationStyle:
 class AnnotationTiming:
     """触发与保留:offset 为相对锚点起点的用户偏移(秒)。
 
-    trigger_mode=manual 时必须提供 manual_start_sec(音频文件起点为 0 的
-    显式起笔时间);此时该时间不参与自动重排。
+    手动起笔以 time_reference 为准；旧记录默认页面时钟。
+    manual_end_sec 存在时，这是一段明确选定的音频绘制区间，而非旧式
+    「记录起笔」或「区间内消失」。绘制时间为 end - start，画完保留到翻页。
     """
 
     trigger_mode: str
@@ -518,6 +519,7 @@ class AnnotationTiming:
     manual_start_sec: Optional[float] = None
     time_reference: str = "slide"
     calibration_stale: bool = False
+    manual_end_sec: Optional[float] = None
 
     @staticmethod
     def from_payload(data: Any, issues: List[Issue], *, path: str = "timing") -> Optional["AnnotationTiming"]:
@@ -557,6 +559,32 @@ class AnnotationTiming:
             issues.append(Issue(f"{path}.manual_start_sec", "required", "manual 触发必须提供 manual_start_sec"))
         if trigger != "manual" and data.get("manual_start_sec") is not None:
             issues.append(Issue(f"{path}.manual_start_sec", "not_allowed", "仅 trigger_mode=manual 允许 manual_start_sec"))
+        manual_end: Optional[float] = None
+        if data.get("manual_end_sec") is not None:
+            manual_end = _check_number(
+                issues, f"{path}.manual_end_sec", data["manual_end_sec"], minimum=0.0, maximum=3600.0,
+            )
+            if (trigger, reference, hold_mode, offset, exit_duration) != ("manual", "audio", "slide_end", 0.0, 0.0):
+                issues.append(Issue(
+                    f"{path}.manual_end_sec", "invalid_audio_range_mode",
+                    "画完时间仅支持按音频手动定时、无偏移且画完保留到翻页",
+                ))
+            if manual_end is not None and manual_start is not None:
+                if manual_end <= manual_start:
+                    issues.append(Issue(f"{path}.manual_end_sec", "bad_range", "画完时间必须晚于起笔时间"))
+                elif draw_duration is not None:
+                    expected = round(manual_end - manual_start, 6)
+                    if not math.isclose(expected, draw_duration, rel_tol=0.0, abs_tol=1e-6):
+                        issues.append(Issue(
+                            f"{path}.draw_duration_sec", "audio_range_duration_mismatch",
+                            "绘制时长必须与画完时间减起笔时间一致",
+                        ))
+                    elif 0.05 <= expected <= 10.0:
+                        # Store the derived value, not a second independently
+                        # editable clock subject to accumulated rounding.
+                        draw_duration = expected
+                    else:
+                        issues.append(Issue(f"{path}.draw_duration_sec", "out_of_range", "绘制时长必须为 0.05–10 秒"))
         if None in (trigger, offset, draw_duration, hold_mode, exit_duration):
             return None
         return AnnotationTiming(
@@ -569,6 +597,7 @@ class AnnotationTiming:
             manual_start_sec=manual_start,
             time_reference=reference or "slide",
             calibration_stale=calibration_stale if trigger == "manual" else False,
+            manual_end_sec=manual_end,
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -584,6 +613,8 @@ class AnnotationTiming:
         if self.trigger_mode == "manual":
             payload["manual_start_sec"] = self.manual_start_sec
             payload["time_reference"] = self.time_reference
+            if self.manual_end_sec is not None:
+                payload["manual_end_sec"] = self.manual_end_sec
             if self.calibration_stale:
                 payload["calibration_stale"] = True
         return payload

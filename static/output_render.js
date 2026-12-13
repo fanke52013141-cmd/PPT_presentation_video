@@ -10,8 +10,66 @@ let _step8RenderPollTimer = null;
 let _step8RenderTaskId = null;
 let _step8RenderProjectId = null;
 let _step8RenderSessionVersion = null;
-// 生成按钮常驻可点：就绪状态缓存在这里，点击时据此 Toast 提示（验收 2026-10-06）。
+// 后端就绪状态同时用于持久可见提示和提交守卫。
 let step8RenderReadiness = { hasContract: false, audioComplete: false, audioConfirmed: false };
+let step8PageLabels = new Map();
+
+function step8SrtStatusLabel(message) {
+  return String(message).replace(/页面 ([\w-]+) 的/g, (source, id) => {
+    const number = step8PageLabels.get(id);
+    return number ? '第 ' + number + ' 页的' : source;
+  });
+}
+
+function ensureStep8OutputFeedback() {
+  const panel = document.getElementById('step-panel-8');
+  if (!panel) return;
+  const ensureStatus = (id, className, parent, method = 'append') => {
+    if (!parent || document.getElementById(id)) return;
+    const node = document.createElement('p');
+    node.id = id;
+    node.className = className;
+    node.setAttribute('role', 'status');
+    node.hidden = true;
+    parent[method](node);
+  };
+  ensureStatus('step8-render-gate', 'midlate-context-status', panel.querySelector('.step8-header'), 'after');
+  ensureStatus('step8-srt-feedback', 'midlate-context-status',
+    panel.querySelector('[aria-labelledby="step8-srt-title"] .step8-section-heading > div'));
+  const pptx = panel.querySelector('#step8-pptx-result-box');
+  ensureStatus('step8-pptx-error', 'step8-pptx-error', pptx?.querySelector('.step8-section-heading'), 'after');
+  const loading = panel.querySelector('#step8-pptx-loading');
+  const list = panel.querySelector('#step8-pptx-list');
+  if (pptx && loading && list && loading.parentElement !== pptx) pptx.insertBefore(loading, list);
+  panel.querySelector('#step8-btn-render')?.setAttribute('aria-describedby', 'step8-render-gate');
+  panel.querySelector('#step8-btn-download-srt')?.setAttribute('aria-describedby', 'step8-srt-feedback');
+  panel.querySelector('#step8-btn-pptx')?.setAttribute('aria-describedby', 'step8-pptx-error');
+}
+
+function setStep8Feedback(id, text) {
+  const node = document.getElementById(id);
+  if (!node) return;
+  node.textContent = text || '';
+  node.hidden = !text;
+}
+
+function setStep8RenderGate(reason = '') {
+  setStep8Feedback('step8-render-gate', reason);
+  const button = document.getElementById('step8-btn-render');
+  if (!button) return;
+  button.dataset.inputBlocked = reason ? 'true' : 'false';
+  updateStep8RenderButtonState(button);
+}
+
+function updateStep8RenderButtonState(button) {
+  if (!button) return;
+  button.disabled = button.dataset.inputBlocked === 'true' || Boolean(_step8RenderTaskId)
+    || document.getElementById('step8-loading')?.style.display === 'inline-flex';
+}
+
+function showStep8PptxError(title, message) {
+  setStep8Feedback('step8-pptx-error', title + '：' + (message || '请重新生成。'));
+}
 
 function updateStep8LoadingText(stageLabel, elapsedSec, queueAhead) {
   const text = document.getElementById('step8-loading-text');
@@ -59,6 +117,7 @@ async function refreshStep8DigitalHumanStatus(
 }
 
 function formatProjectTotalElapsed(totalSeconds) {
+  if (totalSeconds === null || totalSeconds === undefined || totalSeconds === '') return '';
   const seconds = Number(totalSeconds);
   if (!Number.isFinite(seconds) || seconds < 0) return '';
   const total = Math.floor(seconds);
@@ -107,7 +166,7 @@ function startStep8RenderPolling(
         stopStep8RenderPolling();
         document.getElementById('step8-loading').style.display = 'none';
         const failedRenderBtn = document.getElementById('step8-btn-render');
-        if (failedRenderBtn) failedRenderBtn.disabled = false;
+        updateStep8RenderButtonState(failedRenderBtn);
         setStep8OutputError('视频渲染失败', res.error || res.detail || '渲染状态查询失败，请重试。');
         return;
       }
@@ -127,7 +186,7 @@ function startStep8RenderPolling(
       stopStep8RenderPolling();
       document.getElementById('step8-loading').style.display = 'none';
       const renderBtn = document.getElementById('step8-btn-render');
-      if (renderBtn) renderBtn.disabled = false;
+      updateStep8RenderButtonState(renderBtn);
 
       if (res.status === 'success') {
         showToast('🎉 视频渲染成功！');
@@ -170,30 +229,57 @@ async function loadStep8Data() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
+  ensureStep8OutputFeedback();
+  setStep8Feedback('step8-pptx-error', '');
+  setStep8RenderGate('正在检查视频输出所需的分镜和音频…');
+  step8PageLabels = new Map();
   const contract = await API.getOptional(`/api/projects/${projectId}/steps/2/result`);
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
   if (!contract.success || !contract.contract?.slides?.length) {
     const pptxLabel = document.getElementById('step8-pptx-readiness');
     if (pptxLabel) { pptxLabel.textContent = ''; pptxLabel.hidden = true; }
     step8RenderReadiness = { hasContract: false, audioComplete: false, audioConfirmed: false };
+    setStep8RenderGate('请先完成分镜规划并准备图片，再生成 MP4。');
+    const srt = document.getElementById('step8-btn-download-srt');
+    if (srt) srt.disabled = true;
+    setStep8Feedback('step8-srt-feedback', '请先准备分镜和逐页字幕。');
     document.getElementById('step8-result-box').style.display = 'none';
     const digitalHumanMessage = document.getElementById('step8-digital-human-message');
     if (digitalHumanMessage) digitalHumanMessage.textContent = '尚未生成可用于输出的分镜。';
     return;
   }
-  await Promise.all([
+  step8PageLabels = new Map(contract.contract.slides.map((slide, index) => [slide.slide_id, index + 1]));
+  const [,, presenterReadiness] = await Promise.all([
     loadStep8PptxData(projectId, sessionVersion),
     refreshStep8SubtitleExport(projectId, sessionVersion),
     refreshStep8DigitalHumanStatus(projectId, sessionVersion),
   ]);
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-  const audioReadiness = await API.get(`/api/projects/${projectId}/steps/7/audio-status`);
+  const audioReadiness = await API.get(`/api/projects/${projectId}/steps/7/audio-status`, { silent: true }).catch(() => null);
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
   step8RenderReadiness = {
     hasContract: true,
     audioComplete: audioReadiness?.complete === true,
     audioConfirmed: audioReadiness?.audio_confirmed === true,
   };
+  if (!audioReadiness) {
+    setStep8RenderGate('未能读取音频状态，请重新打开作品输出后再试。');
+  } else if (!step8RenderReadiness.audioComplete) {
+    const pages = (audioReadiness.slides || []).map((slide, index) => slide.complete ? null : index + 1).filter(Boolean);
+    const label = pages.length ? ('第 ' + pages.slice(0, 4).join('、')
+      + (pages.length > 4 ? ' 等 ' + pages.length : '') + ' 页') : '部分页面';
+    setStep8RenderGate(label + '音频未就绪。请到第 5 步生成或更新音频，再生成 MP4。');
+  } else if (!step8RenderReadiness.audioConfirmed) {
+    setStep8RenderGate('请到第 5 步试听并确认音频，再生成 MP4。');
+  } else if (presenterReadiness?.enabled && !presenterReadiness.canRender) {
+    setStep8RenderGate(presenterReadiness.message);
+  } else {
+    setStep8RenderGate('');
+    const presenterMessage = document.getElementById('step8-digital-human-message');
+    if (presenterMessage && presenterReadiness?.whenOutputReadyMessage) {
+      presenterMessage.textContent = presenterReadiness.whenOutputReadyMessage;
+    }
+  }
   try {
     // 先检查是否有进行中的渲染任务（页面刷新后恢复轮询）
     const statusRes = await API.get(`/api/projects/${projectId}/steps/8/render-status`);
@@ -249,13 +335,15 @@ async function refreshStep8SubtitleExport(
     const ready = readiness.ready === true;
     button.disabled = !ready;
     button.dataset.subtitleReady = ready ? 'true' : 'false';
-    button.title = readiness.message || (ready ? '字幕文件可下载' : '字幕文件暂不可导出');
+    button.title = step8SrtStatusLabel(readiness.message || (ready ? '字幕文件可下载' : '字幕文件暂不可导出'));
+    setStep8Feedback('step8-srt-feedback', ready ? '' : button.title);
     return readiness;
   } catch (error) {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return null;
     button.disabled = true;
     button.dataset.subtitleReady = 'false';
     button.title = error?.message || '字幕状态读取失败';
+    setStep8Feedback('step8-srt-feedback', '暂时无法读取字幕状态，请重新打开输出页后再试。');
     return null;
   }
 }
@@ -296,7 +384,7 @@ async function downloadStep8Subtitles() {
 async function runStep8Render() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
-  if (!projectId) return;
+  if (!projectId || document.getElementById('step8-btn-render')?.disabled) return;
   if (!step8RenderReadiness.hasContract) {
     showToast('请先完成分镜规划并准备图片');
     return;
@@ -321,6 +409,7 @@ async function runStep8Render() {
     const digitalHumanStatus = await refreshStep8DigitalHumanStatus(projectId, sessionVersion);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     if (digitalHumanStatus?.enabled && !digitalHumanStatus.canRender) {
+      setStep8RenderGate(digitalHumanStatus.message);
       setStep8OutputError('数字人素材未就绪', digitalHumanStatus.message);
       showToast(`❌ ${digitalHumanStatus.message}`, 7000);
       return;
@@ -335,7 +424,7 @@ async function runStep8Render() {
     if (!keepRenderButtonDisabled
       && isCurrentWorkspaceProject(projectId, sessionVersion)
       && document.getElementById('step8-loading').style.display !== 'inline-flex') {
-      if (renderBtn) renderBtn.disabled = false;
+      updateStep8RenderButtonState(renderBtn);
     }
   }
   document.getElementById('step8-loading').style.display = 'inline-flex';
@@ -354,7 +443,7 @@ async function runStep8Render() {
       // 已有渲染任务在进行中，直接显示当前视频列表
       showStep8VideoResult(res.videos);
       document.getElementById('step8-loading').style.display = 'none';
-      if (renderBtn) renderBtn.disabled = false;
+      updateStep8RenderButtonState(renderBtn);
     } else {
       throw new Error(res?.error || res?.detail || '服务器没有返回视频渲染任务编号。');
     }
@@ -363,7 +452,7 @@ async function runStep8Render() {
     const message = e?.message || '视频渲染启动失败，请查看项目 logs/pipeline.log。';
     setStep8OutputError('视频渲染失败', message, { showLog: true });
     document.getElementById('step8-loading').style.display = 'none';
-    if (renderBtn) renderBtn.disabled = false;
+    updateStep8RenderButtonState(renderBtn);
     showToast(`❌ 渲染失败: ${message}`, 7000);
   }
 }
@@ -422,11 +511,11 @@ function updateStep8PptxLoading(job) {
     // 排队中的导出任务：显示全局队列位次（queue_ahead 为前面的同类任务数）。
     const ahead = Number(job?.queue_ahead);
     if (job?.status === 'queued' && Number.isFinite(ahead) && ahead > 0) {
-      text.innerText = `排队中，前面还有 ${ahead} 个生成任务...`;
+      text.innerText = `PPTX · 排队中，前面还有 ${ahead} 个生成任务…`;
       return;
     }
     const progress = Number(job?.progress || 0);
-    text.innerText = `${pptxStageLabel(job?.stage)}${progress > 0 ? ` · ${progress}%` : ''}...`;
+    text.innerText = `PPTX · ${pptxStageLabel(job?.stage)}${progress > 0 ? ` · ${progress}%` : ''}…`;
   }
 }
 
@@ -467,7 +556,7 @@ function startStep8PptxPolling(
         await loadStep8PptxData(projectId, sessionVersion);
         refreshCurrentProjectStatus(8).catch(() => {});
       } else {
-        setStep8OutputError(
+        showStep8PptxError(
           job.status === 'interrupted' ? 'PPTX 任务已中断' : 'PPTX 生成失败',
           job.error || '生成失败，请重新生成。',
         );
@@ -551,7 +640,7 @@ async function runStep8PptxExport() {
   const button = document.getElementById('step8-btn-pptx');
   if (!projectId || button?.disabled) return;
   if (button) button.disabled = true;
-  document.getElementById('step8-error-box').style.display = 'none';
+  setStep8Feedback('step8-pptx-error', '');
   updateStep8PptxLoading({ status: 'queued', stage: 'queued', progress: 0 });
   try {
     const res = await API.post(`/api/projects/${projectId}/exports/pptx`, {});
@@ -561,7 +650,7 @@ async function runStep8PptxExport() {
     startStep8PptxPolling(res.job.id, projectId, sessionVersion);
   } catch (error) {
     document.getElementById('step8-pptx-loading').style.display = 'none';
-    setStep8OutputError('PPTX 无法生成', error.message);
+    showStep8PptxError('PPTX 无法生成', error.message);
     if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
       await refreshStep8PptxReadiness(projectId, sessionVersion).catch(() => {});
     }
@@ -632,7 +721,7 @@ function deleteStep8Pptx(artifactId) {
       );
       showStep8PptxResults(res.artifacts || []);
       showToast('PPTX 已删除。');
-    }, { danger: true },
+    }, null, { danger: true, confirm: '删除 PPTX' },
   );
 }
 
@@ -679,13 +768,13 @@ function showStep8VideoResult(videos) {
               <span class="step8-speed-source">已按 ${escHtml(speedLabel)} 生成，可直接下载</span>
             ` : `
               <label class="step8-speed-control">
-                <span>视频语速</span>
+                <span>导出语速</span>
                 <select data-select-menu-native="true" class="step8-speed-select" data-filename="${escHtml(item.filename || '')}">
                   ${[0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5].map(rate => `<option value="${rate}" ${rate === 1 ? 'selected' : ''}>${rate}×</option>`).join('')}
                 </select>
               </label>
               <button class="secondary compact-action-btn step8-speed-generate" type="button" data-filename="${escHtml(item.filename || '')}">
-                应用语速并生成 MP4
+                生成调速 MP4
               </button>
             `}
             <a href="${escHtml(item.url)}" download="${escHtml(item.download_filename || item.filename || 'video.mp4')}" class="btn success" style="text-decoration: none;">
@@ -699,13 +788,6 @@ function showStep8VideoResult(videos) {
         </div>
       `;
     }).join('');
-    list.querySelectorAll('.step8-speed-select').forEach(select => {
-      select.addEventListener('change', () => {
-        const card = select.closest('.step8-video-card');
-        const video = card?.querySelector('video');
-        if (video) video.playbackRate = Number(select.value || 1);
-      });
-    });
     list.querySelectorAll('.step8-speed-generate').forEach(button => {
       button.addEventListener('click', () => {
         const card = button.closest('.step8-video-card');
@@ -728,7 +810,7 @@ async function generateStep8SpeedVideo(filename, speed, button) {
     showToast('当前是 1× 原速，直接点击“下载 MP4”即可。');
     return;
   }
-  const originalText = button?.textContent || '应用语速并生成 MP4';
+  const originalText = button?.textContent || '生成调速 MP4';
   if (button) {
     button.disabled = true;
     button.innerHTML = '<span class="button-spinner"></span> 正在生成调速版...';
@@ -771,7 +853,7 @@ function deleteStep8Video(filename) {
         showStep8VideoResult(res.videos || []);
         showToast('本地视频已删除。');
       }
-    }, { danger: true }
+    }, null, { danger: true, confirm: '删除视频' }
   );
 }
 

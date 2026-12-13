@@ -105,12 +105,29 @@ function syncStep1MarkdownToSource() {
   return markdown;
 }
 
+let step1ImportOwner = null;
+
+function step1ImportInProgress() {
+  return !!step1ImportOwner && isCurrentWorkspaceProject(step1ImportOwner.projectId, step1ImportOwner.sessionVersion);
+}
+
 function updateStep1TopicArticleMeta(markdown = document.getElementById('step1-article-input')?.value || '') {
   const count = document.getElementById('step1-article-count');
   const copyButton = document.getElementById('step1-copy-article');
   const content = String(markdown).trim();
-  if (count) count.textContent = content ? `已生成 • ${content.length} 字符` : '待生成';
+  if (count) count.textContent = content ? `已有文章 · ${content.length} 字符` : '待生成';
   if (copyButton) copyButton.disabled = !content;
+  const submit = document.getElementById('step1-btn-submit');
+  const hint = document.getElementById('step1-empty-hint');
+  const saving = step1ImportInProgress();
+  if (submit) {
+    submit.disabled = !content || saving;
+    submit.setAttribute('aria-busy', String(saving));
+  }
+  if (hint) {
+    hint.hidden = !!content && !saving;
+    hint.textContent = saving ? '保存中…' : state.articleInputMode === 'topic' ? '先输入话题并生成文章' : '先粘贴或输入文章';
+  }
 }
 
 async function copyStep1Article() {
@@ -198,6 +215,29 @@ function setStep1Mode(mode) {
   updateStep1TopicArticleMeta();
 }
 
+function bindStep1TopicField() {
+  const input = document.getElementById('step1-topic-input');
+  const submit = document.getElementById('step1-btn-submit');
+  if (submit && !document.getElementById('step1-empty-hint')) {
+    const hint = document.createElement('span');
+    hint.id = 'step1-empty-hint';
+    submit.before(hint);
+    submit.setAttribute('aria-describedby', hint.id);
+    updateStep1TopicArticleMeta();
+  }
+  if (!input || input.dataset.counterBound) return;
+  input.dataset.counterBound = 'true';
+  const count = document.createElement('span');
+  count.id = 'step1-topic-character-count';
+  count.className = 'step1-topic-character-count';
+  input.after(count);
+  input.setAttribute('aria-describedby', count.id);
+  const update = () => { count.textContent = `${input.value.length} / ${input.maxLength}`; };
+  input.addEventListener('input', update);
+  update();
+}
+document.addEventListener?.('DOMContentLoaded', bindStep1TopicField);
+
 function ensureArticleSystemContentModal() {
   let modal = document.getElementById('modal-article-system-content');
   if (modal) return modal;
@@ -206,13 +246,14 @@ function ensureArticleSystemContentModal() {
   modal.className = 'modal-overlay';
   modal.style.display = 'none';
   modal.innerHTML = `
-    <div class="modal-content config-editor-modal" style="max-width:820px;width:min(820px,94vw)">
+    <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="article-system-heading" style="max-width:820px;width:min(820px,94vw)">
+      <div class="prompt-title-row early-prompt-header">
+        <h3 id="article-system-heading" class="highlight-title">话题生成文章 · System Content</h3>
+        <button class="prompt-help-button" type="button" data-prompt-help="article" aria-label="查看话题生成文章的输入输出示例">?</button>
+        <button id="btn-article-system-x" class="icon-button" type="button" aria-label="关闭">×</button>
+      </div>
       <div class="config-editor-scroll">
-        <div class="prompt-title-row">
-          <h3 class="highlight-title">话题生成文章 · System Content</h3>
-          <button class="prompt-help-button" type="button" data-prompt-help="article" aria-label="查看话题生成文章的输入输出示例">?</button>
-        </div>
-        <textarea id="article-generation-system-content" rows="18" spellcheck="false"></textarea>
+        <textarea id="article-generation-system-content" rows="8" aria-labelledby="article-system-heading" spellcheck="false"></textarea>
       </div>
       <div class="config-editor-actions">
         <button id="btn-article-system-cancel" class="secondary" type="button">取消</button>
@@ -223,9 +264,9 @@ function ensureArticleSystemContentModal() {
   modal.addEventListener('click', event => {
     if (event.target === modal) modal.style.display = 'none';
   });
-  modal.querySelector('#btn-article-system-cancel').addEventListener('click', () => {
-    modal.style.display = 'none';
-  });
+  const close = () => { modal.style.display = 'none'; };
+  modal.querySelector('#btn-article-system-cancel').addEventListener('click', close);
+  modal.querySelector('#btn-article-system-x').addEventListener('click', close);
   modal.querySelector('#btn-article-system-save').addEventListener('click', async () => {
     const button = modal.querySelector('#btn-article-system-save');
     const systemContent = modal.querySelector('#article-generation-system-content').value.trim();
@@ -304,10 +345,15 @@ async function submitStep1() {
     showToast('请输入 Markdown 文章内容');
     return;
   }
-  const submitButton = document.getElementById('step1-btn-submit');
-  const originalHtml = submitButton.innerHTML;
-  submitButton.disabled = true;
-  submitButton.innerHTML = '保存中...';
+  if (step1ImportInProgress()) return;
+  const owner = { projectId, sessionVersion };
+  step1ImportOwner = owner;
+  updateStep1TopicArticleMeta(content);
+  const release = () => {
+    if (step1ImportOwner !== owner) return;
+    step1ImportOwner = null;
+    if (isCurrentWorkspaceProject(projectId, sessionVersion)) updateStep1TopicArticleMeta();
+  };
   const formData = new FormData();
   formData.append('content', content);
 
@@ -325,12 +371,10 @@ async function submitStep1() {
     state.currentProject.step_status['1'] = 'completed';
     updateStepperUI(1, state.currentProject.step_status);
     showToast('文章已保存，进入分镜规划');
+    release();
     await navigateToStep(2);
   } finally {
-    if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
-      submitButton.disabled = false;
-      submitButton.innerHTML = originalHtml;
-    }
+    release();
   }
 }
 

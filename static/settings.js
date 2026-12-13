@@ -81,6 +81,22 @@ async function uploadComfyuiTtsWorkflow(file) {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+  const exportButton = document.getElementById('btn-config-export');
+  if (exportButton && !document.getElementById('config-export-warning')) {
+    const warning = document.createElement('span');
+    warning.id = 'config-export-warning';
+    warning.className = 'home-config-export-warning';
+    warning.setAttribute('role', 'tooltip');
+    warning.textContent = '迁移包包含 API 与语音服务密钥，仅供可信环境迁移。';
+    exportButton.textContent = '配置导出';
+    const badge = document.createElement('span');
+    badge.className = 'home-config-export-badge';
+    badge.textContent = '含密钥';
+    exportButton.append(badge, warning);
+    exportButton.setAttribute('aria-label', '配置导出（含密钥）');
+    exportButton.setAttribute('aria-describedby', warning.id);
+    exportButton.removeAttribute('title');
+  }
   var ttsProviderSelect = document.getElementById('setting-tts-provider');
   if (ttsProviderSelect) {
     ttsProviderSelect.addEventListener('change', updateTtsProviderHint);
@@ -237,14 +253,21 @@ function downloadConfigBlob(blob) {
 }
 
 async function exportGlobalSettings() {
-  // A migration archive intentionally includes credentials.  It is used to
-  // move a whole local studio: accounts, models, creation packages, styles,
-  // style-reference images, and their usable API/TTS credentials.
-  const blob = await API.postBinary('/api/config/export-with-secrets-zip', {
-    confirmation: 'EXPORT_SECRETS',
-  });
-  downloadConfigBlob(blob);
-  showToast('完整迁移配置包已导出：包含账号、模型、API/TTS 凭据、创作配置和风格参考图。请妥善保管该 ZIP。', 7000);
+  // Do not send the server's confirmation token until a person has explicitly
+  // confirmed export. The existing archive format and payload are unchanged.
+  await showCustomConfirm(
+    '导出含密钥的迁移包？',
+    'ZIP 包含创作账号、模型、API 与语音服务密钥、创作配置及参考图。请只在可信设备迁移，不要发送到群聊或上传到公开位置。',
+    async () => {
+      const blob = await API.postBinary('/api/config/export-with-secrets-zip', {
+        confirmation: 'EXPORT_SECRETS',
+      });
+      downloadConfigBlob(blob);
+      showToast('含密钥的完整迁移包已导出，请妥善保管。', 7000);
+    },
+    null,
+    { confirm: '导出含密钥的 ZIP' },
+  );
 }
 
 async function importGlobalSettings(file) {
@@ -252,7 +275,7 @@ async function importGlobalSettings(file) {
   // 配置包都直接上传原始字节，前端不再自行解析 JSON。
   showCustomConfirm(
     '导入整体配置？',
-    '将恢复账号、模型、API/TTS 凭据、创作配置、Prompt 模板和参考风格图片；支持 .zip 压缩包与旧版 .json 配置包，项目内容不会被修改。',
+    `所选文件：${file.name || '未命名文件'}\n\n将恢复账号、模型、API 与语音服务密钥、创作配置、提示词模板和参考图；项目内容不会被修改。`,
     async () => {
       try {
         const bytes = await file.arrayBuffer();
@@ -262,7 +285,9 @@ async function importGlobalSettings(file) {
       } catch (error) {
         showToast(`导入失败：${error.message}`, 6000);
       }
-    }
+    },
+    null,
+    { confirm: '导入配置' },
   );
 }
 

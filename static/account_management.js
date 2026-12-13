@@ -54,7 +54,9 @@ function renderAccountPicker() {
       '</span>',
       '<span class="account-picker-option-copy"><strong></strong></span>',
     ].join('');
-    option.querySelector('strong').textContent = displayName;
+    const optionName = option.querySelector('strong');
+    optionName.textContent = displayName;
+    optionName.title = displayName;
     option.addEventListener('click', async () => {
       closeAccountPicker();
       if (account.id !== select.value) await selectAccount(account.id);
@@ -231,15 +233,17 @@ function ensureAgentTokenDialog() {
   dialog.className = 'modal-overlay account-create-dialog';
   dialog.style.display = 'none';
   dialog.innerHTML = `
-    <div class="modal-content account-create-panel" role="dialog" aria-modal="true" aria-labelledby="agent-token-title">
+    <div class="modal-content account-create-panel" role="dialog" aria-modal="true" aria-labelledby="agent-token-title" aria-describedby="agent-token-hint">
       <div class="modal-header-row">
         <div><h3 id="agent-token-title" class="highlight-title">生成 Agent Token</h3></div>
         <button type="button" class="icon-button" data-agent-close aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
+      <p id="agent-token-hint" class="home-agent-token-hint">Token 让外部 Agent 只读访问当前创作账号的项目。只交给可信工具；生成后请立即复制并妥善保存，不要发到群聊或公开页面。</p>
       <label class="form-field"><span>Token 名称</span><input id="agent-token-name" type="text" maxlength="200" value="PPT Studio Agent"></label>
       <div id="agent-token-result" class="agent-token-result" hidden>
         <label class="form-field"><span>新 Token</span><textarea id="agent-token-value" rows="3" readonly spellcheck="false"></textarea></label>
         <button type="button" class="secondary" data-agent-copy>复制 Token</button>
+        <p class="home-agent-copy-status" role="status"></p>
       </div>
       <div class="modal-actions"><button type="button" class="secondary" data-agent-cancel>取消</button><button type="button" class="success" data-agent-submit>生成 Token</button></div>
     </div>`;
@@ -250,18 +254,20 @@ function ensureAgentTokenDialog() {
   dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
   dialog.querySelector('[data-agent-copy]')?.addEventListener('click', async () => {
     const value = document.getElementById('agent-token-value')?.value || '';
+    const status = dialog.querySelector('.home-agent-copy-status');
     try {
       await navigator.clipboard.writeText(value);
-      if (typeof window.showToast === 'function') window.showToast('Token 已复制');
+      status.textContent = 'Token 已复制，请妥善保存。';
     } catch (_) {
       document.getElementById('agent-token-value')?.select();
-      if (typeof window.showToast === 'function') window.showToast('浏览器未授权自动复制，请手动复制');
+      status.textContent = '浏览器未授权自动复制，已选中文本，请手动复制。';
     }
   });
   dialog.querySelector('[data-agent-submit]')?.addEventListener('click', async () => {
     const submit = dialog.querySelector('[data-agent-submit]');
     const name = document.getElementById('agent-token-name')?.value.trim() || 'PPT Studio Agent';
     submit.disabled = true;
+    let generated = false;
     try {
       const current = await API.get('/api/accounts/current');
       const accountId = current?.account?.id;
@@ -273,12 +279,13 @@ function ensureAgentTokenDialog() {
       const field = document.getElementById('agent-token-value');
       if (field) field.value = token;
       if (result) result.hidden = false;
+      generated = true;
       submit.textContent = '已生成';
       if (typeof window.showToast === 'function') window.showToast('Token 已生成，请立即复制并妥善保存');
     } catch (error) {
       if (typeof window.showToast === 'function') window.showToast(`Token 生成失败：${error.message || error}`);
     } finally {
-      submit.disabled = false;
+      submit.disabled = generated;
     }
   });
   return dialog;
@@ -288,6 +295,10 @@ function openAgentTokenDialog() {
   const dialog = ensureAgentTokenDialog();
   dialog.style.display = 'flex';
   document.getElementById('agent-token-result')?.setAttribute('hidden', '');
+  const value = document.getElementById('agent-token-value');
+  if (value) value.value = '';
+  const status = dialog.querySelector('.home-agent-copy-status');
+  if (status) status.textContent = '';
   const submit = dialog.querySelector('[data-agent-submit]');
   if (submit) { submit.disabled = false; submit.textContent = '生成 Token'; }
   document.getElementById('agent-token-name')?.focus();

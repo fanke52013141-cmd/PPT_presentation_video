@@ -175,6 +175,36 @@ def test_annotation_prepare_confirm_conflict_and_noop(api):
     assert not timeline.exists()
 
 
+def test_annotation_manual_audio_interval_shared_agent_contract(api, monkeypatch):
+    """Agent and editor write and compile the same selected audio endpoints."""
+    from checks.test_annotation_routes import _make_project, _seed_manual_audio, _selected_audio_item
+
+    pid, root = _make_project()
+    _seed_manual_audio(root / "slides" / "slide_001", monkeypatch)
+    args = {"project_id": pid, "slide_id": "slide_001"}
+    page = invoke(api, "annotation.slide.get", args)
+    assert page.status_code == 200, page.text
+    assert (page.json()["audio_content_duration_sec"], page.json()["slide_duration_sec"]) == (8.0, 9.0)
+    invalid = invoke(api, "annotation.slide.patch", {**args, "payload": {
+        "expected_revision": 0, "operations": [{"op": "add", "item": _selected_audio_item(7.7, 8.2)}],
+    }})
+    assert invalid.status_code == 422, invalid.text
+    assert invalid.json()["error"]["details"]["issues"][0]["code"] == "manual_audio_range_out_of_bounds"
+    added = invoke(api, "annotation.slide.patch", {**args, "payload": {
+        "expected_revision": 0, "operations": [{"op": "add", "item": _selected_audio_item(3.0, 3.4)}],
+    }})
+    assert added.status_code == 200, added.text
+    assert added.json()["items"][0]["timing"]["manual_end_sec"] == 3.4
+    prepared = invoke(api, "annotation.slide.prepare", {**args, "payload": {"expected_revision": 1}})
+    assert prepared.status_code == 200, prepared.text
+    event, = prepared.json()["timeline"]["events"]
+    assert (event["start_sec"], event["draw_end_sec"], event["hold_end_sec"]) == (3.5, 3.9, 9.0)
+    confirmed = invoke(api, "annotation.slide.confirm", {**args, "payload": {
+        "expected_revision": 1, "prepared_build_id": prepared.json()["build_id"],
+    }})
+    assert confirmed.status_code == 200 and confirmed.json()["confirmed"] == 1, confirmed.text
+
+
 def test_pipeline_real_worker_pause_resume_and_exact_history(api, monkeypatch):
     import one_click_orchestrator as orchestrator
     from database import Project, SessionLocal

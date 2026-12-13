@@ -1,0 +1,610 @@
+/* Visible step 6 only. Follows the existing Sunny Butter tokens and shell.
+   One editable image surface and one audio timeline for the current page. */
+#step-panel-10 {
+  --annotation-card-line: var(--sb-line, #e8e7e0);
+  --annotation-ink: var(--sb-ink, #1e1e1c);
+  --annotation-muted: var(--sb-ink-2, #666660);
+  --annotation-paper: var(--sb-surface-low, #fdfbf3);
+  --annotation-focus: var(--sb-primary, #946200);
+  --annotation-selection: var(--sb-tertiary-container, #fff6cc);
+  color: var(--annotation-ink);
+}
+
+html body.workspace-open #workspace-main > #step-panel-10 .annotation-header.workflow-header {
+  overflow: visible !important;
+}
+
+html body.workspace-open #workspace-main #step-panel-10 .annotation-header #annotation-btn-confirm-page {
+  min-height: 28px !important;
+  height: 28px !important;
+  border-radius: 999px !important;
+  font-weight: 600 !important;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-header #annotation-btn-confirm-page:not(:disabled) {
+  background: var(--sb-primary-container, #ffe066) !important;
+  border-color: var(--sb-primary-container, #ffe066) !important;
+  color: var(--annotation-ink) !important;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-header #annotation-btn-confirm-page:hover:not(:disabled) {
+  background: var(--sb-accent, #f5c518) !important;
+  border-color: var(--sb-accent, #f5c518) !important;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-header #annotation-btn-confirm-page:disabled {
+  background: var(--annotation-paper) !important;
+  color: var(--annotation-muted) !important;
+  -webkit-text-fill-color: var(--annotation-muted) !important;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-header #annotation-btn-confirm-page::after {
+  content: none !important;
+}
+#step-panel-10 .annotation-enable-toggle input:focus-visible + .annotation-switch-slider {
+  outline: 2px solid var(--annotation-focus);
+  outline-offset: 2px;
+}
+
+#step-panel-10 .annotation-page-bar,
+#step-panel-10 .annotation-page-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#step-panel-10 .annotation-page-bar { flex-wrap: wrap; justify-content: space-between; }
+#step-panel-10 .annotation-page-status { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+#step-panel-10 .annotation-page-status:empty { display: none; }
+html body.workspace-open #workspace-main #step-panel-10 #annotation-thumb-strip {
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 !important;
+  scrollbar-width: thin;
+}
+html body.workspace-open #workspace-main #step-panel-10 #annotation-thumb-strip:empty { display: none !important; }
+#step-panel-10 .annotation-save-status {
+  overflow-wrap: anywhere;
+  padding: 3px 8px;
+  color: var(--annotation-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+#step-panel-10 #annotation-job-status {
+  max-width: none;
+  white-space: normal;
+}
+#step-panel-10 .annotation-save-status[data-state="saved"] {
+  background: #edf6ef;
+  color: #246540;
+}
+#step-panel-10 .annotation-save-status:is([data-state="invalid"], [data-state="error"], [data-state="conflict"]) {
+  border-radius: 8px;
+  color: #991b1b;
+}
+#step-panel-10 .annotation-save-status:is([data-state="pending"], [data-state="saving"]) {
+  color: var(--annotation-focus);
+}
+
+html body.workspace-open #workspace-main #step-panel-10 .annotation-columns {
+  grid-template-columns: minmax(0, 1fr) minmax(238px, 29%) !important;
+  gap: 12px !important;
+}
+#step-panel-10 .annotation-main-column,
+#step-panel-10 .annotation-review-column {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 8px;
+}
+@media (min-width: 941px) {
+  /* Keep the preview and its time track next to the settings the user changes.
+     The main workspace remains the only vertical scroller on desktop. */
+  #step-panel-10 .annotation-main-column {
+    position: sticky;
+    top: 62px;
+    align-self: start;
+  }
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-columns:has(.annotation-narration-pane[open]) {
+    grid-template-columns: minmax(0, 1.18fr) minmax(316px, .82fr) !important;
+  }
+}
+html body.workspace-open #workspace-main #step-panel-10 :is(.annotation-canvas-pane, .annotation-timeline, .annotation-inspector, .annotation-ai-pane, .annotation-list-pane, .annotation-narration-pane) {
+  min-width: 0;
+  margin: 0 !important;
+  padding: 12px !important;
+  border: 1px solid var(--annotation-card-line) !important;
+  border-radius: 16px !important;
+  background: #fff !important;
+  box-shadow: none !important;
+}
+#step-panel-10 .annotation-section-title,
+#step-panel-10 .annotation-review-column summary {
+  margin: 0;
+  color: var(--annotation-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+#step-panel-10 :is(.annotation-canvas-pane, .annotation-timeline, .annotation-inspector, .annotation-missing) button.compact-action-btn {
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 9px !important;
+  border-radius: 10px !important;
+  font-size: 12px !important;
+  line-height: 1.25 !important;
+}
+#step-panel-10 .annotation-tool-style > select {
+  min-height: 28px !important;
+  height: 28px !important;
+}
+#step-panel-10 .annotation-review-column summary {
+  cursor: pointer;
+  list-style-position: inside;
+  min-block-size: 24px;
+  line-height: 24px;
+}
+#step-panel-10 :is(.annotation-inspector-header, .annotation-tools-group, .annotation-history-tools, .annotation-auto-actions, .annotation-inspector-tools, .annotation-editor-actions, .annotation-actions) {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-drawing-toolbar {
+  flex-wrap: wrap !important;
+  overflow: visible;
+  gap: 8px !important;
+  margin: 0 0 8px !important;
+  padding: 0 !important;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-drawing-toolbar > :is(.annotation-tools-group, .annotation-history-tools) {
+  flex: 0 1 auto;
+}
+#step-panel-10 .annotation-history-tools { margin-inline-start: auto; }
+#step-panel-10 .annotation-canvas-viewport {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--annotation-card-line);
+  border-radius: 12px;
+  background: var(--annotation-paper);
+}
+body.workspace-open #step-panel-10 .annotation-canvas-frame {
+  /* Cap height in short desktop windows without changing the drawn geometry.
+     In portrait projects width contracts proportionally, keeping the entire slide. */
+  --annotation-canvas-height: clamp(184px, calc(100dvh - 472px), 535px);
+  width: min(100%, calc(var(--annotation-canvas-height) * var(--project-aspect-ratio-scale, 1.777778)));
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+}
+#step-panel-10 #annotation-canvas-image {
+  user-select: none;
+  -webkit-user-drag: none;
+}
+#step-panel-10 .annotation-drawing-toolbar :is(button.active, button[aria-pressed="true"]) {
+  background: var(--annotation-selection) !important;
+  border-color: var(--annotation-focus) !important;
+  color: var(--annotation-ink) !important;
+}
+#step-panel-10 #annotation-btn-preview.annotation-recommended-action {
+  background: #fff !important;
+  border-color: var(--annotation-card-line) !important;
+  color: var(--annotation-ink) !important;
+}
+#step-panel-10 #annotation-btn-preview.annotation-recommended-action:hover:not(:disabled) {
+  background: var(--annotation-paper) !important;
+  border-color: var(--annotation-focus) !important;
+}
+
+html body.workspace-open #workspace-main #step-panel-10 #annotation-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+#step-panel-10 #annotation-range > audio { display: none; }
+#step-panel-10 .annotation-timeline-header,
+#step-panel-10 .annotation-timeline-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+#step-panel-10 .annotation-timeline-header > h3 { margin-inline-end: 4px; }
+#step-panel-10 #annotation-range-new { margin-inline-start: auto; }
+#step-panel-10 #annotation-range-clock {
+  color: var(--annotation-muted);
+  font: 500 12px/1.5 var(--sb-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#step-panel-10 .annotation-timeline-track {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-inline: 7px;
+  gap: 4px;
+}
+#step-panel-10 .annotation-time-ruler {
+  position: relative;
+  height: 18px;
+  margin-top: 0;
+  color: var(--annotation-muted);
+  font: 500 11px/16px var(--sb-font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
+#step-panel-10 .annotation-time-ruler:empty { display: none; }
+#step-panel-10 .annotation-time-ruler span {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+#step-panel-10 .annotation-time-ruler span:first-child { left: 0; transform: none; }
+#step-panel-10 .annotation-time-ruler span:nth-child(2) { left: 25%; }
+#step-panel-10 .annotation-time-ruler span:nth-child(3) { left: 50%; }
+#step-panel-10 .annotation-time-ruler span:nth-child(4) { left: 75%; }
+#step-panel-10 .annotation-time-ruler span:last-child { left: 100%; transform: translateX(-100%); }
+#step-panel-10 .annotation-wave-track {
+  position: relative;
+  min-width: 0;
+  height: 54px;
+  border-radius: 6px;
+  background: var(--annotation-paper);
+  box-shadow: inset 0 0 0 1px var(--annotation-card-line);
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+}
+#step-panel-10 #annotation-waveform {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#step-panel-10 .annotation-playhead {
+  position: absolute;
+  z-index: 3;
+  inset: -2px auto -2px 0;
+  width: 2px;
+  background: var(--annotation-focus);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+#step-panel-10 .annotation-playhead::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  border: 4px solid transparent;
+  border-top: 5px solid var(--annotation-focus);
+  transform: translateX(-50%);
+}
+#step-panel-10 .annotation-range-selection {
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto 0 0;
+  border: 1px solid #b38000;
+  border-radius: 5px;
+  background: rgb(245 197 24 / 22%);
+  cursor: grab;
+}
+#step-panel-10 .annotation-range-selection:active { cursor: grabbing; }
+html #step-panel-10 .annotation-trim-handle {
+  position: absolute;
+  top: 0;
+  display: block;
+  width: 16px;
+  min-width: 0 !important;
+  height: 100%;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 4px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  cursor: ew-resize;
+}
+#step-panel-10 .annotation-trim-handle[data-trim="start"] { left: -8px; }
+#step-panel-10 .annotation-trim-handle[data-trim="end"] { right: -8px; }
+#step-panel-10 .annotation-trim-handle::before {
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 4px;
+  border-radius: 4px;
+  background: var(--annotation-focus);
+  content: "";
+  transform: translateX(-50%);
+}
+#step-panel-10 .annotation-time-clips {
+  position: relative;
+  min-width: 0;
+  min-height: calc(30px * var(--annotation-track-rows, 1));
+  border-bottom: 1px solid var(--annotation-card-line);
+  touch-action: pan-y;
+}
+#step-panel-10 .annotation-time-clips:empty { min-height: 0; border: 0; }
+html #step-panel-10 button.annotation-time-clip {
+  position: absolute;
+  display: block;
+  min-width: 0 !important;
+  min-height: 24px !important;
+  height: 24px !important;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0 6px !important;
+  margin: 2px 0 0 !important;
+  border: 1px solid #ccbea1 !important;
+  border-radius: 5px !important;
+  background: #fffdf2 !important;
+  box-shadow: none !important;
+  color: var(--annotation-ink) !important;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+html #step-panel-10 button.annotation-time-clip:is(.selected, [aria-pressed="true"]) {
+  border-color: var(--annotation-focus) !important;
+  background: var(--annotation-selection) !important;
+  z-index: 1;
+}
+html #step-panel-10 button.annotation-time-clip:is(.is-disabled, [aria-disabled="true"]) {
+  border-style: dashed !important;
+  color: var(--annotation-muted) !important;
+}
+#step-panel-10 .annotation-timeline-footer > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  color: var(--annotation-ink);
+  font-weight: 500;
+  white-space: nowrap;
+}
+html #step-panel-10 #annotation-range .annotation-timeline-footer input {
+  width: 74px;
+  max-width: 100%;
+  min-height: 28px;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+#step-panel-10 :is(#annotation-range-hint, .annotation-units),
+#step-panel-10 :is(.annotation-inspector-empty, .annotation-confirm-hint, .annotation-result-count, .annotation-next-action) {
+  margin: 0;
+  color: var(--annotation-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+#step-panel-10 #annotation-range-hint { flex: 1 1 160px; }
+#step-panel-10 #annotation-range-hint[data-error="true"] { color: #991b1b; }
+#step-panel-10 .annotation-timeline:is([data-audio-state="missing"], :has(#annotation-range-empty:not([hidden]))) :is(.annotation-timeline-track, .annotation-timeline-footer, #annotation-range-play, #annotation-range-clock) { display: none; }
+#step-panel-10 .annotation-audio-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 12px;
+  border: 1px dashed #d1c8ab;
+  border-radius: 10px;
+  background: var(--annotation-paper);
+  color: var(--annotation-ink);
+  font-size: 13px;
+}
+#step-panel-10 .annotation-audio-empty p {
+  margin: 2px 0 0;
+  color: var(--annotation-muted);
+  font-size: 12px;
+}
+#step-panel-10 :is(.annotation-audio-empty, .annotation-range-selection)[hidden] { display: none; }
+#step-panel-10 .annotation-missing {
+  margin: 0;
+  padding: 24px 16px;
+  border: 1px dashed var(--annotation-card-line);
+  border-radius: 16px;
+  color: var(--annotation-muted);
+}
+#step-panel-10 .annotation-missing h3 { margin: 0 0 8px; color: var(--annotation-ink); font-size: 16px; }
+#step-panel-10 .annotation-missing-actions { flex-wrap: wrap; margin-top: 12px; }
+#step-panel-10 .annotation-inspector-header { justify-content: space-between; }
+#step-panel-10 .annotation-inspector-empty { margin-top: 8px; }
+#step-panel-10 .annotation-inspector:not([data-has-selection="true"]) .annotation-inspector-tools { display: none; }
+#step-panel-10 .annotation-inspector[data-has-selection="true"] .annotation-inspector-empty { display: none; }
+#step-panel-10 .annotation-inspector-tools { margin-top: 10px; }
+#step-panel-10 .annotation-inspector-tools .annotation-tool-style { margin-right: auto; }
+#step-panel-10 .annotation-inspector-tools #annotation-range-delete:not(:disabled) { color: #9c2929 !important; }
+#step-panel-10 .annotation-confirm-hint { margin-top: 8px; }
+#step-panel-10 .annotation-review-column .annotation-items {
+  max-height: min(36dvh, 260px);
+  overscroll-behavior-y: contain;
+}
+#step-panel-10 .annotation-narration-pane :is(.annotation-narration-beats, .annotation-candidates) {
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+#step-panel-10 .annotation-narration-pane .annotation-beat-text {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#step-panel-10 .annotation-narration-readerbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--annotation-card-line);
+  background: #fff;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-narration-readerbar .annotation-pane-title { margin: 0 !important; }
+#step-panel-10 #annotation-narration-actions button {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  text-align: left;
+  white-space: normal;
+}
+@media (min-width: 941px) {
+  #step-panel-10 .annotation-narration-pane[open] .annotation-narration-readerbar {
+    position: sticky;
+    top: 62px;
+    z-index: 2;
+  }
+}
+#step-panel-10 .annotation-review-column .annotation-item-editor > details > :not(summary) { margin-top: 8px; }
+#step-panel-10 .annotation-review-column .annotation-item-editor select { min-width: 0; }
+#step-panel-10 .annotation-review-column .annotation-item-editor small { font-size: 12px; color: var(--annotation-muted); }
+#step-panel-10 .annotation-narration-pane .annotation-candidate-title { margin-top: 12px !important; }
+#step-panel-10 .annotation-next-action { margin-block-start: 6px; }
+#step-panel-10 .annotation-auto-actions { margin: 8px 0 0; }
+html body.workspace-open #workspace-main #step-panel-10 .annotation-auto-actions > :is(button, #annotation-btn-ai-plan) {
+  width: auto;
+  min-height: 28px !important;
+  height: 28px !important;
+  border: 1px solid var(--annotation-card-line) !important;
+  border-radius: 10px !important;
+  background: #fff !important;
+  color: var(--annotation-ink) !important;
+  box-shadow: none !important;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-auto-actions > button:hover:not(:disabled) {
+  background: var(--annotation-paper) !important;
+  border-color: var(--annotation-focus) !important;
+}
+#step-panel-10 .annotation-stage-feedback:not([hidden]) { margin: 8px 0 0; padding: 6px 8px; }
+#step-panel-10 .annotation-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#step-panel-10 :is(button, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--annotation-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 940px) {
+  /* Do not alter any other step's shell or its legacy breakpoints. */
+  html:has(> body.workspace-open #step-panel-10[style*="display: block"]),
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) { min-width: 0; }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar {
+    flex-basis: 172px !important;
+    width: 172px !important;
+    min-width: 172px !important;
+    padding: 10px !important;
+  }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-state-legend {
+    gap: 5px !important;
+    margin-bottom: 8px !important;
+  }
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-columns {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  body.workspace-open #step-panel-10 .annotation-canvas-frame {
+    --annotation-canvas-height: clamp(184px, calc(100dvh - 438px), 430px);
+  }
+}
+
+@media (max-height: 700px) {
+  #step-panel-10 .annotation-wave-track { height: 44px; }
+  #step-panel-10 .annotation-canvas-viewport { padding: 6px; }
+}
+@media (min-width: 941px) and (max-height: 700px) {
+  /* Finishing a stroke adds another tool; preserve room for the editable range
+     and feedback instead of spilling them below a short desktop viewport. */
+  body.workspace-open #step-panel-10 .annotation-canvas-frame.freehand-mode {
+    --annotation-canvas-height: clamp(166px, calc(100dvh - 488px), 242px);
+  }
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-main-column:has(.annotation-canvas-frame.freehand-mode) #annotation-range {
+    gap: 6px;
+    padding-block: 9px !important;
+  }
+}
+
+@media (max-width: 620px) {
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) > header.app-header { padding-inline: 10px !important; gap: 6px !important; }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) > header.app-header #project-info-header { max-width: min(36vw, 240px); }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace { flex-direction: column; }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-width: 0 !important;
+    padding: 4px 8px !important;
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--sb-line, #e8e7e0) !important;
+  }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-state-legend { display: none !important; }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .stepper {
+    display: flex !important;
+    flex-flow: row nowrap !important;
+    gap: 2px !important;
+    min-width: 0;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    scrollbar-width: thin;
+  }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-item {
+    display: flex !important;
+    align-items: center !important;
+    flex: 0 0 30px;
+    min-width: 30px;
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 !important;
+    justify-content: center !important;
+    gap: 0 !important;
+  }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-num {
+    position: static !important;
+    margin: 0 !important;
+  }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-item :is(.step-label,.step-complete),
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-item::after { display: none !important; }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .one-click-sidebar-entry { padding: 0 !important; }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #btn-one-click-generate { height: 32px !important; min-height: 32px !important; padding-inline: 8px !important; font-size: 11px !important; white-space: nowrap; }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #project-activity-status:empty { display: none !important; }
+  html body.workspace-open #workspace-main > #step-panel-10 .annotation-header.workflow-header { display: block !important; padding: 7px 8px !important; }
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-header .annotation-header-actions {
+    justify-content: flex-start !important;
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+    margin: 6px 0 0 !important;
+  }
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-header .annotation-enable-toggle {
+    font-size: 11px !important;
+    min-height: 32px;
+  }
+  #step-panel-10 .annotation-enable-toggle .annotation-switch-slider { width: 34px; }
+  html body.workspace-open #step-panel-10 .annotation-enable-toggle input:checked + .annotation-switch-slider::before { transform: translateX(12px) !important; }
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-header .annotation-header-actions button { padding-inline: 8px !important; }
+  #step-panel-10 .annotation-canvas-viewport { padding: 5px; }
+  #step-panel-10 .annotation-history-tools { margin-inline-start: 0; }
+  #step-panel-10 .annotation-page-status { justify-content: flex-start; }
+  #step-panel-10 .annotation-timeline-header { gap: 6px; }
+  #step-panel-10 #annotation-range-clock { font-size: 11px; }
+  #step-panel-10 :is(.annotation-canvas-pane, .annotation-timeline, .annotation-inspector) button.compact-action-btn {
+    min-height: 32px !important;
+    height: 32px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #step-panel-10 :is(button, summary, .annotation-switch-slider, .annotation-switch-slider::before) { transition: none !important; }
+}

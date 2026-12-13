@@ -1,5 +1,9 @@
 # Design System: PPT Studio task feedback
 
+> 这是特定工作流的原始参考。现行色板、尺寸、组件交互与验收以
+> [全站 DESIGN.md](../DESIGN.md) 和 [UI 页面规范](../ui-spec.md) 为准。下文旧品牌色、
+> 旧按钮或旧布局值仅用于追溯，不可恢复；仍保留未冲突的任务意图和状态行为。
+
 ## 1. Visual Theme & Atmosphere
 A compact production workspace, density 8, variance 2, motion 3. Preserve the shell in docs/ui-spec.md and approved Stitch references. One status belongs to one actual operation or page. Existing content stays readable during regeneration.
 

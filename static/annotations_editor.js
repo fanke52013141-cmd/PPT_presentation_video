@@ -10,6 +10,7 @@ const ANNOTATIONS_ED = {
   freehandPoints: [],
   freehandGhost: null,
   freehandStrokes: [],
+  groupId: null, // the in-progress multi-stroke annotation; remapped after the first save
   editorTimer: null,
   calibrationCleanup: null,
   previewFrame: null,
@@ -21,6 +22,8 @@ window.hasAnnotationEditorEdits = () => Boolean(ANNOTATIONS_ED.pendingEdit || AN
 
 function fallbackStrokeFor(item) {
   // 服务端笔迹缺位时的兜底(仅编辑可见性;导出仍以服务端为准)
+  const paths = item.target?.path_strokes;
+  if (paths?.length) return paths.map(points => ({kind: 'polyline', points}));
   const manualPath = item.target?.path_points;
   if (Array.isArray(manualPath) && manualPath.length >= 2) {
     return [{ kind: 'polyline', points: manualPath }];
@@ -62,7 +65,8 @@ function annotationEffectiveEvent(item, color) {
     start_sec: 0,
     ...ANNOTATION_EDIT_EVENT_WINDOW,
     style: { ...item.style, color },
-    strokes: item.strokes && item.strokes.length ? item.strokes : fallbackStrokeFor(item),
+    strokes: !String(item.annotation_id).startsWith('local_') && item.strokes?.length
+      ? item.strokes : fallbackStrokeFor(item),
   };
 }
 
@@ -93,7 +97,8 @@ function renderAnnotationOverlay() {
     ? getProjectCanvasGeometry()
     : { width: 1920, height: 1080 };
   overlay.setAttribute('viewBox', `0 0 ${geometry.width} ${geometry.height}`);
-  image.src = `/api/projects/${ANNOTATIONS_WS.projectId}/slides/${encodeURIComponent(ANNOTATIONS_WS.page.slide_id)}/image`;
+  const src = `/api/projects/${encodeURIComponent(ANNOTATIONS_WS.projectId)}/slides/${encodeURIComponent(ANNOTATIONS_WS.page.slide_id)}/image`;
+  if (image.getAttribute('src') !== src) image.src = src;
   const items = ANNOTATIONS_WS.page.items || [];
   const shapes = [];
   items.forEach(item => {
@@ -120,9 +125,16 @@ function renderAnnotationOverlay() {
       }
     });
   });
+  // A save response may arrive between pointer-down and pointer-up, or while
+  // the user is correcting an invalid interval. Do not remove those strokes.
+  const pending = Array.from(overlay.querySelectorAll('[data-pending-stroke]'));
   overlay.innerHTML = shapes.join('');
+  pending.forEach(node => overlay.appendChild(node));
+  if (ANNOTATIONS_ED.freehandGhost) overlay.appendChild(ANNOTATIONS_ED.freehandGhost);
   overlay.querySelectorAll('[data-owner]').forEach(shape => {
-    shape.addEventListener('click', () => selectAnnotationItem(shape.dataset.owner));
+    shape.addEventListener('click', () => {
+      if (!ANNOTATIONS_ED.drawMode) selectAnnotationItem(shape.dataset.owner);
+    });
   });
 }
 
@@ -151,7 +163,8 @@ function setAnnotationPreviewButton(playing) {
 }
 
 function previewAnnotationAnimation() {
-  finishAnnotationFreehand(true);
+  if (window.AnnotationTimeline?.canLeave() === false || !finishAnnotationFreehand(true)) return;
+  window.AnnotationTimeline?.pause();
   if (ANNOTATIONS_ED.repair) {showToast('请先完成重画，或点击取消重画。'); return;}
   return window.showAnnotationSyncPreview?.();
 }
@@ -160,7 +173,11 @@ function previewAnnotationAnimation() {
 
 function setAnnotationDrawMode(mode) {
   if (ANNOTATIONS_ED.repair && mode !== ANNOTATIONS_ED.drawMode) cancelAnnotationRepair();
-  if (mode !== 'freehand' && ANNOTATIONS_ED.freehandStrokes.length) finishAnnotationFreehand();
+  if (mode !== 'freehand' && !ANNOTATIONS_ED.finishing && ANNOTATIONS_ED.freehandStrokes.length && !finishAnnotationFreehand()) return;
+  if (mode !== 'freehand') ANNOTATIONS_ED.groupId = null;
+  if (mode && window.AnnotationTimeline?.active() && !window.AnnotationTimeline.ready()) return;
+  const selectButton = document.getElementById('annotation-btn-select');
+  if (selectButton) selectButton.classList.toggle('active', !mode);
   ANNOTATIONS_ED.drawMode = mode === 'region' || mode === 'freehand' ? mode : null;
   const frame = document.getElementById('annotation-canvas-frame');
   const regionButton = document.getElementById('annotation-btn-region');
@@ -173,6 +190,9 @@ function setAnnotationDrawMode(mode) {
   if (freehandButton) freehandButton.classList.toggle('active', ANNOTATIONS_ED.drawMode === 'freehand');
   const done = document.getElementById('annotation-btn-finish-freehand');
   if (done) done.hidden = ANNOTATIONS_ED.drawMode !== 'freehand';
+  selectButton?.setAttribute?.('aria-pressed', String(!mode));
+  regionButton?.setAttribute?.('aria-pressed', String(mode === 'region'));
+  freehandButton?.setAttribute?.('aria-pressed', String(mode === 'freehand'));
 }
 
 function cancelAnnotationRepair() {
@@ -182,6 +202,8 @@ function cancelAnnotationRepair() {
   document.querySelectorAll('[data-pending-stroke]').forEach(node => node.remove());
   handleAnnotationDrawPointerCancel();
   setAnnotationDrawMode(null);
+  window.AnnotationTimeline?.render();
+  renderAnnotationItemEditor();
 }
 
 function beginAnnotationRepair(mode) {
@@ -197,10 +219,12 @@ function beginAnnotationRepair(mode) {
   }
   cancelAnnotationRepair();
   finishAnnotationFreehand();
+  ANNOTATIONS_ED.groupId = null;
   setAnnotationDrawMode(mode);
   ANNOTATIONS_ED.repair = {projectId: ANNOTATIONS_WS.projectId,
     slideId: ANNOTATIONS_WS.page.slide_id, annotationId: item.annotation_id};
   renderAnnotationItemEditor();
+  window.AnnotationTimeline?.render();
   document.getElementById('annotation-canvas-frame')?.scrollIntoView?.({block: 'center', behavior: 'auto'});
   showToast(mode === 'region' ? '在画面上重新框选，只修改当前标注的范围。' : '重新画出笔迹，点击完成绘制后替换当前标注；可取消。');
 }
@@ -215,18 +239,23 @@ function commitAnnotationRepair(target) {
     showToast('当前标注已变化，请重新选择后修改。');
     return true;
   }
+  if (Number.isFinite(item.timing?.manual_end_sec) && window.AnnotationTimeline?.active()) {
+    const error = window.AnnotationTimeline.problem(window.AnnotationTimeline.range(), target.path_strokes?.length || 1);
+    if (error) { showToast(error); return false; }
+  }
   pushAnnotationHistory();
   queueAnnotationItemPatch(item.annotation_id, {target: {...target, mask_group_ids: item.target?.mask_group_ids || []}});
   ANNOTATIONS_ED.repair = null;
   setAnnotationDrawMode(null);
   renderAnnotationItemEditor();
-  showToast('已修改当前标注，讲稿关联和起笔时间保留。请保存、同步预览并重新确认本页。');
+  window.AnnotationTimeline?.render();
+  showToast('已重画，原时间和讲稿关联已保留。');
   return true;
 }
 
 async function saveAnnotationEdits() {
   const projectId = ANNOTATIONS_WS.projectId, slideId = ANNOTATIONS_WS.page.slide_id;
-  finishAnnotationFreehand(true);
+  if (!finishAnnotationFreehand(true)) return;
   if (ANNOTATIONS_ED.repair) {showToast('请先完成重画，或点击取消重画保留原标注。'); return;}
   await flushAnnotationsSave();
   if (projectId !== ANNOTATIONS_WS.projectId || slideId !== ANNOTATIONS_WS.page.slide_id) return;
@@ -255,6 +284,20 @@ function limitAnnotationPathPoints(points, limit = 512) {
 function handleAnnotationDrawPointerDown(event) {
   if (!ANNOTATIONS_ED.drawMode || event.button !== 0) return;
   event.preventDefault();
+  if (ANNOTATIONS_WS.switchingPage || window.AnnotationTimeline?.active() && !window.AnnotationTimeline.ready()) return;
+  if (window.AnnotationTimeline?.active() && !ANNOTATIONS_ED.repair && !ANNOTATIONS_WS.pendingNarrationAnchor) {
+    const mode = ANNOTATIONS_ED.drawMode;
+    if (!window.AnnotationTimeline.range() || (annotationSelectedItem() && !ANNOTATIONS_ED.groupId)) {
+      window.AnnotationTimeline.preset();
+      if (!window.AnnotationTimeline.range() || annotationSelectedItem()) return;
+      setAnnotationDrawMode(mode);
+    }
+    if (mode === 'region') {
+      const error = window.AnnotationTimeline.problem(window.AnnotationTimeline.range());
+      if (error) { window.AnnotationTimeline.error(error); return; }
+    }
+    window.AnnotationTimeline.pause();
+  }
   cancelAnnotationPreviewLoop();
   const frame = document.getElementById('annotation-canvas-frame');
   const image = document.getElementById('annotation-canvas-image');
@@ -323,6 +366,7 @@ function handleAnnotationDrawPointerUp(event) {
   const image = document.getElementById('annotation-canvas-image');
   if (ANNOTATIONS_ED.drawMode === 'freehand') {
     const ghost = ANNOTATIONS_ED.freehandGhost;
+    if (!ghost) return;
     ANNOTATIONS_ED.freehandGhost = null;
     const points = ANNOTATIONS_ED.freehandPoints;
     ANNOTATIONS_ED.freehandPoints = [];
@@ -332,14 +376,15 @@ function handleAnnotationDrawPointerUp(event) {
       ghost?.remove();
       return;
     }
-    if (ANNOTATIONS_ED.freehandStrokes.length >= 12) {
+    const existing = ANNOTATIONS_ED.groupId ? annotationSelectedItem()?.target?.path_strokes?.length || 0 : 0;
+    if (existing + ANNOTATIONS_ED.freehandStrokes.length >= 12) {
       ghost?.remove();
       showToast('每条最多 12 笔，请先完成绘制。');
       return;
     }
     ANNOTATIONS_ED.freehandStrokes.push(limitAnnotationPathPoints(points));
     if (ghost) ghost.dataset.pendingStroke = 'true';
-    showToast(`已记录第 ${ANNOTATIONS_ED.freehandStrokes.length} 笔，可继续画或点击完成绘制。`);
+    if (!ANNOTATIONS_ED.repair) finishAnnotationFreehand(false);
     return;
   }
   if (!ANNOTATIONS_ED.regionStart) return;
@@ -369,72 +414,26 @@ function handleAnnotationDrawPointerCancel() {
   ANNOTATIONS_ED.regionGhost = null;
 }
 
-function renderAnnotationRange() {
-  const panel = document.getElementById('annotation-range');
-  const slide = ANNOTATIONS_WS.page?.slide_id;
-  if (!panel || !slide) return;
-  const audio = panel.querySelector('audio');
-  if (!audio) return;
-  const url = `/api/projects/${encodeURIComponent(ANNOTATIONS_WS.projectId)}/slides/${encodeURIComponent(slide)}/audio`;
-  if (audio.getAttribute('src') === url) return;
-  audio.pause();
-  audio.src = url;
-  const [start, duration] = panel.querySelectorAll('input');
-  const [mark, listen] = panel.querySelectorAll('button');
-  start.oninput = duration.oninput = () => { ANNOTATIONS_WS.pendingNarrationAnchor = null; };
-  start.value = 0;
-  duration.value = 2;
-  audio.ontimeupdate = null;
-  audio.onpause = () => { audio.ontimeupdate = null; };
-  mark.onclick = () => {
-    audio.pause();
-    start.value = audio.currentTime.toFixed(2);
-    ANNOTATIONS_WS.pendingNarrationAnchor = null;
-  };
-  listen.onclick = async () => {
-    const range = annotationAudioRange();
-    if (!range) return;
-    audio.currentTime = range.start;
-    audio.ontimeupdate = () => {
-      if (audio.currentTime >= range.start + range.length) {
-        audio.pause();
-        audio.ontimeupdate = null;
-      }
-    };
-    try { await audio.play(); }
-    catch { showToast('本页音频暂不可播放'); }
-  };
+// The editor owns the waveform canvas; decoding is isolated in the audio
+// calibration module. Passive mode leaves pointer handling to the timeline.
+function attachAnnotationWaveform(audio, canvas, onUnavailable) {
+  if (!canvas || !window.AnnotationAudioCalibration) return null;
+  canvas.width = Math.max(800, Math.min(2400, Math.ceil(canvas.clientWidth * (window.devicePixelRatio || 1))));
+  canvas.height = 70;
+  return window.AnnotationAudioCalibration.attach({audio, canvas, passive:true, onUnavailable});
 }
 
-function annotationAudioRange() {
-  const panel = document.getElementById('annotation-range');
-  const audio = panel.querySelector('audio');
-  const [start, duration] = panel.querySelectorAll('input');
-  const from = start.valueAsNumber;
-  const available = Number.isFinite(audio.duration) ? audio.duration - from : Infinity;
-  const length = Math.min(duration.valueAsNumber, available);
-  if (!(from >= 0 && length >= 0.2 && length <= 120)) {
-    showToast('请选择页内起点和 0.2 至 120 秒的时长');
-    return null;
-  }
-  return {start: from, length};
+function renderAnnotationRange() {
+  window.AnnotationTimeline?.render();
 }
 
 function applyAnnotationRange(item) {
-  if (ANNOTATIONS_WS.pendingNarrationAnchor || !document.getElementById('annotation-range')?.querySelector('audio')) return true;
-  const range = annotationAudioRange();
-  if (!range) return false;
-  const draw = Math.min(0.6, range.length / 2);
-  item.timing = {
-    trigger_mode: 'manual', time_reference: 'audio', manual_start_sec: range.start,
-    offset_sec: 0, draw_duration_sec: draw, hold_mode: 'duration',
-    hold_duration_sec: range.length - draw, exit_duration_sec: 0,
-  };
-  return true;
+  if (ANNOTATIONS_WS.pendingNarrationAnchor || !window.AnnotationTimeline) return true;
+  return window.AnnotationTimeline.apply(item);
 }
 
 function addAnnotationRegion(polygon) {
-  if (commitAnnotationRepair(AnnotationsCore.buildRegionTarget(polygon))) return;
+  if (ANNOTATIONS_ED.repair) { commitAnnotationRepair(AnnotationsCore.buildRegionTarget(polygon)); return; }
   const defaults = ANNOTATIONS_WS.summary?.settings?.defaults || {};
   const item = {
     target: AnnotationsCore.buildRegionTarget(polygon),
@@ -477,16 +476,30 @@ function addAnnotationRegion(polygon) {
   showToast('已添加勾画，可同步预览。');
 }
 
+// Each completed stroke is a recoverable edit. Further strokes update the
+// same annotation until the group is closed; the save timer never splits it.
 function finishAnnotationFreehand(explicit = false) {
-  if (ANNOTATIONS_ED.repair && !explicit) return;
-  const strokes = ANNOTATIONS_ED.freehandStrokes;
-  if (!strokes.length) return;
-  ANNOTATIONS_ED.freehandStrokes = [];
-  document.querySelectorAll('[data-pending-stroke]').forEach(node => node.remove());
-  addAnnotationFreehand(strokes.flat(), strokes);
+  if (ANNOTATIONS_ED.repair && !explicit) return true;
+  const pending = ANNOTATIONS_ED.freehandStrokes;
+  if (pending.length) {
+    const prior = ANNOTATIONS_ED.groupId ? annotationSelectedItem() : null;
+    const strokes = [...(prior?.target?.path_strokes || []), ...pending];
+    ANNOTATIONS_ED.finishing = true;
+    try {
+      if (!addAnnotationFreehand(strokes.flat(), strokes, prior)) return false;
+    } finally { ANNOTATIONS_ED.finishing = false; }
+    ANNOTATIONS_ED.freehandStrokes = [];
+    document.querySelectorAll('[data-pending-stroke]').forEach(node => node.remove());
+    renderAnnotationItems();
+    renderAnnotationOverlay();
+    renderAnnotationItemEditor();
+    renderAnnotationNarrationHighlights();
+  }
+  if (explicit && !ANNOTATIONS_ED.repair) setAnnotationDrawMode(null);
+  return true;
 }
 
-function addAnnotationFreehand(points, pathStrokes = null) {
+function addAnnotationFreehand(points, pathStrokes = null, prior = null) {
   const xs = points.map(point => point[0]);
   const ys = points.map(point => point[1]);
   let left = Math.min(...xs);
@@ -510,7 +523,16 @@ function addAnnotationFreehand(points, pathStrokes = null) {
   ]);
   if (pathStrokes) item.target.path_strokes = pathStrokes;
   else item.target.path_points = limitAnnotationPathPoints(points);
-  if (commitAnnotationRepair(item.target)) return;
+  if (ANNOTATIONS_ED.repair) return commitAnnotationRepair(item.target);
+  if (prior) {
+    if (prior.timing?.trigger_mode === 'manual' && prior.timing.time_reference === 'audio' && !applyAnnotationRange(item)) return false;
+    pushAnnotationHistory();
+    const target = {...item.target, mask_group_ids: prior.target.mask_group_ids || []};
+    const timing = prior.timing?.hold_mode === 'duration' && item.timing.hold_mode === 'duration'
+      ? {timing:item.timing} : {};
+    queueAnnotationItemPatch(prior.annotation_id, {target, ...timing});
+    return true;
+  }
   if (!applyAnnotationRange(item)) return;
   pushAnnotationHistory();
   const localId = nextLocalAnnotationId();
@@ -521,13 +543,12 @@ function addAnnotationFreehand(points, pathStrokes = null) {
   }
   const stored = { ...item, annotation_id: localId };
   ANNOTATIONS_WS.page.items.push(stored);
+  ANNOTATIONS_WS.selectedAnnotationId = localId;
+  ANNOTATIONS_WS.pendingNarrationAnchor = null;
+  ANNOTATIONS_ED.groupId = localId;
+  window.AnnotationTimeline?.clearDraft();
   queueAnnotationSave(AnnotationsCore.buildAddOperation(stored));
-  renderAnnotationItems();
-  renderAnnotationOverlay();
-  const lastItem = ANNOTATIONS_WS.page.items[ANNOTATIONS_WS.page.items.length - 1];
-  selectAnnotationItem(lastItem.annotation_id);
-  setAnnotationDrawMode(null);
-  showToast(stored.anchor ? '自由笔迹已关联讲稿，请同步预览。' : '已添加笔迹，可同步预览。');
+  return true;
 }
 
 function buildManualRegionItem(polygon) {
@@ -571,6 +592,9 @@ function annotationNarrationAnchorPicked(anchor) {
   const index = ANNOTATIONS_WS.page.items.indexOf(item);
   const timing = { ...item.timing, trigger_mode: 'anchor_start' };
   delete timing.manual_start_sec;
+  delete timing.manual_end_sec;
+  delete timing.time_reference;
+  delete timing.calibration_stale;
   const stored = { ...item, anchor, timing };
   if (String(item.annotation_id).startsWith('local_') && item.__deferredAdd) {
     // 首次提交:文字目标必须带锚点,直接随 add 落盘
@@ -608,29 +632,27 @@ function renderAnnotationItemEditor() {
   const style = item.style || {};
   const timing = item.timing || {};
   const audioCue = annotationListeningCue(item);
+  const onTrack = window.AnnotationTimeline?.rangeOf(item)?.editable === true;
+  const wasOpen = editor.dataset?.owner === item.annotation_id && editor.querySelector('details')?.open;
+  if (editor.dataset) editor.dataset.owner = item.annotation_id;
   const opacityPercent = AnnotationsCore.opacityToPercent(style.opacity);
   const isDisabled = item.status?.content === 'disabled';
   editor.style.display = 'block';
   editor.innerHTML = `
-    <details><summary>调整样式与时间</summary>
-    <small>修改会自动保存；保存草稿后仍需同步预览并确认本页。人工修改的条目不会被 AI 重规划覆盖。</small>
+    ${ANNOTATIONS_ED.repair ? '<button type="button" id="annotation-cancel-repair" class="secondary compact-action-btn">取消重画</button>' : ''}
+    <details${wasOpen ? ' open' : ''}><summary>更多设置</summary>
     <div class="annotation-actions">
       <button type="button" id="annotation-repair-region" class="secondary compact-action-btn"${isDisabled ? ' disabled' : ''}>重新框选范围</button>
       <button type="button" id="annotation-repair-freehand" class="secondary compact-action-btn"${isDisabled ? ' disabled' : ''}>重画笔迹</button>
-      ${ANNOTATIONS_ED.repair ? '<button type="button" id="annotation-cancel-repair" class="secondary compact-action-btn">取消重画</button>' : ''}
     </div>
-    <small>框选或重画只修改当前条目，保留讲稿关联和起笔时间。关联错了：在讲稿中选中正确文字，再点击“将所选讲稿关联到当前标注”。</small>
-    <div class="annotation-actions">
-      <button type="button" id="annotation-save-edits" class="secondary compact-action-btn">保存修改</button>
-      <button type="button" id="annotation-preview-edits" class="secondary compact-action-btn">预览修改</button>
-    </div>
+    <div${onTrack && !item.anchor && !timing.calibration_stale ? ' hidden' : ''}>
     <label class="annotation-field">出现方式
       <select id="annotation-edit-trigger-mode">
         <option value="manual"${timing.trigger_mode === 'manual' ? ' selected' : ''}>本页指定时间</option>
         <option value="anchor_start"${timing.trigger_mode === 'anchor_start' ? ' selected' : ''}${item.anchor ? '' : ' disabled'}>跟随讲稿关联</option>
       </select>
     </label>
-    <label class="annotation-field annotation-manual-start${timing.trigger_mode === 'manual' ? '' : ' hidden'}">出现时间(${timing.time_reference === 'audio' ? '音频' : '页面'}秒)
+    <label class="annotation-field annotation-manual-start${timing.trigger_mode === 'manual' && !onTrack ? '' : ' hidden'}">出现时间(${timing.time_reference === 'audio' ? '音频' : '页面'}秒)
       <input type="number" id="annotation-edit-timing-start" min="0" max="3600" step="0.001" value="${Number(timing.manual_start_sec || 0)}">
       ${timing.calibration_stale ? '<small role="alert">音频已变化：此时间仅供定位，请重新试听并记录起笔点。</small>' : ''}
       <small>${timing.time_reference === 'audio' ? '从音频文件起点计时（包含开头静音），系统自动加入播放延迟。' : '从页面出现开始计时，包含音频前的等待时间。'}</small>
@@ -640,10 +662,6 @@ function renderAnnotationItemEditor() {
       <small>所选短语：${escHtml(item.anchor?.quote || '未关联讲稿')}。请定位第一个字开始发音的位置。</small>
       <small id="annotation-audio-cue" aria-live="polite">${audioCue ? `自动参考 ${audioCue.start.toFixed(3)} 秒（请试听核对）` : '没有可靠的自动参考，可手动试听定位。'}</small>
       <button type="button" id="annotation-listen-phrase" class="secondary compact-action-btn"${audioCue ? '' : ' disabled'}>试听所选短语</button>
-      <audio id="annotation-calibration-audio" controls preload="metadata"
-        src="/api/projects/${encodeURIComponent(ANNOTATIONS_WS.projectId)}/slides/${encodeURIComponent(ANNOTATIONS_WS.page.slide_id)}/audio"></audio>
-      <canvas id="annotation-audio-waveform" width="800" height="64" style="width:100%;height:64px;cursor:crosshair" aria-label="音频波形，点击可定位；也可用播放器和前后帧按钮定位"></canvas>
-      <small id="annotation-audio-position" aria-live="polite">正在加载波形…</small>
       <button type="button" id="annotation-use-audio-time" class="secondary compact-action-btn">以当前音频位置起笔</button>
       <div class="annotation-actions">
         <button type="button" data-annotation-audio-frame="-1" class="secondary compact-action-btn">前一帧</button>
@@ -652,6 +670,7 @@ function renderAnnotationItemEditor() {
         <button type="button" id="annotation-restore-auto" class="secondary compact-action-btn"${item.anchor ? '' : ' disabled'}>恢复讲稿定位</button>
       </div>
       <small>听到关联内容时暂停并设置；之后用同步预览检查。</small>
+    </div>
     </div>
     <label class="annotation-field">关联画面内容组
       <select id="annotation-edit-mask-group">
@@ -679,6 +698,7 @@ function renderAnnotationItemEditor() {
     <label class="annotation-field">留白(px)
       <input type="number" id="annotation-edit-style-padding" min="0" max="80" value="${Number(style.padding || 8)}">
     </label>
+    <div${onTrack ? ' hidden' : ''}>
     <label class="annotation-field">提前/延后(秒)
       <input type="number" id="annotation-edit-timing-offset" min="-5" max="5" step="0.05" value="${Number(timing.offset_sec || 0)}">
     </label>
@@ -695,13 +715,14 @@ function renderAnnotationItemEditor() {
     <label class="annotation-field hold-duration${timing.hold_mode === 'duration' ? '' : ' hidden'}">保留时长(秒)
       <input type="number" id="annotation-edit-timing-hold-duration" min="0.05" max="120" step="0.1" value="${Number(timing.hold_duration_sec || 3)}">
     </label>
+    </div>
     <label class="annotation-field annotation-lock-field">
       <input type="checkbox" id="annotation-edit-locked"${item.protection?.locked ? ' checked' : ''}>
       锁定(防止 AI 重规划改写)
     </label>
     <div class="annotation-editor-actions">
       <button type="button" id="annotation-btn-toggle-disable" class="secondary compact-action-btn">${isDisabled ? '重新启用' : '禁用此条'}</button>
-      <button type="button" id="annotation-btn-delete" class="danger compact-action-btn">删除</button>
+
     </div>
     </details>
   `;
@@ -715,7 +736,14 @@ function queueAnnotationItemPatch(annotationId, patchOrCollector) {
   const patch = typeof patchOrCollector === 'function' ? patchOrCollector(item) : patchOrCollector;
   if (!patch || typeof patch !== 'object' || !Object.keys(patch).length) return;
   const index = ANNOTATIONS_WS.page.items.indexOf(item);
-  ANNOTATIONS_WS.page.items[index] = { ...item, ...patch };
+  const next = { ...item, ...patch };
+  if (patch.status) next.status = {...item.status, ...patch.status};
+  if (patch.protection) next.protection = {...item.protection, ...patch.protection};
+  if (patch.target || patch.style) delete next.strokes;
+  if ((patch.target || patch.timing || patch.style || patch.anchor) && item.status?.content === 'confirmed') {
+    next.status = {...item.status, content:'draft'};
+  }
+  ANNOTATIONS_WS.page.items[index] = next;
   if (String(annotationId).startsWith('local_') && ANNOTATIONS_WS.page.items[index].__deferredAdd) {
     // 延迟提交的本地条目:仅更新本地状态,最终随 add 一并提交
   } else {
@@ -770,24 +798,13 @@ function bindAnnotationEditorEvents(annotationId) {
     cancelAnnotationRepair(); setAnnotationDrawMode(null); renderAnnotationItemEditor();
     showToast('已取消重画，原标注保留。');
   });
-  editor.querySelector('#annotation-save-edits')?.addEventListener('click', () => saveAnnotationEdits().catch(error => showToast(error.message)));
-  editor.querySelector('#annotation-preview-edits')?.addEventListener('click', () => {
-    previewAnnotationAnimation();
-  });
-
-  const calibration = editor.querySelector('#annotation-calibration-audio');
+  // Reuse the page player. The advanced editor must not create a second clock.
+  const calibration = document.getElementById('annotation-range')?.querySelector('audio');
   let loopRange = null;
-  const waveform = editor.querySelector('#annotation-audio-waveform');
-  const selected = annotationSelectedItem(), cue = annotationListeningCue(selected);
-  const manual = selected?.timing?.trigger_mode === 'manual' && Number.isFinite(selected.timing.manual_start_sec)
-    ? Math.max(0, selected.timing.manual_start_sec - (selected.timing.time_reference === 'audio' ? 0 : (ANNOTATIONS_WS.page.audio_start_sec || 0))) : null;
-  const initialTime = Number.isFinite(manual) ? manual : (cue?.start || 0);
-  const markers = cue ? [{start: cue.start, end: cue.end, color: '#777'}] : [];
-  if (Number.isFinite(manual)) markers.push({start: manual, color: '#f46a38'});
-  if (calibration && waveform && window.AnnotationAudioCalibration) ANNOTATIONS_ED.calibrationCleanup =
-    window.AnnotationAudioCalibration.attach({audio: calibration, canvas: waveform, status: editor.querySelector('#annotation-audio-position'), initialTime, markers});
+  const cue = annotationListeningCue(annotationSelectedItem());
   const stopLoop = () => {loopRange = null; const button = editor.querySelector('#annotation-audio-loop'); if (button) button.textContent = '循环试听前后 1 秒';};
-  waveform?.addEventListener('click', stopLoop);
+  const onPause = () => stopLoop();
+  calibration?.addEventListener('pause', onPause);
   editor.querySelector('#annotation-listen-phrase')?.addEventListener('click', () => {
     if (!cue || !calibration || !Number.isFinite(calibration.duration)) return;
     stopLoop();
@@ -796,12 +813,17 @@ function bindAnnotationEditorEvents(annotationId) {
     editor.querySelector('#annotation-audio-loop').textContent = '停止循环试听';
     calibration.play().catch(error => showToast(error.message));
   });
-  calibration?.addEventListener('timeupdate', () => {
+  const cueChanged = () => {
     const char = cue?.characters?.find(char => calibration.currentTime >= char.start && calibration.currentTime < char.end);
     const label = editor.querySelector('#annotation-audio-cue');
     if (label && cue) label.textContent = char ? `自动参考正在讲：${char.text}（请听音核对）` : `自动参考 ${cue.start.toFixed(3)} 秒（请试听核对）`;
     if (loopRange && calibration.currentTime >= loopRange[1]) calibration.currentTime = loopRange[0];
-  });
+  };
+  calibration?.addEventListener('timeupdate', cueChanged);
+  ANNOTATIONS_ED.calibrationCleanup = () => {
+    calibration?.removeEventListener('timeupdate', cueChanged);
+    calibration?.removeEventListener('pause', onPause);
+  };
   editor.querySelectorAll('[data-annotation-audio-frame]').forEach(button => button.addEventListener('click', () => {
     if (!calibration || !Number.isFinite(calibration.duration)) return;
     calibration.pause(); stopLoop();
@@ -821,7 +843,7 @@ function bindAnnotationEditorEvents(annotationId) {
     if (!item?.anchor) return;
     calibration?.pause(); loopRange = null;
     const timing = {...item.timing, trigger_mode: 'anchor_start', offset_sec: 0};
-    delete timing.manual_start_sec; delete timing.time_reference;
+    delete timing.manual_start_sec; delete timing.manual_end_sec; delete timing.time_reference; delete timing.calibration_stale;
     pushAnnotationHistory(); queueAnnotationItemPatch(annotationId, {timing});
     renderAnnotationItemEditor();
   });
@@ -832,7 +854,7 @@ function bindAnnotationEditorEvents(annotationId) {
     if (item) queueAnnotationItemPatch(annotationId, {target: {...item.target, mask_group_ids: event.target.value ? [event.target.value] : []}});
   });
   editor.querySelector('#annotation-use-audio-time')?.addEventListener('click', () => {
-    const audio = editor.querySelector('#annotation-calibration-audio');
+    const audio = calibration;
     const item = annotationSelectedItem();
     if (!audio || !item || !Number.isFinite(audio.duration) || audio.readyState < 1) {
       showToast('请先加载并试听本页音频。');
@@ -840,11 +862,7 @@ function bindAnnotationEditorEvents(annotationId) {
     }
     audio.pause(); stopLoop();
     if (audio.currentTime >= audio.duration) {showToast('请定位到音频结束之前的发音起点。'); return;}
-    pushAnnotationHistory();
-    queueAnnotationItemPatch(annotationId, {timing: {...item.timing,
-      trigger_mode: 'manual', manual_start_sec: audio.currentTime, time_reference: 'audio', offset_sec: 0,
-      calibration_stale: false}});
-    renderAnnotationItemEditor();
+    if (!setAnnotationVideoStart(annotationId, audio.currentTime)) return;
     showToast(`已设置音频 ${audio.currentTime.toFixed(3)} 秒起笔，请预览确认。`);
   });
   const styleType = editor.querySelector('#annotation-edit-style-type');
@@ -919,6 +937,9 @@ function bindAnnotationEditorEvents(annotationId) {
       }
     } else {
       delete timing.manual_start_sec;
+      delete timing.manual_end_sec;
+      delete timing.time_reference;
+      delete timing.calibration_stale;
     }
     queueAnnotationItemPatch(annotationId, { timing });
     renderAnnotationItemEditor();
@@ -963,20 +984,25 @@ function bindAnnotationEditorEvents(annotationId) {
     queueAnnotationItemPatch(annotationId, item2 => ({ status: { content: next } }));
   });
 
-  editor.querySelector('#annotation-btn-delete')?.addEventListener('click', () => {
+}
+
+function deleteAnnotationSelection() {
+    const annotationId = ANNOTATIONS_WS.selectedAnnotationId;
     const item = annotationSelectedItem();
     if (!item) return;
-    showCustomConfirm('删除标注', `确定删除 ${item.annotation_id} 吗?可用撤销恢复。`, () => {
-      pushAnnotationHistory();
-      ANNOTATIONS_WS.page.items = ANNOTATIONS_WS.page.items.filter(entry => entry.annotation_id !== annotationId);
-      ANNOTATIONS_WS.selectedAnnotationId = null;
-      queueAnnotationSave(AnnotationsCore.buildDeleteOperation(annotationId));
-      renderAnnotationItems();
-      renderAnnotationOverlay();
-      renderAnnotationNarrationHighlights();
-      renderAnnotationItemEditor();
-    });
-  });
+    if (ANNOTATIONS_ED.repair || ANNOTATIONS_ED.freehandStrokes.length) return;
+    flushAnnotationEditorEdits();
+    pushAnnotationHistory();
+    setAnnotationDrawMode(null);
+    const before = ANNOTATIONS_WS.page.items;
+    ANNOTATIONS_WS.page.items = before.filter(entry => entry.annotation_id !== annotationId);
+    ANNOTATIONS_WS.selectedAnnotationId = null;
+    window.AnnotationTimeline?.clearDraft();
+    queueSyncAnnotationItems(before, ANNOTATIONS_WS.page.items);
+    renderAnnotationItems();
+    renderAnnotationOverlay();
+    renderAnnotationNarrationHighlights();
+    renderAnnotationItemEditor();
 }
 
 // ------------------------------------------------------------ 撤销/重做
@@ -984,10 +1010,16 @@ function bindAnnotationEditorEvents(annotationId) {
 function setAnnotationVideoStart(annotationId, audioTime) {
   const item = ANNOTATIONS_WS.page.items.find(item => item.annotation_id === annotationId);
   if (!item || !Number.isFinite(audioTime) || audioTime < 0) return false;
+  const timing = {...item.timing, trigger_mode:'manual', manual_start_sec:audioTime, time_reference:'audio',
+    offset_sec:0, calibration_stale:false};
+  if (Number.isFinite(timing.manual_end_sec)) {
+    timing.manual_end_sec = Number((audioTime + timing.draw_duration_sec).toFixed(6));
+    const error = window.AnnotationTimeline?.problem({start:audioTime, end:timing.manual_end_sec,
+      mode:'slide_end', editable:true}, item.target?.path_strokes?.length || 1);
+    if (error) {showToast(error); return false;}
+  }
   pushAnnotationHistory();
-  queueAnnotationItemPatch(annotationId, {timing: {...item.timing,
-    trigger_mode: 'manual', manual_start_sec: audioTime, time_reference: 'audio',
-    offset_sec: 0, calibration_stale: false}});
+  queueAnnotationItemPatch(annotationId, {timing});
   renderAnnotationItemEditor();
   return true;
 }
@@ -1101,7 +1133,17 @@ function queueSyncAnnotationItems(currentItems, targetItems) {
 }
 
 function undoAnnotationEdit() {
+  if (ANNOTATIONS_ED.freehandStrokes.length) {
+    ANNOTATIONS_ED.freehandStrokes.pop();
+    const paths = document.querySelectorAll('[data-pending-stroke]');
+    paths[paths.length - 1]?.remove();
+    window.AnnotationTimeline?.render();
+    return;
+  }
   cancelAnnotationRepair();
+  flushAnnotationEditorEdits();
+  setAnnotationDrawMode(null);
+  window.AnnotationTimeline?.clearDraft();
   const slideId = ANNOTATIONS_WS.page.slide_id;
   const history = slideId && ANNOTATIONS_WS.histories[slideId];
   if (!history?.canUndo()) return;
@@ -1120,6 +1162,9 @@ function undoAnnotationEdit() {
 
 function redoAnnotationEdit() {
   cancelAnnotationRepair();
+  flushAnnotationEditorEdits();
+  setAnnotationDrawMode(null);
+  window.AnnotationTimeline?.clearDraft();
   const slideId = ANNOTATIONS_WS.page.slide_id;
   const history = slideId && ANNOTATIONS_WS.histories[slideId];
   if (!history?.canRedo()) return;
@@ -1149,6 +1194,21 @@ function annotationEditorKeyboardHandler(event) {
 
 // ------------------------------------------------------------ 桥接
 
+window.remapAnnotationDrawing = map => {
+  if (map.has(ANNOTATIONS_ED.groupId)) ANNOTATIONS_ED.groupId = map.get(ANNOTATIONS_ED.groupId);
+  if (map.has(ANNOTATIONS_ED.pendingEdit?.annotationId)) ANNOTATIONS_ED.pendingEdit.annotationId = map.get(ANNOTATIONS_ED.pendingEdit.annotationId);
+};
+window.resetAnnotationDrawing = () => {
+  ANNOTATIONS_ED.calibrationCleanup?.();
+  ANNOTATIONS_ED.calibrationCleanup = null;
+  clearTimeout(ANNOTATIONS_ED.editorTimer);
+  ANNOTATIONS_ED.pendingEdit = null;
+  ANNOTATIONS_ED.repair = null;
+  ANNOTATIONS_ED.freehandStrokes = [];
+  handleAnnotationDrawPointerCancel();
+  document.querySelectorAll('[data-pending-stroke]').forEach(node => node.remove());
+  setAnnotationDrawMode(null);
+};
 window.renderAnnotationOverlay = renderAnnotationOverlay;
 window.renderAnnotationItemEditor = renderAnnotationItemEditor;
 window.setAnnotationDrawMode = setAnnotationDrawMode;

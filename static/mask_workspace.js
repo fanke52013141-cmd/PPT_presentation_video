@@ -605,12 +605,56 @@ async function loadStep5Data() {
   }
 }
 
+// Keep a clearly labelled keyboard/mouse scroll region where a long toolstrip
+// cannot fit. ResizeObserver avoids maintaining a second list of controls.
+function installMidlateToolstrip(header, id) {
+  const strip = header?.querySelector('.workflow-toolbar');
+  if (!strip || strip.dataset.overflowCueBound) return;
+  strip.dataset.overflowCueBound = 'true';
+  strip.id ||= id;
+  const cue = document.createElement('p');
+  cue.id = id + '-hint';
+  cue.className = 'midlate-toolstrip-hint';
+  cue.textContent = '← 横向滚动查看更多工具 →';
+  cue.hidden = true;
+  header.after(cue);
+  const sync = () => {
+    if (!strip.isConnected) return;
+    const overflow = strip.clientWidth > 0 && strip.scrollWidth > strip.clientWidth + 2;
+    cue.hidden = !overflow;
+    strip.tabIndex = overflow ? 0 : -1;
+    if (overflow) strip.setAttribute('aria-describedby', cue.id);
+    else strip.removeAttribute('aria-describedby');
+  };
+  const observer = new ResizeObserver(sync);
+  observer.observe(strip);
+  new MutationObserver(sync).observe(strip, {
+    childList: true, subtree: true, attributes: true,
+    attributeFilter: ['hidden', 'style', 'class'],
+  });
+  window.addEventListener('resize', sync);
+  sync();
+}
+
+function handleMaskFullscreenEscape(event) {
+  const panel = document.getElementById('step-panel-5');
+  if (event.defaultPrevented || event.key !== 'Escape' || !panel?.getClientRects().length
+    || !document.body.classList.contains('step5-fullscreen-mode')
+    || document.querySelector('dialog[open], .ppt-select-menu-list:popover-open')
+    || [...document.querySelectorAll('.modal-overlay')].some(overlay => overlay.getClientRects().length > 0)) return;
+  event.preventDefault();
+  toggleStep5Fullscreen(false);
+  document.getElementById('step5-btn-fullscreen')?.focus({ preventScroll: true });
+}
+document.addEventListener('keydown', handleMaskFullscreenEscape);
+
 function renderStep5Workspace() {
   // 项目切换/退出工作区后，后台请求的 finally 仍可能触发本函数；
   // manifestData 为空时静默跳过，避免在 null 上渲染崩溃。
   if (!manifestData?.slides?.length || !state.currentProject) return;
   updateStep5SemanticButton();
   updateStep5ConfirmButton();
+  installMidlateToolstrip(document.querySelector("#step-panel-5 .step5-mask-header"), "step5-tools");
   document.body.classList.toggle('step5-fullscreen-mode', !!state.canvasState.maskFullscreen);
   syncStep5FullscreenHeading();
   const thumbsContainer = document.getElementById('step5-thumbs');
@@ -692,7 +736,8 @@ function syncStep5FullscreenHeading() {
   const label = document.getElementById('step5-fullscreen-label');
   const title = document.getElementById('step5-fullscreen-title');
   if (label) label.textContent = fullscreen ? '退出全屏' : '全屏标注';
-  if (button) button.title = fullscreen ? '退出全屏' : '全屏标注';
+  if (button) button.title = fullscreen ? '退出全屏（Esc）' : '全屏标注';
+  if (fullscreen && label) label.textContent = '退出全屏 · Esc';
   if (title) {
     title.hidden = !fullscreen;
     title.textContent = `AI Mask 全屏标注 · 第 ${state.activeSlideIndex + 1} 页`;
@@ -798,7 +843,10 @@ function renderStep5BoxesForm() {
         : (box.visual_group_id || box.group_id || `el_${String(idx + 1).padStart(3, '0')}`)
     );
     const visualType = box.visual_type || (box.text_label ? 'text' : 'illustration');
-    const visualDescription = box.visual_description || box.visual_anchor || box.text_label || '请根据当前图像补充这个语义块的画面描述';
+    const labelText = String(box.text_label || '').trim();
+    const visualDescription = box.visual_description || box.visual_anchor
+      || (labelText && labelText !== '语块 ' + (idx + 1) ? labelText : '')
+      || (hasVisibleMaskPixels(box) ? '手动选中的画面区域' : '请在画布上标出此语块');
     box.reveal = normalizeMaskReveal(box.reveal);
     item.innerHTML = `
       <div class="mask-block-head">
@@ -821,7 +869,7 @@ function renderStep5BoxesForm() {
         </div>
       </div>
       <div class="mask-visual-card">
-        <span class="mask-visual-label">画面描述 · ${escHtml(elementId)} · ${escHtml(box.role || 'content_body')} · ${escHtml(visualType)}</span>
+        <span class="mask-visual-label" title="${escHtml([elementId, box.role || 'content_body', visualType].join(' · '))}">画面描述</span>
         <span class="mask-visual-desc">${escHtml(visualDescription)}</span>
       </div>
       <div class="mask-narration-card">

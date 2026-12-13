@@ -102,12 +102,18 @@ html #modal-create :is(#create-creation-config-section, #create-target-duration-
   min-inline-size: 0;
   width: 100%;
 }
-html header.app-header #account-picker-menu {
-  inline-size: clamp(224px, 30vw, 320px) !important;
-  max-inline-size: calc(100vw - 32px) !important;
-  left: auto;
-  right: 0;
+/* Anchor to the full account pill (name, add, edit). Sunny Butter already
+   aligns the two outer borders; do not size the menu independently. */
+@media (min-width: 521px) {
+  html header.app-header .account-switcher { max-inline-size: 320px; }
 }
+html header.app-header #account-picker-menu {
+  top: calc(100% + 7px);
+  max-block-size: min(320px, calc(100dvh - 104px));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+html header.app-header #account-picker-menu > * { flex-shrink: 0; }
 html header.app-header #account-picker-menu .account-picker-option-copy,
 html header.app-header #account-picker-menu .account-picker-option-copy strong {
   white-space: normal !important;
@@ -115,19 +121,7 @@ html header.app-header #account-picker-menu .account-picker-option-copy strong {
   overflow: visible !important;
   overflow-wrap: anywhere;
 }
-html header.app-header #btn-config-export {
-  position: relative;
-  column-gap: 4px !important;
-}
-html header.app-header .home-config-export-badge {
-  border-radius: 4px;
-  background: var(--sb-tertiary-container);
-  color: var(--sb-primary);
-  padding: 1px 4px;
-  font-size: 10px;
-  font-weight: 600;
-  white-space: nowrap;
-}
+html header.app-header #btn-config-export { position: relative; }
 html header.app-header .home-config-export-warning {
   display: none;
   position: absolute;
@@ -148,6 +142,9 @@ html header.app-header .home-config-export-warning {
   font-weight: 400;
   line-height: 1.45;
   pointer-events: none;
+}
+@media (max-width: 520px) {
+  html header.app-header .home-config-export-warning { inset-inline: 0 auto; }
 }
 html header.app-header #btn-config-export:is(:hover, :focus-visible) .home-config-export-warning { display: block; }
 html #modal-confirm #confirm-message { white-space: pre-line; overflow-wrap: anywhere; }

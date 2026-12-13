@@ -153,17 +153,12 @@ class AnnotationService:
             return None
 
     def _read_beats(self, project: Project, slide_id: str) -> List[Dict[str, Any]]:
-        import json
+        return self._narration_snapshot(project, slide_id)[0]
 
-        path = self._slide_file(project, slide_id, NARRATION_BEATS_FILE)
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
-            return []
-        beats = payload.get("beats") if isinstance(payload, dict) else None
-        if not isinstance(beats, list):
-            return []
-        return [beat for beat in beats if isinstance(beat, dict)]
+    def _narration_snapshot(self, project: Project, slide_id: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        from annotation_alignment import narration_snapshot
+
+        return narration_snapshot(self._slide_file(project, slide_id, NARRATION_BEATS_FILE), slide_id)
 
     # ------------------------------------------------------------ 摘要
 
@@ -195,7 +190,28 @@ class AnnotationService:
             except AnnotationStoreError as exc:
                 raise self._store_error_to_http(exc) from exc
             pages.append(page)
-            slides.append({"slide_id": slide_id, "revision": page.revision if page else 0, "counts": page_item_counts(page)})
+            counts = page_item_counts(page)
+            counts["needs_review"] = 0
+            if page and counts["total"] > counts["disabled"]:
+                from annotation_build import stale_anchor_issues
+
+                image_hash = self._image_hash(project, slide_id)
+                directory = self._slide_file(project, slide_id, "annotations.json").parent
+                stale_anchor_ids = {issue["annotation_id"] for issue in stale_anchor_issues(directory, page.items)}
+                counts["needs_review"] = sum(
+                    item.status.content != "disabled" and (
+                        item.status.spatial == "stale"
+                        or item.annotation_id in stale_anchor_ids
+                        or bool(item.inputs.image_hash and image_hash and item.inputs.image_hash != image_hash)
+                        or item.timing.calibration_stale
+                        or (item.status.content != "confirmed" and (
+                            item.status.spatial == "needs_review" or bool(item.review_issues)
+                            or item.status.temporal in ("stale", "failed", "sentence_fallback")
+                        ))
+                    )
+                    for item in page.items
+                )
+            slides.append({"slide_id": slide_id, "revision": page.revision if page else 0, "counts": counts})
         return {
             "settings": settings.to_dict(),
             "slides": slides,
@@ -236,7 +252,7 @@ class AnnotationService:
             pages = {sid: self._store.read_page(run_dir, sid, canvas=canvas) for sid in slide_ids}
         except AnnotationStoreError as exc:
             raise self._store_error_to_http(exc) from exc
-        from annotation_build import AnnotationBuildError, file_hash, stale_spatial_issues, validate_timeline
+        from annotation_build import AnnotationBuildError, file_hash, stale_anchor_issues, stale_spatial_issues, validate_timeline
         blocking = []
         for slide_id, page in pages.items():
             active = [i for i in page.items if i.status.content != "disabled"] if page else []
@@ -249,7 +265,11 @@ class AnnotationService:
                 continue
             drafts = [i for i in active if i.status.content != "confirmed"]
             if drafts:
-                blocking.extend({"slide_id": slide_id, "annotation_id": i.annotation_id, "reason": "unconfirmed"} for i in drafts)
+                stale = stale_anchor_issues(directory, active)
+                blocking.extend({"slide_id": slide_id, **issue} for issue in stale)
+                mismatched = {issue["annotation_id"] for issue in stale}
+                blocking.extend({"slide_id": slide_id, "annotation_id": i.annotation_id, "reason": "unconfirmed"}
+                                for i in drafts if i.annotation_id not in mismatched)
                 continue
             try:
                 validate_timeline(directory, page, canvas=canvas)
@@ -343,7 +363,10 @@ class AnnotationService:
             logger.debug("stroke derivation failed for %s: %s", item.annotation_id, exc)
             return []
 
-    def _items_with_strokes(self, run_dir: str, slide_id: str, items: Sequence[AnnotationItem]) -> List[Dict[str, Any]]:
+    def _items_with_strokes(
+        self, run_dir: str, slide_id: str, items: Sequence[AnnotationItem], *,
+        mismatched: Optional[set[str]] = None,
+    ) -> List[Dict[str, Any]]:
         layout = None
         if self._layout_builder is not None:
             try:
@@ -353,6 +376,11 @@ class AnnotationService:
         payloads: List[Dict[str, Any]] = []
         for item in items:
             payload = item.to_dict()
+            # A legacy confirmation can outlive its original trigger. Surface it
+            # for review on read, without rewriting the stored page or revision.
+            if (mismatched and item.annotation_id in mismatched and item.status.content != "disabled"
+                    and item.timing.trigger_mode == "anchor_start"):
+                payload["status"]["temporal"] = "stale"
             payload["strokes"] = self._item_strokes(run_dir, item, layout)
             payloads.append(payload)
         return payloads
@@ -369,21 +397,24 @@ class AnnotationService:
             settings = self._store.read_settings(run_dir) or default_annotation_settings()
         except AnnotationStoreError as exc:
             raise self._store_error_to_http(exc) from exc
-        beats = self._read_beats(project, slide_id)
+        beats, narration_hash = self._narration_snapshot(project, slide_id)
         from annotation_build import read_json
         scene = read_json(self._slide_file(project, slide_id, "scene.json"), optional=True) or {}
         mask_groups = [{"id": layer["target_group_id"], "label": layer.get("visible_text") or layer["target_group_id"]}
                        for layer in scene.get("layers", []) if layer.get("target_group_id")]
         from annotation_build import AnnotationBuildError, annotation_audio_clock, file_hash
-        from annotation_alignment import calibration_locator, calibration_audio_delay
+        from annotation_alignment import calibration_locator, calibration_audio_delay, mismatched_anchor_ids, narration_cues
         try:
             alignment = read_json(self._slide_file(project, slide_id, "word_alignment.json"), optional=True)
         except AnnotationBuildError:
             alignment = None
-        locator = calibration_locator(page.items if page else [],
-            alignment,
-            audio_hash=file_hash(self._slide_file(project, slide_id, "voice.mp3")),
-            narration_hash=self._narration_hash(project, slide_id))
+        if alignment and (alignment.get("slide_id", slide_id) != slide_id or not isinstance(alignment.get("tokens"), list)):
+            alignment = None
+        audio_hash = file_hash(self._slide_file(project, slide_id, "voice.mp3"))
+        items = page.items if page else []
+        mismatched = mismatched_anchor_ids(items, beats, narration_hash)
+        locator = calibration_locator([item for item in items if item.annotation_id not in mismatched], alignment,
+                                      audio_hash=audio_hash, narration_hash=narration_hash)
         audio_path = self._slide_file(project, slide_id, "audio_timeline.json")
         audio_timeline = None
         clock = None
@@ -392,21 +423,26 @@ class AnnotationService:
             if audio_timeline is not None:
                 animation = read_json(audio_path.with_name("animation_timeline.json"), optional=True)
                 clock = annotation_audio_clock(audio_path.parent, audio_timeline, animation)
-        except AnnotationBuildError:
+        except (AnnotationBuildError, TypeError, OverflowError):
             # A corrupt derived audio/animation must not hide the saved ink.
             pass
         return {
             "audio_locator": locator,
+            "audio_hash": audio_hash,
+            "narration_cues": narration_cues(
+                run_dir=run_dir, slide_id=slide_id, beats=beats, timeline=audio_timeline, alignment=alignment,
+                audio_hash=audio_hash, narration_hash=narration_hash, duration=clock.audio_duration_sec if clock else None,
+            ),
             "audio_start_sec": calibration_audio_delay(audio_timeline),
             "audio_content_duration_sec": clock.audio_duration_sec if clock else None,
             "slide_duration_sec": clock.slide_duration_sec if clock and clock.slide_duration_sec > 0 else None,
             "mask_groups": mask_groups,
             "slide_id": slide_id,
             "revision": page.revision if page else 0,
-            "items": self._items_with_strokes(run_dir, slide_id, page.items) if page else [],
+            "items": self._items_with_strokes(run_dir, slide_id, items, mismatched=mismatched) if page else [],
             "ai_suggestion_snapshot": page.ai_suggestion_snapshot if page else None,
             "narration": {
-                "hash": self._narration_hash(project, slide_id),
+                "hash": narration_hash,
                 "beats": [
                     {"beat_id": beat.get("id"), "spoken_text": str(beat.get("spoken_text") or "")}
                     for beat in beats
@@ -444,7 +480,8 @@ class AnnotationService:
                 raise HTTPException(status_code=422, detail="当前页面缺少图片,请先在第三步生成或上传图片")
             if narration_hash is None:
                 raise HTTPException(status_code=422, detail="当前页面缺少讲稿,请先完成旁白编辑")
-            beats = {str(beat.get("id") or ""): beat for beat in self._read_beats(project, slide_id)}
+            raw_beats = self._read_beats(project, slide_id)
+            beats = {str(beat.get("id") or ""): beat for beat in raw_beats}
             try:
                 page = self._store.read_page(run_dir, slide_id, canvas=canvas)
             except AnnotationStoreError as exc:
@@ -495,10 +532,12 @@ class AnnotationService:
                 updated_page = page
         if page_changed:
             self._annotation_content_changed(project, (slide_id,))
+        from annotation_alignment import mismatched_anchor_ids
+        mismatched = mismatched_anchor_ids(updated_page.items, raw_beats, narration_hash)
         return {
             "slide_id": slide_id,
             "revision": updated_page.revision,
-            "items": self._items_with_strokes(run_dir, slide_id, updated_page.items),
+            "items": self._items_with_strokes(run_dir, slide_id, updated_page.items, mismatched=mismatched),
         }
 
     @staticmethod
@@ -571,7 +610,7 @@ class AnnotationService:
             self._op_add(operation, items, beats, image_hash, narration_hash, issues, path=path, canvas=canvas)
         elif op == "update":
             self._op_update(operation, items, beats, issues, path=path, canvas=canvas,
-                            image_hash=image_hash, events=events)
+                            image_hash=image_hash, narration_hash=narration_hash, events=events)
         elif op == "delete":
             self._op_delete(operation, items, issues, path=path, events=events)
         elif op == "restore":
@@ -666,6 +705,7 @@ class AnnotationService:
         path: str,
         canvas: Tuple[int, int],
         image_hash: Optional[str],
+        narration_hash: Optional[str],
         events: Optional[Dict[str, Any]] = None,
     ) -> None:
         from annotation_contracts import AnnotationProtection, AnnotationStatus, AnnotationTarget, AnnotationStyle, AnnotationTiming
@@ -771,6 +811,11 @@ class AnnotationService:
             return
         index = items.index(target_item)
         updated = replace(target_item, **replacements)
+        if "anchor" in modified and updated.anchor is not None:
+            # Explicitly selecting a word establishes a new narration reference.
+            updated = replace(updated, inputs=replace(updated.inputs, narration_hash=narration_hash))
+            if updated.timing.trigger_mode == "anchor_start":
+                updated = replace(updated, status=replace(updated.status, temporal="awaiting_audio"))
         from annotation_build import stale_spatial_issues
         if "target" in replacements and stale_spatial_issues((target_item,), image_hash):
             if operation.get("expected_image_hash") != image_hash:
@@ -912,7 +957,7 @@ class AnnotationService:
 
     def confirm_slide(self, db, project_id, slide_id, payload):
         from dataclasses import replace
-        from annotation_build import file_hash, input_snapshot, read_json, stale_spatial_issues
+        from annotation_build import file_hash, input_snapshot, read_json, stale_anchor_issues, stale_spatial_issues
         from pipeline_lifecycle import write_json_atomic
         from project_impact_service import resolve_impacts, snapshot_impacts
         project = self._project_or_404(db, project_id)
@@ -936,6 +981,10 @@ class AnnotationService:
             stale = stale_spatial_issues(page.items, file_hash(directory / "visual_draft.png"))
             if stale:
                 raise HTTPException(status_code=422, detail={"code": "spatial_review_required", "items": stale})
+            # Older clients may reuse a preview built before quote validation.
+            stale_anchors = stale_anchor_issues(directory, page.items)
+            if stale_anchors:
+                raise HTTPException(status_code=422, detail={"code": "annotation_prepare_failed", "items": stale_anchors})
             blocked = [{"annotation_id": item.annotation_id, "reason": "review_required"}
                        for item in page.items if item.status.content != "disabled"
                        and (item.status.spatial == "needs_review" or item.review_issues)
@@ -1226,11 +1275,15 @@ class AnnotationService:
                 image_path = Path(slide_file(run_dir, str(slide_id), VISUAL_DRAFT_FILE))
                 try:
                     image_bytes = image_path.read_bytes()
-                except OSError as exc:
-                    raise HTTPException(status_code=422, detail=f"页面 {slide_id} 缺少图片,请先在第三步生成") from exc
+                except OSError:
+                    # Keep the page in the result, but never send an empty image to OCR.
+                    image_bytes = b""
                 targets.append(
                     (str(slide_id), hashlib.sha256(image_bytes).hexdigest(), canvas, image_bytes)
                 )
+            if not any(target[3] for target in targets):
+                label = f"页面 {requested[0]}" if len(requested) == 1 else "所选页面均"
+                raise HTTPException(status_code=422, detail=f"{label} 缺少图片,请先在第三步生成")
             job, _created = self._job_manager.submit_detect(
                 project.id,
                 targets,
@@ -1365,13 +1418,13 @@ class AnnotationService:
         job = self._deps_job_or_404(project_id, job_id)
         payload = job.get_payload()
         if job.job_type == "annotation_preview" and job.status == "succeeded" and not payload.get("export"):
-            from annotation_build import input_snapshot
+            from annotation_build import input_snapshot, stale_anchor_issues
             sid = payload.get("slide_id")
             canvas = self._canvas_for(project)
             page = self._store.read_page(self._run_dir(project), sid, canvas=canvas)
             result = payload.get("result") or {}
             directory = self._slide_file(project, sid, "annotations.json").parent
-            if (not page or page.revision != result.get("revision")
+            if (not page or page.revision != result.get("revision") or stale_anchor_issues(directory, page.items)
                     or any(result.get("timeline", {}).get("inputs", {}).get(key) != value
                            for key, value in input_snapshot(directory, page.items, canvas).items())):
                 raise HTTPException(status_code=409, detail={"code": "stale_preview"})

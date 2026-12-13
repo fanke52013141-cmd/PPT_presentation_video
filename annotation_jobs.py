@@ -41,6 +41,18 @@ def _with_id(item: AnnotationItem, annotation_id: str) -> AnnotationItem:
 def _page_with(*, revision: int, slide_id: str, items: List[AnnotationItem], snapshot: Optional[Dict[str, Any]], now: str) -> AnnotationPage:
     return AnnotationPage(slide_id=slide_id, revision=revision, items=tuple(items), ai_suggestion_snapshot=snapshot, updated_at=now)
 
+
+def _finish_slide_results(store, job_id, results):
+    """Keep the per-page reasons even when the entire job has failed."""
+    if results and all(row["status"] == "failed" for row in results):
+        from annotation_job_store import _sanitize_error
+        items = [{"slide_id": row["slide_id"], "reason": _sanitize_error(row.get("error"))[:300]}
+                 for row in results]
+        store.mark_failed(job_id, items[0]["reason"], detail={"items": items})
+    else:
+        store.mark_succeeded(job_id, "done", {"slides": results})
+
+
 _MAX_CONCURRENT_JOBS = 2
 _JOB_SEMAPHORE = threading.BoundedSemaphore(_MAX_CONCURRENT_JOBS)
 _OCR_RETRY_DELAYS = (1.0, 2.0)
@@ -264,6 +276,8 @@ class AnnotationJobManager:
             try:
                 if cancel_event.is_set():
                     return {"slide_id": slide_id, "status": "cancelled"}
+                if not image_bytes:
+                    return {"slide_id": slide_id, "status": "failed", "error": "缺少图片，请先生成本页画面"}
                 actual_hash = hashlib.sha256(image_bytes).hexdigest()
                 if actual_hash != expected_hash:
                     return {"slide_id": slide_id, "status": "stale_input"}
@@ -334,15 +348,11 @@ class AnnotationJobManager:
             store.mark_cancelled(job_id)
             return
         results = [results_by_index[i] for i in range(total) if i in results_by_index]
-        failed = [result for result in results if result.get("status") == "failed"]
-        if failed and len(failed) == len(results):
-            store.mark_failed(job_id, str(failed[0].get("error") or "detect failed"))
-            return
         if results and all(result.get("status") == "stale_input" for result in results):
             store.mark_failed(job_id, "图片或文字布局已更新，请重新识别。", retryable=True,
                 detail={"items": [{"slide_id": item["slide_id"], "reason": "stale_input"} for item in results]})
             return
-        store.mark_succeeded(job_id, "done", {"slides": results})
+        _finish_slide_results(store, job_id, results)
 
     # ------------------------------------------------------------ plan
 
@@ -389,10 +399,8 @@ class AnnotationJobManager:
         run_dir = self._run_dir(project_id)
         results = []
         changed_slides = []
-        for index, slide_id in enumerate(slide_ids):
-            if cancel_event.is_set():
-                store.mark_cancelled(job_id)
-                return
+
+        def align_one(slide_id):
             project = self._project(project_id)
             directory = Path(slide_dir(run_dir, slide_id))
             with self._deps.lock_for(project):
@@ -400,9 +408,11 @@ class AnnotationJobManager:
                 beats = self._read_beats(run_dir, slide_id)
             result = self._deps.align_audio(directory, beats, cancel_event)
             if cancel_event.is_set() or result is None:
-                store.mark_cancelled(job_id)
-                return
+                cancel_event.set()
+                return None
             with self._deps.lock_for(project):
+                if cancel_event.is_set():
+                    return None
                 if any(file_hash(directory / name) != value for name, value in hashes.items()):
                     raise RuntimeError("stale_input: 音频或讲稿已修改，请重新定位")
                 from annotation_build import read_json
@@ -424,7 +434,19 @@ class AnnotationJobManager:
                         )
                     except Exception:
                         pass
-            results.append({"slide_id": slide_id, "status": "aligned", "tokens": len(result.get("tokens", []))})
+            return {"slide_id": slide_id, "status": "aligned", "tokens": len(result.get("tokens", []))}
+
+        for index, slide_id in enumerate(slide_ids):
+            if cancel_event.is_set():
+                break
+            try:
+                row = align_one(slide_id)
+            except Exception as exc:
+                from annotation_job_store import _sanitize_error
+                row = {"slide_id": slide_id, "status": "failed", "error": _sanitize_error(exc)[:300]}
+            if row is None or cancel_event.is_set():
+                break
+            results.append(row)
             store.update_progress(job_id, int(95 * (index + 1) / len(slide_ids)), stage="align")
         if changed_slides:
             from database import Project
@@ -436,7 +458,10 @@ class AnnotationJobManager:
                 db.commit()
             finally:
                 db.close()
-        store.mark_succeeded(job_id, "done", {"slides": results})
+        if cancel_event.is_set():
+            store.mark_cancelled(job_id)
+            return
+        _finish_slide_results(store, job_id, results)
 
     def _run_plan(self, job_id: str, project_id: str, slide_ids: List[str], cancel_event: threading.Event) -> None:
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -592,11 +617,7 @@ class AnnotationJobManager:
             store.mark_cancelled(job_id)
             return
         results = [results_by_index[i] for i in range(total) if i in results_by_index]
-        failed = [result for result in results if result.get("status") == "failed"]
-        if failed and len(failed) == len(results):
-            store.mark_failed(job_id, str(failed[0].get("error") or "plan failed"))
-            return
-        store.mark_succeeded(job_id, "done", {"slides": results})
+        _finish_slide_results(store, job_id, results)
 
     def _project(self, project_id: str):
         from database import Project

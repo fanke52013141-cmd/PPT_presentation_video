@@ -1,8 +1,8 @@
 {
-  "agent_api_version": "5.0.0",
+  "agent_api_version": "5.2.0",
   "capabilities": [
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "project_id": "path"
       },
@@ -11,7 +11,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "281be188c45d717ff4f1e683",
+      "contract_revision": "e7de07e626d20c6ccb2579a0",
       "description": "Observe eight visible steps, source-owned checks, annotation decision, optional presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.",
       "destructive": false,
       "domain": "project",
@@ -3243,7 +3243,7 @@
       "version": "2.1"
     },
     {
-      "behavior_version": "13",
+      "behavior_version": "14",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path"
@@ -3253,7 +3253,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2e69ddd3f38a25db3c98d2f5",
+      "contract_revision": "e2f97db82ac60f227740a1f5",
       "description": "Start a full-length rendering job pinned to the current project inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
       "destructive": false,
       "domain": "video",
@@ -14017,7 +14017,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path"
       },
@@ -14026,8 +14026,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "1f0a0deea20fab51b333363f",
-      "description": "Read the project annotation summary: enable decision, per-slide revision and confirm state.",
+      "contract_revision": "cc6c39ea047307c37476bd8b",
+      "description": "Read project annotation settings, per-slide revision and draft, confirmed, ignored and review-needed counts.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.summary.get",
@@ -14124,7 +14124,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path",
         "slide_id": "path"
@@ -14134,8 +14134,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "050d32d46ce716c4a32ed455",
-      "description": "Read one slide's annotation state and revision, including probed audio duration and slide duration when available.",
+      "contract_revision": "0ea99e0e2024e18c2c5c7f09",
+      "description": "Read one slide's annotation state, revision, available durations and verified audio-relative narration cues.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.get",
@@ -14169,7 +14169,133 @@
       "mcp_tool": "ppt_annotation_slide_get",
       "method": "GET",
       "output_schema": {
+        "$defs": {
+          "NarrationCue": {
+            "properties": {
+              "beat_id": {
+                "title": "Beat Id",
+                "type": "string"
+              },
+              "end_sec": {
+                "exclusiveMinimum": 0,
+                "title": "End Sec",
+                "type": "number"
+              },
+              "start_sec": {
+                "minimum": 0,
+                "title": "Start Sec",
+                "type": "number"
+              },
+              "text": {
+                "title": "Text",
+                "type": "string"
+              },
+              "timing_source": {
+                "enum": [
+                  "word_alignment_measured",
+                  "provider_sentence_timestamps"
+                ],
+                "title": "Timing Source",
+                "type": "string"
+              },
+              "words": {
+                "description": "仅含可作为讲稿锚点的实测词，未测字词不可插值",
+                "items": {
+                  "$ref": "#/$defs/NarrationWordCue"
+                },
+                "title": "Words",
+                "type": "array"
+              }
+            },
+            "required": [
+              "beat_id",
+              "text",
+              "start_sec",
+              "end_sec",
+              "timing_source",
+              "words"
+            ],
+            "title": "NarrationCue",
+            "type": "object"
+          },
+          "NarrationWordCue": {
+            "properties": {
+              "end_sec": {
+                "exclusiveMinimum": 0,
+                "title": "End Sec",
+                "type": "number"
+              },
+              "range": {
+                "description": "原讲稿语块内的 Unicode 码点区间 [start, end)，不拆分多字词",
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "title": "Range",
+                "type": "array"
+              },
+              "start_sec": {
+                "minimum": 0,
+                "title": "Start Sec",
+                "type": "number"
+              },
+              "text": {
+                "title": "Text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "range",
+              "start_sec",
+              "end_sec"
+            ],
+            "title": "NarrationWordCue",
+            "type": "object"
+          }
+        },
         "additionalProperties": true,
+        "properties": {
+          "audio_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "本页 voice.mp3 的 SHA-256；无音频时为 null",
+            "title": "Audio Hash"
+          },
+          "narration_cues": {
+            "description": "可核验的旁白语块；所有时间以本页音频零点为准，不包含 audio_start_sec",
+            "items": {
+              "$ref": "#/$defs/NarrationCue"
+            },
+            "title": "Narration Cues",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "slide_id": {
+            "title": "Slide Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide_id",
+          "revision"
+        ],
         "type": "object"
       },
       "path": "/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}",
@@ -14178,10 +14304,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14192,7 +14318,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "824535f18eadc180d312d3f4",
+      "contract_revision": "af06ccf2bafea71b39517277",
       "description": "Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Repositioning after an image change requires current expected_image_hash on the update operation.",
       "destructive": false,
       "domain": "annotation",
@@ -14486,7 +14612,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14497,7 +14623,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "8d8cab26bef23ab03dc91560",
+      "contract_revision": "c5327e08e3d0d176e2f56574",
       "description": "Prepare one slide without modifying confirmed audio. Stale image and OCR targets return structured reasons; explicit intervals are not compressed or deferred.",
       "destructive": false,
       "domain": "annotation",
@@ -14550,7 +14676,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14561,7 +14687,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c2c24e5cbd06c70cdffb72b0",
+      "contract_revision": "48d9e853a21211a44b61d262",
       "description": "Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.",
       "destructive": false,
       "domain": "annotation",
@@ -14614,7 +14740,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "10",
+      "behavior_version": "11",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14624,7 +14750,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "8ddac9cc424cde7f32defb76",
+      "contract_revision": "95c69d29346410e5e29c4264",
       "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Obsolete inputs are not published.",
       "destructive": false,
       "domain": "annotation",
@@ -14671,7 +14797,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -14681,7 +14807,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "709e13c36e4909834f863125",
+      "contract_revision": "153ba7aa8a5b4aa717575d12",
       "description": "Read one annotation job by id; ownership is validated against the account.",
       "destructive": false,
       "domain": "annotation",
@@ -14785,7 +14911,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14796,7 +14922,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9d9e897ced3e666cfcfcbc4c",
+      "contract_revision": "89c70f945843bebaf810b4a4",
       "description": "Export a slide annotation preview using the validated timeline; returns a token for download.",
       "destructive": false,
       "domain": "annotation",
@@ -19910,5 +20036,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "a5c6a1718807319b"
+  "contract_hash": "b089c8c9033ad0e7"
 }

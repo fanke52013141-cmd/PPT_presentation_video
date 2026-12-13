@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -20,6 +23,7 @@ __all__ = [
     "AlignmentError",
     "build_sentence_alignment",
     "load_word_alignment",
+    "narration_cues",
     "word_alignment_cache_key",
 ]
 
@@ -48,7 +52,10 @@ class BeatSpan:
 def _finite_nonnegative(value: Any) -> Optional[float]:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     if number < 0 or number != number or number in (float("inf"), float("-inf")):
         return None
     return number
@@ -228,6 +235,48 @@ def _credible_anchor_tokens(tokens):
     return True
 
 
+def narration_snapshot(path: Path, slide_id: str):
+    """Use the same bytes for the spoken text and its freshness check."""
+    try:
+        data = path.read_bytes()
+        payload = json.loads(data.decode("utf-8-sig"))
+    except (OSError, ValueError):
+        return [], None
+    beats = payload.get("beats") if isinstance(payload, dict) else None
+    if not isinstance(beats, list) or payload.get("slide_id", slide_id) != slide_id:
+        return [], None
+    return [beat for beat in beats if isinstance(beat, dict)], hashlib.sha256(data).hexdigest()
+
+
+def mismatched_anchor_ids(items, beats, narration_hash):
+    """Verify the original selection, never search for a replacement occurrence."""
+    from annotation_contracts import anchor_quote_matches
+
+    spoken = {}
+    for beat in beats:
+        beat_id = beat.get("id")
+        if isinstance(beat_id, str):
+            # Duplicate beat IDs make an otherwise exact range ambiguous.
+            spoken[beat_id] = beat.get("spoken_text") if beat_id not in spoken else None
+    mismatched = set()
+    for item in items:
+        anchor = item.anchor
+        if anchor is None:
+            continue
+        text = spoken.get(anchor.beat_id)
+        if (not isinstance(text, str) or anchor.range_end > len(text)
+                or not anchor_quote_matches(text, anchor)):
+            mismatched.add(item.annotation_id)
+            continue
+        # Legacy planners defaulted occurrence to 1 even for a later selection.
+        # Its exact range still wins on the original script. After a rewrite,
+        # a changed ordinal is ambiguous even when the slice still reads alike.
+        if (item.inputs.narration_hash != narration_hash
+                and anchor.occurrence != 1 + text.count(anchor.quote, 0, anchor.range_start)):
+            mismatched.add(item.annotation_id)
+    return mismatched
+
+
 def resolve_anchor_times(items, alignment, *, audio_hash=None, narration_hash=None):
     """Resolve selected codepoint ranges using measured tokens, never interpolation.
 
@@ -277,7 +326,6 @@ def resolve_anchor_times(items, alignment, *, audio_hash=None, narration_hash=No
                 selected.append((start, end, token["source"]))
                 selected_tokens.append(token)
                 covered.update(range(max(bounds[0], anchor.range_start), min(bounds[1], anchor.range_end)))
-        import unicodedata
         required = {anchor.range_start + i for i, char in enumerate(anchor.quote)
                     if not char.isspace() and not unicodedata.category(char).startswith("P")}
         if selected and required and required <= covered and _credible_anchor_tokens(selected_tokens):
@@ -347,18 +395,23 @@ def verified_word_alignment_for_slide(slide_dir: Path | str) -> Optional[Dict[st
         payload = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(payload, dict) or payload.get("schema_version") != ALIGNMENT_SCHEMA_VERSION:
+    return _verified_alignment(payload, _file_sha256_or_none(directory / "voice.mp3"),
+                               _file_sha256_or_none(directory / "narration_beats.json"))
+
+
+def _verified_alignment(payload, audio_hash, narration_hash):
+    """The editor and caption renderer must agree on the source version and clock."""
+    if (not isinstance(payload, dict) or isinstance(payload.get("schema_version"), bool)
+            or payload.get("schema_version") != ALIGNMENT_SCHEMA_VERSION):
         return None
     engine = payload.get("engine") or {}
-    if isinstance(engine, dict) and str(engine.get("engine_version", "")).startswith("whisperx_"):
+    if not isinstance(engine, dict) or str(engine.get("engine_version", "")).startswith("whisperx_"):
         return None
     if payload.get("time_reference", "audio") != "audio":
         return None
     tokens = payload.get("tokens")
     if not isinstance(tokens, list) or not tokens:
         return None
-    audio_hash = _file_sha256_or_none(directory / "voice.mp3")
-    narration_hash = _file_sha256_or_none(directory / "narration_beats.json")
     if (not audio_hash or not narration_hash or payload.get("audio_hash") != audio_hash
             or payload.get("narration_hash") != narration_hash):
         return None
@@ -373,7 +426,7 @@ def _valid_measured_tokens_by_beat(alignment: Optional[Dict[str, Any]]) -> Dict[
         if not isinstance(token, dict):
             continue
         beat_id = str(token.get("beat_id") or "").strip()
-        if not beat_id:
+        if not beat_id or token.get("beat_id") != beat_id:
             continue
         if token.get("precision") not in ("word", "character"):
             continue
@@ -407,6 +460,125 @@ def _valid_measured_tokens_by_beat(alignment: Optional[Dict[str, Any]]) -> Dict[
     for beat_id in by_beat:
         by_beat[beat_id].sort(key=lambda item: (item["range"][0], item["start"]))
     return by_beat
+
+
+def _spoken_signature(text: str) -> str:
+    return "".join(c for c in text if not c.isspace() and not unicodedata.category(c).startswith("P")).casefold()
+
+
+def _sentence_signature(text: str) -> str:
+    # Ignore subtitle punctuation, but keep decimal points, signs and units (1.5% != 15).
+    return "".join(c for c in text if not c.isspace() and c not in "，。！？、；：“”‘’…").casefold()
+
+
+def _cue_words(text, tokens, duration):
+    """Keep original codepoint spans, not display subtitle words or TTS expansions."""
+    # Legacy forced_alignment events are explicitly rejected by validate_timeline.
+    if not tokens or any(t["source"] == "forced_alignment" for t in tokens) or not _credible_anchor_tokens(tokens):
+        return []
+    words = []
+    for (lo, hi), group in groupby(tokens, key=lambda t: t["range"]):
+        measured = list(group)
+        if hi > len(text) or any(t["end"] > duration for t in measured):
+            return []
+        quote = text[lo:hi]
+        if not _spoken_signature(quote):
+            continue
+        if words and lo < words[-1]["range"][1]:
+            return []  # two different words claim the same source character
+        heard = _spoken_signature("".join(t["text"] for t in measured))
+        if heard != _spoken_signature(quote):
+            # Only accept an expansion supported by the aligner, e.g. 20% → 百分之二十.
+            if not heard or "%" not in quote:
+                return []
+            from annotation_alignment_worker import normalized_transcript
+            expected, _ = normalized_transcript([{"id": measured[0]["beat_id"], "spoken_text": quote}])
+            if heard != _spoken_signature(expected):
+                return []
+        words.append({"range": [lo, hi], "text": quote,
+                      "start_sec": measured[0]["start"], "end_sec": max(t["end"] for t in measured)})
+    return words
+
+
+def _provider_sentences(run_dir, slide_id, timeline, audio_hash, narration_hash, duration):
+    """Group real subtitle parts by beat. Never time a beat from just one of its parts."""
+    parts = {}
+    for segment in timeline["segments"]:
+        if not isinstance(segment, dict):
+            continue
+        beat_id = str(segment.get("beat_id") or segment.get("id") or "")
+        if beat_id:
+            parts.setdefault(beat_id, []).append(segment)
+    result = {}
+    for beat_id, group in parts.items():
+        previous = 0
+        for segment in group:
+            start, end = _finite_nonnegative(segment.get("start")), _finite_nonnegative(segment.get("end"))
+            if (segment.get("timing_source", timeline.get("timing_source")) != "provider_sentence_timestamps"
+                    or segment.get("estimated_boundary") or start is None or end is None
+                    or start < previous or end <= start or end > duration or not isinstance(segment.get("text"), str)):
+                break
+            previous = end
+        else:
+            result[beat_id] = (group[0]["start"], group[-1]["end"], "".join(s["text"] for s in group))
+    if not result or timeline.get("narration_hash", narration_hash) != narration_hash:
+        return {}
+    hashes = [timeline[k] for k in ("provider_timestamps_audio_hash", "audio_hash") if k in timeline]
+    for key in ("silence_compression", "loudness_normalization"):
+        report = timeline.get(key)
+        if isinstance(report, dict) and "audio_sha256" in report:
+            hashes.append(report["audio_sha256"])
+    if hashes:
+        return result if all(value == audio_hash for value in hashes) else {}
+    # Older providers have no embedded hash. Require this page's reviewed artifacts,
+    # not a project-wide flag or an approximate match on the duration of the MP3.
+    from tts_artifacts import _legacy_confirmed_artifacts_match
+    return result if _legacy_confirmed_artifacts_match(run_dir, slide_id) else {}
+
+
+def narration_cues(*, run_dir, slide_id, beats, timeline, alignment, audio_hash, narration_hash, duration):
+    """Read-only, one cue per verifiable beat; all seconds start at the page's audio zero."""
+    if (not audio_hash or audio_hash == hashlib.sha256(b"").hexdigest() or not narration_hash
+            or not isinstance(timeline, dict)
+            or timeline.get("slide_id", slide_id) != slide_id or timeline.get("time_reference", "audio") != "audio"
+            or not isinstance(timeline.get("segments"), list)):
+        return []
+    duration = _finite_nonnegative(duration) or _finite_nonnegative(timeline.get("audio_content_duration_sec"))
+    if not duration:
+        return []
+    try:
+        spans, _ = read_beat_spans(timeline)
+    except AlignmentError:
+        return []  # anchor_start would not pass the render-time timeline gate
+    available = {span.beat_id for span in spans}
+    verified = _verified_alignment(alignment, audio_hash, narration_hash)
+    if verified and verified.get("slide_id", slide_id) != slide_id:
+        verified = None
+    by_beat = _valid_measured_tokens_by_beat(verified)
+    sentences = _provider_sentences(run_dir, slide_id, timeline, audio_hash, narration_hash, duration)
+    counts = Counter(str(beat.get("id") or "") for beat in beats)
+    result = []
+    for beat in beats:
+        beat_id = str(beat.get("id") or "")
+        text = str(beat.get("spoken_text") or "")
+        if beat_id not in available or counts[beat_id] != 1 or not _spoken_signature(text):
+            continue
+        words = _cue_words(text, by_beat.get(beat_id), duration)
+        if words and _spoken_signature("".join(w["text"] for w in words)) == _spoken_signature(text):
+            start, end, source = words[0]["start_sec"], words[-1]["end_sec"], "word_alignment_measured"
+        elif beat_id in sentences:
+            start, end, caption = sentences[beat_id]
+            from narration_audio_service import beat_tts_text, clean_tts_text
+            if not (_sentence_signature(caption) == _sentence_signature(text)
+                    == _sentence_signature(clean_tts_text(beat_tts_text(beat)))):
+                continue
+            source = "provider_sentence_timestamps"
+            words = [w for w in words if start <= w["start_sec"] and w["end_sec"] <= end]
+        else:
+            continue
+        result.append({"beat_id": beat_id, "text": text, "start_sec": start, "end_sec": end,
+                       "timing_source": source, "words": words})
+    return result
 
 
 def measured_beat_starts_from_alignment(slide_dir: Path | str) -> Dict[str, float]:

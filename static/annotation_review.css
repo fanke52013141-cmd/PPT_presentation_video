@@ -1,0 +1,190 @@
+/* The inspector and the editing canvas share numbers; these are not slide art. */
+#step-panel-10 #annotation-review[hidden],
+#step-panel-10 #annotation-review-toggle[hidden],
+#step-panel-10 #annotation-review-pins[hidden],
+#step-panel-10 #annotation-inspector:has(#annotation-review-region) .annotation-actions:has(> #annotation-repair-region),
+#step-panel-10 :is(.freehand-mode,.region-mode) #annotation-review-pins,
+#step-panel-10 #annotation-review-pins[data-audition="true"],
+#step-panel-10:has(#annotation-range[data-playing="true"]) #annotation-review-pins,
+body:has(#annotation-sync-preview[open]) #annotation-review-pins { display: none !important; }
+
+#step-panel-10 #annotation-review { margin-top: 10px; min-width: 0; }
+#step-panel-10 #annotation-review-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+#step-panel-10 #annotation-review-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+#step-panel-10 #annotation-review-toggle[aria-pressed="true"] .annotation-eye-slash { display: none; }
+@media (min-width: 941px) and (max-width: 1130px), (max-width: 620px) {
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-drawing-toolbar:has(#annotation-review-toggle) { gap: 6px !important; }
+  #step-panel-10 #annotation-review-toggle span { display: none; }
+  #step-panel-10 #annotation-review-toggle { min-width: 0; }
+  #step-panel-10 .annotation-drawing-toolbar #annotation-review-toggle { padding-inline: 6px !important; }
+}
+#step-panel-10 .annotation-review-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+#step-panel-10 #annotation-review .annotation-review-nav button {
+  min-width: 28px !important;
+  padding: 0 8px !important;
+  white-space: nowrap;
+}
+#step-panel-10 #annotation-review .annotation-review-nav :is(#annotation-review-next, #annotation-review-prev) {
+  display: inline-grid !important;
+  place-items: center;
+  width: 28px !important;
+  padding: 0 !important;
+}
+#step-panel-10 #annotation-review-prev { margin-left: auto; }
+#step-panel-10 #annotation-review .annotation-review-nav svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.65;
+}
+#step-panel-10 #annotation-review .annotation-review-nav button[aria-pressed="true"] {
+  color: var(--annotation-ink) !important;
+  border-color: var(--annotation-focus) !important;
+  background: var(--annotation-selection) !important;
+}
+
+#step-panel-10 #annotation-review-list {
+  display: grid;
+  gap: 3px;
+  max-height: clamp(132px, 23dvh, 220px);
+  overflow: auto;
+  padding-block: 5px 1px;
+  scrollbar-width: thin;
+}
+#step-panel-10 #annotation-review-list .annotation-review-row {
+  display: grid !important;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px 6px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px !important;
+  height: auto !important;
+  padding: 6px !important;
+  border: 1px solid transparent !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  background: var(--annotation-paper) !important;
+  color: var(--annotation-ink) !important;
+  text-align: left;
+  font-size: 13px !important;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: normal;
+  cursor: pointer;
+  transform: none !important;
+}
+#step-panel-10 #annotation-review-list .annotation-review-row:hover { border-color: var(--annotation-card-line) !important; }
+#step-panel-10 #annotation-review-list .annotation-review-row[aria-pressed="true"] {
+  background: var(--annotation-selection) !important;
+  border-color: var(--annotation-focus) !important;
+}
+#step-panel-10 #annotation-review-list button:focus-visible { outline-offset: -2px; }
+#step-panel-10 .annotation-review-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+#step-panel-10 .annotation-review-row[aria-pressed="false"] .annotation-review-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#step-panel-10 .annotation-review-time {
+  color: var(--annotation-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#step-panel-10 .annotation-review-reason {
+  grid-column: 2 / -1;
+  color: #815700;
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#step-panel-10 #annotation-review-pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+#step-panel-10 #annotation-review-pins .annotation-review-pin,
+#step-panel-10 #annotation-review-list .annotation-review-number {
+  display: inline-grid !important;
+  place-items: center;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 !important;
+  min-width: 22px !important;
+  width: 22px !important;
+  min-height: 22px !important;
+  height: 22px !important;
+  border: 1px solid var(--annotation-card-line) !important;
+  border-radius: 50% !important;
+  background: #fff !important;
+  color: var(--annotation-ink) !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+#step-panel-10 #annotation-review-pins .annotation-review-pin {
+  position: absolute;
+  width: 24px !important;
+  height: 24px !important;
+  transform: translate(-50%, -50%) !important;
+  border-color: var(--annotation-ink) !important;
+  box-shadow: 0 0 0 1px #fff, 0 1px 4px #1e1e1c24 !important;
+  pointer-events: auto;
+  cursor: pointer;
+}
+#step-panel-10 #annotation-review-pins .annotation-review-pin[data-needs-review="true"],
+#step-panel-10 #annotation-review-list [data-needs-review="true"] .annotation-review-number {
+  color: #664509 !important;
+  border-color: var(--annotation-focus) !important;
+  background: var(--annotation-selection) !important;
+}
+#step-panel-10 #annotation-review-pins .annotation-review-pin:hover {
+  outline: 1px solid var(--annotation-focus);
+  outline-offset: 1px;
+}
+#step-panel-10 #annotation-review-pins .annotation-review-pin[aria-pressed="true"],
+#step-panel-10 #annotation-review-list [aria-pressed="true"] .annotation-review-number {
+  z-index: 1;
+  background: var(--annotation-ink) !important;
+  border-color: var(--annotation-ink) !important;
+  color: #fff !important;
+}
+#step-panel-10 #annotation-inspector .annotation-inspector-tools:has(#annotation-review-region) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+#step-panel-10 #annotation-inspector:not([data-has-selection="true"]) .annotation-inspector-tools:has(#annotation-review-region) { display: none; }
+#step-panel-10 #annotation-inspector .annotation-inspector-tools:has(#annotation-review-region) > .annotation-tool-style { grid-column: 1 / -1; }
+#step-panel-10 #annotation-inspector .annotation-inspector-tools:has(#annotation-review-region) > button {
+  min-width: 0;
+  padding-inline: 4px !important;
+  white-space: nowrap;
+}
+@media print { #annotation-review-pins { display: none !important; } }

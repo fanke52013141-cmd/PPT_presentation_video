@@ -181,17 +181,21 @@ async function main() {
     const sidebarBounds = await page.locator('.stitch-sidebar-body').boundingBox();
     const curriculumBounds = await page.locator('.stitch-curriculum-group').boundingBox();
     assert.equal(allVideosBounds.y - sidebarBounds.y, curriculumBounds.y - allVideosBounds.y - allVideosBounds.height);
-    await page.locator('#account-picker-trigger').click();
+    const originalSize = page.viewportSize();
     const accountMenu = page.locator('#account-picker-menu');
-    const menuBox = await accountMenu.boundingBox();
-    const switcherBox = await page.locator('.account-switcher').boundingBox();
-    assert.ok(menuBox.width >= switcherBox.width && menuBox.width <= 320.5, 'account labels and row actions need a readable menu');
-    const anchorOverlap = Math.min(menuBox.x + menuBox.width, switcherBox.x + switcherBox.width)
-      - Math.max(menuBox.x, switcherBox.x);
-    assert.ok(anchorOverlap >= switcherBox.width - 2, 'wider account list must remain visually attached to the switcher');
-    assert.ok(menuBox.x >= 0 && menuBox.x + menuBox.width <= page.viewportSize().width);
-    assert.equal(await accountMenu.locator('.account-picker-row').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(253, 251, 243)');
-    await page.locator('#account-picker-trigger').click();
+    for (const [width, height] of [[originalSize.width, originalSize.height], [1366, 768], [1024, 650], [520, 640], [390, 680]]) {
+      await page.setViewportSize({ width, height });
+      await page.locator('#account-picker-trigger').click();
+      const menuBox = await accountMenu.boundingBox();
+      const switcherBox = await page.locator('.account-switcher').boundingBox();
+      assert.ok(Math.abs(menuBox.x - switcherBox.x) < 0.5, 'align the left edge of the entire account group');
+      assert.ok(Math.abs(menuBox.width - switcherBox.width) < 0.5, 'include the add and edit actions in the menu width');
+      if (width > 520) assert.ok(menuBox.width <= 320.5, 'keep the desktop account group compact');
+      assert.ok(menuBox.x >= 8 && menuBox.x + menuBox.width <= width - 8);
+      assert.equal(await accountMenu.locator('.account-picker-row').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(253, 251, 243)');
+      await page.locator('#account-picker-trigger').click();
+    }
+    await page.setViewportSize(originalSize);
 
     await page.locator('#btn-open-creation-config-management').click();
     const config = page.locator('#modal-creation-config-management');
@@ -329,9 +333,30 @@ async function main() {
       state.canvasState.boxes = [];
       state.canvasState.selectedBoxIndex = -1;
     });
+    assert.equal(await page.locator('#step-panel-5 .step5-side-header').evaluate(node => getComputedStyle(node).borderBottomWidth), '0px');
     assert.deepEqual(await page.locator('.mask-block-head').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).backgroundColor)), [
       'rgb(47, 122, 77)', 'rgb(255, 224, 102)', 'color(srgb 0.992235 0.930118 0.818824)',
     ]);
+    // The compact fullscreen canvas must not sit over the Mask inspector.
+    const maskViewport = page.viewportSize();
+    await page.setViewportSize({ width: 1024, height: 650 });
+    await page.evaluate(() => {
+      document.getElementById('step-panel-3').style.display = 'none';
+      document.getElementById('step-panel-5').style.display = 'block';
+    });
+    await page.locator('#step5-btn-fullscreen').click();
+    assert.ok(await page.locator('#step5-boxes-list').evaluate(node => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return document.body.classList.contains('step5-fullscreen-mode')
+        && node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.body.classList.contains('step5-fullscreen-mode'));
+    await page.evaluate(() => {
+      document.getElementById('step-panel-5').style.display = 'none';
+      document.getElementById('step-panel-3').style.display = 'block';
+    });
+    await page.setViewportSize(maskViewport);
     // p02–p08 and p10 share the same exported workspace and titlebar geometry.
     const headerLayout = await page.locator('.app-header').evaluate(node => {
       const style = getComputedStyle(node);
@@ -508,9 +533,31 @@ async function main() {
         text, token_id: `t${i}`, line_id: 'l', granularity: 'char',
         polygon: [[100 + i * 30, 100], [125 + i * 30, 100], [125 + i * 30, 140], [100 + i * 30, 140]],
       }));
+      renderAnnotationNarration();
+      ANNOTATIONS_WS.candidates.push({ text: '很长的一行文字'.repeat(10), token_id: 'long', granularity: 'line' });
       renderAnnotationCandidates();
     });
-    await page.locator('#annotation-link-title').click();
+    const linkTitle = page.locator('#annotation-link-title');
+    const annotationLayout = () => page.evaluate(() => ['#annotation-canvas-frame', '#annotation-range', '#annotation-link-title'].map(selector => {
+      const { x, width } = document.querySelector(selector).getBoundingClientRect();
+      return [x, width];
+    }));
+    const initialViewport = page.viewportSize();
+    for (const [width, height] of [[1366, 768], [1024, 650], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction(({width, height}) => window.innerWidth === width && window.innerHeight === height, {width, height});
+      // Chromium recalculates dynamic viewport units at the next render after resize.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const closed = await annotationLayout();
+      await linkTitle.click();
+      assert.deepEqual(await annotationLayout(), closed, `opening the script must not shift the canvas at ${width}px`);
+      assert.ok(await page.locator('#annotation-candidates').evaluate(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth));
+      await linkTitle.press('Enter');
+      assert.equal(await linkTitle.evaluate(node => node.parentElement.open), false);
+      assert.deepEqual(await annotationLayout(), closed);
+    }
+    await page.setViewportSize(initialViewport);
+    await linkTitle.click();
     await page.locator('#annotation-candidate-multi').click();
     await page.locator('[data-token-id="t0"]').click();
     await page.locator('[data-token-id="t2"]').click({modifiers: ['Shift']});

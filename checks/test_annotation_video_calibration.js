@@ -13,6 +13,11 @@ assert.equal(time(134), 134 / 30 - .5);
 assert.equal(time(135), null, 'audio end and trailing video hold are not valid speech points');
 assert.equal(time(180), null);
 assert.equal(time(10, 0), null);
+context.ANNOTATIONS_WS = {page: {items: [{annotation_id: 'ann_001'}, {annotation_id: 'ann_002'}]}};
+const message = context.annotationPrepareError({body: {detail: {
+  code: 'annotation_prepare_failed', items: [{annotation_id: 'ann_002', reason: 'anchor_quote_mismatch'}],
+}}});
+assert.match(message, /^批注 2：讲稿已修改.*重新选择.*手动指定起笔时间/);
 const label = context.annotationPreviewItemLabel;
 assert.equal(label({
   annotation_id: 'ann_001', target: {kind: 'region', path_strokes: [[[1, 1], [2, 2]]]},

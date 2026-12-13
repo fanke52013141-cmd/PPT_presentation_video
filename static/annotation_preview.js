@@ -134,6 +134,8 @@ async function loadAnnotationPlayer() {
 
 function annotationPrepareError(error) {
   const reasons = {
+    stale_target: '画面已变化，请刷新后重新框选或重画。',
+    anchor_quote_mismatch: '讲稿已修改，原触发词或出现位置已变。请重新选择讲稿中的词，或改为手动指定起笔时间。',
     anchor_unresolved: '所选词缺少可靠的自动时间，请在右侧试听并设置起笔点，或重新运行音频定位。',
     manual_calibration_stale: '音频已变化，旧人工起笔点需要重新试听。请记录当前播放位置后再次保存。',
     target_not_ready: '讲到所选内容时，画面目标尚未出现。请提前该内容的出现时间。',

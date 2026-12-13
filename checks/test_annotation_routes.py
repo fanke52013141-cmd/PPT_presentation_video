@@ -180,7 +180,23 @@ def test_summary_defaults_and_readiness_unused(client, project):
     # 缺设置文件 = 未使用,revision 0;首次 PUT expected_revision=0 创建
     assert body["settings"]["revision"] == 0
     assert body["readiness"]["can_render"] is True
-    assert body["slides"] == [{"slide_id": "slide_001", "revision": 0, "counts": {"total": 0, "draft": 0, "confirmed": 0, "disabled": 0}}]
+    assert body["slides"] == [{"slide_id": "slide_001", "revision": 0, "counts": {
+        "total": 0, "draft": 0, "confirmed": 0, "disabled": 0, "needs_review": 0,
+    }}]
+
+
+def test_summary_counts_ocr_review_issue_on_unselected_page(client, project):
+    project_id, root = project
+    slide_api = f"/api/projects/{project_id}/annotations/slides/slide_001"
+    added = client.patch(slide_api, json={"expected_revision": 0, "operations": [{"op": "add", "item": REGION_ITEM}]})
+    assert added.status_code == 200, added.text
+    path = root / "slides" / "slide_001" / "annotations.json"
+    page = json.loads(path.read_text(encoding="utf-8"))
+    page["items"][0]["review_issues"] = [{"code": "ambiguous", "message": "有多个相近位置"}]
+    path.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+    res = client.get(f"/api/projects/{project_id}/annotations")
+    assert res.status_code == 200, res.text
+    assert res.json()["slides"][0]["counts"]["needs_review"] == 1
 
 
 def test_get_slide_returns_narration_and_input_hashes(client, project):
@@ -189,6 +205,7 @@ def test_get_slide_returns_narration_and_input_hashes(client, project):
     assert resp.status_code == 200
     body = resp.json()
     assert body["revision"] == 0 and body["items"] == []
+    assert body["audio_hash"] is None and body["narration_cues"] == []
     assert body["narration"]["beats"][0]["beat_id"] == "slide_001_beat_001"
     assert body["narration"]["beats"][0]["spoken_text"] == SPOKEN
     assert body["image"]["hash"] == hashlib.sha256(b"\x89PNG-fake-bytes").hexdigest()
@@ -614,6 +631,252 @@ def _seed_manual_audio(slide_dir, monkeypatch):
     write_json_atomic(slide_dir / "animation_timeline.json", {
         "events": [{"at": 8.5, "duration": 0.5, "target": "unused_fixture_layer", "action": "show"}],
     })
+
+
+def _write_measured_words(directory, tokens):
+    write_json_atomic(directory / "word_alignment.json", {
+        "schema_version": 1, "slide_id": directory.name, "time_reference": "audio",
+        "audio_hash": hashlib.sha256((directory / "voice.mp3").read_bytes()).hexdigest(),
+        "narration_hash": hashlib.sha256((directory / "narration_beats.json").read_bytes()).hexdigest(),
+        "tokens": tokens,
+    })
+
+
+def _set_anchor_recording(directory, spoken, *, word_start):
+    beat_id = TEXT_ITEM["anchor"]["beat_id"]
+    with wave.open(str(directory / "voice.mp3"), "wb") as audio:
+        audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        audio.writeframes(bytes(8 * 8000 * 2 - 2) + int(word_start * 100).to_bytes(2, "little"))
+    write_json_atomic(directory / "audio_timeline.json", {
+        "audio_content_duration_sec": 8, "audio_start_sec": .5,
+        "segments": [{"beat_id": beat_id, "start": 0, "end": 6, "text": spoken}],
+    })
+    _write_measured_words(directory, [
+        {"beat_id": beat_id, "source": "qwen_alignment", "precision": "word", "text": spoken[lo:hi],
+         "range": [lo, hi], "start": start, "end": end}
+        for lo, hi, start, end in [(0, 5, 0, .5), (5, 10, word_start, word_start + .5), (10, 12, 2., 2.5)]
+    ])
+
+
+def test_rewritten_narration_needs_explicit_rebind_after_new_audio_and_alignment(
+    client, project, manual_audio_page, monkeypatch,
+):
+    """A freshly measured word at the same offsets is not the previously selected word."""
+    import narration_audio_service as audio
+    from annotation_invalidation import invalidate_for_audio_change
+    from runtime_support import read_json_file
+    from scripts.build_remotion_props import _load_annotation_timeline_for_render, BuildError
+    from visual_contract_service import dedupe_narration_beats, read_contract_slide_ids
+
+    project_id, run_root = project
+    base, directory = manual_audio_page
+    summary = f"/api/projects/{project_id}/annotations"
+    monkeypatch.setattr(audio, "_dependencies", audio.NarrationAudioDependencies(
+        dedupe_narration_beats=dedupe_narration_beats, probe_media_duration_sec=lambda *_: None,
+        read_contract_slide_ids=read_contract_slide_ids, read_json_file=read_json_file,
+        write_json_atomic=write_json_atomic, repo_root=run_root,
+    ))
+    assert client.put(summary + "/settings", json={"expected_revision": 0, "enabled": True}).status_code == 200
+    _set_anchor_recording(directory, SPOKEN, word_start=.65)
+    item = {**REGION_ITEM, "anchor": TEXT_ITEM["anchor"]}
+    added = client.patch(base, json={"expected_revision": 0, "operations": [{"op": "add", "item": item}]})
+    assert added.status_code == 200, added.text
+    confirmed = client.post(base + "/confirm", json={"expected_revision": 1})
+    assert confirmed.status_code == 200 and confirmed.json()["readiness"]["can_render"]
+    old_build = confirmed.json()["build_id"]
+    assert client.get(base).json()["audio_locator"]["ann_001"]["start"] == .65
+
+    rewritten = SPOKEN.replace("9月30日", "8月20日")
+    with SessionLocal() as db:
+        saved_project = db.get(Project, project_id)
+        audio.persist_narration_beats(saved_project, {"slides": [{
+            "slide_id": directory.name,
+            "beats": [{"id": item["anchor"]["beat_id"], "spoken_text": rewritten}],
+        }]})
+        invalidate_for_audio_change(saved_project, directory.name)
+    _set_anchor_recording(directory, rewritten, word_start=1.1)
+    state = client.get(base).json()
+    assert state["items"][0]["anchor"]["quote"] == "9月30日"
+    assert state["items"][0]["status"]["temporal"] == "stale"
+    assert state["narration_cues"][0]["words"][1]["text"] == "8月20日"
+    request = {"expected_revision": state["revision"]}
+    for endpoint, extra in [("prepare", {}), ("confirm", {}), ("confirm", {"prepared_build_id": old_build})]:
+        rejection = client.post(base + "/" + endpoint, json={**request, **extra})
+        assert rejection.status_code == 422, rejection.text[:500]
+        assert rejection.json()["detail"]["items"] == [{"annotation_id": "ann_001", "reason": "anchor_quote_mismatch"}]
+    assert not state["audio_locator"]  # Never label the new word with the old quote.
+    assert client.get(base).json()["revision"] == state["revision"]
+    readiness = client.get(summary).json()["readiness"]
+    assert not readiness["can_render"] and readiness["blocking"][0]["reason"] == "anchor_quote_mismatch"
+    with pytest.raises(BuildError, match="anchor_quote_mismatch"):
+        _load_annotation_timeline_for_render(directory, directory.name)
+    assert not (directory / "annotation_timeline.json").exists()
+
+    updated = client.patch(base, json={**request, "operations": [
+        {"op": "update", "annotation_id": "ann_001", "patch": {"anchor": {**item["anchor"], "quote": "8月20日"}}}
+    ]})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["items"][0]["inputs"]["narration_hash"] == state["narration"]["hash"]
+    new_request = {"expected_revision": updated.json()["revision"]}
+    prepared = client.post(base + "/prepare", json=new_request)
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["timeline"]["events"][0]["start_sec"] == pytest.approx(1.6, abs=1 / 30)
+    final = client.post(base + "/confirm", json={**new_request, "prepared_build_id": prepared.json()["build_id"]})
+    assert final.status_code == 200 and final.json()["readiness"]["can_render"]
+    assert client.get(base).json()["audio_locator"]["ann_001"]["quote"] == "8月20日"
+    assert _load_annotation_timeline_for_render(directory, directory.name)["build_id"] == final.json()["build_id"]
+
+
+def test_confirmed_legacy_quote_requires_review_without_mutating_persisted_state(client, manual_audio_page):
+    base, directory = manual_audio_page
+    item = {**REGION_ITEM, "anchor": TEXT_ITEM["anchor"]}
+    assert client.patch(base, json={"expected_revision": 0, "operations": [{"op": "add", "item": item}]}).is_success
+    _set_anchor_recording(directory, SPOKEN, word_start=.65)
+    assert client.post(base + "/confirm", json={"expected_revision": 1}).is_success
+    path = directory / "annotations.json"
+    saved = path.read_bytes()
+    # Old projects may have a confirmed item even after changing the word.
+    rewritten = SPOKEN.replace("9月30日", "8月20日")
+    write_json_atomic(directory / "narration_beats.json", {
+        "beats": [{"id": item["anchor"]["beat_id"], "spoken_text": rewritten}],
+    })
+    _set_anchor_recording(directory, rewritten, word_start=1.1)
+    page = client.get(base).json()
+    assert page["items"][0]["status"] == {"content": "confirmed", "spatial": "valid", "temporal": "stale"}
+    assert not page["audio_locator"] and page["revision"] == 2
+    assert path.read_bytes() == saved
+    changed = client.patch(base, json={"expected_revision": 2, "operations": [
+        {"op": "update", "annotation_id": "ann_001", "patch": {"protection": {"locked": True}}},
+    ]})
+    assert changed.json()["items"][0]["status"]["temporal"] == "stale"
+    stored = json.loads(path.read_bytes())
+    assert stored["items"][0]["status"]["temporal"] == "word_aligned"
+
+
+def test_unchanged_second_occurrence_is_kept_but_ordinal_drift_is_not(client, manual_audio_page):
+    base, directory = manual_audio_page
+    anchor = {**TEXT_ITEM["anchor"], "occurrence": 2, "context_before": "9月30日"}
+
+    def rewrite(spoken):
+        write_json_atomic(directory / "narration_beats.json", {
+            "slide_id": directory.name, "beats": [{"id": anchor["beat_id"], "spoken_text": spoken}],
+        })
+        _set_anchor_recording(directory, spoken, word_start=1.1)
+
+    rewrite("9月30日9月30日截止")
+    added = client.patch(base, json={"expected_revision": 0, "operations": [
+        {"op": "add", "item": {**REGION_ITEM, "anchor": anchor}},
+    ]})
+    assert added.status_code == 200, added.text
+    rewrite("9月30日9月30日结束")
+    assert client.get(base).json()["audio_locator"]["ann_001"]["start"] == 1.1
+    prepared = client.post(base + "/prepare", json={"expected_revision": 1})
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["timeline"]["events"][0]["start_sec"] == pytest.approx(1.6, abs=1 / 30)
+    rewrite("8月20日9月30日结束")  # same quote and range, but now it is the first occurrence
+    assert not client.get(base).json()["audio_locator"]
+    rejected = client.post(base + "/confirm", json={"expected_revision": 1})
+    assert rejected.status_code == 422 and "anchor_quote_mismatch" in rejected.text
+
+
+def test_stale_quote_only_gates_enabled_word_triggers_not_manual_audio(client, manual_audio_page):
+    base, directory = manual_audio_page
+    anchor = TEXT_ITEM["anchor"]
+    added = client.patch(base, json={"expected_revision": 0, "operations": [
+        {"op": "add", "item": {**_selected_audio_item(), "anchor": anchor}},
+        {"op": "add", "item": {**REGION_ITEM, "anchor": anchor}},
+        {"op": "update", "annotation_id": "ann_002", "patch": {"status": {"content": "disabled"}}},
+    ]})
+    assert added.status_code == 200, added.text
+    write_json_atomic(directory / "narration_beats.json", {
+        "beats": [{"id": anchor["beat_id"], "spoken_text": "报名时间到8月20日截止"}],
+    })
+    confirmed = client.post(base + "/confirm", json={"expected_revision": 1})
+    assert confirmed.status_code == 200, confirmed.text
+    event, = json.loads((directory / "annotation_timeline.json").read_text(encoding="utf-8"))["events"]
+    assert event["annotation_id"] == "ann_001" and event["timing_source"] == "manual"
+    assert event["start_sec"] == 3.5
+
+
+def test_page_cues_before_ink_duplicate_word_reanchors_and_previews_on_same_clock(client, manual_audio_page):
+    base, directory = manual_audio_page
+    text = "报名，报名20%。"
+    write_json_atomic(directory / "narration_beats.json", {
+        "slide_id": directory.name, "beats": [{"id": "b", "spoken_text": text}],
+    })
+    write_json_atomic(directory / "audio_timeline.json", {
+        "audio_content_duration_sec": 8, "audio_start_sec": .5, "timing_source": "beat_pause_aware_estimated_split",
+        "segments": [{"id": "b", "start": 0, "end": 6, "text": text}],
+    })
+    _write_measured_words(directory, [
+        {"beat_id": "b", "source": "qwen_alignment", "precision": "word", "text": "报名",
+         "range": [0, 2], "start": .3, "end": .8},
+        {"beat_id": "b", "source": "qwen_alignment", "precision": "word", "text": "报名",
+         "range": [3, 5], "start": 2.1, "end": 2.6},
+        *[{"beat_id": "b", "source": "qwen_alignment", "precision": "character", "text": c,
+           "range": [5, 8], "start": 3 + i * .2, "end": 3.2 + i * .2} for i, c in enumerate("百分之二十")],
+    ])
+    before = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
+    response = client.get(base)
+    assert response.status_code == 200, response.text
+    assert {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()} == before
+    cue, = response.json()["narration_cues"]
+    assert response.json()["audio_hash"] == hashlib.sha256(before["voice.mp3"]).hexdigest()
+    assert not response.json()["items"]
+    assert cue == {"beat_id": "b", "text": text, "start_sec": .3, "end_sec": 4,
+                   "timing_source": "word_alignment_measured", "words": [
+                       {"range": [0, 2], "text": "报名", "start_sec": .3, "end_sec": .8},
+                       {"range": [3, 5], "text": "报名", "start_sec": 2.1, "end_sec": 2.6},
+                       {"range": [5, 8], "text": "20%", "start_sec": 3, "end_sec": 4},
+                   ]}
+    word = cue["words"][1]
+    item = {**REGION_ITEM, "anchor": {"beat_id": cue["beat_id"], "quote": word["text"],
+                                      "occurrence": 2, "range": word["range"]}}
+    added = client.patch(base, json={"expected_revision": 0, "operations": [{"op": "add", "item": item}]})
+    assert added.status_code == 200, added.text
+    prepared = client.post(base + "/prepare", json={"expected_revision": 1})
+    assert prepared.status_code == 200, prepared.text
+    event, = prepared.json()["timeline"]["events"]
+    assert event["start_sec"] == pytest.approx(word["start_sec"] + .5, abs=1 / 30)
+    assert event["timing_source"] == "qwen_alignment"
+    # Even a same-duration audio edit or a changed beat invalidates the old measurements.
+    (directory / "voice.mp3").write_bytes(before["voice.mp3"][:-2] + b"\x01\x00")
+    changed = client.get(base).json()
+    assert changed["narration_cues"] == [] and changed["audio_hash"] != response.json()["audio_hash"]
+    (directory / "voice.mp3").write_bytes(before["voice.mp3"])
+    write_json_atomic(directory / "narration_beats.json", {"beats": [{"id": "b", "spoken_text": "已经变了"}]})
+    assert client.get(base).json()["narration_cues"] == []
+
+
+def test_verified_sentence_parts_never_create_word_times(client, manual_audio_page):
+    base, directory = manual_audio_page
+    beat = "slide_001_beat_001"
+    timeline = {
+        "slide_id": directory.name, "audio_content_duration_sec": 8, "audio_start_sec": .5,
+        "provider_timestamps_audio_hash": hashlib.sha256((directory / "voice.mp3").read_bytes()).hexdigest(),
+        "timing_source": "provider_sentence_timestamps",
+        "segments": [{"beat_id": beat, "start": .2, "end": 1.2, "text": SPOKEN[:4],
+                      "words": [{"text": "报", "start": .2, "end": .9}]},
+                     {"beat_id": beat, "start": 1.2, "end": 4.4, "text": SPOKEN[4:]}],
+    }
+    write_json_atomic(directory / "audio_timeline.json", timeline)
+    assert client.get(base).json()["narration_cues"] == [
+        {"beat_id": beat, "text": SPOKEN, "start_sec": .2, "end_sec": 4.4,
+         "timing_source": "provider_sentence_timestamps", "words": []},
+    ]
+    _write_measured_words(directory, [
+        {"beat_id": beat, "source": "qwen_alignment", "precision": "word", "text": "报名",
+         "range": [0, 2], "start": .3, "end": .8},
+    ])
+    cue, = client.get(base).json()["narration_cues"]
+    assert (cue["start_sec"], cue["end_sec"]) == (.2, 4.4)
+    assert cue["words"] == [{"range": [0, 2], "text": "报名", "start_sec": .3, "end_sec": .8}]
+    for changed in ({"provider_timestamps_audio_hash": "old"}, {"slide_id": "slide_002"},
+                    {"timing_source": "beat_pause_aware_estimated_split"}, {"narration_hash": "old"},
+                    {"segments": [timeline["segments"][0], {**timeline["segments"][1], "estimated_boundary": True}]},
+                    {"segments": [timeline["segments"][0], {**timeline["segments"][1], "text": "其它讲稿"}]}):
+        write_json_atomic(directory / "audio_timeline.json", {**timeline, **changed})
+        assert client.get(base).json()["narration_cues"] == [], changed
 
 
 def _selected_audio_item(start=3.0, end=5.0, **timing_overrides):

@@ -459,3 +459,43 @@ def test_preview_cancel_discards_result(store, manager, clean_jobs):
     final = _wait_terminal(store, job.id)
     assert final.status == "cancelled"
     assert not final.get_payload().get("result")
+
+
+@pytest.mark.parametrize("all_failed", [False, True])
+def test_alignment_keeps_individual_results_and_sanitized_reasons(manager, store, clean_jobs, all_failed):
+    """An unavailable recording on page two must not strand page three."""
+    from dataclasses import replace
+
+    slide_ids = ["slide_001", "slide_002", "slide_003"]
+    root = Path(manager._run_dir("annojobtest1")) / "slides"
+    for sid in slide_ids:
+        (root / sid).mkdir(parents=True, exist_ok=True)
+        (root / sid / "voice.mp3").write_bytes(b"synthetic")
+    visits = []
+
+    def align(directory, beats, cancel):
+        visits.append(directory.name)
+        if directory.name == "slide_002":
+            raise RuntimeError("Bearer fake-api-secret")
+        if all_failed:
+            raise RuntimeError(f"{directory.name} 没有可用音频")
+        return {"tokens": [], "audio_hash": directory.name}
+
+    manager._deps = replace(manager._deps, align_audio=align)
+    job, _ = manager.submit_plan("annojobtest1", slide_ids, operation="align")
+    final = _wait_terminal(store, job.id)
+    assert visits == slide_ids
+    assert "fake-api-secret" not in final.payload_json
+    assert not (root / "slide_002" / "word_alignment.json").exists()
+    if all_failed:
+        assert final.status == "failed"
+        details = final.get_payload()["error_detail"]["items"]
+        assert [row["slide_id"] for row in details] == slide_ids
+        assert "slide_003" in details[2]["reason"]
+        assert "脱敏" in details[1]["reason"]
+    else:
+        assert final.status == "succeeded"
+        rows = final.get_payload()["result"]["slides"]
+        assert [row["status"] for row in rows] == ["aligned", "failed", "aligned"]
+        assert "脱敏" in rows[1]["error"]
+        assert (root / "slide_003" / "word_alignment.json").is_file()

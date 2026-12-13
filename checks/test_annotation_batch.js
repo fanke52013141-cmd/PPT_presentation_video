@@ -1,0 +1,215 @@
+// Real workspace + deterministic job transport; no provider, user files or clocks.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const script = fs.readFileSync('static/annotations_workspace.js', 'utf8');
+
+function fixture(count = 3) {
+  const timers = new Map(), nodes = new Map(), posts = [], jobs = new Map(), pages = new Map();
+  let seq = 0;
+  const ids = Array.from({length: count}, (_, i) => 's' + (i + 1));
+  const node = id => {
+    if (!nodes.has(id)) nodes.set(id, {dataset: {}, style: {}, classList: {toggle() {}},
+      setAttribute() {}, removeAttribute() {}, querySelectorAll: () => [], textContent: ''});
+    return nodes.get(id);
+  };
+  const box = vm.createContext({
+    console, window: {}, state: {}, showToast() {}, escHtml: String, renderAnnotationOverlay() {},
+    document: {getElementById: node, querySelectorAll: () => []},
+    setTimeout(fn) { timers.set(++seq, fn); return seq; },
+    clearTimeout(id) { timers.delete(id); },
+    setUiTaskState(el, status, label) { el.dataset.taskState = status; el.textContent = label; },
+    API: {
+      async post(url, body) {
+        if (url.endsWith('/cancel')) return {cancelled: true};
+        assert.equal(url, '/api/projects/p/annotations/jobs');
+        const req = [body.operation, [...body.slide_ids]];
+        posts.push(req);
+        const job_id = 'j' + posts.length;
+        jobs.set(job_id, req);
+        return {job_id};
+      },
+      async getOptional() {
+        return {slides: Array.from(pages.values(), p => ({slide_id: p.slide_id,
+          revision: p.revision, counts: {total: p.items.length}}))};
+      },
+      async get(url) {
+        const key = url.split('/').pop();
+        if (key === 'text-layout') return {candidates: []};
+        if (pages.has(key)) return structuredClone(pages.get(key));
+        const [op, scope] = jobs.get(key);
+        if (f.result) return f.result(op, scope);
+        const slides = scope.map(id => {
+          const forced = f.inject?.(op, id);
+          if (forced !== undefined) return forced && {slide_id: id, ...forced};
+          const page = pages.get(id);
+          if (op === 'plan') {
+            page.items.push({annotation_id: 'ai-' + id, anchor: {quote: id}});
+            page.revision++;
+          }
+          if (op === 'align') page.audio_locator = {[id]: {start: .3, end: .7}};
+          return {slide_id: id, status: {detect_text: 'cached', plan: 'planned', align: 'aligned'}[op], added: 1};
+        }).filter(Boolean);
+        return {status: 'succeeded', result: {slides}};
+      },
+    },
+  });
+  const run = code => vm.runInContext(code, box);
+  run(fs.readFileSync('static/annotations_core.js', 'utf8'));
+  run(script);
+  run('selectAnnotationPage = async () => { throw Error("background jobs must not force a page switch"); };');
+  const ws = run('ANNOTATIONS_WS');
+  ws.projectId = 'p';
+  ws.slideIds = ids.slice();
+  for (const slide_id of ids) pages.set(slide_id, {slide_id, revision: 1,
+    image: {hash: 'image'}, narration: {hash: 'narration', beats: [{}]}, audio_hash: 'voice', audio_locator: {},
+    items: [{annotation_id: 'manual-' + slide_id, protection: {locked: true}}]});
+  const f = {
+    ws, box, run, node, posts, ids, pages,
+    status: node('annotation-job-status'), retry: node('annotation-btn-retry-job'),
+    go(index) {
+      ws.activeIndex = index;
+      ws.pageGeneration++;
+      ws.page = {...structuredClone(pages.get(ids[index])), imageHash: 'image'};
+      ws.selectedAnnotationId = 'manual-' + ids[index];
+    },
+    start: () => run('autoAnnotateCurrentPage(true)'),
+    async tick() {
+      assert.ok(timers.size, 'missing next batch stage');
+      const [key, fn] = timers.entries().next().value;
+      timers.delete(key);
+      await fn();
+    },
+    async finish() {
+      for (let i = 0; timers.size && i < 30; ++i) await f.tick();
+      assert.equal(timers.size, 0);
+      assert.equal(ws.activeJob, null);
+    },
+  };
+  f.go(0);
+  return f;
+}
+
+async function navigate() {
+  const f = fixture();
+  await f.start();
+  f.go(1);
+  await f.tick();
+  assert.deepEqual(f.posts[1], ['plan', f.ids], 'changing slides during OCR must not stop planning');
+  f.go(2);
+  await f.tick();
+  assert.deepEqual(f.posts[2], ['align', f.ids], 'planning must continue on the original scope');
+  assert.equal(f.ws.page.slide_id, 's3');
+  assert.deepEqual(f.ws.page.items.map(i => i.annotation_id), ['manual-s3', 'ai-s3']);
+  assert.equal(f.ws.selectedAnnotationId, 'manual-s3');
+  assert.equal(f.ws.summary.slides[0].counts.total, 2);
+  f.go(1);
+  await f.finish();
+  assert.equal(f.ws.page.slide_id, 's2');
+  assert.equal(f.ws.page.audio_locator.s2.start, .3);
+  assert.equal(f.status.dataset.taskState, 'done');
+  assert.match(f.status.textContent, /3\/3/);
+}
+
+async function partialFailure() {
+  const f = fixture();
+  f.inject = (op, id) => op === 'plan' && id === 's2' ? {status: 'failed', error: '模型繁忙'} : undefined;
+  await f.start();
+  await f.finish();
+  assert.deepEqual(f.posts[2], ['align', ['s1', 's3']]);
+  assert.equal(f.status.dataset.taskState, 'error', 'alignment must not mask the plan failure');
+  assert.match(f.status.textContent, /2\/3.*第 2 页.*模型繁忙/);
+  assert.equal(f.retry.hidden, false);
+  f.go(1);
+  f.inject = null;
+  await f.retry.onclick();
+  await f.finish();
+  assert.deepEqual(f.posts.slice(3), [['plan', ['s2']], ['align', ['s2']]]);
+  assert.equal(f.retry.hidden, true);
+  assert.equal(f.status.dataset.taskState, 'done');
+  assert.match(f.status.textContent, /3\/3/);
+  for (const page of f.pages.values()) assert.equal(page.items.length, 2);
+}
+
+async function mixedStages() {
+  const f = fixture(6);
+  f.inject = (op, id) => ({
+    'detect_text:s1': {status: 'stale_input'},
+    'detect_text:s2': null,
+    'plan:s3': {status: 'skipped', reason: 'missing_inputs'},
+    'plan:s4': {status: 'planned', added: 0},
+    'align:s5': {status: 'failed', error: '音频缺失'},
+  })[op + ':' + id];
+  await f.start();
+  await f.finish();
+  assert.equal(f.status.dataset.taskState, 'error');
+  const text = f.node('annotation-batch-pages').textContent;
+  for (const match of [/第 1 页.*更新/, /第 2 页.*未返回/, /第 3 页.*讲稿/, /第 4 页.*无新增/, /第 5 页.*音频缺失/, /第 6 页.*已定位/]) {
+    assert.match(text, match);
+  }
+  f.inject = null;
+  await f.retry.onclick();
+  await f.finish();
+  assert.deepEqual(f.posts.slice(3), [
+    ['detect_text', ['s1', 's2']], ['plan', ['s1', 's2', 's3']], ['align', ['s1', 's2', 's3', 's5']],
+  ]);
+  assert.match(f.status.textContent, /无新增/);
+  assert.equal(f.pages.get('s5').items.length, 2);
+}
+
+async function cancelOrReset() {
+  const f = fixture();
+  await f.start();
+  await f.run('cancelCurrentAnnotationJob()');
+  await f.finish(); // Server finished OCR just before it received the cancel.
+  assert.equal(f.posts.length, 1);
+  assert.match(f.status.textContent, /取消/);
+  let release;
+  f.result = () => new Promise(resolve => { release = resolve; });
+  await f.start();
+  const pending = f.tick();
+  f.run('resetAnnotationsProjectState()');
+  f.ws.projectId = 'p';
+  f.ws.activeJob = {jobId: 'replacement'};
+  release({status: 'succeeded', result: {slides: f.ids.map(slide_id => ({slide_id, status: 'cached'}))}});
+  await pending;
+  assert.equal(f.ws.activeJob.jobId, 'replacement');
+  assert.equal(f.status.style.display, 'none');
+  assert.equal(f.retry.hidden, true);
+  assert.equal(f.posts.length, 2);
+}
+
+async function preserveDraft() {
+  const f = fixture();
+  await f.start();
+  await f.tick();
+  f.go(1);
+  f.ws.page.items.push({annotation_id: 'local-draft', __deferredAdd: true});
+  f.ws.pendingOps.push({op: 'update', annotation_id: 'manual-s2'});
+  let flushes = 0;
+  f.box.window.flushAnnotationEditorEdits = () => flushes++;
+  await f.finish();
+  assert.equal(f.posts.length, 3);
+  assert.equal(flushes, 0, 'background stages must not commit freshly selected page edits');
+  assert.equal(f.ws.page.items[1].annotation_id, 'local-draft');
+  assert.equal(f.ws.pendingOps.length, 1);
+}
+
+async function boundedRequests() {
+  const f = fixture(41);
+  await f.start();
+  await f.finish();
+  assert.equal(f.posts.length, 6);
+  for (const op of ['detect_text', 'plan', 'align']) {
+    const groups = f.posts.filter(([operation]) => operation === op);
+    assert.deepEqual(groups.flatMap(([, ids]) => ids), f.ids);
+    assert.ok(groups.every(([, ids]) => ids.length <= 40));
+  }
+}
+
+(async () => {
+  for (const test of [navigate, partialFailure, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
+    try { await test(); console.log(test.name, 'passed'); }
+    catch (error) { console.error(test.name, error); process.exitCode = 1; }
+  }
+})();

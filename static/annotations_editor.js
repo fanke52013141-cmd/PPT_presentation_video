@@ -115,7 +115,7 @@ function renderAnnotationOverlay() {
         const url = `${base}/editor-ink/${encodeURIComponent(item.annotation_id)}/${index}?revision=${ANNOTATIONS_WS.page.revision}`;
         const opacity = Math.max(0, Math.min(1, Number(item.style?.opacity ?? 0.85)))
           * (item.status?.content === 'disabled' ? 0.3 : 1);
-        shapes.push(`<image href="${escHtml(url)}" x="0" y="0" width="${geometry.width}" height="${geometry.height}" opacity="${opacity}" pointer-events="none" />`);
+        shapes.push(`<image href="${escHtml(url)}" x="0" y="0" width="${geometry.width}" height="${geometry.height}" opacity="${opacity}" pointer-events="none" data-ink-owner="${escHtml(item.annotation_id)}" />`);
         // Full-canvas transparent images must not intercept other annotations.
         shapes.push(`<path d="${escHtml(shape.d)}" fill="transparent" data-owner="${escHtml(item.annotation_id)}" />`);
       } else {
@@ -131,10 +131,57 @@ function renderAnnotationOverlay() {
   if (ANNOTATIONS_ED.freehandGhost) overlay.appendChild(ANNOTATIONS_ED.freehandGhost);
   overlay.querySelectorAll('[data-owner]').forEach(shape => {
     shape.addEventListener('click', () => {
-      if (!ANNOTATIONS_ED.drawMode) selectAnnotationItem(shape.dataset.owner);
+      if (!ANNOTATIONS_ED.drawMode && !annotationOverlayAudition?.playing) selectAnnotationItem(shape.dataset.owner);
     });
   });
+  if (annotationOverlayAudition?.playing && annotationOverlayAudition.page === ANNOTATIONS_WS.page) {
+    renderAnnotationAuditionWindow(annotationOverlayAudition.time, true, true);
+  }
 }
+
+// Inline listening shows only time-eligible ink. Frame-accurate animated
+// export/preview continues to use the authoritative Remotion timeline.
+let annotationOverlayAudition = null;
+function renderAnnotationAuditionWindow(time, playing, force = false) {
+  const overlay = document.getElementById('annotation-canvas-overlay');
+  const pins = document.getElementById('annotation-review-pins');
+  const timeline = window.AnnotationTimeline;
+  if (!overlay) return;
+  if (!playing || !Number.isFinite(time)) {
+    if (!annotationOverlayAudition?.playing && !force) return;
+    annotationOverlayAudition = null;
+    overlay.querySelectorAll('[data-timing-hidden]').forEach(node => node.removeAttribute('data-timing-hidden'));
+    pins?.removeAttribute('data-audition');
+    return;
+  }
+  const page = ANNOTATIONS_WS.page;
+  const active = new Set();
+  for (const item of page.items || []) {
+    if (item.status?.content === 'disabled' || item.status?.spatial === 'stale'
+      || item.timing?.calibration_stale) continue;
+    const range = timeline?.rangeOf?.(item);
+    if (!range || time < range.start) continue;
+    const hold = item.timing?.hold_mode;
+    if (hold === 'beat_end') {
+      const cue = page.narration_cues?.find(row => row.beat_id === item.anchor?.beat_id);
+      if (time >= Math.max(range.end + .2, cue?.end_sec || 0) + Number(item.timing?.exit_duration_sec || 0)) continue;
+    } else if (hold === 'duration' && time >= range.end) continue;
+    active.add(item.annotation_id);
+  }
+  const signature = JSON.stringify([...active]);
+  if (force || !annotationOverlayAudition || page !== annotationOverlayAudition.page || signature !== annotationOverlayAudition.signature) {
+    overlay.querySelectorAll('[data-owner],[data-ink-owner]').forEach(node => {
+      node.toggleAttribute('data-timing-hidden', !active.has(node.dataset.owner || node.dataset.inkOwner)
+        || node.classList.contains('annotation-select-frame'));
+    });
+    pins?.setAttribute('data-audition', 'true');
+  }
+  annotationOverlayAudition = {page, time, signature, playing: true};
+}
+
+document.getElementById('annotation-range')?.addEventListener?.('annotation-clock', event => {
+  renderAnnotationAuditionWindow(event.detail?.time, event.detail?.playing === true);
+});
 
 // ------------------------------------------------------------ 动画预览
 
@@ -147,6 +194,13 @@ function previewAnnotationAnimation() {
 }
 
 // ------------------------------------------------------------ 手工绘制
+
+// A save can remap the group id, and a selection may change independently.
+// Never attach a stroke to an arbitrary selected item on a stale group id.
+function annotationFreehandGroupActive() {
+  return ANNOTATIONS_ED.drawMode === 'freehand' && !ANNOTATIONS_ED.repair
+    && !!ANNOTATIONS_ED.groupId && ANNOTATIONS_ED.groupId === ANNOTATIONS_WS.selectedAnnotationId;
+}
 
 function setAnnotationDrawMode(mode) {
   if (ANNOTATIONS_ED.repair && mode !== ANNOTATIONS_ED.drawMode) cancelAnnotationRepair();
@@ -200,11 +254,14 @@ function beginAnnotationRepair(mode) {
   setAnnotationDrawMode(mode);
   ANNOTATIONS_ED.repair = {projectId: ANNOTATIONS_WS.projectId,
     slideId: ANNOTATIONS_WS.page.slide_id, annotationId: item.annotation_id,
-    imageHash: ANNOTATIONS_WS.page.image?.hash};
+    imageHash: ANNOTATIONS_WS.page.imageHash};
   renderAnnotationItemEditor();
   window.AnnotationTimeline?.render();
   document.getElementById('annotation-canvas-frame')?.scrollIntoView?.({block: 'center', behavior: 'auto'});
-  showToast(mode === 'region' ? '在画面上重新框选，只修改当前标注的范围。' : '重新画出笔迹，点击完成绘制后替换当前标注；可取消。');
+  const hint = mode === 'region' ? '点击画面上的文字，或拖出一个框；原讲稿和时机不变。' : '重新画出笔迹，点击完成绘制后替换当前标注；可取消。';
+  const notice = document.getElementById('annotation-confirm-hint');
+  if (notice) notice.textContent = hint;
+  showToast(hint);
 }
 
 function commitAnnotationRepair(target) {
@@ -212,7 +269,7 @@ function commitAnnotationRepair(target) {
   if (!repair) return false;
   const item = ANNOTATIONS_WS.page.items.find(entry => entry.annotation_id === repair.annotationId);
   if (repair.projectId !== ANNOTATIONS_WS.projectId || repair.slideId !== ANNOTATIONS_WS.page.slide_id
-      || repair.imageHash !== ANNOTATIONS_WS.page.image?.hash || !item) {
+      || repair.imageHash !== ANNOTATIONS_WS.page.imageHash || !item) {
     cancelAnnotationRepair();
     setAnnotationDrawMode(null);
     showToast('当前标注已变化，请重新选择后修改。');
@@ -223,7 +280,9 @@ function commitAnnotationRepair(target) {
     if (error) { showToast(error); return false; }
   }
   pushAnnotationHistory();
-  queueAnnotationItemPatch(item.annotation_id, {target: {...target, mask_group_ids: item.target?.mask_group_ids || []}},
+  // A different target must be matched to its own reveal layer. Never
+  // carry the previous word's layer IDs to a new location.
+  queueAnnotationItemPatch(item.annotation_id, {target: {...target, mask_group_ids: target.mask_group_ids || []}},
     { expectedImageHash: repair.imageHash });
   ANNOTATIONS_ED.repair = null;
   setAnnotationDrawMode(null);
@@ -267,7 +326,7 @@ function handleAnnotationDrawPointerDown(event) {
   if (ANNOTATIONS_WS.switchingPage || window.AnnotationTimeline?.active() && !window.AnnotationTimeline.ready()) return;
   if (window.AnnotationTimeline?.active() && !ANNOTATIONS_ED.repair && !ANNOTATIONS_WS.pendingNarrationAnchor) {
     const mode = ANNOTATIONS_ED.drawMode;
-    if (!window.AnnotationTimeline.range() || (annotationSelectedItem() && !ANNOTATIONS_ED.groupId)) {
+    if (!window.AnnotationTimeline.range() || (annotationSelectedItem() && !annotationFreehandGroupActive())) {
       window.AnnotationTimeline.preset();
       if (!window.AnnotationTimeline.range() || annotationSelectedItem()) return;
       setAnnotationDrawMode(mode);
@@ -341,6 +400,23 @@ function handleAnnotationDrawPointerMove(event) {
   ghost.style.height = `${Math.abs(point.y - ANNOTATIONS_ED.regionStart.y) * scaleY}px`;
 }
 
+function snapAnnotationRepairToText(point) {
+  const item = annotationSelectedItem();
+  if (ANNOTATIONS_ED.repair?.annotationId !== item?.annotation_id || !item.anchor
+    || !Number.isInteger(ANNOTATIONS_WS.layoutRevision) || ANNOTATIONS_WS.layoutRevision < 1) return false;
+  const hits = (ANNOTATIONS_WS.candidates || []).filter(candidate =>
+    candidate.token_id && candidate.text && candidate.polygon?.length === 4
+    && AnnotationsCore.pointInPolygon(point, candidate.polygon));
+  const granular = hits.filter(candidate => candidate.granularity !== 'line');
+  // Text boxes may overlap; don't guess which one the user meant.
+  const choices = granular.length ? granular : hits;
+  if (choices.length !== 1) return false;
+  const [candidate] = choices;
+  return commitAnnotationRepair(AnnotationsCore.buildTextTarget({
+    ...candidate, layout_revision: ANNOTATIONS_WS.layoutRevision,
+  }, [candidate.polygon]));
+}
+
 function handleAnnotationDrawPointerUp(event) {
   if (!ANNOTATIONS_ED.drawMode) return;
   const image = document.getElementById('annotation-canvas-image');
@@ -356,7 +432,7 @@ function handleAnnotationDrawPointerUp(event) {
       ghost?.remove();
       return;
     }
-    const existing = ANNOTATIONS_ED.groupId ? annotationSelectedItem()?.target?.path_strokes?.length || 0 : 0;
+    const existing = annotationFreehandGroupActive() ? annotationSelectedItem()?.target?.path_strokes?.length || 0 : 0;
     if (existing + ANNOTATIONS_ED.freehandStrokes.length >= 12) {
       ghost?.remove();
       showToast('每条最多 12 笔，请先完成绘制。');
@@ -379,7 +455,12 @@ function handleAnnotationDrawPointerUp(event) {
   if (!point) return;
   const polygon = AnnotationsCore.rectangleToPolygon(start, point, geometry);
   if (!polygon) {
-    showToast('选区太小,请拖出更大的区域。');
+    if (ANNOTATIONS_ED.repair && snapAnnotationRepairToText(point)) return;
+    if (ANNOTATIONS_ED.repair) {
+      window.AnnotationTimeline?.error?.('没有找到唯一的文字位置，请拖出一个框。');
+    } else {
+      showToast('选区太小,请拖出更大的区域。');
+    }
     return;
   }
   addAnnotationRegion(polygon);
@@ -462,7 +543,7 @@ function finishAnnotationFreehand(explicit = false) {
   if (ANNOTATIONS_ED.repair && !explicit) return true;
   const pending = ANNOTATIONS_ED.freehandStrokes;
   if (pending.length) {
-    const prior = ANNOTATIONS_ED.groupId ? annotationSelectedItem() : null;
+    const prior = annotationFreehandGroupActive() ? annotationSelectedItem() : null;
     const strokes = [...(prior?.target?.path_strokes || []), ...pending];
     ANNOTATIONS_ED.finishing = true;
     try {
@@ -763,12 +844,20 @@ function scheduleAnnotationStyleCommit(annotationId, collect) {
 }
 window.flushAnnotationEditorEdits = flushAnnotationEditorEdits;
 
+function annotationCueKey(anchor) {
+  return JSON.stringify([anchor?.beat_id, anchor?.quote, anchor?.range]);
+}
+
 function annotationListeningCue(item) {
-  const cue = ANNOTATIONS_WS.page.audio_locator?.[item?.annotation_id];
+  const page = ANNOTATIONS_WS.page;
   const anchor = item?.anchor;
-  return cue && anchor && cue.beat_id === anchor.beat_id && cue.quote === anchor.quote
-    && cue.range?.[0] === anchor.range?.[0] && cue.range?.[1] === anchor.range?.[1]
-    && Number.isFinite(cue.start) && Number.isFinite(cue.end) ? cue : null;
+  const cue = page.audio_locator?.[item?.annotation_id];
+  const key = annotationCueKey(anchor);
+  if (cue && anchor && annotationCueKey(cue) === key
+    && Number.isFinite(cue.start) && Number.isFinite(cue.end)) return cue;
+  // Explicit word edits are scoped to this loaded audio revision and keyed by
+  // anchor, not annotation ID; undo and redo can still resolve both anchors.
+  return anchor ? page.editedWordCues?.get(key) || null : null;
 }
 
 function bindAnnotationEditorEvents(annotationId) {
@@ -958,14 +1047,22 @@ function bindAnnotationEditorEvents(annotationId) {
     }));
   });
 
-  editor.querySelector('#annotation-btn-toggle-disable')?.addEventListener('click', () => {
-    const item = annotationSelectedItem();
-    if (!item) return;
-    const next = item.status?.content === 'disabled' ? 'draft' : 'disabled';
-    pushAnnotationHistory();
-    queueAnnotationItemPatch(annotationId, item2 => ({ status: { content: next } }));
-  });
+  editor.querySelector('#annotation-btn-toggle-disable')?.addEventListener('click', toggleAnnotationReviewIgnored);
 
+}
+
+function toggleAnnotationReviewIgnored() {
+  const item = annotationSelectedItem();
+  if (!item || item.__deferredAdd || ANNOTATIONS_WS.switchingPage || ANNOTATIONS_WS.applying
+    || ANNOTATIONS_ED.repair || ANNOTATIONS_ED.freehandStrokes.length
+    || window.AnnotationTimeline?.canLeave() === false) return false;
+  window.AnnotationTimeline?.pause();
+  flushAnnotationEditorEdits();
+  const next = item.status?.content === 'disabled' ? 'draft' : 'disabled';
+  pushAnnotationHistory();
+  queueAnnotationItemPatch(item.annotation_id, {status: {content: next}});
+  renderAnnotationItemEditor();
+  return true;
 }
 
 function deleteAnnotationSelection() {

@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 5.0.0
-- **Contract Hash**: `a5c6a1718807319b`
+- **Agent API Version**: 5.2.0
+- **Contract Hash**: `b089c8c9033ad0e7`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -183,7 +183,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `mask.smart_selection` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/slides/{slide_id}/smart-selection` | `ppt_mask_smart_selection` | Yes | `mask smart-select` | `ai_mask_segmentation_backend.run_smart_selection` | No | No |
 | `annotation.summary.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations` | `ppt_annotation_summary_get` | Yes | `annotation summary` | `annotation_service.AnnotationService.get_summary` | No | No |
 | `annotation.settings.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/annotations/settings` | `ppt_annotation_settings_update` | Yes | `annotation settings --set` | `annotation_service.AnnotationService.update_settings` | No | No |
-| `annotation.slide.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}` | `ppt_annotation_slide_get` | Yes | `annotation slide` | `annotation_service.AnnotationService.get_slide` | No | No |
+| `annotation.slide.get` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}` | `ppt_annotation_slide_get` | Yes | `annotation slide` | `annotation_service.AnnotationService.get_slide` | No | No |
 | `annotation.slide.patch` | 1.2 | stable | PATCH | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}` | `ppt_annotation_slide_patch` | Yes | `annotation slide --patch` | `annotation_service.AnnotationService.patch_slide` | No | No |
 | `annotation.text_layout.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/text-layout` | `ppt_annotation_text_layout_get` | Yes | `annotation text-layout` | `annotation_service.AnnotationService.get_text_layout` | No | No |
 | `annotation.text_layout.patch` | 1.2 | stable | PATCH | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/text-layout` | `ppt_annotation_text_layout_patch` | Yes | `annotation text-layout --patch` | `annotation_service.AnnotationService.patch_text_layout` | No | No |
@@ -448,9 +448,9 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_mask_result_update` — Save the final Step 5 manifest against its exact revision; build_assets=true rebuilds Reveal assets before rendering.
 - `ppt_mask_preview_build` — Build the exact single-slide mask preview and its report.
 - `ppt_mask_smart_selection` — Generate an exact single-object mask from positive/negative points, optional bbox, and/or concept text prompt via SAM 3.1 / SAM 2 backend; returns 503 when no segmentation backend is available.
-- `ppt_annotation_summary_get` — Read the project annotation summary: enable decision, per-slide revision and confirm state.
+- `ppt_annotation_summary_get` — Read project annotation settings, per-slide revision and draft, confirmed, ignored and review-needed counts.
 - `ppt_annotation_settings_update` — Update annotation settings including the enable/skip decision; commits with one database write.
-- `ppt_annotation_slide_get` — Read one slide's annotation state and revision, including probed audio duration and slide duration when available.
+- `ppt_annotation_slide_get` — Read one slide's annotation state, revision, available durations and verified audio-relative narration cues.
 - `ppt_annotation_slide_patch` — Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Repositioning after an image change requires current expected_image_hash on the update operation.
 - `ppt_annotation_text_layout_get` — Read one slide's OCR text layout used for annotation anchoring.
 - `ppt_annotation_text_layout_patch` — Patch one slide's text layout; index units follow annotations_core conventions.

@@ -1,52 +1,72 @@
 // Step 2 Prompt editor and reusable Prompt-template management.
 // Shared state, API helpers, and modal utilities are provided by ui_foundation.js / workflow_state.js / api_client.js.
 
+let step2PromptOwner = null;
+
+function isActiveStep2Prompt(owner) {
+  return owner && owner === step2PromptOwner
+    && isCurrentWorkspaceProject(owner.projectId, owner.sessionVersion);
+}
+
 async function openStoryboardRulesModal(mode = 'script') {
-  if (!state.currentProject) return;
-  prepareStep2PromptLayout();
+  if (!state.currentProject?.id) return;
+  const owner = { projectId: state.currentProject.id, sessionVersion: workspaceNavigationVersion };
+  step2PromptOwner = owner;
+  const modal = document.getElementById('modal-storyboard-rules');
+  bindStep2PromptEditor(modal);
   state.activeStep2PromptMode = mode === 'visual' ? 'visual' : 'script';
-  const [promptRes, templateRes] = await Promise.all([
-    API.get(`/api/projects/${state.currentProject.id}/steps/2/prompts`),
-    API.get('/api/step2-prompt-templates'),
-  ]);
+  let promptRes, templateRes;
+  try {
+    [promptRes, templateRes] = await Promise.all([
+      API.get(`/api/projects/${owner.projectId}/steps/2/prompts`),
+      API.get('/api/step2-prompt-templates'),
+    ]);
+  } catch {
+    return; // API client shows the failure; never open with an earlier project's fields.
+  }
+  if (!isActiveStep2Prompt(owner)) return;
   state.step2PromptTemplates = Array.isArray(templateRes.templates) ? templateRes.templates : [];
   state.selectedStep2PromptTemplateId = '';
   state.step2PromptCreating = false;
   renderStep2PromptEditor(promptRes);
   renderStep2PromptTemplateOptions('');
   renderStep2PromptTemplateCreation();
-  document.getElementById('modal-storyboard-rules').style.display = 'flex';
+  selectStep2PromptTab(modal.querySelector('#step2-tab-system'));
+  modal.querySelector('#btn-step2-prompts-save').disabled = false;
+  modal.style.display = 'flex';
+  modal.querySelector('.config-editor-scroll').scrollTop = 0;
+  modal.querySelectorAll('textarea').forEach(field => { field.scrollTop = 0; });
 }
 
-function prepareStep2PromptLayout() {
-  const modal = document.getElementById('modal-storyboard-rules');
-  const scroll = modal?.querySelector('.config-editor-scroll');
-  if (!scroll || modal.dataset.earlyPromptLayout) return;
-  modal.dataset.earlyPromptLayout = 'true';
-  const header = scroll.querySelector('.prompt-title-row');
-  header.classList.add('early-prompt-header');
-  scroll.before(header);
-  const save = modal.querySelector('#btn-step2-prompts-save');
-  const cancel = modal.querySelector('#btn-storyboard-rules-cancel');
-  save.className = 'success';
-  cancel.after(save);
-  const remove = modal.querySelector('#btn-step2-prompt-template-delete');
-  const more = document.createElement('details');
-  more.className = 'early-template-more';
-  more.innerHTML = '<summary>更多</summary>';
-  remove.parentElement.append(more);
-  more.append(remove);
-  const fields = modal.querySelectorAll('#step2-script-prompt-section label, #step2-visual-prompt-section label');
-  fields.forEach((field, index) => {
-    const details = document.createElement('details');
-    details.className = 'early-prompt-section';
-    const summary = document.createElement('summary');
-    summary.textContent = field.querySelector('span').textContent.split(' · ').at(-1);
-    details.open = index % 3 === 0;
-    field.before(details);
-    details.append(summary, field);
+function selectStep2PromptTab(tab) {
+  for (const button of tab.parentElement.querySelectorAll('[role="tab"]')) {
+    const selected = button === tab;
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !selected;
+  }
+}
+
+function bindStep2PromptEditor(modal) {
+  if (modal.dataset.promptEditorBound) return;
+  modal.dataset.promptEditorBound = 'true';
+  modal.querySelector('#btn-storyboard-rules-close').addEventListener('click', closeStoryboardRulesModal);
+  const tabs = [...modal.querySelectorAll('.prompt-editor-tabs [role="tab"]')];
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectStep2PromptTab(tab));
+    tab.addEventListener('keydown', event => {
+      const next = {
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (!Number.isInteger(next)) return;
+      event.preventDefault();
+      selectStep2PromptTab(tabs[next]);
+      tabs[next].focus();
+    });
   });
-  modal.querySelector('#step2-prompt-template-select')?.addEventListener('change', () => { more.open = false; });
 }
 
 function step2PromptModeLabel(mode = state.activeStep2PromptMode) {
@@ -54,7 +74,9 @@ function step2PromptModeLabel(mode = state.activeStep2PromptMode) {
 }
 
 function composeStep2FullPrompt(systemContent, outputExample) {
-  return `${String(systemContent || '').trim()}\n\n<OutputExample>\n${String(outputExample || '').trim()}\n</OutputExample>`;
+  const system = String(systemContent || '').trim();
+  const example = String(outputExample || '').trim();
+  return example ? `${system}\n\n<OutputExample>\n${example}\n</OutputExample>` : system;
 }
 
 function updateStep2FullPromptPreviews() {
@@ -90,12 +112,11 @@ function renderStep2PromptEditor(promptRes = {}) {
   const mode = state.activeStep2PromptMode === 'visual' ? 'visual' : 'script';
   const title = document.getElementById('storyboard-prompt-modal-title');
   const helpButton = document.getElementById('step2-prompt-help');
-  const scriptSection = document.getElementById('step2-script-prompt-section');
-  const visualSection = document.getElementById('step2-visual-prompt-section');
   if (title) title.textContent = step2PromptModeLabel(mode);
   if (helpButton) helpButton.dataset.promptHelp = mode === 'visual' ? 'step2-visual' : 'step2-script';
-  if (scriptSection) scriptSection.style.display = mode === 'script' ? 'block' : 'none';
-  if (visualSection) visualSection.style.display = mode === 'visual' ? 'block' : 'none';
+  for (const field of document.querySelectorAll('#modal-storyboard-rules [data-prompt-mode]')) {
+    field.hidden = field.dataset.promptMode !== mode;
+  }
   renderStep2PromptTemplateOptions();
 }
 
@@ -149,9 +170,9 @@ function renderStep2PromptTemplateOptions(selectedId = state.selectedStep2Prompt
 
 function renderStep2PromptTemplateCreation() {
   const panel = document.getElementById('step2-prompt-template-create-panel');
-  const modeLabel = document.getElementById('step2-prompt-create-mode-label');
   if (panel) panel.style.display = state.step2PromptCreating ? 'grid' : 'none';
-  if (modeLabel) modeLabel.textContent = step2PromptModeLabel();
+  document.getElementById('btn-step2-prompt-template-new').setAttribute('aria-expanded', String(state.step2PromptCreating));
+  clearFieldError(document.getElementById('step2-prompt-template-name'));
 }
 
 function beginStep2PromptTemplateCreation() {
@@ -171,6 +192,9 @@ function cancelStep2PromptTemplateCreation() {
   state.step2PromptCreating = false;
   const nameInput = document.getElementById('step2-prompt-template-name');
   if (nameInput) nameInput.value = '';
+  if (document.getElementById('step2-prompt-template-create-panel')?.contains(document.activeElement)) {
+    document.getElementById('btn-step2-prompt-template-new').focus();
+  }
   renderStep2PromptTemplateCreation();
 }
 
@@ -184,7 +208,8 @@ function updateStep2PromptTemplateDeleteButton() {
   if (!button) return;
   const template = selectedStep2PromptTemplate();
   button.disabled = !template || !!template.built_in;
-  button.title = template?.built_in ? '内置模板不能删除' : '';
+  button.hidden = button.disabled;
+  document.getElementById('btn-step2-prompt-template-load').disabled = !template;
 }
 
 async function refreshStep2PromptTemplates(selectedId = '') {
@@ -200,7 +225,9 @@ async function loadSelectedStep2PromptTemplate() {
     showToast('请选择一个 Prompt 模板。');
     return;
   }
+  const owner = step2PromptOwner;
   const res = await API.get(`/api/step2-prompt-templates/${encodeURIComponent(template.id)}`);
+  if (!isActiveStep2Prompt(owner) || selectedStep2PromptTemplate()?.id !== template.id) return;
   if (res.success && res.template) {
     cancelStep2PromptTemplateCreation();
     applyStep2PromptTemplate(res.template);
@@ -217,19 +244,20 @@ async function saveStep2PromptTemplate() {
   }
   const name = document.getElementById('step2-prompt-template-name')?.value.trim();
   if (!name) {
-    showToast('请填写模板名称。');
+    showFieldError(document.getElementById('step2-prompt-template-name'), '请填写模板名称。');
     return;
   }
   const payload = {
     name,
     ...step2PromptFormPayloadForMode(),
   };
+  const owner = step2PromptOwner;
   const res = await API.post('/api/step2-prompt-templates', payload);
+  if (!isActiveStep2Prompt(owner) || !state.step2PromptCreating) return;
   if (res.success) {
     state.step2PromptTemplates = res.templates || [];
-    state.step2PromptCreating = false;
+    cancelStep2PromptTemplateCreation();
     renderStep2PromptTemplateOptions(res.template?.id || '');
-    renderStep2PromptTemplateCreation();
     showToast(`模板“${res.template?.name || name}”已保存。`);
   }
 }
@@ -244,36 +272,47 @@ async function deleteSelectedStep2PromptTemplate() {
     showToast('内置模板不能删除。');
     return;
   }
+  const owner = step2PromptOwner;
   const confirmed = await confirmAction('删除 Prompt 模板', `确定删除模板“${template.name}”吗？删除后该模板无法恢复。`, { danger: true });
-  if (!confirmed) return;
+  if (!confirmed || !isActiveStep2Prompt(owner)) return;
   const res = await API.delete(`/api/step2-prompt-templates/${encodeURIComponent(template.id)}`);
+  if (!isActiveStep2Prompt(owner)) return;
   if (res.success) {
     state.step2PromptTemplates = res.templates || [];
     state.selectedStep2PromptTemplateId = '';
     const nameInput = document.getElementById('step2-prompt-template-name');
     if (nameInput) nameInput.value = '';
     renderStep2PromptTemplateOptions();
+    document.getElementById('btn-step2-prompt-template-new').focus();
     showToast(`模板“${template.name}”已删除。`);
   }
 }
 
 async function saveStep2Prompts() {
-  if (!state.currentProject?.id) return;
+  const owner = step2PromptOwner;
+  const save = document.getElementById('btn-step2-prompts-save');
+  if (!isActiveStep2Prompt(owner) || save.disabled) return;
   const payload = {
     script_system: document.getElementById('step2-script-system-prompt')?.value || '',
     script_output_example: document.getElementById('step2-script-output-example')?.value || '',
     visual_system: document.getElementById('step2-visual-system-prompt')?.value || '',
     visual_output_example: document.getElementById('step2-visual-output-example')?.value || '',
   };
-  const res = await API.put(`/api/projects/${state.currentProject.id}/steps/2/prompts`, payload);
-  if (res.success) {
-    renderStep2PromptEditor(res);
+  save.disabled = true;
+  try {
+    const res = await API.put(`/api/projects/${owner.projectId}/steps/2/prompts`, payload);
+    if (!isActiveStep2Prompt(owner) || !res.success) return;
     closeStoryboardRulesModal();
-    showToast('Step 2 Prompt 已保存。');
+    showToast('提示词已保存。');
+  } catch {
+    // Preserve the current tab and edits on failure; API client reports the error.
+  } finally {
+    if (step2PromptOwner === owner) save.disabled = false;
   }
 }
 
 function closeStoryboardRulesModal() {
+  step2PromptOwner = null;
   cancelStep2PromptTemplateCreation();
   document.getElementById('modal-storyboard-rules').style.display = 'none';
 }

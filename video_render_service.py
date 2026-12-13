@@ -208,7 +208,38 @@ class VideoRenderService:
                 "请先在“旁白与音频”步骤试听并确认音频，再开始视频渲染。",
             )
         if not preview:
+            self._validate_annotation_anchors(project, slide_ids)
             self._validate_presenter_readiness(project)
+
+    @staticmethod
+    def _validate_annotation_anchors(project: Project, slide_ids: list[str]) -> None:
+        """Reject stale word triggers before scheduling or reusing a render."""
+        from annotation_build import stale_anchor_issues
+        from annotation_store import AnnotationStore, AnnotationStoreDependencies, AnnotationStoreError
+        from canvas_profile_service import get_project_canvas
+        from pipeline_lifecycle import write_json_atomic
+        from project_storage import UnsafeProjectPath
+
+        store = AnnotationStore(AnnotationStoreDependencies(write_json_atomic=write_json_atomic))
+        try:
+            settings = store.read_settings(project.run_dir)
+            if not settings or not settings.enabled:
+                return
+            profile = get_project_canvas(project)
+            canvas = (profile["width"], profile["height"])
+            for slide_id in slide_ids:
+                page = store.read_page(project.run_dir, slide_id, canvas=canvas)
+                if not page:
+                    continue
+                stale = stale_anchor_issues(store.page_path(project.run_dir, slide_id).parent, page.items)
+                if stale:
+                    raise VideoRenderError(
+                        409, f"页面 {slide_id} 的批注 {stale[0]['annotation_id']} 与当前讲稿不符，请重新选择触发词或手动指定起笔时间。",
+                        repair_actions=[{"action": "review_annotation_anchor", "capability_id": "annotation.slide.get",
+                                         "slide_id": slide_id}],
+                    )
+        except (AnnotationStoreError, UnsafeProjectPath) as exc:
+            raise VideoRenderError(409, "批注数据不可用，请返回勾画标注检查。") from exc
 
     def _validate_presenter_readiness(self, project: Project) -> None:
         """Reject an enabled-but-stale presenter before Remotion runs.
@@ -253,6 +284,7 @@ class VideoRenderService:
                 raise VideoRenderError(404, f"找不到要预览的页面：{normalized_slide_id}")
             if normalized_slide_id:
                 self.validate_submission(project, preview=True)
+                self._validate_annotation_anchors(project, [normalized_slide_id])
             else:
                 self.validate_submission(project)
             submission_key = self._submission_key(project, slide_id=normalized_slide_id)

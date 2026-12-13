@@ -147,10 +147,10 @@ html body #modal-step2-batch-import .step2-batch-import-actions > :is(button, la
 .step2-batch-import-error code { display: block; overflow-wrap: anywhere; margin-top: 4px; }
 
 /* One scroll region for long prompts. Attributes/IDs and saved data stay intact. */
-html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-step3-prompt-settings, #modal-ip-character, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) > .modal-content.config-editor-modal {
+html body :is(#modal-step3-prompt-settings, #modal-ip-character, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) > .modal-content.config-editor-modal {
   overflow: hidden !important;
 }
-html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-step3-prompt-settings, #modal-ip-character, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) .early-prompt-header {
+html body :is(#modal-step3-prompt-settings, #modal-ip-character, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) .early-prompt-header {
   position: static !important;
   inset: auto !important;
   display: flex !important;
@@ -167,7 +167,7 @@ html body .early-prompt-header :is(.icon-button, .modal-corner-close) {
   inset: auto !important;
   margin-inline-start: auto !important;
 }
-html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-step3-prompt-settings, #modal-ip-character, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) .config-editor-scroll {
+html body :is(#modal-step3-prompt-settings, #modal-ip-character, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) .config-editor-scroll {
   min-height: 0 !important;
   flex: 1 1 auto;
   overflow-y: auto !important;
@@ -178,7 +178,7 @@ html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-ste
   scrollbar-color: #9d9588 #f5f2eb;
   scroll-padding-block: 10px;
 }
-html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-step3-prompt-settings, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) .config-editor-scroll textarea {
+html body :is(#modal-step3-prompt-settings, #modal-style-reverse-prompt, #modal-style-reference-generation-prompt) .config-editor-scroll textarea {
   field-sizing: content;
   box-sizing: border-box;
   display: block;
@@ -211,40 +211,171 @@ html body :is(#modal-article-system-content, #modal-storyboard-rules, #modal-ste
   margin: 0 !important;
 }
 .early-prompt-section > label > span { display: none; }
-html #modal-storyboard-rules .early-template-more {
-  position: relative;
+/* Article and storyboard prompts share a flush header/footer. Scope the
+   layered resets to this editor: legacy dialog rules force padding on the
+   panel, zero on the body, and miniature toolbar buttons inside footers. */
+@layer promptEditorContract {
+  .prompt-editor-modal {
+    --prompt-inset: clamp(12px, 3vw, 24px);
+    width: min(880px, calc(100vw - 32px)) !important;
+    max-width: calc(100vw - 32px) !important;
+    padding: 0 !important;
+  }
+  .prompt-editor-modal [hidden] { display: none !important; }
+  .prompt-editor-modal > :is(.prompt-title-row, .config-editor-actions) {
+    position: static !important;
+    padding: 16px var(--prompt-inset) !important;
+    box-shadow: none !important;
+    gap: 8px !important;
+  }
+  .prompt-editor-modal > .config-editor-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .prompt-editor-modal :is(.config-editor-actions, .step2-prompt-template-bar, .prompt-template-create) > button {
+    min-height: 32px !important;
+    height: 32px !important;
+    box-sizing: border-box;
+    white-space: nowrap;
+  }
+  .prompt-editor-modal > .config-editor-actions button.secondary {
+    padding-inline: 16px !important;
+    border-radius: var(--sb-radius-control) !important;
+  }
+  .prompt-editor-modal .config-editor-scroll {
+    padding: 16px var(--prompt-inset) !important;
+    scroll-padding-block: 16px;
+  }
+  .prompt-editor-modal textarea {
+    field-sizing: content;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: min(184px, 26dvh) !important;
+    flex: 1 1 auto;
+    height: auto !important;
+    max-height: none !important;
+    padding: 10px 12px !important;
+    resize: none !important;
+    margin: 0 !important;
+    overflow: auto !important;
+    scrollbar-width: thin;
+    scrollbar-color: #a9a69c transparent;
+    font: 400 14px/1.65 var(--sb-font-body) !important;
+    border-radius: var(--sb-radius-control) !important;
+    background: var(--sb-surface-lowest) !important;
+    color: var(--sb-ink) !important;
+  }
+  .prompt-editor-modal textarea:read-only {
+    background: var(--sb-surface) !important;
+  }
+  .prompt-editor-modal :is(.step2-prompt-template-bar, .prompt-template-create) > button,
+  .prompt-editor-modal :is(.prompt-template-picker .ppt-select-menu-trigger, .prompt-template-name input) {
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 12px !important;
+    border-radius: var(--sb-radius-control) !important;
+    font: 500 13px/18px var(--sb-font-display) !important;
+  }
+  .prompt-editor-modal .prompt-editor-tabs button {
+    flex: 1 1 auto;
+    min-height: 32px !important;
+    padding: 6px clamp(6px, 1.5vw, 16px) !important;
+    font: 500 13px/18px var(--sb-font-display) !important;
+    white-space: nowrap;
+    color: var(--sb-ink-2) !important;
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--sb-radius-control) !important;
+    box-shadow: none !important;
+  }
+  .prompt-editor-modal .prompt-editor-tabs button:hover { background: var(--sb-surface-low) !important; }
+  .prompt-editor-modal .prompt-editor-tabs button[aria-selected="true"] {
+    background: var(--sb-tertiary-container) !important;
+    border-color: var(--sb-primary) !important;
+    color: var(--sb-ink) !important;
+    font-weight: 600 !important;
+  }
+  .prompt-editor-modal .prompt-editor-tabs button:focus-visible {
+    outline: 2px solid var(--sb-primary) !important;
+    outline-offset: 1px;
+  }
+  @media (max-width: 560px), (max-height: 520px) {
+    .prompt-editor-modal > :is(.prompt-title-row, .config-editor-actions) {
+      padding-block: 8px !important;
+    }
+  }
+}
+
+.prompt-editor-modal .config-editor-scroll,
+.prompt-editor-modal [role="tabpanel"] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.prompt-editor-modal [role="tabpanel"] {
+  min-width: 0;
+  min-height: min(184px, 26dvh);
+  flex: 1 1 auto;
+}
+.prompt-editor-modal .config-editor-scroll > :not([role="tabpanel"], textarea) { flex: none; }
+.prompt-editor-modal .prompt-editor-intro {
   display: grid;
-  gap: 5px;
-  align-self: start;
-  min-width: 68px;
+  gap: 4px;
 }
-html #modal-storyboard-rules .early-template-more summary {
-  cursor: pointer;
-  border: 1px solid var(--sb-line);
-  border-radius: var(--sb-radius-control);
-  padding: 0 10px;
-  font: 600 13px/38px var(--sb-font-body);
-  text-align: center;
-  white-space: nowrap;
+.prompt-editor-modal .prompt-editor-intro label {
+  font: 600 14px/20px var(--sb-font-display);
+  color: var(--sb-ink);
 }
-html body #modal-storyboard-rules .template-manager-bar.step2-prompt-template-bar {
-  display: flex !important;
-  gap: 8px !important;
+.prompt-editor-modal .prompt-editor-note,
+.prompt-editor-modal .prompt-editor-intro label span {
+  margin: 0;
+  font: 400 13px/20px var(--sb-font-body);
+  color: var(--sb-ink-2);
+}
+.prompt-editor-modal .prompt-editor-intro label span { margin-left: 4px; }
+.prompt-editor-modal .step2-prompt-template-bar,
+.prompt-editor-modal .prompt-template-create {
+  display: flex;
   flex-wrap: wrap;
-  align-items: flex-start !important;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
 }
-html #modal-storyboard-rules .step2-prompt-template-bar > label { flex: 1 1 220px; }
-html body #modal-storyboard-rules .step2-prompt-template-bar :is(button.secondary, button.danger, .ppt-select-menu-trigger) {
-  min-height: 40px !important;
-  height: 40px !important;
-  font-size: 13px !important;
+.prompt-editor-modal .prompt-template-create {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  background: var(--sb-surface-low);
+  padding: 12px;
+  border-radius: 16px;
 }
-html body #modal-storyboard-rules .step2-prompt-template-bar button.danger:disabled {
-  color: var(--sb-ink-2) !important;
-  -webkit-text-fill-color: var(--sb-ink-2) !important;
-  background: var(--sb-surface-low) !important;
-  border-color: var(--sb-line) !important;
+.prompt-editor-modal .prompt-template-create > p { grid-column: 1 / -1; }
+.prompt-editor-modal :is(.prompt-template-picker, .prompt-template-name) {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  font: 600 13px/18px var(--sb-font-body);
+  color: var(--sb-ink);
 }
+.prompt-editor-modal .prompt-template-name .field-error { grid-column: 2; }
+.prompt-editor-modal .prompt-editor-tabs {
+  display: flex;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--sb-line);
+  border-radius: 16px;
+  background: var(--sb-surface-lowest);
+  max-width: 100%;
+}
+@media (max-width: 560px) {
+  .prompt-editor-modal .prompt-template-create { grid-template-columns: 1fr 1fr; }
+  .prompt-editor-modal .prompt-template-name { grid-column: 1 / -1; }
+  .prompt-editor-modal .prompt-template-picker { flex-basis: 100%; }
+}
+
 html body #modal-step2-generate .modal-content.ai-generation-modal .early-generation-header {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) auto;

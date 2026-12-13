@@ -101,6 +101,21 @@ def stale_spatial_issues(items, image_hash):
                  or (item.inputs.image_hash is not None and item.inputs.image_hash != image_hash))]
 
 
+def stale_anchor_issues(slide_dir, items):
+    """Only active word-triggered annotations depend on the original quote."""
+    from annotation_alignment import mismatched_anchor_ids, narration_snapshot
+
+    anchored = [item for item in items if item.status.content != "disabled"
+                and item.timing.trigger_mode == "anchor_start" and item.anchor is not None]
+    if not anchored:
+        return []
+    directory = Path(slide_dir)
+    beats, narration_hash = narration_snapshot(directory / "narration_beats.json", directory.name)
+    mismatched = mismatched_anchor_ids(anchored, beats, narration_hash)
+    return [{"annotation_id": item.annotation_id, "reason": "anchor_quote_mismatch"}
+            for item in anchored if item.annotation_id in mismatched]
+
+
 def input_snapshot(slide_dir, items, canvas, fps=30):
     slide_dir = Path(slide_dir)
     return {
@@ -247,6 +262,9 @@ def compile_slide(slide_dir, page, *, canvas, fps=30, alignment=None, cancel_eve
     if not active:
         return {"resolver_version": RESOLVER_VERSION, "events": [], "needs_review": [],
                 "inputs": snapshot, "slide_id": page.slide_id, "canvas": list(canvas), "fps": fps}
+    anchor_issues = stale_anchor_issues(slide_dir, active)
+    if anchor_issues:
+        raise AnnotationBuildError(anchor_issues)
     audio = read_json(slide_dir / "audio_timeline.json", optional=True)
     if audio is None:
         raise AnnotationBuildError([{"reason": "audio_timeline_missing"}])
@@ -336,6 +354,9 @@ def validate_timeline(slide_dir, page, *, canvas, fps=30, timeline=None):
     active = [item for item in page.items if item.status.content != "disabled"] if page else []
     if not active:
         return None
+    anchor_issues = stale_anchor_issues(slide_dir, active)
+    if anchor_issues:
+        raise AnnotationBuildError(anchor_issues)
     timeline = timeline or read_json(Path(slide_dir) / "annotation_timeline.json", optional=True)
     if not timeline:
         raise AnnotationBuildError([{"reason": "timeline_missing"}])

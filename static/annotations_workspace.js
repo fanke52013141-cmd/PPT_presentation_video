@@ -7,12 +7,14 @@ const ANNOTATIONS_WS = {
   slideIds: [],
   activeIndex: 0,
   summary: null,
+  savedPageCounts: new Map(),
   settingsRevision: 0,
   page: { slide_id: '', revision: 0, items: [] },
   pendingOps: [],
   saveTimer: null,
   saveInFlight: false,
   saveGeneration: 0,
+  scopeGeneration: 0,
   pageGeneration: 0,
   histories: {},
   selectedAnnotationId: null,
@@ -50,12 +52,14 @@ function resetAnnotationsProjectState() {
   if (body) { body.inert = false; body.style.display = 'none'; }
   ANNOTATIONS_WS.switchingPage = false;
   ANNOTATIONS_WS.applying = false;
+  ANNOTATIONS_WS.applyToken = null;
   window.cancelAnnotationRepair?.();
   stashAnnotationDeferredDrafts();
   stashAnnotationDraft(ANNOTATIONS_WS.projectId, ANNOTATIONS_WS.page.slide_id, [
     ...ANNOTATIONS_WS.pendingOps, ...ANNOTATIONS_WS.failedOps, ...(ANNOTATIONS_WS.conflict?.operations || []),
   ]);
   ++ANNOTATIONS_WS.saveGeneration;
+  ++ANNOTATIONS_WS.scopeGeneration;
   ++ANNOTATIONS_WS.pageGeneration;
   clearTimeout(ANNOTATIONS_WS.saveTimer);
   ANNOTATIONS_WS.saveTimer = null;
@@ -70,6 +74,7 @@ function resetAnnotationsProjectState() {
   ANNOTATIONS_WS.projectId = '';
   ANNOTATIONS_WS.slideIds = [];
   ANNOTATIONS_WS.summary = null;
+  ANNOTATIONS_WS.savedPageCounts.clear();
   ANNOTATIONS_WS.page = { slide_id: '', revision: 0, items: [] };
   ANNOTATIONS_WS.selectedAnnotationId = null;
   ANNOTATIONS_WS.pendingNarrationAnchor = null;
@@ -238,6 +243,11 @@ async function saveAnnotationBatch() {
     error = err;
   }
 
+  // The badge for a saved page outlives selection; cache server results,
+  // never unsaved or rejected draws. Same generation protects reopened projects.
+  if (error === null && generation === ANNOTATIONS_WS.saveGeneration) {
+    cacheAnnotationPageSummary(projectId, slideId, res.revision, res.items || []);
+  }
   // ---- 过期响应:绝不触碰当前(可能已属于其他项目/页面)的状态 ----
   if (annotationContextChanged(generation, projectId, slideId)) {
     // 代次仍归属本次请求(仅切页,未开新 flush)时必须复位在飞标志,
@@ -464,11 +474,19 @@ async function loadStep10Data() {
 
 async function reloadAnnotationsSummary(optional = false) {
   const projectId = ANNOTATIONS_WS.projectId;
+  const generation = ANNOTATIONS_WS.scopeGeneration;
+  const request = (ANNOTATIONS_WS.summaryRequest || 0) + 1;
+  ANNOTATIONS_WS.summaryRequest = request;
   const summary = await (optional ? API.getOptional(annotationsApiBase(projectId)) : API.get(annotationsApiBase(projectId)));
   if (optional && summary?.success === false) return;
-  // 响应返回时项目已切换:丢弃过期 summary,不污染新项目状态(R4-005)
-  if (!projectId || ANNOTATIONS_WS.projectId !== projectId) return;
+  if (!projectId || ANNOTATIONS_WS.projectId !== projectId || generation !== ANNOTATIONS_WS.scopeGeneration
+      || request !== ANNOTATIONS_WS.summaryRequest) return;
+  // A page-count refresh racing a newer settings write must not flip the
+  // checkbox back. Per-page revisions are merged at badge read time.
+  if ((summary.settings?.revision ?? 0) < ANNOTATIONS_WS.settingsRevision && ANNOTATIONS_WS.summary?.settings)
+    summary.settings = ANNOTATIONS_WS.summary.settings;
   ANNOTATIONS_WS.summary = summary;
+  updateAnnotationPageCounts();
   ANNOTATIONS_WS.settingsRevision = summary?.settings?.revision || 0;
   ANNOTATIONS_WS.slideIds = (summary?.slides || []).map(item => item.slide_id);
   const enabledToggle = document.getElementById('annotation-enabled-toggle');
@@ -556,7 +574,9 @@ function updateAnnotationConfirmButton() {
     button.textContent = '应用本页批注';
     return;
   }
-  const allConfirmed = active.every(item => item.status?.content === 'confirmed');
+  const allConfirmed = active.every(item => item.status?.content === 'confirmed'
+    && item.status.temporal !== 'stale' && item.status.spatial !== 'stale' && !item.timing?.calibration_stale
+    && !(item.inputs?.image_hash && ANNOTATIONS_WS.page.imageHash && item.inputs.image_hash !== ANNOTATIONS_WS.page.imageHash));
   button.disabled = Boolean(ANNOTATIONS_WS.activeJob || ANNOTATIONS_WS.applying || ANNOTATIONS_WS.switchingPage || annotationPrerequisitesBlocked() ||
     (window.AnnotationTimeline?.active() && !window.AnnotationTimeline.ready()));
   button.textContent = ANNOTATIONS_WS.applying ? '正在应用…' :
@@ -571,67 +591,96 @@ function annotationTimelineErrorText(error) {
   return '构建失败';
 }
 
-async function submitAnnotationConfirm(projectId, slideId, acceptedReviewIds) {
+function annotationApplyNotice(message) {
+  const hint = document.getElementById('annotation-confirm-hint');
+  if (hint) hint.textContent = message;
+  showToast(message);
+}
+
+function confirmAnnotationReview(count) {
+  return showCustomConfirm('确认含复核项的标注',
+    `有 ${count} 条标注带几何复核提示(如整行降级识别)。确认后将按当前形态带入视频。`);
+}
+
+async function submitAnnotationConfirm(apply, acceptedReviewIds) {
+  const {projectId, page, slideId, editGeneration, enableAfter, settingsRevision} = apply;
+  const current = () => ANNOTATIONS_WS.projectId === projectId && ANNOTATIONS_WS.page === page
+    && ANNOTATIONS_WS.applyToken === apply && !ANNOTATIONS_WS.switchingPage;
+  const unedited = () => editGeneration === (ANNOTATIONS_WS.editGeneration || 0);
+  if (!current() || !unedited()) return;
   let res;
-  const editGeneration = ANNOTATIONS_WS.editGeneration || 0;
   try {
     res = await API.post(
       `${annotationsApiBase(projectId)}/slides/${encodeURIComponent(slideId)}/confirm`,
-      { expected_revision: ANNOTATIONS_WS.page.revision, accepted_review: acceptedReviewIds,
+      { expected_revision: page.revision, accepted_review: acceptedReviewIds,
         prepared_build_id: typeof ANNOTATION_PREVIEW !== 'undefined'
           && ANNOTATION_PREVIEW.prepared?.projectId === projectId
           && ANNOTATION_PREVIEW.prepared?.slideId === slideId
           && ANNOTATION_PREVIEW.prepared?.pageGeneration === ANNOTATIONS_WS.pageGeneration
-          && ANNOTATION_PREVIEW.prepared?.revision === ANNOTATIONS_WS.page.revision
+          && ANNOTATION_PREVIEW.prepared?.revision === page.revision
           ? ANNOTATION_PREVIEW.prepared.result.build_id : undefined },
       { silent: true }
     );
   } catch (error) {
-    if (ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.page.slide_id !== slideId) return;
-    if (error?.status === 409 && error?.body?.detail?.code === 'stale_preview') {
+    if (!current()) return;
+    const detail = error?.body?.detail;
+    if (error?.status === 409 && detail?.code === 'stale_preview') {
       if (typeof ANNOTATION_PREVIEW !== 'undefined') ANNOTATION_PREVIEW.prepared = null;
-      showToast('本页预览已过期，请重新预览或再次应用。');
+      annotationApplyNotice('本页预览已过期，请重新预览或再次应用。');
       return;
     }
     if (error?.status === 409) {
-      showToast('页面已被其他窗口修改,正在重新加载。');
       await selectAnnotationPage(ANNOTATIONS_WS.activeIndex).catch(() => {});
+      if (ANNOTATIONS_WS.projectId === projectId && ANNOTATIONS_WS.page.slide_id === slideId)
+        annotationApplyNotice('本页已在别处更新，请检查后再应用。');
       return;
     }
-    const detail = error?.body?.detail;
     if (error?.status === 422 && detail?.code === 'review_required'
       && Array.isArray(detail.items) && detail.items.length && !acceptedReviewIds.length) {
-      showCustomConfirm('确认含复核项的标注',
-        `有 ${detail.items.length} 条标注带几何复核提示(如整行降级识别)。确认后将按当前形态带入视频。`,
-        () => { submitAnnotationConfirm(projectId, slideId, detail.items.map(entry => entry.annotation_id)); });
+      const allow = await confirmAnnotationReview(detail.items.length);
+      if (allow && current() && unedited())
+        await submitAnnotationConfirm(apply, detail.items.map(entry => entry.annotation_id));
       return;
     }
     const reason = typeof annotationPrepareError === 'function' ? annotationPrepareError(error) : error?.message || '未知错误';
-    const notice = document.getElementById('annotation-confirm-hint');
-    if (notice) notice.textContent = reason;
-    showToast(`应用失败：${reason}`);
-    return;
-  }
-  if (ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.page.slide_id !== slideId) return;
-  window.flushAnnotationEditorEdits?.();
-  if (editGeneration !== (ANNOTATIONS_WS.editGeneration || 0)) {
-    ANNOTATIONS_WS.page.revision = res.revision;
-    showToast('确认期间标注已修改，请保存并重新预览确认。');
-    return;
-  }
-  ANNOTATIONS_WS.page.revision = res.revision;
-  (ANNOTATIONS_WS.page.items || []).forEach(item => {
-    if (item.status?.content !== 'disabled') {
-      item.status = { ...(item.status || {}), content: 'confirmed' };
+    if (error?.status === 422 && unedited() && Array.isArray(detail?.items)
+      && detail.items.some(item => ['stale_target', 'anchor_quote_mismatch'].includes(item.reason))) {
+      await selectAnnotationPage(ANNOTATIONS_WS.activeIndex).catch(() => {});
+      if (ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.page.slide_id !== slideId
+          || ANNOTATIONS_WS.applyToken !== apply) return;
     }
-  });
-  // Read the authoritative timing status as well as the confirmation revision.
-  await selectAnnotationPage(ANNOTATIONS_WS.activeIndex);
-  await reloadAnnotationsSummary().catch(() => {});
-  if (res.timeline_built) {
+    annotationApplyNotice(`应用失败：${reason}`);
+    return;
+  }
+  if (!current()) return;
+  window.flushAnnotationEditorEdits?.();
+  page.revision = res.revision;
+  if (!unedited()) {
+    annotationApplyNotice('确认期间标注已修改，请保存并重新预览确认。');
+    return;
+  }
+  for (const item of page.items || []) {
+    if (item.status?.content !== 'disabled') item.status = {...item.status, content: 'confirmed'};
+  }
+  cacheAnnotationPageSummary(projectId, slideId, page.revision, page.items || []);
+  // A failed page never turns the project switch on. If another window
+  // changed the settings while this page built, do not override its choice.
+  let enabled = true;
+  if (enableAfter && res.timeline_built && res.confirmed > 0 && ANNOTATIONS_WS.summary?.settings?.enabled !== true) {
+    enabled = settingsRevision === ANNOTATIONS_WS.settingsRevision
+      && await setAnnotationsEnabled(true, {quiet: true});
+  }
+  if (!current()) return;
+  await selectAnnotationPage(ANNOTATIONS_WS.activeIndex).catch(() => {});
+  await reloadAnnotationsSummary(true).catch(() => {});
+  if (ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.page.slide_id !== slideId
+      || ANNOTATIONS_WS.applyToken !== apply) return;
+  if (!enabled) {
+    annotationApplyNotice('本页已确认，但未启用视频勾画。请检查项目开关后手动启用。');
+  } else if (res.timeline_built) {
     showToast(`已应用本页 ${res.confirmed} 条批注。`);
   } else if (res.timeline_error) {
-    showToast(`已确认本页 ${res.confirmed} 条标注;时间轴暂未生成(${annotationTimelineErrorText(res.timeline_error)}),生成音频后重新确认即可。`);
+    annotationApplyNotice(`已确认本页 ${res.confirmed} 条标注，时间轴暂未生成（${annotationTimelineErrorText(res.timeline_error)}）。`);
   } else {
     showToast(`已确认本页 ${res.confirmed} 条标注。`);
   }
@@ -640,68 +689,78 @@ async function submitAnnotationConfirm(projectId, slideId, acceptedReviewIds) {
 async function confirmAnnotationPage() {
   if (ANNOTATIONS_WS.applying || ANNOTATIONS_WS.switchingPage || window.AnnotationTimeline?.canLeave() === false) return;
   if (window.annotationRepairPending?.()) {
-    showToast('请先完成重画，或取消重画，再确认本页。');
+    annotationApplyNotice('请先完成重画，或取消重画，再确认本页。');
     return;
   }
-  const projectId = ANNOTATIONS_WS.projectId;
-  const slideId = ANNOTATIONS_WS.page.slide_id;
-  if (!projectId || !slideId) return;
-  if (annotationPrerequisitesBlocked()) return;
-  if (ANNOTATIONS_WS.summary?.settings?.enabled === false) {
-    const allow = await showCustomConfirm('在视频中启用批注？',
-      '启用后，视频会包含所有页面已应用的批注。其他页的草稿仍需检查后应用。', null, null,
-      {confirm:'启用并应用本页', cancel:'保留草稿'});
-    if (!allow || ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.page.slide_id !== slideId) return;
-    await setAnnotationsEnabled(true);
-    if (ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.page.slide_id !== slideId
-        || !ANNOTATIONS_WS.summary?.settings?.enabled) return;
-  }
-  window.AnnotationTimeline?.pause();
-  // 确认必须基于服务端当前版本:先把未保存编辑落盘
-  await flushAnnotationsSave().catch(() => {});
-  if (ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.page.slide_id !== slideId) return;
-  if (ANNOTATIONS_WS.conflict || ANNOTATIONS_WS.failedOps.length || ANNOTATIONS_WS.pendingOps.length) {
-    showToast('当前页还有未保存或未解决的编辑,请先处理保存状态再确认。');
-    return;
-  }
-  const active = (ANNOTATIONS_WS.page.items || []).filter(item => item.status?.content !== 'disabled');
-  if (active.some(item => item.status?.spatial === 'stale'
-    || (item.inputs?.image_hash && item.inputs.image_hash !== ANNOTATIONS_WS.page.image?.hash))) {
-    showToast('画面已变化，请用「重新框选范围」或「重画笔迹」更新旧批注。');
-    return;
-  }
-  if (annotationTriggerNeedsSelection(active)) return;
-  if (!active.length) {
-    showToast('当前页没有可确认的标注。');
-    return;
-  }
-  const reviewBlocked = active.filter(item =>
-    item.status?.spatial === 'needs_review' || (item.review_issues?.length));
-  if (reviewBlocked.length) {
-    showCustomConfirm('确认含复核项的标注',
-      `有 ${reviewBlocked.length} 条标注带几何复核提示(如整行降级识别)。确认后将按当前形态带入视频。`,
-      () => { submitAnnotationConfirm(projectId, slideId, reviewBlocked.map(item => item.annotation_id)); });
-    return;
-  }
+  const {projectId, page} = ANNOTATIONS_WS;
+  const slideId = page.slide_id;
+  if (!projectId || !slideId || annotationPrerequisitesBlocked()) return;
+  const apply = {projectId, page, slideId};
+  ANNOTATIONS_WS.applyToken = apply;
   ANNOTATIONS_WS.applying = true;
   updateAnnotationConfirmButton();
-  try { await submitAnnotationConfirm(projectId, slideId, []); }
-  finally {
-    ANNOTATIONS_WS.applying = false;
-    updateAnnotationConfirmButton();
+  const current = () => ANNOTATIONS_WS.projectId === projectId && ANNOTATIONS_WS.page === page
+    && ANNOTATIONS_WS.applyToken === apply && !ANNOTATIONS_WS.switchingPage;
+  const unedited = () => apply.editGeneration === (ANNOTATIONS_WS.editGeneration || 0);
+  try {
+    window.AnnotationTimeline?.pause();
+    await flushAnnotationsSave().catch(() => {});
+    if (!current()) return;
+    if (ANNOTATIONS_WS.conflict || ANNOTATIONS_WS.failedOps.length || ANNOTATIONS_WS.pendingOps.length) {
+      annotationApplyNotice('当前页还有未保存或未解决的编辑，请先处理保存状态再确认。');
+      return;
+    }
+    const active = (page.items || []).filter(item => item.status?.content !== 'disabled');
+    if (active.some(item => item.status?.spatial === 'stale'
+      || (item.inputs?.image_hash && item.inputs.image_hash !== page.imageHash))) {
+      annotationApplyNotice('画面已变化，请用「重新框选范围」或「重画笔迹」更新旧批注。');
+      return;
+    }
+    if (annotationTriggerNeedsSelection(active)) return;
+    if (!active.length) {
+      annotationApplyNotice('当前页没有可确认的标注。');
+      return;
+    }
+    apply.enableAfter = ANNOTATIONS_WS.summary?.settings?.enabled === false;
+    apply.settingsRevision = ANNOTATIONS_WS.settingsRevision;
+    apply.editGeneration = ANNOTATIONS_WS.editGeneration || 0;
+    if (apply.enableAfter) {
+      const allow = await showCustomConfirm('在视频中启用批注？',
+        '本页批注成功应用后，才会启用视频勾画。其他页的草稿仍需分别检查。',
+        null, null, {confirm:'启用并应用本页', cancel:'保留草稿'});
+      if (!allow || !current() || !unedited()) return;
+    }
+    const reviewBlocked = active.filter(item => item.status?.spatial === 'needs_review' || item.review_issues?.length);
+    if (reviewBlocked.length) {
+      const allow = await confirmAnnotationReview(reviewBlocked.length);
+      if (!allow || !current() || !unedited()) return;
+    }
+    await submitAnnotationConfirm(apply, reviewBlocked.map(item => item.annotation_id));
+  } finally {
+    if (ANNOTATIONS_WS.applyToken === apply) {
+      ANNOTATIONS_WS.applyToken = null;
+      ANNOTATIONS_WS.applying = false;
+      updateAnnotationConfirmButton();
+    }
   }
 }
 
-function annotationTriggerNeedsSelection(items = ANNOTATIONS_WS.page.items || []) {
-  const unresolved = items.filter(item => item.status?.content !== 'disabled'
+function annotationTriggerMissing(item) {
+  return item.status?.content !== 'disabled'
     && !item.anchor && item.status?.content !== 'confirmed'
     && !(item.timing?.trigger_mode === 'manual' && item.timing.time_reference === 'audio'
       && Number.isFinite(item.timing.manual_start_sec) && (item.timing.hold_mode === 'duration'
         || (item.timing.hold_mode === 'slide_end' && Number.isFinite(item.timing.manual_end_sec)
           && item.timing.manual_end_sec > item.timing.manual_start_sec)))
-    && !(item.protection?.modified_fields || []).includes('timing'));
-  if (!unresolved.length) return false;
-  showToast('请为未关联标注选择讲稿，或明确设置指定起笔时间后再预览确认。');
+    && !(item.protection?.modified_fields || []).includes('timing');
+}
+
+function annotationTriggerNeedsSelection(items = ANNOTATIONS_WS.page.items || []) {
+  if (!items.some(annotationTriggerMissing)) return false;
+  const message = '请为未关联标注选择讲稿，或明确设置指定起笔时间后再预览确认。';
+  const hint = document.getElementById('annotation-confirm-hint');
+  if (hint) hint.textContent = message;
+  showToast(message);
   return true;
 }
 
@@ -771,12 +830,15 @@ async function loadAnnotationPage(index, request) {
     narration: page.narration || { beats: [] },
     mask_groups: page.mask_groups || [],
     audio_locator: page.audio_locator || {},
+    audio_hash: page.audio_hash ?? null,
+    narration_cues: Array.isArray(page.narration_cues) ? page.narration_cues : [],
     audio_content_duration_sec: page.audio_content_duration_sec ?? null,
     slide_duration_sec: page.slide_duration_sec ?? null,
     audio_start_sec: Number.isFinite(page.audio_start_sec) ? page.audio_start_sec : 0,
     imageHash: page.image?.hash || null,
     aiSnapshot: page.ai_suggestion_snapshot || null,
   };
+  cacheAnnotationPageSummary(projectId, slideId, ANNOTATIONS_WS.page.revision, ANNOTATIONS_WS.page.items);
   if (!ANNOTATIONS_WS.histories[slideId]) {
     ANNOTATIONS_WS.histories[slideId] = AnnotationsCore.createPageHistory();
   }
@@ -848,12 +910,63 @@ function renderAnnotationThumbnails() {
     label.className = 'page-label';
     label.textContent = `第 ${index + 1} 页`;
     item.appendChild(label);
+    const count = document.createElement('span');
+    count.className = 'annotation-page-count';
+    item.appendChild(count);
     item.addEventListener('click', () => {
       if (index !== ANNOTATIONS_WS.activeIndex) {
         selectAnnotationPage(index).catch(() => showToast('页面加载失败,请重试。'));
       }
     });
     strip.appendChild(item);
+  });
+  updateAnnotationPageCounts();
+}
+
+function countAnnotationNeedsReview(item, current) {
+  const reason = current && window.AnnotationReview?.reasonsFor;
+  if (reason) return Boolean(reason(item).length);
+  return item.status?.spatial === 'stale' || item.status?.temporal === 'stale' || Boolean(item.timing?.calibration_stale)
+    || (item.status?.content !== 'confirmed' && (item.status?.spatial === 'needs_review'
+        || Boolean(item.review_issues?.length) || ['stale', 'failed', 'sentence_fallback'].includes(item.status?.temporal)));
+}
+
+function cacheAnnotationPageSummary(projectId, slideId, revision, items) {
+  if (!projectId || ANNOTATIONS_WS.projectId !== projectId || !slideId || !Number.isInteger(revision)) return;
+  const saved = ANNOTATIONS_WS.savedPageCounts;
+  if ((saved.get(slideId)?.revision ?? -1) > revision) return;
+  const active = items.filter(item => item.status?.content !== 'disabled');
+  const current = ANNOTATIONS_WS.page.slide_id === slideId;
+  saved.set(slideId, {revision, counts: {total: active.length, disabled: 0,
+    needs_review: active.filter(item => countAnnotationNeedsReview(item, current)).length}});
+  updateAnnotationPageCounts();
+}
+
+function annotationSavedPageCounts(slideId, server) {
+  const cached = ANNOTATIONS_WS.savedPageCounts.get(slideId);
+  if (!cached || cached.revision < (server?.revision ?? -1)) return server?.counts;
+  if (cached.revision > (server?.revision ?? -1)) return cached.counts;
+  return {...cached.counts, needs_review: Math.max(cached.counts.needs_review, server?.counts?.needs_review || 0)};
+}
+
+function updateAnnotationPageCounts() {
+  const strip = document.getElementById('annotation-thumb-strip');
+  if (!strip) return;
+  const totals = new Map((ANNOTATIONS_WS.summary?.slides || []).map(slide => [slide.slide_id, slide]));
+  strip.querySelectorAll('.annotation-page-tab').forEach((button, index) => {
+    const slideId = button.dataset.slideId;
+    const current = slideId === ANNOTATIONS_WS.page.slide_id;
+    const active = current ? (ANNOTATIONS_WS.page.items || []).filter(item => item.status?.content !== 'disabled') : [];
+    const counts = annotationSavedPageCounts(slideId, totals.get(slideId));
+    const total = current ? active.length : (counts?.total || 0) - (counts?.disabled || 0);
+    const needs = current
+      ? active.filter(item => countAnnotationNeedsReview(item, true)).length
+      : counts?.needs_review;
+    const badge = button.querySelector('.annotation-page-count');
+    if (!badge) return;
+    badge.textContent = total > 0 ? `${total}笔${needs > 0 ? ` · ${needs}待核` : ''}` : '';
+    badge.hidden = total <= 0;
+    button.setAttribute('aria-label', `切换到第 ${index + 1} 页${total > 0 ? `，${total} 笔` : ''}${needs > 0 ? `，${needs} 笔需核对` : ''}`);
   });
 }
 
@@ -903,11 +1016,13 @@ function renderAnnotationNarrationHighlights() {
     }
     items.forEach((item, itemIndex) => {
       const anchor = item.anchor;
-      if (!anchor || anchor.beat_id !== beat.beat_id) return;
+      if (!anchor || anchor.beat_id !== beat.beat_id || item.status?.content === 'disabled'
+        || item.status?.temporal === 'stale') return;
       const utf16Start = AnnotationsCore.codepointIndexToUtf16Index(spoken, anchor.range?.[0] ?? 0);
       const utf16End = AnnotationsCore.codepointIndexToUtf16Index(spoken, anchor.range?.[1] ?? 0);
+      if (spoken.slice(utf16Start, utf16End) !== anchor.quote) return;
       for (let i = utf16Start; i < utf16End && i < marks.length; i += 1) {
-        marks[i] = itemIndex;
+        if (marks[i] === null || item.annotation_id === ANNOTATIONS_WS.selectedAnnotationId) marks[i] = itemIndex;
       }
     });
     let html = '';
@@ -923,7 +1038,9 @@ function renderAnnotationNarrationHighlights() {
         let end = index;
         while (end < marks.length && marks[end] === owner) end += 1;
         const selected = ANNOTATIONS_WS.selectedAnnotationId === items[owner].annotation_id;
-        html += `<mark class="annotation-anchor-mark${selected ? ' selected' : ''}" data-owner="${escHtml(items[owner].annotation_id)}">${escHtml(spoken.slice(index, end))}</mark>`;
+        const id = items[owner].annotation_id;
+        const number = window.AnnotationReview?.numberFor(id);
+        html += `<mark class="annotation-anchor-mark${selected ? ' selected' : ''}" data-owner="${escHtml(id)}"${number ? ` data-review-number="${escHtml(number)}"` : ''}>${escHtml(spoken.slice(index, end))}</mark>`;
         index = end;
       }
     }
@@ -963,10 +1080,59 @@ function handleAnnotationNarrationSelection(event) {
   const anchor = AnnotationsCore.buildAnchor(node.dataset.beatId, spoken, utf16Start, utf16End);
   // 暂存选区:先选旁白文字、再点文字候选时直接带上锚点
   ANNOTATIONS_WS.pendingNarrationAnchor = anchor;
-  if (typeof window.annotationNarrationAnchorPicked === 'function') {
-    window.annotationNarrationAnchorPicked(anchor);
-  }
+  // 选择文字只准备锚点：显式点击绑定按钮或选择新的画面文字后才写入。
 }
+
+// A word click is navigation only. This explicit edit uses an authoritative
+// beat/word pair from the currently loaded audio revision, never its display text.
+function annotationRebindToWord(word, cue) {
+  const page = ANNOTATIONS_WS.page;
+  const timeline = window.AnnotationTimeline;
+  if (ANNOTATIONS_WS.switchingPage || ANNOTATIONS_WS.applying || page.clockStale || timeline?.canLeave() === false
+    || window.annotationRepairPending?.() || !page.narration_cues?.includes(cue)
+    || !cue?.words?.includes(word)) return false;
+  const item = annotationSelectedItem();
+  if (!item || item.status?.content === 'disabled' || item.__deferredAdd) return false;
+  const spoken = page.narration?.beats?.find(beat => beat.beat_id === cue.beat_id)?.spoken_text;
+  const [start, end] = word.range || [];
+  const count = typeof spoken === 'string' ? Array.from(spoken).length : 0;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > count
+    || !Number.isFinite(word.start_sec) || !Number.isFinite(word.end_sec) || word.start_sec < 0
+    || word.end_sec <= word.start_sec) return false;
+  const anchor = AnnotationsCore.buildAnchor(cue.beat_id, spoken,
+    AnnotationsCore.codepointIndexToUtf16Index(spoken, start),
+    AnnotationsCore.codepointIndexToUtf16Index(spoken, end));
+  if (!anchor?.quote || anchor.quote !== word.text || anchor.quote.length > 200) return false;
+  const time = { ...item.timing };
+  const draw = Number(time.draw_duration_sec || .6);
+  const hold = time.hold_mode === 'duration' ? Number(time.hold_duration_sec || 0) : .2;
+  const exit = time.hold_mode === 'duration' ? Number(time.exit_duration_sec || 0) : 0;
+  const finish = word.start_sec + Number(page.audio_start_sec || 0) + draw + hold + exit;
+  if (Number.isFinite(page.slide_duration_sec) && finish > page.slide_duration_sec + 1e-6) {
+    timeline?.error?.('这个词太靠近页尾，来不及画完并显示。请选择更早的词，或缩短绘制时间。');
+    return false;
+  }
+  timeline?.pause();
+  window.flushAnnotationEditorEdits?.();
+  pushAnnotationHistory();
+  time.trigger_mode = 'anchor_start';
+  time.offset_sec = 0;
+  delete time.manual_start_sec;
+  delete time.manual_end_sec;
+  delete time.time_reference;
+  delete time.calibration_stale;
+  // The readable words and the renderer share the verified alignment index.
+  // Cache this exact selection locally so the clip moves immediately; the
+  // server independently validates the anchor during the usual save/build.
+  const editedCues = page.editedWordCues || (page.editedWordCues = new Map());
+  editedCues.set(annotationCueKey(anchor), {...anchor, start: word.start_sec, end: word.end_sec});
+  queueAnnotationItemPatch(item.annotation_id, {anchor, timing: time});
+  ANNOTATIONS_WS.pendingNarrationAnchor = null;
+  renderAnnotationItemEditor();
+  timeline?.seek?.(word.start_sec);
+  return true;
+}
+window.annotationRebindToWord = annotationRebindToWord;
 
 function annotationStatusChips(item) {
   const labels = AnnotationsCore.STATUS_LABELS;
@@ -979,7 +1145,10 @@ function annotationStatusChips(item) {
 
 function renderAnnotationFlow(task) {
   const items = (ANNOTATIONS_WS.page.items || []).filter(item => item.status?.content !== 'disabled');
-  const confirmed = items.filter(item => item.status?.content === 'confirmed').length;
+  const invalid = items.filter(item => item.status?.temporal === 'stale' || item.status?.spatial === 'stale'
+    || item.timing?.calibration_stale || (item.inputs?.image_hash && ANNOTATIONS_WS.page.imageHash
+      && item.inputs.image_hash !== ANNOTATIONS_WS.page.imageHash));
+  const confirmed = items.filter(item => item.status?.content === 'confirmed' && !invalid.includes(item)).length;
   const busy = task ? ['queued', 'running'].includes(task.status) : Boolean(ANNOTATIONS_WS.activeJob);
   const phase = busy || !items.length ? 1 : confirmed === items.length ? 3 : 2;
   document.querySelectorAll('[data-annotation-phase]').forEach(node => {
@@ -995,8 +1164,9 @@ function renderAnnotationFlow(task) {
   const confirmHint = document.getElementById('annotation-confirm-hint');
   if (confirmHint) {
     const enabled = ANNOTATIONS_WS.summary?.settings?.enabled === true;
-    const status = !items.length ? '有批注后再应用本页。' : confirmed === items.length
-      ? (enabled ? '本页批注已应用。' : '本页已确认。') : '草稿不会自动加入视频。';
+    const status = invalid.length ? `有 ${invalid.length} 笔需重新核对，不能沿用旧批注。`
+      : !items.length ? '有批注后再应用本页。' : confirmed === items.length
+        ? (enabled ? '本页批注已应用。' : '本页已确认。') : '草稿不会自动加入视频。';
     confirmHint.textContent = status + (enabled ? '' : '视频中尚未启用批注。');
   }
   ['annotation-btn-ai-plan', 'annotation-btn-ai-all'].forEach(id => {
@@ -1006,7 +1176,7 @@ function renderAnnotationFlow(task) {
   const generate = document.getElementById('annotation-btn-ai-plan');
   if (generate) {
     generate.dataset.hasItems = String(items.length > 0);
-    generate.textContent = items.length ? '重新 AI 勾画本页' : 'AI 勾画本页';
+    generate.textContent = items.length ? 'AI 补画本页' : 'AI 勾画本页';
   }
   const preview = document.getElementById('annotation-btn-preview');
   if (preview) preview.classList.toggle('annotation-recommended-action', !busy && items.length > 0 && confirmed < items.length);
@@ -1025,10 +1195,12 @@ function renderAnnotationItems() {
   const container = document.getElementById('annotation-items');
   if (!container) return;
   const items = ANNOTATIONS_WS.page.items || [];
+  updateAnnotationPageCounts();
   renderAnnotationFlow();
   if (!items.length) {
     container.innerHTML = '<div class="annotation-items-empty">在下方音频轨道拖选一段时间，再到画面上勾画。</div>';
     updateAnnotationConfirmButton();
+    window.AnnotationReview?.render();
     return;
   }
   container.innerHTML = items.map((item, index) => {
@@ -1036,7 +1208,7 @@ function renderAnnotationItems() {
     const timing = item.timing || {};
     const start = Number(timing.manual_start_sec || 0);
     const end = start + Number(timing.draw_duration_sec || 0) + Number(timing.hold_duration_sec || 0);
-    const quote = item.anchor?.quote || (Number.isFinite(timing.manual_end_sec)
+    const quote = item.anchor?.quote || (timing.trigger_mode !== 'manual' ? '尚未绑定触发词' : Number.isFinite(timing.manual_end_sec)
       ? `${start.toFixed(2)}–${timing.manual_end_sec.toFixed(2)} 秒 · 到页尾`
       : timing.hold_mode === 'duration'
       ? `${start.toFixed(2)} – ${end.toFixed(2)} 秒` : `${start.toFixed(2)} 秒起笔`);
@@ -1047,7 +1219,7 @@ function renderAnnotationItems() {
       : '';
     return `<div class="annotation-card${selected ? ' selected' : ''}${item.status?.content === 'disabled' ? ' is-disabled' : ''}"
         data-annotation-id="${escHtml(item.annotation_id)}" tabindex="0" role="button">
-      <div class="annotation-card-title">${escHtml(String(index + 1).padStart(2, '0'))} · ${escHtml(AnnotationsCore.STATUS_LABELS.styleType[item.style?.type] || '勾画')}${lockBadge}${disabledBadge}</div>
+      <div class="annotation-card-title">${escHtml(window.AnnotationReview?.numberFor(item.annotation_id) || String(index + 1).padStart(2, '0'))} · ${escHtml(AnnotationsCore.STATUS_LABELS.styleType[item.style?.type] || '勾画')}${lockBadge}${disabledBadge}</div>
       <div class="annotation-card-quote">"${escHtml(quote)}"</div>
       ${reason}
       <div class="annotation-card-status">${annotationStatusChips(item)}</div>
@@ -1063,12 +1235,16 @@ function renderAnnotationItems() {
     });
   });
   updateAnnotationConfirmButton();
+  window.AnnotationReview?.render();
 }
 
 function selectAnnotationItem(annotationId) {
   if (window.AnnotationTimeline?.canLeave() === false) return;
   if (annotationId !== ANNOTATIONS_WS.selectedAnnotationId) window.cancelAnnotationRepair?.();
-  window.setAnnotationDrawMode?.(null);
+  // Revisiting the current number is a seek, not a request to close its pen group.
+  if (annotationId !== ANNOTATIONS_WS.selectedAnnotationId || !window.annotationFreehandGroupActive?.()) {
+    window.setAnnotationDrawMode?.(null);
+  }
   window.AnnotationTimeline?.clearDraft();
   window.flushAnnotationEditorEdits?.();
   ANNOTATIONS_WS.selectedAnnotationId = annotationId;
@@ -1079,6 +1255,7 @@ function selectAnnotationItem(annotationId) {
   if (typeof window.annotationSelectionChanged === 'function') {
     window.annotationSelectionChanged(annotationId);
   }
+  window.AnnotationReview?.onSelect(annotationId);
 }
 
 function renderAnnotationSaveStatus(mode, message = '') {
@@ -1127,15 +1304,15 @@ function renderAnnotationSaveStatus(mode, message = '') {
 
 // ------------------------------------------------------------ 设置开关
 
-async function setAnnotationsEnabled(enabled) {
+async function setAnnotationsEnabled(enabled, {quiet = false} = {}) {
   const projectId = ANNOTATIONS_WS.projectId;
-  if (!projectId) return;
+  if (!projectId) return false;
   try {
     const res = await API.put(`${annotationsApiBase(projectId)}/settings`, {
       expected_revision: ANNOTATIONS_WS.settingsRevision,
       enabled: enabled === true,
     }, { silent: true });
-    if (ANNOTATIONS_WS.projectId !== projectId) return;
+    if (ANNOTATIONS_WS.projectId !== projectId) return false;
     ANNOTATIONS_WS.settingsRevision = res.revision;
     if (ANNOTATIONS_WS.summary?.settings) {
       ANNOTATIONS_WS.summary.settings.enabled = res.enabled;
@@ -1146,8 +1323,10 @@ async function setAnnotationsEnabled(enabled) {
     refreshAnnotationsStepFlag();
     renderAnnotationFlow();
     updateAnnotationConfirmButton();
-    showToast(enabled ? '已在视频中启用勾画;导出前需逐页确认标注。' : '已关闭视频勾画;草稿会保留。');
+    if (!quiet) showToast(enabled ? '已在视频中启用勾画;导出前需逐页确认标注。' : '已关闭视频勾画;草稿会保留。');
+    return res.enabled === enabled;
   } catch (error) {
+    if (ANNOTATIONS_WS.projectId !== projectId) return false;
     const failure = AnnotationsCore.classifyPatchFailure(error.status, error.body);
     if (failure.kind === 'revision_conflict') {
       showToast('设置已被其他窗口修改,正在重新加载。');
@@ -1157,6 +1336,7 @@ async function setAnnotationsEnabled(enabled) {
     }
     const enabledToggle = document.getElementById('annotation-enabled-toggle');
     if (enabledToggle) enabledToggle.checked = ANNOTATIONS_WS.summary?.settings?.enabled === true;
+    return false;
   }
 }
 
@@ -1226,54 +1406,73 @@ resetAnnotationsProjectState = function () {
   ANNOTATIONS_WS.candidateSelectionAnchor = null;
   ANNOTATIONS_WS.candidateMulti = false;
   ANNOTATIONS_WS.activeJob = null;
+  ANNOTATIONS_WS.batch = null;
+  renderAnnotationBatchDetails(null);
+  const status = document.getElementById('annotation-job-status');
+  if (status) status.style.display = 'none';
   const cancelButton = document.getElementById('annotation-btn-cancel-job');
   if (cancelButton) cancelButton.hidden = true;
   _resetAnnotationsBase();
 };
 
+window.resetAnnotationsProjectState = resetAnnotationsProjectState;
+
+const ANNOTATION_JOB_LABELS = {detect_text: '文字识别', plan: 'AI 生成重点', align: '音频文字定位', auto: 'AI 勾画'};
+
 async function submitAnnotationJob(operation, options = {}) {
-  const projectId = ANNOTATIONS_WS.projectId;
-  if (!projectId) return;
-  const slideId = ANNOTATIONS_WS.page.slide_id;
-  if (ANNOTATIONS_WS.activeJob?.projectId === projectId) {
+  const {projectId, page} = ANNOTATIONS_WS;
+  const batch = options.batch;
+  if (!projectId || (batch && batch !== ANNOTATIONS_WS.batch)) return;
+  if (ANNOTATIONS_WS.activeJob) {
     showToast('已有勾画任务在执行，请等待完成后再提交。');
     return;
   }
-  const request = {projectId, slideId, operation, startedAt: Date.now()};
+  const slideIds = options.slideIds || [page.slide_id];
+  if (!slideIds.length || !slideIds.every(Boolean)) return;
+  const slideId = page.slide_id;
+  const request = {projectId, slideId, slideIds, operation, batch, startedAt: Date.now()};
   ANNOTATIONS_WS.activeJob = request;
-  try { await flushAnnotationsSave(); } catch (error) {
-    if (ANNOTATIONS_WS.activeJob !== request) return;
+  const current = () => ANNOTATIONS_WS.projectId === projectId && ANNOTATIONS_WS.activeJob === request;
+  const fail = message => {
+    if (!current()) return;
     ANNOTATIONS_WS.activeJob = null;
-    showToast(`请先保存编辑：${error.message}`);
-    return;
-  }
-  if (ANNOTATIONS_WS.activeJob !== request) return;
-  if (ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.page.slide_id !== slideId
-      || ANNOTATIONS_WS.failedOps.length || ANNOTATIONS_WS.conflict) {
-    ANNOTATIONS_WS.activeJob = null;
-    return;
-  }
-  const requestKey = `${operation}-${projectId}-${slideId}-${Date.now()}`;
-  const body = {
-    operation,
-    slide_ids: options.slideIds || (slideId ? [slideId] : undefined),
-    request_key: requestKey,
+    if (batch) {
+      for (const row of batch.pages) if (row.next && !row.error) row.error = message;
+      finishAnnotationBatch(batch);
+    } else renderAnnotationJobProgress(operation, '', 'error', 0, message);
   };
+  // Only a user action may flush the editor. Later stages must not finish a
+  // stroke or save an unrelated page that the user opened in the meantime.
+  if (!batch || (options.start && batch.pages.some(row => row.id === slideId && row.next && !row.error))) {
+    try { await flushAnnotationsSave(); } catch (error) {
+      fail(`请先保存编辑：${error.message}`);
+      return;
+    }
+    if (!current()) return;
+    if (ANNOTATIONS_WS.page === page
+        && (ANNOTATIONS_WS.failedOps.length || ANNOTATIONS_WS.conflict || ANNOTATIONS_WS.pendingOps.length)) {
+      fail('请先处理未保存的修改，再重试。');
+      return;
+    }
+  }
+  const body = {
+    operation, slide_ids: slideIds,
+    request_key: `${operation}-${projectId}-${slideIds[0]}-${Date.now()}-${ANNOTATIONS_WS.jobPollingGeneration || 0}`,
+  };
+  const locatorTarget = operation === 'align' ? annotationLocatorTarget() : null;
   renderAnnotationJobProgress(operation, '', 'queued', 0);
   let res;
   try {
     res = await API.post(`${annotationsApiBase(projectId)}/jobs`, body, { silent: true });
+    if (!res?.job_id) throw new Error('未收到任务编号');
   } catch (error) {
-    if (ANNOTATIONS_WS.activeJob !== request) return;
-    ANNOTATIONS_WS.activeJob = null;
-    renderAnnotationJobProgress(operation, '', 'error', 0, error.message || '提交失败');
-    showToast(`任务提交失败：${error.message || '未知错误'}`);
+    fail(error.message || '提交失败');
     return;
   }
-  if (ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.activeJob !== request) return;
-  ANNOTATIONS_WS.activeJob.jobId = res.job_id;
+  if (!current()) return;
+  request.jobId = res.job_id;
   renderAnnotationJobProgress(operation, res.job_id, 'queued', 0);
-  pollAnnotationJob(res.job_id, operation, projectId, slideId);
+  pollAnnotationJob(res.job_id, operation, projectId, slideId, locatorTarget);
 }
 
 // 任务成功收场时如实上报页级失败:部分页失败(跳过原因如缺讲稿)不算失败,
@@ -1288,13 +1487,94 @@ function annotationJobSlideFailure(job) {
   return failed.length === slides.length ? error : `${failed.length}/${slides.length} 页未完成：${error}`;
 }
 
-function pollAnnotationJob(jobId, operation, projectId, slideId) {
+function annotationLocatorTarget() {
+  const {page, pageGeneration, editGeneration} = ANNOTATIONS_WS;
+  return {page, pageGeneration, editGeneration, revision: page.revision};
+}
+
+// 定位写入独立的字词时间文件，不会触发批注保存。只刷新时间索引，
+// 不替换页面、音频播放器、选区或正在编辑的笔迹。
+async function refreshAnnotationLocator(target, current, projectId, slideId) {
+  const {page, pageGeneration, editGeneration, revision} = target;
+  const samePage = () => current() && !ANNOTATIONS_WS.switchingPage
+    && ANNOTATIONS_WS.pageGeneration === pageGeneration
+    && ANNOTATIONS_WS.page === page && page.slide_id === slideId;
+  const edited = () => ANNOTATIONS_WS.editGeneration !== editGeneration || page.revision !== revision;
+  const changed = '批注已更新，请保存后重新打开本页查看定位。';
+  const failed = '音频已定位，批注轨刷新失败，请重新打开本页。';
+  if (!samePage()) return '';
+  if (edited()) return changed;
+  try {
+    const result = await API.get(`${annotationsApiBase(projectId)}/slides/${encodeURIComponent(slideId)}`, {silent: true});
+    if (!samePage()) return '';
+    if (edited() || result?.revision !== revision || result?.slide_id !== slideId) return changed;
+    if ((result.narration?.hash ?? null) !== (page.narration?.hash ?? null)
+      || (result.audio_hash ?? null) !== (page.audio_hash ?? null)) {
+      page.clockStale = true;
+      page.audio_locator = {};
+      page.narration_cues = [];
+      page.editedWordCues?.clear();
+      window.AnnotationReview?.render();
+      if (window.AnnotationTimeline?.active()) window.AnnotationTimeline.render();
+      return '旁白或讲稿已更新，请保存后重新打开本页，再调整时间。';
+    }
+    if (!result.audio_locator || typeof result.audio_locator !== 'object' || Array.isArray(result.audio_locator)) return failed;
+    page.audio_locator = result.audio_locator;
+    page.editedWordCues?.clear();
+    page.narration_cues = Array.isArray(result.narration_cues) ? result.narration_cues : [];
+    window.AnnotationReview?.render();
+    updateAnnotationPageCounts();
+    if (window.AnnotationTimeline?.active()) window.AnnotationTimeline.render();
+    return '';
+  } catch {
+    return samePage() ? failed : '';
+  }
+}
+
+// A batch owns a snapshot of page IDs; the visible page only determines which
+// newly published suggestions to paint. Never reload the whole editor on a job.
+async function refreshPlannedAnnotations(projectId, current) {
+  const {page, pageGeneration, editGeneration, revision} = annotationLocatorTarget();
+  const same = () => current() && ANNOTATIONS_WS.page === page
+    && ANNOTATIONS_WS.pageGeneration === pageGeneration && !ANNOTATIONS_WS.switchingPage;
+  const editing = () => ANNOTATIONS_WS.editGeneration !== editGeneration || revision !== page.revision
+    || ANNOTATIONS_WS.pendingOps.length || ANNOTATIONS_WS.failedOps.length || ANNOTATIONS_WS.conflict
+    || ANNOTATIONS_WS.saveInFlight || page.items.some(item => item.__deferredAdd)
+    || window.hasAnnotationEditorEdits?.() || (typeof ANNOTATIONS_ED !== 'undefined' && ANNOTATIONS_ED.regionStart)
+    || window.AnnotationTimeline?.hasUnsaved?.();
+  const deferred = '有本地编辑，保存后重新打开本页查看 AI 结果。';
+  if (!same()) return '';
+  if (editing()) return deferred;
+  try {
+    const result = await API.get(`${annotationsApiBase(projectId)}/slides/${encodeURIComponent(page.slide_id)}`, {silent: true});
+    if (!same()) return '';
+    if (editing()) return deferred;
+    if (result.slide_id !== page.slide_id || !Array.isArray(result.items) || !(result.revision >= revision)
+        || (result.image?.hash ?? null) !== (page.imageHash ?? null)
+        || (result.narration?.hash ?? null) !== (page.narration?.hash ?? null)
+        || (result.audio_hash ?? null) !== (page.audio_hash ?? null)) return '页面内容已变化，请重新打开本页。';
+    page.items = result.items;
+    page.revision = result.revision;
+    page.aiSnapshot = result.ai_suggestion_snapshot || null;
+    page.audio_locator = result.audio_locator || {};
+    renderAnnotationItems();
+    renderAnnotationOverlay();
+    return '';
+  } catch {
+    return same() ? 'AI 结果已生成，本页刷新失败，请重新打开。' : '';
+  }
+}
+
+function pollAnnotationJob(jobId, operation, projectId, slideId, locatorTarget = annotationLocatorTarget()) {
   stopAnnotationJobPolling();
   const generation = ANNOTATIONS_WS.jobPollingGeneration;
+  const request = ANNOTATIONS_WS.activeJob;
+  const batch = request?.batch;
+  const scope = request?.slideIds || [slideId];
   let failures = 0;
-  const current = () => ANNOTATIONS_WS.projectId === projectId && generation === ANNOTATIONS_WS.jobPollingGeneration;
+  const current = () => ANNOTATIONS_WS.projectId === projectId && generation === ANNOTATIONS_WS.jobPollingGeneration
+    && ANNOTATIONS_WS.activeJob === request;
   const tick = async () => {
-    // 项目已切换:轮询结果与当前工作区无关,直接终止(R4-005)
     if (!current()) return;
     let job;
     try {
@@ -1302,63 +1582,63 @@ function pollAnnotationJob(jobId, operation, projectId, slideId) {
     } catch (error) {
       if (!current()) return;
       if ([401, 403, 404].includes(error.status)) {
-        ANNOTATIONS_WS.activeJob = null;
-        renderAnnotationJobProgress(operation, jobId, 'error', 0, error.message);
+        job = {status: 'error', error: error.message || '无法读取任务'};
+      } else {
+        failures += 1;
+        renderAnnotationJobProgress(operation, jobId, 'running', 0, '连接中断，正在重新获取进度');
+        ANNOTATIONS_WS.jobTimer = setTimeout(tick, Math.min(10000, 1200 * 2 ** Math.min(failures, 3)));
         return;
       }
-      failures += 1;
-      renderAnnotationJobProgress(operation, jobId, 'running', 0, '连接中断，正在重新获取进度');
-      ANNOTATIONS_WS.jobTimer = setTimeout(tick, Math.min(10000, 1200 * 2 ** Math.min(failures, 3)));
-      return;
     }
     if (!current()) return;
     failures = 0;
-    const cancelRequested = ANNOTATIONS_WS.activeJob?.cancelRequested;
-    if (!['queued', 'running'].includes(job.status)) ANNOTATIONS_WS.activeJob = null;
-    renderAnnotationJobProgress(operation, jobId, job.status, job.progress, job.error);
-    if (job.status === 'succeeded') {
-      ANNOTATIONS_WS.activeJob = null;
-      const slideFailure = annotationJobSlideFailure(job);
-      if (operation === 'detect_text') {
-        await loadAnnotationCandidates();
-        if (!current()) return;
-        showToast(slideFailure ? `部分文字识别未完成：${slideFailure}` : '文字识别完成，可点选候选生成文字标注。');
-        const next = annotationAutoPlanRequest;
-        annotationAutoPlanRequest = null;
-        if (!cancelRequested && next?.projectId === projectId && next?.slideId === ANNOTATIONS_WS.page.slide_id) {
-          const ready = new Set((job.result?.slides || [])
-            .filter(entry => ['detected', 'cached'].includes(entry?.status))
-            .map(entry => entry.slide_id));
-          const requested = next.slideIds || [slideId];
-          const planned = requested.filter(id => ready.has(id));
-          if (planned.length) await submitAnnotationJob('plan', {slideIds: planned});
-        }
-      } else if (operation === 'align') {
-        showToast(slideFailure ? `音频定位失败：${slideFailure}。可人工试听校准。`
-          : '音频文字定位完成，请同步预览；无法可靠定位的文字可人工试听校准。');
-      } else if (operation === 'plan') {
-        const withNewItems = (job.result?.slides || [])
-          .filter(entry => entry.status === 'planned' && Number(entry.added) > 0).map(entry => entry.slide_id);
-        const added = withNewItems.length > 0;
-        // 仅当用户仍停留在发起页才重载,避免把 AI 条目刷进别的页面(R4-005)
-        if (ANNOTATIONS_WS.page.slide_id === slideId) {
-          await selectAnnotationPage(ANNOTATIONS_WS.activeIndex);
-        }
-        if (current()) {
-          showToast(slideFailure ? `部分 AI 重点未生成：${slideFailure}` : added ? 'AI 重点已生成，开始定位音频文字。' : '本次没有新增勾画，已保留现有编辑。');
-          if (!cancelRequested && added && ANNOTATIONS_WS.page.slide_id === slideId) {
-            await submitAnnotationJob('align', {slideIds: withNewItems});
-          }
-        }
-      }
+    if (['queued', 'running'].includes(job.status)) {
+      renderAnnotationJobProgress(operation, jobId, job.status, job.progress, job.error);
+      ANNOTATIONS_WS.jobTimer = setTimeout(tick, 1200);
       return;
     }
-    if (job.status === 'running' || job.status === 'queued') {
-      ANNOTATIONS_WS.jobTimer = setTimeout(tick, 1200);
-    } else {
-      ANNOTATIONS_WS.activeJob = null;
-      if (operation === 'detect_text') annotationAutoPlanRequest = null;
+
+    let notice = '';
+    const slides = Array.isArray(job.result?.slides) ? job.result.slides : [];
+    const visible = ANNOTATIONS_WS.page.slide_id;
+    const row = slides.find(entry => entry?.slide_id === visible);
+    if (batch && job.status !== 'cancelled') recordAnnotationBatch(batch, request, job);
+    if (operation === 'plan') {
+      // Even cancellation can leave already published pages in the store.
+      const visibleChanged = scope.includes(visible) && (row?.added > 0 || job.status === 'cancelled');
+      [, notice] = await Promise.all([reloadAnnotationsSummary(true).catch(() => {}),
+        visibleChanged ? refreshPlannedAnnotations(projectId, current) : '']);
+    } else if (job.status === 'succeeded' && operation === 'detect_text') {
+      if (!batch || (scope.includes(visible) && ['detected', 'cached'].includes(row?.status)
+          && !ANNOTATIONS_WS.candidateSelection?.length)) await loadAnnotationCandidates();
+    } else if (job.status === 'succeeded' && operation === 'align') {
+      const target = batch && locatorTarget.page !== ANNOTATIONS_WS.page ? annotationLocatorTarget() : locatorTarget;
+      if (row?.status === 'aligned' && (batch ? scope.includes(visible) : slideId === visible)) {
+        notice = await refreshAnnotationLocator(target, current, projectId, visible);
+      }
+      const failure = annotationJobSlideFailure(job);
+      if (!batch && failure) notice = `音频定位未全部完成：${failure}。可人工试听校准。`;
     }
+    if (!current()) return;
+    ANNOTATIONS_WS.activeJob = null;
+    if (batch) {
+      if (notice) batch.notice = notice;
+      if (request.cancelRequested || job.status === 'cancelled') {
+        finishAnnotationBatch(batch, true);
+        return;
+      }
+      if (job.status === 'error' || job.status === 'interrupted') {
+        for (const page of batch.pages) if (page.next && !page.error) page.error = job.error || '任务已中断';
+      }
+      await advanceAnnotationBatch(batch);
+      return;
+    }
+    if (operation === 'detect_text' && job.status === 'succeeded') {
+      const failure = annotationJobSlideFailure(job);
+      if (failure) notice = `文字识别未完成：${failure}`;
+      showToast(notice || '文字识别完成，可点选候选生成文字标注。');
+    }
+    renderAnnotationJobProgress(operation, jobId, job.status, job.progress, job.error, notice);
   };
   ANNOTATIONS_WS.jobTimer = setTimeout(tick, 800);
 }
@@ -1367,7 +1647,6 @@ async function cancelCurrentAnnotationJob() {
   const job = ANNOTATIONS_WS.activeJob;
   if (!job?.jobId || job.cancelRequested) return;
   job.cancelRequested = true;
-  annotationAutoPlanRequest = null;
   renderAnnotationJobProgress(job.operation, job.jobId, 'running', 0);
   try {
     await API.post(`${annotationsApiBase(job.projectId)}/jobs/${encodeURIComponent(job.jobId)}/cancel`, {}, { silent: true });
@@ -1379,10 +1658,10 @@ async function cancelCurrentAnnotationJob() {
   }
 }
 
-function renderAnnotationJobProgress(operation, jobId, status, progress, error) {
+function renderAnnotationJobProgress(operation, jobId, status, progress, error, notice = '', completion = '') {
   const node = document.getElementById('annotation-job-status');
   if (!node) return;
-  const label = operation === 'detect_text' ? '文字识别' : operation === 'align' ? '音频文字定位' : 'AI 生成重点';
+  const label = ANNOTATION_JOB_LABELS[operation];
   const terminal = ['succeeded', 'failed', 'error', 'cancelled', 'interrupted'].includes(status);
   const cancel = document.getElementById('annotation-btn-cancel-job');
   if (cancel) {
@@ -1394,11 +1673,13 @@ function renderAnnotationJobProgress(operation, jobId, status, progress, error) 
   renderAnnotationFlow({status, label: status === 'queued' ? `${label}排队中` : `${label}中`});
   if (status === 'succeeded') {
     node.style.display = 'inline-flex';
-    setUiTaskState(node, 'done', `${label}完成`);
+    node.dataset.state = notice ? 'error' : 'saved';
+    setUiTaskState(node, notice ? 'error' : 'done', notice || completion || `${label}完成`);
     return;
   }
   node.style.display = 'inline-flex';
   if (status === 'cancelled' || status === 'interrupted') {
+    node.dataset.state = 'idle';
     setUiTaskState(node, 'idle', status === 'cancelled' ? `${label}已取消` : `${label}已中断，请重试`);
     renderAnnotationFlow();
     return;
@@ -1411,7 +1692,10 @@ function renderAnnotationJobProgress(operation, jobId, status, progress, error) 
   node.dataset.state = 'saving';
   const elapsed = Math.max(0, Math.floor((Date.now() - (ANNOTATIONS_WS.activeJob?.startedAt || Date.now())) / 1000));
   const detail = ANNOTATIONS_WS.activeJob?.cancelRequested ? '正在取消，将在当前请求结束后停止' : error || `已用时 ${elapsed} 秒`;
-  setUiTaskState(node, status === 'queued' ? 'queued' : 'running', `${label}${status === 'queued' ? '排队中' : '进行中'} · ${detail}`);
+  const batch = ANNOTATIONS_WS.activeJob?.batch;
+  const count = batch?.pages.filter(row => row.error).length || 0;
+  const suffix = count ? ` · ${count} 页未完成` : '';
+  setUiTaskState(node, status === 'queued' ? 'queued' : 'running', `${label}${status === 'queued' ? '排队中' : '进行中'} · ${detail}${suffix}`);
 }
 
 async function loadAnnotationCandidates() {
@@ -1559,12 +1843,105 @@ function addAnnotationFromCandidate(tokenId) {
 window.submitAnnotationJob = submitAnnotationJob;
 window.loadAnnotationCandidates = loadAnnotationCandidates;
 
-// One action prepares recognition, then plans and aligns through existing jobs.
-let annotationAutoPlanRequest = null;
+// Each row retains its last unsuccessful stage. A locator retry must not
+// re-plan already added suggestions, and a valid sibling is never retried.
+function recordAnnotationBatch(batch, request, job) {
+  const results = new Map((Array.isArray(job.result?.slides) ? job.result.slides : []).map(r => [r?.slide_id, r]));
+  const details = job.error_detail?.items;
+  const errors = new Map((Array.isArray(details) ? details : []).map(r => [r?.slide_id, r?.reason]));
+  for (const row of batch.pages) {
+    if (!request.slideIds.includes(row.id)) continue;
+    const result = results.get(row.id);
+    const status = job.status === 'succeeded' ? result?.status : null;
+    if (row.next === 'detect_text' && ['detected', 'cached'].includes(status)) {
+      row.next = 'plan';
+    } else if (row.next === 'plan' && status === 'planned' && Number.isInteger(result.added) && result.added >= 0) {
+      row.added = result.added;
+      if (!row.added && Array.isArray(result.review_issues) && result.review_issues.length) {
+        const reasons = {quote_mismatch: '引用文字与讲稿不符', unknown_beat: '找不到对应语句',
+          unknown_token: '找不到画面文字', page_item_limit: '已达到本页批注上限'};
+        row.error = reasons[result.review_issues[0]] || '建议未通过校验，请重试或手动勾画';
+      } else row.next = row.added ? 'align' : null;
+    } else if (row.next === 'align' && status === 'aligned') {
+      row.next = null;
+    } else {
+      const reason = errors.get(row.id) || result?.reason || status;
+      row.repeatOcr = row.next === 'plan' && ['stale_input', 'no_text_layout'].includes(reason);
+      row.error = ({stale_input: '输入已更新，请重试', missing_inputs: '缺少图片或讲稿',
+        no_text_layout: '缺少文字识别结果', skipped: '缺少所需素材', interrupted: '任务已中断'})[reason]
+        || errors.get(row.id) || result?.error || job.error || (result ? '未完成，请重试' : '未返回该页结果');
+    }
+  }
+}
+
+function annotationBatchLine(row) {
+  const result = row.error ? `${ANNOTATION_JOB_LABELS[row.next]}失败：${row.error}`
+    : row.next ? `等待${ANNOTATION_JOB_LABELS[row.next]}` : row.added ? `新增 ${row.added} 处，已定位` : '无新增，保留已有编辑';
+  return `第 ${row.number} 页 · ${result}`;
+}
+
+function renderAnnotationBatchDetails(batch, finished = false) {
+  const details = document.getElementById('annotation-batch-details');
+  const list = document.getElementById('annotation-batch-pages');
+  const retry = document.getElementById('annotation-btn-retry-job');
+  const hasFailures = batch?.pages.some(row => row.error);
+  if (details) {
+    details.hidden = !batch || (!hasFailures && batch.pages.length === 1);
+    if (!batch) details.open = false;
+  }
+  if (list) list.textContent = batch ? batch.pages.map(annotationBatchLine).join('\n') : '';
+  if (retry) {
+    retry.hidden = !finished || !hasFailures;
+    retry.onclick = retry.hidden ? null : () => {
+      if (ANNOTATIONS_WS.activeJob || batch !== ANNOTATIONS_WS.batch || batch.projectId !== ANNOTATIONS_WS.projectId) return;
+      for (const row of batch.pages) {
+        if (!row.error) continue;
+        if (row.repeatOcr) row.next = 'detect_text';
+        row.error = '';
+        row.repeatOcr = false;
+      }
+      batch.notice = '';
+      return advanceAnnotationBatch(batch, true);
+    };
+  }
+}
+
+function finishAnnotationBatch(batch, cancelled = false) {
+  if (batch !== ANNOTATIONS_WS.batch || batch.projectId !== ANNOTATIONS_WS.projectId) return;
+  if (cancelled) {
+    renderAnnotationBatchDetails(null);
+    renderAnnotationJobProgress('auto', '', 'cancelled', 0);
+    return;
+  }
+  const failed = batch.pages.filter(row => row.error);
+  const empty = batch.pages.filter(row => !row.next && !row.added).length;
+  const done = batch.pages.length - failed.length;
+  const summary = [`AI 勾画完成 ${done}/${batch.pages.length} 页`, empty ? `${empty} 页无新增` : '',
+    failed.length > 1 ? `${failed.length} 页未完成` : '',
+    failed.length ? annotationBatchLine(failed[0]) : '', batch.notice].filter(Boolean).join(' · ');
+  renderAnnotationBatchDetails(batch, true);
+  renderAnnotationJobProgress('auto', '', 'succeeded', 100, '', failed.length || batch.notice ? summary : '', summary);
+}
+
+async function advanceAnnotationBatch(batch, start = false) {
+  if (batch !== ANNOTATIONS_WS.batch || batch.projectId !== ANNOTATIONS_WS.projectId) return;
+  renderAnnotationBatchDetails(batch);
+  for (const operation of ['detect_text', 'plan', 'align']) {
+    // The service accepts at most 40 pages in a job.
+    const slideIds = batch.pages.filter(row => row.next === operation && !row.error).slice(0, 40).map(row => row.id);
+    if (slideIds.length) return submitAnnotationJob(operation, {slideIds, batch, start});
+  }
+  finishAnnotationBatch(batch);
+}
+
 async function autoAnnotateCurrentPage(allPages = false) {
   if (ANNOTATIONS_WS.activeJob) { showToast('当前任务仍在执行，请等待完成。'); return; }
-  annotationAutoPlanRequest = {projectId: ANNOTATIONS_WS.projectId, slideId: ANNOTATIONS_WS.page.slide_id, slideIds: allPages ? [...ANNOTATIONS_WS.slideIds] : undefined};
-  await submitAnnotationJob('detect_text', {slideIds: annotationAutoPlanRequest.slideIds});
-  if (!ANNOTATIONS_WS.activeJob) annotationAutoPlanRequest = null;
+  const {projectId, page, slideIds, activeIndex} = ANNOTATIONS_WS;
+  const ids = allPages ? [...slideIds] : [page.slide_id];
+  if (!projectId || !ids.length || !ids.every(Boolean)) return;
+  ANNOTATIONS_WS.batch = {projectId, pages: ids.map((id, index) => ({
+    id, number: (allPages ? index : activeIndex) + 1, next: 'detect_text', error: '',
+  }))};
+  await advanceAnnotationBatch(ANNOTATIONS_WS.batch, true);
 }
 window.autoAnnotateCurrentPage = autoAnnotateCurrentPage;

@@ -117,6 +117,40 @@ def test_state_uses_current_audio_hashes_and_the_same_submission_guard(api, read
     assert str(caught.value.detail) == changed["render_submission"]["blocking"][0]["message"]
 
 
+def test_stale_trigger_blocks_only_enabled_annotation_submissions(api, ready_artifacts):
+    from checks.test_annotation_routes import REGION_ITEM, TEXT_ITEM, SPOKEN
+    from database import Project, SessionLocal
+    from pipeline_lifecycle import write_json_atomic
+    from video_contracts import VideoRenderError
+    from video_render_service import get_video_render_service
+
+    pid, root = ready_artifacts
+    base = f"/api/projects/{pid}/annotations"
+    directory = root / "slides/slide_1"
+    anchor = TEXT_ITEM["anchor"]
+    beat = {"id": anchor["beat_id"], "spoken_text": SPOKEN}
+    write_json_atomic(directory / "narration_beats.json", {"beats": [beat]})
+    created = api.patch(base + "/slides/slide_1", json={"expected_revision": 0, "operations": [
+        {"op": "add", "item": {**REGION_ITEM, "anchor": anchor}},
+    ]})
+    assert created.status_code == 200, created.text
+    write_json_atomic(directory / "narration_beats.json",
+                      {"beats": [{**beat, "spoken_text": SPOKEN.replace("9月30日", "8月20日")}]})
+    assert state(api, pid)["render_submission"]["can_submit"] is True
+    enabled = api.put(base + "/settings", json={"expected_revision": 1, "enabled": True})
+    assert enabled.status_code == 200, enabled.text
+    submission = state(api, pid)["render_submission"]
+    assert not submission["can_submit"] and not submission["annotation_readiness"]["can_render"]
+    assert "重新选择触发词" in submission["blocking"][0]["message"]
+    with SessionLocal() as db:
+        for slide_id in (None, "slide_1"):
+            with pytest.raises(VideoRenderError, match="重新选择触发词"):
+                get_video_render_service().start_render(db, pid, slide_id=slide_id)
+        assert db.get(Project, pid).run_dir == str(root)
+    disabled = api.put(base + "/settings", json={"expected_revision": enabled.json()["revision"], "enabled": False})
+    assert disabled.status_code == 200 and state(api, pid)["render_submission"]["can_submit"] is True
+
+
 def test_optional_presenter_and_invalid_annotation_decision(api, ready_artifacts):
     pid, root = ready_artifacts
     (root / "planning/digital_human.json").write_text('{"enabled": true}', encoding="utf-8")

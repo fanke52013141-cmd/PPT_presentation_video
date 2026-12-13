@@ -102,6 +102,35 @@ def test_mask_draft_noop_keeps_manifest_and_audio(workflow, api):
     assert invoke(api, "tts.audio_status.get", {"project_id": pid}).json() == audio
 
 
+def test_annotation_slide_get_exposes_only_this_pages_measured_words(api, monkeypatch):
+    from checks.test_annotation_routes import _make_project, _seed_manual_audio, _write_measured_words
+    from pipeline_lifecycle import write_json_atomic
+
+    pid, root = _make_project()
+    slides = [{"slide_id": "slide_001"}, {"slide_id": "slide_002"}]
+    write_json_atomic(root / "planning/visual_contract.json", {"slides": slides})
+    for page in slides:
+        directory = root / "slides" / page["slide_id"]
+        directory.mkdir(exist_ok=True)
+        _seed_manual_audio(directory, monkeypatch)
+        # Intentionally identical bytes, including the narration, on two pages.
+        write_json_atomic(directory / "narration_beats.json", {"beats": [{"id": "b", "spoken_text": "报名"}]})
+        write_json_atomic(directory / "audio_timeline.json", {
+            "audio_content_duration_sec": 8, "segments": [{"id": "b", "start": 0, "end": 5}],
+        })
+    first, second = (root / "slides" / page["slide_id"] for page in slides)
+    _write_measured_words(first, [{"beat_id": "b", "source": "qwen_alignment", "precision": "word",
+                                   "text": "报名", "range": [0, 2], "start": 1.1, "end": 1.5}])
+    (second / "word_alignment.json").write_bytes((first / "word_alignment.json").read_bytes())
+    responses = [invoke(api, "annotation.slide.get", {"project_id": pid, **page}) for page in slides]
+    assert all(r.status_code == 200 for r in responses)
+    assert responses[0].json()["audio_hash"] == responses[1].json()["audio_hash"]
+    assert responses[0].json()["narration_cues"][0]["words"] == [
+        {"range": [0, 2], "text": "报名", "start_sec": 1.1, "end_sec": 1.5},
+    ]
+    assert responses[1].json()["narration_cues"] == []
+
+
 def test_annotation_prepare_confirm_conflict_and_noop(api):
     from checks.test_annotation_routes import _make_project, _make_audio, MANUAL_REGION_ITEM
 

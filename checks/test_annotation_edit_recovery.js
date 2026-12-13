@@ -147,12 +147,63 @@ function regionItem(id, overrides = {}) {
   console.log('deferred text candidate commits with anchor ok');
 }
 
+// Explicit rebind targets the exact later occurrence, not the first equal text.
+{
+  setupProject('pRebind', 'slide_001');
+  const originalAnchor = core.buildAnchor('b1', '截止后不能再截止', 0, 2);
+  const item = regionItem('ann_rebind', {anchor:originalAnchor, timing:{
+    trigger_mode:'anchor_start', draw_duration_sec:.6, offset_sec:0, hold_mode:'slide_end', exit_duration_sec:0,
+  }});
+  WS.page.items = [item];
+  WS.selectedAnnotationId = item.annotation_id;
+  WS.page.narration.beats[0].spoken_text = '截止后不能再截止';
+  WS.page.slide_duration_sec = 10;
+  const first = {text:'截止', range:[0,2], start_sec:1, end_sec:1.3};
+  const second = {text:'截止', range:[6,8], start_sec:4, end_sec:4.3};
+  const cue = {beat_id:'b1', words:[first, second]};
+  WS.page.narration_cues = [cue];
+  WS.page.audio_locator = {ann_rebind:{...originalAnchor, start:1, end:1.3}};
+  assert.equal(sandbox.window.annotationRebindToWord({...second}, cue), false, 'ignore outdated/forged word references');
+  assert.equal(WS.pendingOps.length, 0);
+  assert.equal(sandbox.window.annotationRebindToWord(second, cue), true);
+  const updated = WS.page.items[0];
+  assert.equal(updated.anchor.quote, '截止');
+  assert.equal(updated.anchor.occurrence, 2);
+  assert.equal(updated.timing.trigger_mode, 'anchor_start');
+  assert.equal(updated.timing.manual_start_sec, undefined);
+  assert.equal(JSON.stringify(updated.target), JSON.stringify(item.target));
+  assert.equal(JSON.stringify(updated.style), JSON.stringify(item.style));
+  assert.equal(run('annotationListeningCue(ANNOTATIONS_WS.page.items[0]).start'), 4);
+  assert.equal(WS.pendingOps.length, 1, 'anchor and timing update atomically');
+  assert.equal(WS.pendingOps[0].patch.target, undefined);
+  run('undoAnnotationEdit()');
+  assert.equal(run('annotationListeningCue(ANNOTATIONS_WS.page.items[0]).start'), 1);
+  run('redoAnnotationEdit()');
+  assert.equal(run('annotationListeningCue(ANNOTATIONS_WS.page.items[0]).start'), 4);
+}
+
+// Ignoring an AI suggestion is not deleting it: dedupe can still see the
+// target, and the editor can restore it without re-running any model.
+{
+  setupProject('pIgnore', 'slide_001');
+  const item = regionItem('ann_ignore', {protection: {source:'ai', modified_fields:[], locked:false}});
+  WS.page.items = [item];
+  WS.selectedAnnotationId = item.annotation_id;
+  assert.equal(run('toggleAnnotationReviewIgnored()'), true);
+  assert.equal(WS.page.items[0].annotation_id, item.annotation_id);
+  assert.equal(WS.page.items[0].status.content, 'disabled');
+  assert.equal(WS.pendingOps[0].op, 'update');
+  assert.equal(WS.pendingOps[0].patch.status.content, 'disabled');
+  assert.equal(run('toggleAnnotationReviewIgnored()'), true);
+  assert.equal(WS.page.items[0].status.content, 'draft');
+}
+
 // ------------------------------------------------------------ 逐页确认
 
 // 常规确认:POST /confirm、状态本地落账、revision 更新
 {
   setupProject('pF', 'slide_001', 3);
-  WS.page.items = [regionItem('ann_001')];
+  WS.page.items = [regionItem('ann_001', {inputs: {image_hash: WS.page.imageHash}})];
   sandbox.__api.post = async (url, payload) => {
     assert.ok(url.endsWith('/annotations/slides/slide_001/confirm'), '确认必须调用 confirm 端点');
     assert.equal(payload.expected_revision, 3);
@@ -163,6 +214,64 @@ function regionItem(id, overrides = {}) {
   assert.equal(WS.page.revision, 4, '确认后必须采用服务端 revision');
   assert.equal(WS.page.items[0].status.content, 'confirmed', '确认后条目必须落为 confirmed');
   console.log('page confirm happy path ok');
+}
+
+// An explicit confirmation only enables the project after this page
+// succeeds, never when the backend rejects a fresher image or old preview.
+{
+  setupProject('pEnableGuard', 'slide_001', 2);
+  WS.summary = {settings: {enabled:false, revision:1}, slides:[]};
+  WS.settingsRevision = 1;
+  WS.page.items = [regionItem('ann_001')];
+  const before = sandbox.__calls.put.length;
+  sandbox.__api.post = async () => {
+    const error = new Error('图片已更换');
+    error.status = 422;
+    throw error;
+  };
+  await run('confirmAnnotationPage()');
+  assert.equal(WS.summary.settings.enabled, false);
+  assert.equal(sandbox.__calls.put.length, before);
+  assert.equal(WS.page.items[0].status.content, 'draft');
+  sandbox.__api.post = async () => {
+    assert.equal(sandbox.__calls.put.length, before, 'do not enable while posting confirm');
+    return {slide_id:'slide_001', revision:3, confirmed:1, timeline_built:true};
+  };
+  sandbox.__api.put = async (url, payload) => {
+    assert.ok(url.endsWith('/annotations/settings'));
+    assert.equal(payload.expected_revision, 1);
+    assert.equal(WS.page.items[0].status.content, 'confirmed');
+    return {enabled:true, revision:2};
+  };
+  await run('confirmAnnotationPage()');
+  assert.equal(sandbox.__calls.put.length, before + 1);
+  assert.equal(WS.summary.settings.enabled, true);
+  console.log('enable is contingent on a successful page confirmation');
+}
+
+// A stale summary must not overwrite the saved badge for an inactive page.
+{
+  setupProject('pCounts', 'slide_001', 3);
+  WS.page.items = [regionItem('ann_001'), regionItem('ann_002', {status:{content:'draft', spatial:'needs_review'}})];
+  run("cacheAnnotationPageSummary('pCounts','slide_001',3,ANNOTATIONS_WS.page.items)");
+  WS.page.slide_id = 'slide_002';
+  sandbox.__staleCount = {revision:2, counts:{total:0, disabled:0}};
+  assert.equal(run("annotationSavedPageCounts('slide_001',__staleCount).total"), 2);
+  assert.equal(run("annotationSavedPageCounts('slide_001',__staleCount).needs_review"), 1);
+  run("cacheAnnotationPageSummary('pCounts','slide_001',2,[])");
+  assert.equal(run("annotationSavedPageCounts('slide_001',__staleCount).total"), 2);
+  sandbox.__staleCount = {revision:4, counts:{total:3, disabled:1, needs_review:2}};
+  assert.equal(run("annotationSavedPageCounts('slide_001',__staleCount).needs_review"), 2);
+}
+
+// 换图后的旧批注不得进入确认，即使它的 spatial 状态还没有回刷。
+{
+  setupProject('pChangedImage', 'slide_001', 5);
+  WS.page.items = [regionItem('ann_001', {inputs: {image_hash: 'b'.repeat(64)}})];
+  const beforeCalls = sandbox.__calls.post.length;
+  await run('confirmAnnotationPage()');
+  assert.equal(sandbox.__calls.post.length, beforeCalls, '旧图批注不能提交确认');
+  assert.match(sandbox.__toasts.at(-1), /画面已变化/);
 }
 
 // 复核项:服务端 review_required(UI 预检查未命中,模拟两端状态分歧)
@@ -233,6 +342,25 @@ function regionItem(id, overrides = {}) {
   assert.equal(run("setAnnotationVideoStart('missing', 1)"), false);
   console.log('video timing repair preserves geometry and narration ok');
 }
+// Clicking the single OCR token should replace only the target; canvas
+// coordinates are an {x,y} object, not an array.
+{
+  setupProject('pOCRRepair', 'slide_001');
+  const anchor = core.buildAnchor('b1', '这是重点内容', 2, 4);
+  const item = regionItem('ann_ocr', {anchor});
+  WS.page.items = [item]; WS.selectedAnnotationId = 'ann_ocr';
+  WS.layoutRevision = 5;
+  WS.candidates = [{token_id:'tok_1', text:'重', granularity:'char',
+    polygon:[[200,100],[250,100],[250,150],[200,150]]}];
+  run("beginAnnotationRepair('region')");
+  assert.equal(run('snapAnnotationRepairToText({x:225, y:125})'), true);
+  const moved = WS.page.items[0];
+  assert.equal(moved.target.token_ids[0], 'tok_1');
+  assert.equal(moved.target.layout_revision, 5);
+  assert.equal(JSON.stringify(moved.anchor), JSON.stringify(item.anchor));
+  assert.equal(JSON.stringify(moved.timing), JSON.stringify(item.timing));
+  assert.equal(WS.pendingOps[0].expected_image_hash, WS.page.imageHash);
+}
 // 修正必须更新原条目，保留独立人工时间和讲稿，不创建重复标注。
 {
   setupProject('pRepair', 'slide_001');
@@ -247,6 +375,7 @@ function regionItem(id, overrides = {}) {
   assert.equal(WS.page.items.length, 1);
   assert.equal(WS.pendingOps[0].op, 'update');
   assert.equal(WS.pendingOps[0].annotation_id, 'ann_001');
+  assert.equal(WS.pendingOps[0].expected_image_hash, WS.page.imageHash, '重画写入必须绑定当前图片');
   assert.equal(JSON.stringify(WS.page.items[0].anchor), JSON.stringify(item.anchor));
   assert.equal(JSON.stringify(WS.page.items[0].timing), JSON.stringify(item.timing));
   run('undoAnnotationEdit()');
@@ -264,6 +393,15 @@ function regionItem(id, overrides = {}) {
   assert.equal(WS.pendingOps[0].op, 'update');
   assert.equal(WS.page.items[0].target.path_strokes.length, 1);
   console.log('explicit freehand repair replaces original item ok');
+}
+{
+  setupProject('pRepairChangedImage', 'slide_001');
+  WS.page.items = [regionItem('ann_001')]; WS.selectedAnnotationId = 'ann_001';
+  run("beginAnnotationRepair('region')");
+  WS.page.imageHash = 'b'.repeat(64);
+  run('addAnnotationRegion([[200,300],[600,300],[600,360],[200,360]])');
+  assert.equal(WS.pendingOps.length, 0, '绘制途中换图后不能向新图提交旧图位置');
+  assert.match(sandbox.__toasts.at(-1), /当前标注已变化/);
 }
 {
   setupProject('pRepair', 'slide_001');
@@ -433,7 +571,7 @@ function createSandbox() {
     window: windowObj,
     state,
     showToast: message => toasts.push(message),
-    showCustomConfirm: (_title, _message, onConfirm) => { confirms.push(_title); onConfirm(); },
+    showCustomConfirm: async (_title, _message, onConfirm) => { confirms.push(_title); await onConfirm?.(); return true; },
     escHtml: value => String(value ?? ''),
     updateStepperUI: () => {},
     getProjectCanvasGeometry: () => ({ width: 1920, height: 1080 }),

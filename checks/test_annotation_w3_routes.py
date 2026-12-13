@@ -295,3 +295,28 @@ def test_invalid_explicit_job_scope_never_queues_every_page(client, project, sco
     assert response.status_code == status, response.text
     with SessionLocal() as db:
         assert db.query(LocalJob).filter(LocalJob.project_id == project_id).count() == 0
+
+
+def test_detect_batch_one_missing_image_does_not_block_other_pages(client, project):
+    project_id, run_root = project
+    ids = ["slide_001", "slide_002", "slide_003"]
+    write_json_atomic(run_root / "planning" / "visual_contract.json",
+                      {"slides": [{"slide_id": sid} for sid in ids]})
+    last = run_root / "slides" / ids[-1]
+    last.mkdir()
+    (last / "visual_draft.png").write_bytes(b"synthetic-image")
+    url = f"/api/projects/{project_id}/annotations/jobs"
+    response = client.post(url, json={"operation": "detect_text", "slide_ids": ids})
+    assert response.status_code == 200, response.text
+    job = _wait_terminal(client, project_id, response.json()["job_id"], timeout=15)
+    assert job["status"] == "succeeded", job
+    rows = job["result"]["slides"]
+    assert [r["status"] for r in rows] == ["detected", "failed", "detected"]
+    assert "图片" in rows[1]["error"]
+    assert (last / "text_layout.json").is_file()
+    single = client.post(url, json={"operation": "detect_text", "slide_ids": [ids[1]]})
+    assert single.status_code == 422 and "缺少图片" in single.json()["detail"]
+    for sid in (ids[0], ids[-1]):
+        (run_root / "slides" / sid / "visual_draft.png").write_bytes(b"")
+    empty = client.post(url, json={"operation": "detect_text", "slide_ids": ids})
+    assert empty.status_code == 422 and "缺少图片" in empty.json()["detail"]

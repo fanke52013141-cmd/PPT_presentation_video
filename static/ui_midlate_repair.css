@@ -301,3 +301,36 @@ html body:has(.modal-overlay) :is(#modal-subtitle-settings, #modal-animation-set
   min-height: 32px !important;
   box-sizing: border-box;
 }
+
+/* Step 6 promotion from sidebar to header: do not inherit the old
+   sidebar-wide button or consume the title's lane. */
+html body.workspace-open #workspace-main #step-panel-10 .annotation-header .annotation-header-actions > #annotation-btn-ai-plan {
+  inline-size: auto !important;
+  min-inline-size: max-content;
+  max-inline-size: 100%;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-header .workflow-title {
+  flex: none !important;
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-header .annotation-header-actions {
+    justify-content: flex-end !important;
+    flex-wrap: wrap !important;
+  }
+}
+@media (max-width: 725px) {
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-header .annotation-header-actions {
+    justify-content: flex-start !important;
+  }
+}
+
+/* Ink must not fade in from the edit view at the start of an audition. */
+#step-panel-10 #annotation-canvas-overlay [data-timing-hidden] {
+  visibility: hidden !important;
+  display: none !important;
+  transition: none !important;
+  animation: none !important;
+}

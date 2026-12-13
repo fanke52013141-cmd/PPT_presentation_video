@@ -247,8 +247,8 @@ html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-
 html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main #step-panel-5 .step5-toolbar {
   gap: 6px !important;
 }
-html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel-5 .workspace-right .step5-side-header {
-  border-bottom-color: var(--sb-line) !important;
+html body.workspace-open #workspace-main #step-panel-5 .workspace-right .step5-side-header {
+  border-bottom: 0 !important;
 }
 html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel-5 .workspace-right .step5-side-header h3 {
   color: var(--sb-ink) !important;
@@ -281,6 +281,20 @@ html body.workspace-open:not(.step5-fullscreen-mode) #workspace-main #step-panel
     width: auto !important;
     min-width: 0 !important;
     height: auto !important;
+  }
+}
+
+/* Fullscreen has no sidebar. Keep both panes side by side until they
+   really no longer fit; stacked tracks must be allowed to scroll, not overlap. */
+@media (min-width: 640px) and (max-width: 1050px) {
+  html body.workspace-open.step5-fullscreen-mode #workspace-main #step-panel-5 .workspace-split {
+    grid-template-columns: minmax(0, 1.5fr) minmax(284px, 1fr) !important;
+  }
+}
+@media (max-width: 639px) {
+  html body.workspace-open.step5-fullscreen-mode #workspace-main #step-panel-5 .workspace-split {
+    grid-auto-rows: max-content;
+    overflow-y: auto !important;
   }
 }
 

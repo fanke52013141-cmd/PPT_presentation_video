@@ -88,12 +88,8 @@ document.addEventListener('DOMContentLoaded', function() {
     warning.className = 'home-config-export-warning';
     warning.setAttribute('role', 'tooltip');
     warning.textContent = '迁移包包含 API 与语音服务密钥，仅供可信环境迁移。';
-    exportButton.textContent = '配置导出';
-    const badge = document.createElement('span');
-    badge.className = 'home-config-export-badge';
-    badge.textContent = '含密钥';
-    exportButton.append(badge, warning);
-    exportButton.setAttribute('aria-label', '配置导出（含密钥）');
+    exportButton.append(warning);
+    exportButton.setAttribute('aria-label', '配置导出');
     exportButton.setAttribute('aria-describedby', warning.id);
     exportButton.removeAttribute('title');
   }

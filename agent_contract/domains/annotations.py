@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from agent_contract.registry import AgentCapability, CapabilityStatus
 from agent_contract.domains.freeform import FreeFormRequest
@@ -22,11 +22,37 @@ class AnnotationEditorInkRequest(BaseModel):
     revision: int = Field(..., ge=0, description="当前页面 revision；过期 revision 拒绝读取")
 
 
+class NarrationWordCue(BaseModel):
+    text: str
+    range: tuple[int, int] = Field(description="原讲稿语块内的 Unicode 码点区间 [start, end)，不拆分多字词")
+    start_sec: float = Field(ge=0)
+    end_sec: float = Field(gt=0)
+
+
+class NarrationCue(BaseModel):
+    beat_id: str
+    text: str
+    start_sec: float = Field(ge=0)
+    end_sec: float = Field(gt=0)
+    timing_source: Literal["word_alignment_measured", "provider_sentence_timestamps"]
+    words: list[NarrationWordCue] = Field(description="仅含可作为讲稿锚点的实测词，未测字词不可插值")
+
+
+class AnnotationSlideResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    slide_id: str
+    revision: int
+    audio_hash: str | None = Field(None, description="本页 voice.mp3 的 SHA-256；无音频时为 null")
+    narration_cues: list[NarrationCue] = Field(
+        default_factory=list, description="可核验的旁白语块；所有时间以本页音频零点为准，不包含 audio_start_sec")
+
+
 CAPABILITIES = [
     AgentCapability(
-        id="annotation.summary.get", version="1.0", behavior_version="3",
+        id="annotation.summary.get", version="1.0", behavior_version="4",
         status=CapabilityStatus.stable,
-        description="Read the project annotation summary: enable decision, per-slide revision and confirm state.",
+        description="Read project annotation settings, per-slide revision and draft, confirmed, ignored and review-needed counts.",
         request_model=BaseModel, response_model=BaseModel,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/annotations",
         mcp_tool_name="ppt_annotation_summary_get", cli_command="annotation summary",
@@ -42,16 +68,16 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.update_settings",
     ),
     AgentCapability(
-        id="annotation.slide.get", version="1.1", behavior_version="3",
+        id="annotation.slide.get", version="1.2", behavior_version="5",
         status=CapabilityStatus.stable,
-        description="Read one slide's annotation state and revision, including probed audio duration and slide duration when available.",
-        request_model=BaseModel, response_model=BaseModel,
+        description="Read one slide's annotation state, revision, available durations and verified audio-relative narration cues.",
+        request_model=BaseModel, response_model=AnnotationSlideResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}",
         mcp_tool_name="ppt_annotation_slide_get", cli_command="annotation slide",
         service_ref="annotation_service.AnnotationService.get_slide",
     ),
     AgentCapability(
-        id="annotation.slide.patch", version="1.2", behavior_version="5",
+        id="annotation.slide.patch", version="1.2", behavior_version="6",
         status=CapabilityStatus.stable,
         description=(
             "Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets "
@@ -100,7 +126,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.put_prompts",
     ),
     AgentCapability(
-        id="annotation.slide.prepare", version="1.3", behavior_version="8",
+        id="annotation.slide.prepare", version="1.3", behavior_version="9",
         status=CapabilityStatus.stable,
         description="Prepare one slide without modifying confirmed audio. Stale image and OCR targets return structured reasons; explicit intervals are not compressed or deferred.",
         request_model=FreeFormRequest, response_model=BaseModel,
@@ -109,7 +135,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.prepare_slide",
     ),
     AgentCapability(
-        id="annotation.slide.confirm", version="1.3", behavior_version="8",
+        id="annotation.slide.confirm", version="1.3", behavior_version="9",
         status=CapabilityStatus.stable,
         description="Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.",
         request_model=FreeFormRequest, response_model=BaseModel,
@@ -118,7 +144,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.3", behavior_version="10",
+        id="annotation.jobs.submit", version="1.3", behavior_version="11",
         status=CapabilityStatus.stable,
         description=(
             "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; "
@@ -131,7 +157,7 @@ CAPABILITIES = [
         long_running=True,
     ),
     AgentCapability(
-        id="annotation.jobs.get", version="1.0", behavior_version="4",
+        id="annotation.jobs.get", version="1.0", behavior_version="5",
         status=CapabilityStatus.stable,
         description="Read one annotation job by id; ownership is validated against the account.",
         request_model=BaseModel, response_model=BaseModel,
@@ -149,7 +175,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.cancel_job",
     ),
     AgentCapability(
-        id="annotation.preview.export", version="1.3", behavior_version="8",
+        id="annotation.preview.export", version="1.3", behavior_version="9",
         status=CapabilityStatus.stable,
         description="Export a slide annotation preview using the validated timeline; returns a token for download.",
         request_model=FreeFormRequest, response_model=BaseModel,

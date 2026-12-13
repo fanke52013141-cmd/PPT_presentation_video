@@ -469,7 +469,7 @@ class AnnotationPlanner:
                         range_start=start,
                         range_end=end,
                         quote=quote,
-                        occurrence=1,
+                        occurrence=1 + spoken.count(quote, 0, start),
                         context_before="",
                         context_after="",
                     ),

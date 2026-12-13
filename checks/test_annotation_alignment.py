@@ -128,3 +128,45 @@ def test_measured_onsets_require_both_matching_input_hashes(tmp_path, state):
         narration.unlink()
     (tmp_path / "word_alignment.json").write_text(json.dumps(payload), encoding="utf-8")
     assert measured_beat_starts_from_alignment(tmp_path) == ({"b1": 0.05} if state == "good" else {})
+
+
+@pytest.mark.parametrize("damage", [
+    {"source": "estimated"}, {"source": "forced_alignment", "score": .9}, {"precision": "sentence"},
+    {"beat_id": " b "}, {"range": [0, 3]}, {"range": [False, 1]}, {"start": float("nan")},
+    {"end": .008}, {"end": 5}, {"text": "错"}, {"start": .7, "end": .9},
+])
+def test_narration_cues_skip_weak_or_ambiguous_measurements(tmp_path, damage):
+    from annotation_alignment import narration_cues
+
+    token = {"beat_id": "b", "text": "甲", "range": [0, 1], "source": "qwen_alignment",
+             "precision": "character", "start": 0, "end": .2}
+    alignment = {"schema_version": 1, "audio_hash": "a", "narration_hash": "n",
+                 "time_reference": "audio", "tokens": [{**token, **damage},
+                     {**token, "range": [1, 2], "text": "乙", "start": .3, "end": .6}]}
+    assert narration_cues(
+        run_dir=tmp_path, slide_id="slide_001", beats=[{"id": "b", "spoken_text": "甲乙"}],
+        audio_hash="a", narration_hash="n", duration=4, alignment=alignment,
+        timeline={"segments": [{"id": "b", "start": 0, "end": 3, "text": "甲乙"}]},
+    ) == []
+
+
+def test_narration_cues_respect_speech_versions_and_unicode_ranges(tmp_path):
+    from annotation_alignment import narration_cues
+
+    beat = {"id": "b", "spoken_text": "𠮷，报名。"}
+    token = {"beat_id": "b", "text": "报名", "range": [2, 4], "source": "provider_word",
+             "precision": "word", "start": .4, "end": 1.2}
+    alignment = {"schema_version": 1, "audio_hash": "a", "narration_hash": "n",
+                 "time_reference": "audio", "tokens": [token]}
+    timeline = {"segments": [{"id": "b", "start": 0, "end": 3, "text": "𠮷报名"}],
+                "timing_source": "provider_sentence_timestamps", "provider_timestamps_audio_hash": "a"}
+    args = dict(run_dir=tmp_path, slide_id="slide_001", beats=[beat], audio_hash="a", narration_hash="n",
+                duration=4, alignment=alignment, timeline=timeline)
+    cue, = narration_cues(**args)
+    assert cue["words"] == [{"text": "报名", "range": [2, 4], "start_sec": .4, "end_sec": 1.2}]
+    for damage in ({"time_reference": "slide"}, {"schema_version": 2}, {"tokens": 2},
+                   {"engine": {"engine_version": "whisperx_legacy"}}, {"narration_hash": "old"}):
+        assert narration_cues(**{**args, "alignment": {**alignment, **damage}})[0]["words"] == []
+    assert narration_cues(**{**args, "beats": [beat, beat]}) == []
+    assert narration_cues(**{**args, "beats": [{**beat, "tts_text": "其它念法"}]}) == []
+    assert narration_cues(**{**args, "timeline": {**timeline, "loudness_normalization": {"audio_sha256": "old"}}}) == []

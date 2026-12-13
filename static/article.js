@@ -319,43 +319,52 @@ function ensureArticleSystemContentModal() {
   modal.className = 'modal-overlay';
   modal.style.display = 'none';
   modal.innerHTML = `
-    <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="article-system-heading" style="max-width:820px;width:min(820px,94vw)">
-      <div class="prompt-title-row early-prompt-header">
-        <h3 id="article-system-heading" class="highlight-title">话题生成文章 · System Content</h3>
+    <div class="modal-content config-editor-modal prompt-editor-modal" role="dialog" aria-modal="true" aria-labelledby="article-system-heading">
+      <header class="prompt-title-row early-prompt-header">
+        <h3 id="article-system-heading" class="highlight-title">话题生成文章</h3>
         <button class="prompt-help-button" type="button" data-prompt-help="article" aria-label="查看话题生成文章的输入输出示例">?</button>
         <button id="btn-article-system-x" class="icon-button" type="button" aria-label="关闭">×</button>
-      </div>
+      </header>
       <div class="config-editor-scroll">
-        <p id="article-generation-scope" role="status"></p>
-        <textarea id="article-generation-system-content" rows="8" aria-labelledby="article-system-heading" aria-describedby="article-generation-scope" spellcheck="false"></textarea>
+        <div class="prompt-editor-intro">
+          <label for="article-generation-system-content">系统提示词 <span>System Prompt</span></label>
+          <p id="article-generation-scope" class="prompt-editor-note" role="status"></p>
+        </div>
+        <textarea id="article-generation-system-content" rows="10" aria-describedby="article-generation-scope" spellcheck="false"></textarea>
       </div>
-      <div class="config-editor-actions">
+      <footer class="config-editor-actions">
         <button id="btn-article-system-cancel" class="secondary" type="button">取消</button>
-        <button id="btn-article-system-save" class="success" type="button">保存</button>
-      </div>
+        <button id="btn-article-system-save" class="success" type="button">保存为系统默认</button>
+      </footer>
     </div>`;
   document.body.appendChild(modal);
+  const close = () => {
+    step1PromptOwner = null;
+    modal.style.display = 'none';
+  };
   modal.addEventListener('click', event => {
-    if (event.target === modal) modal.style.display = 'none';
+    if (event.target === modal) close();
   });
-  const close = () => { modal.style.display = 'none'; };
   modal.querySelector('#btn-article-system-cancel').addEventListener('click', close);
   modal.querySelector('#btn-article-system-x').addEventListener('click', close);
   modal.querySelector('#btn-article-system-save').addEventListener('click', async () => {
     const button = modal.querySelector('#btn-article-system-save');
     const owner = step1PromptOwner;
     if (!owner?.editable || !isCurrentWorkspaceProject(owner.projectId, owner.sessionVersion)) return;
-    const systemContent = modal.querySelector('#article-generation-system-content').value.trim();
+    const textarea = modal.querySelector('#article-generation-system-content');
+    const systemContent = textarea.value.trim();
     if (!systemContent) {
-      showToast('System Content 不能为空');
+      showFieldError(textarea, '请输入系统提示词，再保存。');
       return;
     }
     button.disabled = true;
     try {
       await API.put('/api/settings/article-generation', { system_content: systemContent });
       if (step1PromptOwner !== owner || !isCurrentWorkspaceProject(owner.projectId, owner.sessionVersion)) return;
-      modal.style.display = 'none';
+      close();
       showToast('默认文章提示词已保存');
+    } catch {
+      // The API client reports the failure; keep the current draft open for retry.
     } finally {
       if (step1PromptOwner === owner) button.disabled = false;
     }
@@ -373,11 +382,22 @@ async function openArticleSystemContentModal() {
   const textarea = modal.querySelector('#article-generation-system-content');
   const button = modal.querySelector('#btn-article-system-save');
   const scope = modal.querySelector('#article-generation-scope');
+  const cancel = modal.querySelector('#btn-article-system-cancel');
+  clearFieldError(textarea);
   textarea.value = '';
   textarea.readOnly = true;
   button.disabled = true;
+  button.hidden = true;
+  cancel.textContent = '关闭';
+  modal.querySelector('.config-editor-scroll').scrollTop = 0;
   scope.textContent = '正在读取当前项目使用的提示词…';
-  const result = await API.get(`/api/projects/${projectId}/steps/1/result`);
+  let result;
+  try {
+    result = await API.get(`/api/projects/${projectId}/steps/1/result`);
+  } catch {
+    if (step1PromptOwner === owner) scope.textContent = '提示词未能加载，请关闭后重试。';
+    return;
+  }
   if (step1PromptOwner !== owner || !isCurrentWorkspaceProject(projectId, owner.sessionVersion)) return;
   const settings = result.article_generation;
   if (!settings) {
@@ -388,9 +408,12 @@ async function openArticleSystemContentModal() {
   textarea.value = settings.system_content || '';
   textarea.readOnly = !owner.editable;
   button.disabled = !owner.editable;
+  button.hidden = !owner.editable;
+  cancel.textContent = owner.editable ? '取消' : '关闭';
   scope.textContent = owner.editable
-    ? '当前项目使用系统默认提示词。此处改动也会影响其他使用默认提示词的项目。'
-    : '当前项目使用创建时保存的提示词。这里仅预览，不会修改其他项目或系统默认值。';
+    ? '此项目使用系统默认提示词。保存后，所有使用默认提示词的项目都会受影响。'
+    : '只读预览。此项目使用创建时保存的提示词，不受系统默认值变化影响。';
+  textarea.scrollTop = 0;
 }
 
 async function generateStep1Article() {

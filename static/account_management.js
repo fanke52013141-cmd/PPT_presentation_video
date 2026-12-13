@@ -118,28 +118,11 @@ function syncAccountPickerWidth() {
   if (menuStyle) widestName = Math.max(widestName, measureWidest(menuStyle));
   measure.remove();
 
-  // Shared width covers the wider of the two consumers. The menu needs the
-  // most chrome: identity icon (1.35rem) + gap (.55rem) + option padding
-  // (.55rem × 2) + option borders + menu padding (.32rem × 2) + menu borders
-  // ≈ 62px, so "icon + widest account name" dictates the overall width. The
-  // trigger only needs a chevron (~42px). The same custom property is used by
-  // both, so they always share one width.
+  // This is a sizing hint for the trigger, not a second menu width.
+  // The full switcher (including its actions) owns both outer edges.
   const switcher = trigger.closest('.account-switcher');
   const width = Math.ceil(widestName + 98); // Reserve the delete action even while hidden.
   switcher?.style.setProperty('--account-picker-width', `${width}px`);
-
-  // The estimate can drift from the real cascade (theme layers may add option
-  // borders, fallback fonts render wider), so correct against live layout
-  // when options are visible: grow once by the truncation deficit.
-  const menu = document.getElementById('account-picker-menu');
-  if (!menu || menu.hidden) return;
-  let deficit = 0;
-  menu.querySelectorAll('.account-picker-option-copy strong').forEach(strong => {
-    deficit = Math.max(deficit, strong.scrollWidth - strong.clientWidth);
-  });
-  if (deficit > 0) {
-    switcher?.style.setProperty('--account-picker-width', `${width + deficit + 2}px`);
-  }
 }
 
 function toggleAccountPicker() {
@@ -148,10 +131,13 @@ function toggleAccountPicker() {
   if (!menu || !trigger) return;
   const willOpen = menu.hidden;
   if (willOpen) {
-    // Unhide before rendering so syncAccountPickerWidth can measure the real
-    // option layout and self-correct the shared width within the same frame.
     menu.hidden = false;
     renderAccountPicker();
+    // Scroll only the menu, not the header or the underlying library.
+    const current = menu.querySelector('.account-picker-option[aria-selected="true"]')?.closest('.account-picker-row');
+    if (current && menu.scrollHeight > menu.clientHeight) {
+      menu.scrollTop = Math.max(0, current.offsetTop - Math.max(8, (menu.clientHeight - current.offsetHeight) / 2));
+    }
   }
   menu.hidden = !willOpen;
   trigger.setAttribute('aria-expanded', String(willOpen));

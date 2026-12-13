@@ -43,7 +43,10 @@ async function main() {
       const ok = json => route.fulfill({ json });
       if (method === 'GET') {
         if (pathname === '/api/courses/tree') return ok({ courses: [course], standalone_projects: standalone });
-        if (pathname === '/api/accounts') return ok({ accounts: [{ id: 'default' }] });
+        if (pathname === '/api/accounts') return ok({ accounts: [
+          ...Array.from({ length: 16 }, (_, i) => ({ id: 'fixture-' + i, name: '长账号名称'.repeat(4) + i })),
+          { id: 'default' },
+        ] });
         if (pathname === '/api/accounts/current') return ok({ account: { id: 'default' } });
         if (pathname === '/api/creation-configs' && packages) return packages(route);
         return ok({ success: true, items: [], packages: [], settings: {}, images: [] });
@@ -71,9 +74,27 @@ async function main() {
     await by('.home-library-new-video-card').waitFor();
 
     await by('#account-picker-trigger').click();
+    const accountList = by('#account-picker-menu');
+    const menuBox = await accountList.boundingBox();
+    const selectedBox = await by('.account-picker-option[aria-selected="true"]').boundingBox();
+    assert.ok(menuBox.height <= 320 && menuBox.y + menuBox.height < page.viewportSize().height);
+    assert.ok(selectedBox.y >= menuBox.y && selectedBox.y + selectedBox.height <= menuBox.y + menuBox.height);
+    assert.ok(await accountList.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth));
     await press('Escape');
     assert.equal(await by('#account-picker-menu').isVisible(), false);
     assert.ok(await focused('#account-picker-trigger'));
+
+    const exportButton = by('#btn-config-export');
+    assert.equal((await exportButton.innerText()).trim(), '配置导出');
+    assert.equal(await page.locator('.home-config-export-badge').count(), 0);
+    await exportButton.hover();
+    await by('#config-export-warning').waitFor();
+    assert.match(await by('#config-export-warning').innerText(), /密钥/);
+    await exportButton.click();
+    await by('#modal-confirm').waitFor();
+    assert.match(await by('#confirm-message').innerText(), /密钥/);
+    await by('#btn-confirm-no').click();
+    assert.ok(!writes.includes('/api/config/export-with-secrets-zip'), 'cancelling must not request the archive');
 
     const openAgent = () => by('#btn-open-agent').click();
     await openAgent();

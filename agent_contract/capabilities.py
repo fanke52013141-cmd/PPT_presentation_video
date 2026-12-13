@@ -96,7 +96,7 @@ _DOMAIN_CAPABILITIES = (
 
 CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
-        id="project.state", version="1.1", behavior_version="5", status=CapabilityStatus.stable,
+        id="project.state", version="1.1", behavior_version="6", status=CapabilityStatus.stable,
         description="Observe eight visible steps, source-owned checks, annotation decision, optional presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.",
         request_model=BaseModel, response_model=ProjectStateResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/state",
@@ -351,7 +351,7 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="video.render",
-        version="2.2", behavior_version="13",
+        version="2.2", behavior_version="14",
         status=CapabilityStatus.stable,
         description="Start a full-length rendering job pinned to the current project inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
         request_model=VideoRenderRequest,

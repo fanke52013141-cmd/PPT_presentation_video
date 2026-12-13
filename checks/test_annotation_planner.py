@@ -84,6 +84,20 @@ def _run(planner, tmp_path, **kwargs):
     )
 
 
+def test_planner_records_selected_duplicate_occurrence(tmp_path):
+    store, _ = _store()
+    planner, _ = _planner(store, {"suggestions": [{
+        "beat_id": BEATS[0]["beat_id"], "range": [5, 10], "quote": "9月30日",
+        "target_candidate_ids": [candidate["token_id"] for candidate in CANDIDATES], "style": "ellipse",
+    }]})
+    beats = [{**BEATS[0], "spoken_text": "9月30日9月30日截止"}]
+    items, _, issues = planner.plan_slide(
+        str(tmp_path), "slide_001", beats, CANDIDATES, None, emphasis="moderate",
+        image_hash="a" * 64, narration_hash="b" * 64, now_iso="t0",
+    )
+    assert not issues and items[0].anchor.occurrence == 2
+
+
 def test_valid_suggestion_becomes_ai_item(tmp_path):
     store, _io = _store()
     planner, calls = _planner(store, {

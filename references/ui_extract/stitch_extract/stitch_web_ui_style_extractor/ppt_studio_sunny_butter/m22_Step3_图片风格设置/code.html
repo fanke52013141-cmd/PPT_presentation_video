@@ -1,0 +1,250 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PPT Studio — Step3 图片风格设置</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="dbb1d1e6804b726d===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#F5C518',
+        'brand-cyan': '#FFE066',
+        'brand-blue': '#F5C518',
+        'success': '#2F7A4D',
+        'warning': '#D97706',
+        'light-primary': '#946200',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#FFE066',
+        'light-on-primary-container': '#1E1E1C',
+        'light-secondary': '#666660',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#F7F7F3',
+        'light-on-secondary-container': '#1E1E1C',
+        'light-tertiary': '#2F7A4D',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFF6CC',
+        'light-on-tertiary-container': '#1E1E1C',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#FFFFFF',
+        'light-on-background': '#1E1E1C',
+        'light-surface': '#FCFCF9',
+        'light-surface-dim': '#E8E7E0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F7F7F3',
+        'light-surface-container': '#FDFBF3',
+        'light-surface-container-high': '#EAEAE3',
+        'light-surface-container-highest': '#E2E2DA',
+        'light-on-surface': '#1E1E1C',
+        'light-surface-variant': '#FFF6CC',
+        'light-on-surface-variant': '#666660',
+        'light-outline': '#8C8C84',
+        'light-outline-variant': '#E8E7E0',
+        'light-inverse-surface': '#1E1E1C',
+        'light-inverse-on-surface': '#FFFFFF',
+        'light-inverse-primary': '#FFE066',
+        'dark-primary': '#94CCFF',
+        'dark-on-primary': '#003352',
+        'dark-primary-container': '#0369A1',
+        'dark-on-primary-container': '#CBE4FF',
+        'dark-secondary': '#BEC6E0',
+        'dark-on-secondary': '#283044',
+        'dark-secondary-container': '#3F465C',
+        'dark-on-secondary-container': '#ADB4CE',
+        'dark-tertiary': '#62DF7D',
+        'dark-on-tertiary': '#003914',
+        'dark-tertiary-container': '#1CA64D',
+        'dark-on-tertiary-container': '#00270C',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#101415',
+        'dark-on-background': '#E0E3E5',
+        'dark-surface': '#101415',
+        'dark-surface-dim': '#101415',
+        'dark-surface-bright': '#363A3B',
+        'dark-surface-container-lowest': '#0B0F10',
+        'dark-surface-container-low': '#191C1E',
+        'dark-surface-container': '#1D2022',
+        'dark-surface-container-high': '#272A2C',
+        'dark-surface-container-highest': '#323537',
+        'dark-on-surface': '#E0E3E5',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#E0E3E5',
+        'dark-inverse-on-surface': '#1E293B',
+        'dark-inverse-primary': '#006399',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"DM Sans"', 'sans-serif'],
+        'headline': ['"DM Sans"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-rounded, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface-dim text-light-on-surface font-body antialiased">
+  <div class="min-h-screen flex items-center justify-center p-gutter-lg">
+    <section role="dialog" aria-modal="true" aria-labelledby="img-style-title" class="w-full max-w-5xl bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-sm flex flex-col overflow-hidden">
+      <header class="px-gutter-lg py-gutter-md border-b border-light-outline-variant bg-light-surface-container-lowest flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm">
+          <h1 id="img-style-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">图片风格设置</h1>
+          <button type="button" class="px-gutter-sm py-gutter-xs rounded border border-light-primary text-light-primary font-label text-label-sm"><span data-design-text-token="label-sm">预览图 Prompt</span></button>
+          <button type="button" aria-label="说明" class="inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-primary transition-colors"><svg class="w-4 h-4" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5"></circle><path d="M7.8 7.8a2.2 2.2 0 0 1 4.2.9c0 1.4-2 1.8-2 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path><circle cx="10" cy="14.2" r="0.9" fill="currentColor"></circle></svg></button>
+        </div>
+        <button type="button" aria-label="关闭" class="w-9 h-9 rounded border border-light-outline-variant text-light-on-surface-variant hover:border-light-primary hover:bg-light-tertiary-container hover:text-light-primary flex items-center justify-center shrink-0 transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-title-md" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <div class="px-gutter-lg pt-gutter-sm border-b border-light-outline-variant flex items-center gap-gutter-md">
+        <button type="button" class="pb-gutter-sm border-b-2 border-light-primary text-light-primary font-label text-label-md"><span data-design-text-token="label-md">使用模板</span></button>
+        <button type="button" class="pb-gutter-sm border-b-2 border-transparent text-light-on-surface-variant font-label text-label-md"><span data-design-text-token="label-md">手写 System Content</span></button>
+        <button type="button" class="pb-gutter-sm border-b-2 border-transparent text-light-on-surface-variant font-label text-label-md"><span data-design-text-token="label-md">图片反推</span></button>
+      </div>
+
+      <div class="p-gutter-lg grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg">
+        <div class="lg:col-span-5 flex flex-col gap-gutter-sm">
+          <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">选择模板</span>
+          <select aria-label="模板分类" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm">
+            <option>手绘风格</option>
+            <option>科普小清新</option>
+          </select>
+
+          <div class="flex flex-col gap-gutter-sm">
+            <div class="rounded-md border border-light-primary bg-light-tertiary-container p-gutter-sm flex items-center justify-between gap-gutter-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">手绘风格 · 系统锁定</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">风格指引 + 2 张参考图</span>
+              </div>
+              <span class="material-symbols-rounded text-title-md text-light-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+            </div>
+
+            <div class="rounded-md border border-light-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">科普小清新风格</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">风格指引 + 1 张参考图</span>
+              </div>
+              <span class="w-4 h-4 rounded-full border border-light-outline" aria-hidden="true"></span>
+            </div>
+
+            <div class="rounded-md border border-light-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-sm">
+              <div class="flex flex-col">
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">政务教学风</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">风格指引 + 1 张参考图</span>
+              </div>
+              <span class="w-4 h-4 rounded-full border border-light-outline" aria-hidden="true"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 flex flex-col gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="style-sys-content" data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">System Content</label>
+            <textarea id="style-sys-content" rows="5" class="w-full px-gutter-md py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface">图片风格（只描述视觉语言，不重复生产规则）：
+- 整体风格：温暖极简、手绘线稿、清爽、亲和、低门槛、解释型、轻科普。
+- 图像语言：warm_minimal_handdrawn_line_art。</textarea>
+          </div>
+
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">效果预览</span>
+            <div class="flex items-center gap-gutter-sm">
+              <button type="button" class="px-gutter-sm py-gutter-xs rounded border border-light-outline-variant font-label text-label-sm"><span data-design-text-token="label-sm">应用模板</span></button>
+              <button type="button" class="px-gutter-md py-gutter-xs rounded font-label text-label-sm bg-light-primary-container text-light-on-primary-container rounded-full"><span data-design-text-token="label-sm">生成 3 张预览图</span></button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-gutter-sm">
+            <div class="aspect-video rounded overflow-hidden border border-light-outline-variant"><img src="assets/img_01.jpg" alt="预览图 1" class="w-full h-full object-cover" data-stitch-original-src="453e372afc2d432d===../../images/slide_rain_garden.jpg"></div>
+            <div class="aspect-video rounded overflow-hidden border border-light-outline-variant"><img src="assets/img_02.jpg" alt="预览图 2" class="w-full h-full object-cover" data-stitch-original-src="a13c7fd50991e1a1===../../images/slide_digital_news.jpg"></div>
+            <div class="aspect-video rounded border border-dashed border-light-outline-variant bg-light-surface-container-low flex items-center justify-center p-gutter-xs text-center">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">16:9 横图效果预览等待生成</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="px-gutter-lg py-gutter-md border-t border-light-outline-variant flex items-center justify-between gap-gutter-sm">
+        <button type="button" class="px-gutter-md py-gutter-sm rounded border border-light-outline-variant font-label text-label-sm"><span data-design-text-token="label-sm">保存为模板</span></button>
+        <div class="flex items-center gap-gutter-sm">
+          <button type="button" class="px-gutter-md py-gutter-sm rounded border border-light-outline-variant font-label text-label-sm"><span data-design-text-token="label-sm">取消</span></button>
+          <button type="button" class="px-gutter-lg py-gutter-sm rounded-full bg-light-primary-container text-light-on-primary-container font-label text-label-sm"><span data-design-text-token="label-sm">应用到本次生成</span></button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
+</body></html>

@@ -208,14 +208,16 @@
     modal.className = 'modal-overlay';
     modal.style.display = 'none';
     modal.innerHTML = `
-      <div class="modal-content one-click-modal">
+      <div class="modal-content one-click-modal" role="dialog" aria-modal="true" aria-labelledby="one-click-title">
         <div class="prompt-title-row">
-          <h3 class="highlight-title">一键生成视频</h3>
-          <button id="btn-one-click-close-icon" class="icon-button" type="button" aria-label="关闭">×</button>
+          <h3 id="one-click-title" class="highlight-title">一键生成视频</h3>
+          <button id="btn-one-click-close-icon" class="icon-button" type="button" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
         </div>
+        <div class="one-click-body">
         <div id="one-click-status" class="one-click-status-line">尚未读取状态。</div>
         <div id="one-click-stages" class="one-click-stage-list"></div>
-        <div class="one-click-toolbar">
+        </div>
+        <div class="one-click-toolbar modal-actions">
           <button id="btn-one-click-start" class="success" type="button">智能继续</button>
           <button id="btn-one-click-restart" class="secondary" type="button">从头重跑</button>
           <button id="btn-one-click-pause" class="secondary" type="button" hidden>暂停生成</button>
@@ -245,7 +247,7 @@
     button.id = 'btn-one-click-generate';
     button.className = 'success';
     button.type = 'button';
-    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L14.2 8.8L21 11L14.2 13.2L12 20L9.8 13.2L3 11L9.8 8.8L12 2Z"></path><path d="M19 17L19.8 19.2L22 20L19.8 20.8L19 23L18.2 20.8L16 20L18.2 19.2L19 17Z" opacity="0.8"></path></svg><span>一键生成视频</span>';
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 10-12h-7l1-8z"></path></svg><span>一键生成视频</span>';
     button.addEventListener('click', () => openModal().catch(error => toast(`打开失败：${error.message}`, 6000)));
     entry.appendChild(button);
     sidebar.appendChild(entry);

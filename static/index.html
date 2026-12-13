@@ -8,29 +8,32 @@
   <link rel="apple-touch-icon" href="favicon.svg?v=20260929.1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Liu+Jian+Mao+Cao&family=Long+Cang&family=LXGW+Marker+Gothic&family=LXGW+WenKai+TC:wght@300;400;700&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@300;400;500;600;700;800&family=Noto+Sans+TC:wght@300;400;500;600;700;800&family=Noto+Serif+SC:wght@300;400;500;600;700;800&family=Noto+Serif+TC:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700&family=ZCOOL+KuaiLe&family=ZCOOL+QingKe+HuangYou&family=ZCOOL+XiaoWei&family=Zhi+Mang+Xing&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261107.1">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Liu+Jian+Mao+Cao&family=Long+Cang&family=LXGW+Marker+Gothic&family=LXGW+WenKai+TC:wght@300;400;700&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@300;400;500;600;700;800&family=Noto+Sans+TC:wght@300;400;500;600;700;800&family=Noto+Serif+SC:wght@300;400;500;600;700;800&family=Noto+Serif+TC:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700&family=ZCOOL+KuaiLe&family=ZCOOL+QingKe+HuangYou&family=ZCOOL+XiaoWei&family=Zhi+Mang+Xing&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=20261213.29">
   <!-- Stitch screen contract: the supplied page code is the visual source of truth. -->
-  <link rel="stylesheet" href="stitch.css?v=20261106.1">
+  <link rel="stylesheet" href="stitch.css?v=20261213.29">
   <!-- 勾画标注工作区(可选步骤 10)作用域样式,置于既有层之后,仅覆盖新面板。 -->
-  <link rel="stylesheet" href="annotations.css?v=20261021.1">
-  <link rel="stylesheet" href="workspace_content.css?v=20261006.5">
+  <link rel="stylesheet" href="annotations.css?v=20261213.29">
+  <link rel="stylesheet" href="workspace_content.css?v=20261212.1">
+  <link rel="stylesheet" href="sunny_butter.css?v=20261213.31">
 </head>
 <body>
 
   <!-- 顶部导航栏 -->
   <header class="app-header">
-    <div class="logo">
+    <a class="logo" href="/" aria-label="PPT Studio 首页">
       <div class="logo-icon">
-        <img src="assets/logo.svg?v=20260929.1" alt="PPT Studio Logo" class="logo-mark">
+        <img src="assets/logo.svg?v=20261212.1" alt="PPT Studio Logo" class="logo-mark">
       </div>
       <span>PPT Studio</span>
-    </div>
+    </a>
     <div class="header-divider" aria-hidden="true"></div>
-    <div id="project-info-header" style="display: none; font-weight: bold; font-size: 1.15rem; align-items: center; gap: 0.8rem;">
-      当前项目: <span id="current-project-name" style="color: var(--ink-color);">--</span>
+    <div id="project-info-header" style="display: none;" aria-label="当前项目">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18V6h6l2 2h9v3M3 18l4-7h15l-3 7z"/></svg>
+      <span id="current-project-name">--</span>
     </div>
-    <div style="display: flex; gap: 1rem; align-items: center;">
+    <div class="app-header-actions">
       <div class="account-switcher">
         <button id="account-picker-trigger" class="account-picker" type="button" aria-controls="account-picker-menu" aria-expanded="false" aria-label="切换创作账号">
           <span id="account-picker-name">默认创作账号</span>
@@ -38,12 +41,12 @@
         </button>
         <div id="account-picker-menu" class="account-picker-menu" role="group" aria-label="创作账号列表" hidden></div>
         <select id="current-account-select" class="account-select-native" aria-label="当前创作账号" tabindex="-1"></select>
-        <button id="btn-create-account" class="secondary" type="button" title="创建创作账号">＋</button>
-        <button id="btn-edit-current-account" class="secondary account-edit-action" type="button" title="修改当前创作账号" aria-label="修改当前创作账号">✎</button>
+        <button id="btn-create-account" class="secondary" type="button" aria-label="创建创作账号"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="btn-edit-current-account" class="secondary account-edit-action" type="button" aria-label="修改当前创作账号"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 20 4.5-1 11-11-3.5-3.5-11 11L4 20Zm10-13 3.5 3.5"/></svg></button>
       </div>
-      <button id="btn-open-creation-config-management" class="secondary header-config-action" type="button">创作配置</button>
-      <button id="btn-open-model-management" class="secondary header-config-action" type="button">模型设置</button>
-      <button id="btn-open-agent" class="secondary header-config-action" type="button">Agent 对接</button>
+      <button id="btn-open-creation-config-management" class="secondary header-config-action" type="button"><span class="sb-icon" aria-hidden="true">tune</span>创作配置</button>
+      <button id="btn-open-model-management" class="secondary header-config-action" type="button"><span class="sb-icon" aria-hidden="true">hub</span>模型设置</button>
+      <button id="btn-open-agent" class="secondary header-config-action" type="button"><span class="sb-icon" aria-hidden="true">smart_toy</span>Agent 对接</button>
       <button id="btn-open-settings" style="display:none;">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
         系统设置
@@ -56,7 +59,7 @@
       </div>
       <button id="btn-back-home" class="secondary header-action header-return-home" hidden type="button">
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 0 0 1 1h3m10-11l2 2m-2-2v10a1 1 0 0 1-1 1h-3m-6 0a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v4a1 1 0 0 0 1 1m-6 0h6"></path></svg>
-        返回首页
+        首页
       </button>
     </div>
   </header>
@@ -232,22 +235,7 @@
                 <button id="step2-btn-visual-prompt" class="secondary">
                   可视化 Prompt
                 </button>
-                <label class="step2-layout-mode-control" title="经典 PPT：标题 + 规整分栏/卡片/网格；开放画布：启用 12 种信息图结构蓝图">
-                  <select id="step2-layout-mode-select" class="step2-layout-mode-select" aria-label="版式模式">
-                    <option value="classic_ppt">经典 PPT</option>
-                    <option value="open_canvas">开放画布</option>
-                  </select>
-                </label>
-                <label id="step2-layout-density-control" class="step2-layout-mode-control" title="标准密度：每页 2–5 个清爽模块；高密度全景：每页支持 6–13 个复杂信息图元素" hidden>
-                  <select id="step2-layout-density-select" class="step2-layout-mode-select" aria-label="画面密度">
-                    <option value="standard">标准密度</option>
-                    <option value="dense">高密度全景</option>
-                  </select>
-                </label>
-                <label class="step2-title-toggle" title="开启后每页生成顶部主标题并保留标题隔离带；关闭后释放顶部空间">
-                  <input id="step2-slide-title-enabled" type="checkbox" checked>
-                  <span>画面主标题</span>
-                </label>
+                <button id="step2-btn-settings" type="button" class="secondary" aria-haspopup="dialog">分镜设置</button>
                 <span class="workflow-titlebar-divider" aria-hidden="true"></span>
                 <button id="step2-btn-save" class="secondary" style="display: none;">
                   批量删除
@@ -377,6 +365,7 @@
         <div id="step-panel-5" class="step-panel" style="display: none;">
           <div class="step5-mask-header workflow-header workflow-header--stacked">
             <h2 class="highlight-title workflow-title">AI Mask 标注</h2>
+            <h2 id="step5-fullscreen-title" class="workflow-title" hidden>AI Mask 全屏标注</h2>
             <span id="step5-task-status" hidden></span>
             <div class="step5-toolbar workflow-toolbar">
               <span class="workflow-titlebar-divider" aria-hidden="true"></span>
@@ -422,17 +411,6 @@
                   <canvas id="step5-canvas" width="1920" height="1080"></canvas>
                 </div>
                 <div id="step5-tool-cursor" class="step5-tool-cursor" aria-hidden="true"></div>
-                <div id="step5-smart-bar" class="step5-smart-bar" hidden>
-                  <span id="step5-smart-count" class="step5-smart-count">正点 0 · 负点 0</span>
-                  <input id="step5-smart-concept" class="step5-smart-concept" type="text" maxlength="120" placeholder="可选概念词（SAM 3.1，如 blue icon）" aria-label="SAM 3.1 概念提示词">
-                  <div class="step5-smart-actions">
-                    <button id="step5-smart-box-mode" type="button" class="secondary" title="在画面上按住拖拽框选目标区域">框选模式</button>
-                    <button id="step5-smart-negative" type="button" class="secondary">负点模式</button>
-                    <button id="step5-smart-clear" type="button" class="secondary">清空</button>
-                    <button id="step5-smart-generate" type="button" class="primary">生成选区</button>
-                    <button id="step5-smart-cancel" type="button" class="secondary">取消</button>
-                  </div>
-                </div>
               </div>
               <div id="step5-narration-panel" class="step5-narration-panel"></div>
             </div>
@@ -453,6 +431,18 @@
               </div>
             </div>
           </div>
+          <dialog id="step5-smart-bar" class="step5-smart-bar" aria-labelledby="step5-smart-title">
+            <h3 id="step5-smart-title" class="step5-smart-title" tabindex="-1" autofocus>智能选区</h3>
+            <span id="step5-smart-count" class="step5-smart-count">保留点 0 · 排除点 0</span>
+            <input id="step5-smart-concept" class="step5-smart-concept" type="text" maxlength="120" placeholder="可选：要选中的对象" aria-label="SAM 3.1 概念提示词">
+            <div class="step5-smart-actions">
+              <button id="step5-smart-box-mode" type="button" class="secondary" title="在画面上按住拖拽框选目标区域">拖拽框选</button>
+              <button id="step5-smart-negative" type="button" class="secondary">标记排除点</button>
+              <button id="step5-smart-clear" type="button" class="secondary">清空</button>
+              <button id="step5-smart-generate" type="button" class="primary">生成选区</button>
+              <button id="step5-smart-cancel" type="button" class="secondary">取消</button>
+            </div>
+          </dialog>
           <span id="step5-draft-status" class="step5-draft-floating" role="status" aria-live="polite"></span>
         </div>
 
@@ -519,16 +509,12 @@
             </div>
 
             <div id="annotation-workspace-body" style="display:none;">
-              <ol class="annotation-flow" aria-label="勾画操作流程">
-                <li data-annotation-phase="1"><span class="annotation-flow-number">1</span><div><strong>AI 自动勾画</strong><small>识别文字 · 选择重点 · 匹配语音</small></div></li>
-                <li data-annotation-phase="2"><span class="annotation-flow-number">2</span><div><strong>检查画面与语音</strong><small>选中勾画调整，播放预览检查时机</small></div></li>
-                <li data-annotation-phase="3"><span class="annotation-flow-number">3</span><div><strong>确认本页</strong><small>保存结果，再切换下一页</small></div></li>
-              </ol>
               <div id="annotation-thumb-strip" class="annotation-thumb-strip"></div>
               <div class="annotation-columns">
                 <div class="annotation-canvas-pane card">
-                  <div class="annotation-pane-title annotation-pane-title-row"><span>画面</span><small>点击勾画结果，查看对应位置</small></div>
+                  <div class="annotation-canvas-header">
                   <div class="annotation-canvas-toolbar annotation-operation-toolbar">
+                    <span class="annotation-canvas-title">原图</span>
                     <button id="annotation-btn-detect" class="secondary compact-action-btn" type="button">识别文字</button>
                     <button id="annotation-btn-align" class="secondary compact-action-btn" type="button">定位音频文字</button>
 
@@ -536,21 +522,23 @@
                     <button id="annotation-btn-redo" class="secondary compact-action-btn" type="button">重做</button>
                     <button id="annotation-btn-preview" class="secondary compact-action-btn" type="button">同步预览</button>
                   </div>
+                  <small>点击勾画结果，查看对应位置</small>
+                  </div>
                   <div class="annotation-canvas-frame" id="annotation-canvas-frame">
                     <img id="annotation-canvas-image" alt="页面图">
                     <svg id="annotation-canvas-overlay" class="annotation-canvas-overlay" xmlns="http://www.w3.org/2000/svg"></svg>
                     <div id="annotation-region-ghost" class="annotation-region-ghost" style="display:none;"></div>
                   </div>
-                  <section class="annotation-manual-tools" aria-labelledby="annotation-manual-title"><h3 id="annotation-manual-title" class="annotation-expanded-title">手动调整勾画</h3><p class="annotation-manual-hint">新增勾画：先在右侧关联讲稿，再框选区域或自由绘制。修改已有勾画：先点右侧对应条目。</p><div class="annotation-canvas-toolbar annotation-drawing-toolbar">
+                  <section class="annotation-manual-tools" aria-labelledby="annotation-manual-title"><h3 id="annotation-manual-title" class="annotation-expanded-title">手动调整勾画</h3><p class="annotation-manual-hint">先选音频区间，再框选或自由绘制。</p><div class="annotation-canvas-toolbar annotation-drawing-toolbar">
                     <button id="annotation-btn-select" class="secondary compact-action-btn" type="button">选择/编辑</button>
                     <button id="annotation-btn-region" class="secondary compact-action-btn" type="button">框选区域</button>
                     <button id="annotation-btn-freehand" class="secondary compact-action-btn" type="button">自由画笔</button>
                     <button id="annotation-btn-finish-freehand" class="secondary compact-action-btn" type="button" hidden>完成绘制</button>
                     <label class="annotation-tool-style">新标注样式
                       <select id="annotation-new-style">
-                        <option value="ellipse">手写圈</option>
+                        <option value="ellipse" selected>手写圈</option>
                         <option value="underline">横线</option>
-                        <option value="highlighter" selected>荧光笔</option>
+                        <option value="highlighter">荧光笔</option>
                       </select>
                     </label>
                     <label class="annotation-tool-style">AI 重点密度
@@ -563,7 +551,15 @@
                   </div></section>
 
                 </div>
-                <div class="annotation-review-column"><div class="annotation-list-pane card">
+                <div class="annotation-review-column">
+                  <section class="card" id="annotation-range">
+                    <strong>本页音频</strong>
+                    <audio controls preload="metadata" aria-label="本页完整旁白"></audio>
+                    <label>起点（秒）<input type="number" min="0" step="0.01" value="0"></label>
+                    <label>持续（秒）<input type="number" min="0.2" max="120" step="0.1" value="2"></label>
+                    <button type="button" class="secondary">用当前播放位置</button>
+                    <button type="button" class="secondary">试听区间</button>
+                  </section><div class="annotation-list-pane card">
                   <div class="annotation-pane-title annotation-pane-title-row">
                     <span>勾画结果</span><small id="annotation-result-count"></small>
                   </div>
@@ -574,12 +570,12 @@
                   <div id="annotation-item-editor" class="annotation-item-editor" style="display:none;"></div>
                   <div class="annotation-confirm-row"><span id="annotation-confirm-hint">检查预览后确认当前页</span><button id="annotation-btn-confirm-page" class="success compact-action-btn" type="button" disabled>确认本页</button></div>
                 </div>
-                <section class="annotation-narration-pane card" aria-labelledby="annotation-link-title"><h3 id="annotation-link-title" class="annotation-expanded-title">手动关联讲稿与文字</h3><p class="annotation-manual-hint">先选讲稿中的词句，再点画面文字或框选区域。</p>
+                <details class="annotation-narration-pane card" aria-labelledby="annotation-link-title"><summary id="annotation-link-title">手动关联讲稿与文字</summary><p class="annotation-manual-hint">先选讲稿中的词句，再点画面文字或框选区域。</p>
                   <div class="annotation-pane-title">本页讲稿</div>
                   <div id="annotation-narration-beats" class="annotation-narration-beats"></div>
                   <div class="annotation-pane-title" style="margin-top:0.8rem;">文字候选</div>
                   <div id="annotation-candidates" class="annotation-candidates"></div>
-                </section>
+                </details>
                 </div>
               </div>
             </div>
@@ -596,7 +592,7 @@
             </div>
           </div>
                     <!-- ==================== 数字人讲解 ==================== -->
-          <div id="digital-human-panel" class="dh-panel card soft-outline" style="margin-top: 1.5rem;">
+          <div id="digital-human-panel" class="dh-panel card soft-outline">
             <div class="dh-panel-header">
               <div class="dh-panel-title">
                 <h3 style="margin: 0;">数字人配置</h3>
@@ -611,7 +607,7 @@
             <div id="dh-panel-body" class="dh-panel-body" style="display: none;">
               <div class="dh-settings-title">参数设置</div>
               <div class="dh-grid">
-                <div class="dh-field">
+                <div class="dh-field dh-source-card">
                   <div class="dh-field-label">① 数字人生成方式</div>
                   <div class="dh-mode-toggle">
                     <button type="button" id="dh-tab-comfyui" class="dh-tab-btn dh-tab-active" style="flex:1;">实拍底片对口型</button>
@@ -630,7 +626,6 @@
                       <option value="accurate">高清（20 步）</option>
                       <option value="detailed">细致（30 步，生成较慢）</option>
                     </select>
-                    <p class="dh-drag-hint">建议使用正面、嘴部清晰的自然讲话视频。细致档耗时较长，建议先生成短片预览，按 PPT 右下角小窗效果选择。使用第 5 步确认的旁白对口型。</p>
                     <button id="dh-btn-generate-all" class="success" style="width:100%; margin-top:0.8rem;">生成整段讲师视频</button>
                   </div>
                   <!-- 导入视频模式面板 -->
@@ -653,17 +648,20 @@
                   </div>
                   <div id="dh-slide-status" class="dh-slide-status"></div>
                 </div>
-                <div class="dh-field">
-                  <div class="dh-field-label">② 框选与缩放</div>
-                  <div class="dh-shape-toggle">
-                    <button type="button" data-dh-shape="circle" class="dh-shape-active">圆形</button>
-                    <button type="button" data-dh-shape="rect">矩形</button>
+                <div class="dh-field dh-preview-card">
+                  <div class="dh-preview-heading">
+                    <div class="dh-field-label">② 剪辑预览与画框</div>
+                    <div class="dh-shape-toggle">
+                      <button type="button" data-dh-shape="circle" class="dh-shape-active">圆形</button>
+                      <button type="button" data-dh-shape="rect">矩形</button>
+                    </div>
                   </div>
                   <div id="dh-video-ref-box" class="dh-video-ref-box" style="display:none;">
                     <img id="dh-video-ref" alt="完整视频第一帧参考">
                     <span class="dh-video-ref-label">完整视频第一帧（参考缩放与位置）</span>
                   </div>
                   <div id="dh-circle-canvas" class="dh-circle-canvas">
+                    <img id="dh-preview-slide" alt="成片预览底图" hidden>
                     <div id="dh-circle-layer" class="dh-circle-layer">
                       <video id="dh-preview-video" muted loop playsinline></video>
                     </div>
@@ -671,7 +669,7 @@
                   </div>
                   <div class="dh-drag-hint" style="margin-top:0.4rem;">框内拖动=平移视频 · 框外拖动=移动位置 · 左上角手柄=调整大小</div>
                 </div>
-                <div class="dh-field">
+                <div class="dh-field dh-position-card">
                   <div class="dh-field-label">③ 位置与缩放精调</div>
                   <div class="dh-lock-row">
                     <button type="button" id="dh-btn-lock" class="dh-lock-btn">固定当前布局</button>
@@ -681,36 +679,33 @@
                     <div class="dh-slider-row">
                       <span class="dh-slider-label">框位置 X</span>
                       <input type="range" id="dh-slider-cx" min="0" max="1" step="0.01" value="0.92">
-                      <span class="dh-slider-value" id="dh-val-cx">0.92</span>
+                      <input class="dh-slider-value" id="dh-val-cx" type="number" aria-label="框位置 X" value="0.92">
                     </div>
                     <div class="dh-slider-row">
                       <span class="dh-slider-label">框位置 Y</span>
                       <input type="range" id="dh-slider-cy" min="0" max="1" step="0.01" value="0.92">
-                      <span class="dh-slider-value" id="dh-val-cy">0.92</span>
+                      <input class="dh-slider-value" id="dh-val-cy" type="number" aria-label="框位置 Y" value="0.92">
                     </div>
                     <div class="dh-slider-row">
                       <span class="dh-slider-label">框大小</span>
                       <input type="range" id="dh-slider-r" min="0.06" max="0.6" step="0.01" value="0.10">
-                      <span class="dh-slider-value" id="dh-val-r">0.10</span>
+                      <input class="dh-slider-value" id="dh-val-r" type="number" aria-label="框大小" value="0.10">
                     </div>
                     <div class="dh-slider-row">
                       <span class="dh-slider-label">视频缩放</span>
                       <input type="range" id="dh-slider-zoom" min="0.5" max="4" step="0.05" value="0.65">
-                      <span class="dh-slider-value" id="dh-val-zoom">65%</span>
+                      <input class="dh-slider-value" id="dh-val-zoom" type="number" aria-label="视频缩放百分比" value="65">
                     </div>
                     <div class="dh-slider-row">
                       <span class="dh-slider-label">视频偏移 X</span>
                       <input type="range" id="dh-slider-ox" min="0" max="1" step="0.01" value="0.65">
-                      <span class="dh-slider-value" id="dh-val-ox">0.65</span>
+                      <input class="dh-slider-value" id="dh-val-ox" type="number" aria-label="视频偏移 X" value="0.65">
                     </div>
                     <div class="dh-slider-row">
                       <span class="dh-slider-label">视频偏移 Y</span>
                       <input type="range" id="dh-slider-oy" min="0" max="1" step="0.01" value="0.75">
-                      <span class="dh-slider-value" id="dh-val-oy">0.75</span>
+                      <input class="dh-slider-value" id="dh-val-oy" type="number" aria-label="视频偏移 Y" value="0.75">
                     </div>
-                  </div>
-                  <div class="dh-circle-info" id="dh-circle-info">
-                    圆框直径 <span id="dh-info-diameter">—</span> px · 中心 (<span id="dh-info-px">—</span>, <span id="dh-info-py">—</span>) px
                   </div>
                   <button id="dh-btn-save" class="secondary" style="width:100%; margin-top:0.8rem;">保存设置</button>
                   <div id="dh-generate-status" class="dh-slide-status"></div>
@@ -733,12 +728,6 @@
               <span id="step8-pptx-readiness" class="step8-readiness" aria-live="polite"></span>
             </div>
             <div class="step8-header-actions workflow-toolbar">
-              <button id="step8-btn-download-srt" class="secondary compact-action-btn" type="button" disabled title="仅在点击后下载字幕文件">
-                下载字幕 SRT
-              </button>
-              <button id="step8-btn-pptx" class="secondary compact-action-btn" type="button">
-                生成 PPTX
-              </button>
               <button id="step8-btn-render" class="secondary compact-action-btn" type="button">生成 MP4
               </button>
             </div>
@@ -755,9 +744,12 @@
             <span id="step8-loading-text">视频渲染中...</span>
           </div>
 
-          <div id="step8-digital-human-status" class="card soft-outline" style="margin: 1rem 0; padding: 0.9rem 1rem;" aria-live="polite">
-            <strong>数字人讲解</strong>
-            <p id="step8-digital-human-message" class="config-editor-note" style="margin: 0.35rem 0 0;">正在读取数字人状态...</p>
+          <div id="step8-digital-human-status" class="card soft-outline" aria-live="polite">
+            <div class="step8-digital-human-copy">
+              <strong>数字人讲解</strong>
+              <p id="step8-digital-human-message" class="config-editor-note">正在读取数字人状态...</p>
+            </div>
+            <button id="step8-btn-open-digital-human" class="secondary" type="button">前往配置</button>
           </div>
 
           <div id="step8-pptx-loading" class="step-inline-loading" style="display: none;">
@@ -765,20 +757,29 @@
             <span id="step8-pptx-loading-text">PPTX 生成中...</span>
           </div>
 
-          <div id="step8-result-box" class="step-plain-section" style="display: none;">
-            <h3 style="margin-bottom: 0.4rem;">视频输出</h3>
+          <section id="step8-result-box" aria-label="视频输出" style="display: none;">
             <div id="step8-video-list" class="step8-video-list"></div>
-          </div>
+          </section>
 
-          <div id="step8-pptx-result-box" class="step-plain-section step8-pptx-section" style="display: none;">
+          <section id="step8-pptx-result-box" class="step8-export-section" aria-labelledby="step8-pptx-title">
             <div class="step8-section-heading">
               <div>
-                <h3>PPTX 导出记录</h3>
-                <p>每页使用当前已确认的完整 Slide 图片，按分镜顺序生成 16:9 演示文稿。</p>
+                <h3 id="step8-pptx-title">演示文稿 (.PPTX)</h3>
+                <p>按分镜顺序导出已确认的幻灯片图片。</p>
               </div>
+              <button id="step8-btn-pptx" class="secondary compact-action-btn" type="button">生成 PPTX</button>
             </div>
-            <div id="step8-pptx-list" class="step8-pptx-list"></div>
-          </div>
+            <div id="step8-pptx-list" class="step8-pptx-list" hidden></div>
+          </section>
+          <section class="step8-export-section" aria-labelledby="step8-srt-title">
+            <div class="step8-section-heading">
+              <div>
+                <h3 id="step8-srt-title">字幕文件 (.SRT)</h3>
+                <p>导出已生成的字幕时间轴和文本。</p>
+              </div>
+              <button id="step8-btn-download-srt" class="secondary compact-action-btn" type="button" disabled>下载字幕 SRT</button>
+            </div>
+          </section>
         </div>
 
       </section>
@@ -1122,14 +1123,13 @@
 
   <!-- Modal: 创作配置 -->
   <div id="modal-creation-config-management" class="modal-overlay" style="display: none;">
-    <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="creation-config-management-title" style="max-width: 1280px; width:min(1280px, calc(100vw - 32px));">
-      <div class="config-editor-scroll">
+    <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="creation-config-management-title">
         <div class="prompt-title-row">
           <h3 id="creation-config-management-title" class="highlight-title">创作配置</h3>
-          <button id="btn-creation-config-management-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
+          <button id="btn-creation-config-management-close" class="icon-button" type="button" data-modal-close aria-label="关闭"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
         </div>
         <div id="creation-config-management-body" class="creation-config-management-body">
-          <section class="soft-outline cc-split-grid" style="padding:1rem; border-radius:12px;">
+          <section class="soft-outline cc-split-grid">
             <div class="cc-aside">
             <h4 style="margin-top:0;">创作配置包</h4>
             <section class="creation-config-existing-packages" aria-label="创作配置包">
@@ -1145,6 +1145,7 @@
               <button id="creation-config-tab-output" type="button" role="tab" aria-controls="creation-config-panel-output" aria-selected="false" tabindex="-1" data-creation-config-tab="output">输出与交付</button>
               <button id="creation-config-tab-prompts" type="button" role="tab" aria-controls="creation-config-panel-prompts" aria-selected="false" tabindex="-1" data-creation-config-tab="prompts">提示词工程</button>
             </nav>
+            <div id="creation-config-editor-scroll" class="creation-config-editor-scroll">
             <div id="creation-config-structured-editor" class="creation-config-structured-editor">
               <section id="creation-config-panel-models" class="creation-config-section" role="tabpanel" aria-labelledby="creation-config-tab-models" data-creation-config-panel="models">
                 <h5>模型关联</h5>
@@ -1171,9 +1172,9 @@
                 </div>
                 <div id="creation-config-image-style-cards" class="creation-config-image-style-cards" role="radiogroup" aria-label="选择图片风格"></div>
                 <div class="creation-config-policy-row" role="radiogroup" aria-label="参考图使用方式">
-                  <label class="creation-config-policy-card"><input type="radio" name="creation-config-reference-policy" value="required"><span><strong>必须使用</strong><small>参考图不足或模型不支持时停止生成</small></span></label>
-                  <label class="creation-config-policy-card"><input type="radio" name="creation-config-reference-policy" value="preferred" checked><span><strong>优先使用</strong><small>不可用时继续按风格提示词生成</small></span></label>
-                  <label class="creation-config-policy-card"><input type="radio" name="creation-config-reference-policy" value="text_only"><span><strong>仅提示词</strong><small>保留风格文字，不发送参考图片</small></span></label>
+                  <label class="creation-config-policy-card"><input type="radio" name="creation-config-reference-policy" value="required"><span><strong>必须使用</strong></span></label>
+                  <label class="creation-config-policy-card"><input type="radio" name="creation-config-reference-policy" value="preferred" checked><span><strong>优先使用</strong></span></label>
+                  <label class="creation-config-policy-card"><input type="radio" name="creation-config-reference-policy" value="text_only"><span><strong>仅提示词</strong></span></label>
                 </div>
                 <div class="creation-config-mode-selector" role="radiogroup" aria-label="生成模式">
                   <h6>生成模式</h6>
@@ -1184,22 +1185,22 @@
               <section id="creation-config-panel-output" class="creation-config-section creation-config-section--options" role="tabpanel" aria-labelledby="creation-config-tab-output" data-creation-config-panel="output">
                 <div class="creation-config-option-group creation-config-output-group">
                   <h5>输出设置</h5>
-                  <div class="creation-config-options-row creation-config-layout-mode-row" role="radiogroup" aria-label="版式模式" style="margin-bottom:8px;gap:14px;align-items:center;flex-wrap:wrap;">
-                    <span class="config-editor-note" style="margin:0;font-weight:600;">版式模式：</span>
+                  <div class="creation-config-options-row creation-config-layout-mode-row" role="radiogroup" aria-label="版式模式">
+                    <h6>版式模式</h6>
                     <label class="creation-config-check" title="经典标题 + 规整分栏/卡片/网格，不启用开放画布信息图蓝图">
                       <input name="creation-config-layout-mode" type="radio" value="classic_ppt" checked> 经典 PPT 模式
                     </label>
-                    <label class="creation-config-check" title="开放白纸画布 + 12 种信息图结构蓝图（可自由搭配手绘或扁平画风）">
-                      <input name="creation-config-layout-mode" type="radio" value="open_canvas"> 开放画布信息图（12 种蓝图）
+                    <label class="creation-config-check" title="开放白纸画布，可搭配手绘或扁平画风">
+                      <input name="creation-config-layout-mode" type="radio" value="open_canvas"> 开放画布信息图
                     </label>
                   </div>
-                  <div class="creation-config-options-row creation-config-layout-density-row" role="radiogroup" aria-label="画面密度" style="margin-bottom:8px;gap:14px;align-items:center;flex-wrap:wrap;">
-                    <span class="config-editor-note" style="margin:0;font-weight:600;">画面密度：</span>
+                  <div class="creation-config-options-row creation-config-layout-density-row" role="radiogroup" aria-label="画面密度">
+                    <h6>画面密度</h6>
                     <label class="creation-config-check" title="常规清爽节奏：单页 45–95 字、2–5 个独立模块">
                       <input name="creation-config-layout-density" type="radio" value="standard" checked> 标准（2–5 块）
                     </label>
-                    <label class="creation-config-check" title="高密度全景信息图：单页放宽至 90–220 字、支持 6–13 个独立节点与 12 套高密度骨架">
-                      <input name="creation-config-layout-density" type="radio" value="dense"> 高密度全景（6–13 块）
+                    <label class="creation-config-check" title="高密度全景信息图：单页放宽至 90–220 字、支持 6–13 个独立节点">
+                      <input name="creation-config-layout-density" type="radio" value="dense"> 高密度（6–13 块）
                     </label>
                   </div>
                   <div class="creation-config-options-row creation-config-output-options" aria-label="输出类型">
@@ -1208,13 +1209,6 @@
                     <label class="creation-config-check"><input id="creation-config-subtitle-enabled" type="checkbox"> 字幕</label>
                     <label class="creation-config-check" title="开启后每页生成顶部主标题；关闭后释放顶部空间（开放画布模式推荐关闭）"><input id="creation-config-slide-title-enabled" type="checkbox" checked> 页面主标题</label>
                     <label class="creation-config-check" title="未上传参考图时自动用首页作为风格锚点，保持整套视频画风统一"><input id="creation-config-auto-style-anchor" type="checkbox" checked> 首图风格锚定</label>
-                  </div>
-                  <div class="creation-config-options-row" style="margin-top:8px;gap:8px;align-items:center;flex-wrap:wrap;">
-                    <span class="config-editor-note" style="margin:0;">一键套用场景模板：</span>
-                    <button id="btn-creation-preset-ppt" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">标准 PPT 精讲</button>
-                    <button id="btn-creation-preset-whiteboard" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">白底手绘科普</button>
-                    <button id="btn-creation-preset-handdrawn-science" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">手绘科普信息图</button>
-                    <button id="btn-creation-preset-modern-infographic" class="secondary" type="button" style="padding:4px 10px;font-size:12px;">现代扁平信息图</button>
                   </div>
                 </div>
                 <div class="creation-config-option-group creation-config-subtitle-option">
@@ -1322,9 +1316,9 @@
                     </div>
                     <div>
                       <h6>音效与页间转场</h6>
-                      <div class="creation-config-options-row" style="gap:12px;align-items:center;">
+                      <div class="creation-config-effects">
                         <label class="creation-config-check"><input id="creation-config-sfx-enabled" type="checkbox" checked> 纸面笔触轻音效</label>
-                        <label>转场
+                        <label>
                           <select id="creation-config-transition-type" aria-label="页间转场方式">
                             <option value="crossfade" selected>柔和淡入淡出</option>
                             <option value="none">直接切换</option>
@@ -1360,6 +1354,7 @@
               <button id="btn-creation-config-load-json" class="secondary" type="button">从 JSON 载入</button>
             </details>
             </div>
+            </div>
             </section>
         </div>
         <div class="creation-config-package-actions">
@@ -1367,7 +1362,6 @@
               <button id="btn-prepare-save-creation-config-as" class="secondary" type="button">另存为新配置</button>
               <button id="btn-create-creation-config" class="success" type="button">保存当前修改</button>
             </div>
-      </div>
     </div>
   </div>
 
@@ -1378,12 +1372,14 @@
         <h3 id="creation-config-style-title" class="highlight-title">新建图片风格</h3>
         <button id="btn-creation-config-style-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
       </div>
-      <p class="config-editor-note">填写风格名称和创作提示词；可选上传 1–3 张参考图。创建后会自动选中这个风格。</p>
-      <label class="form-field">风格名称<input id="creation-config-style-name" type="text" maxlength="120" placeholder="例如：轻松教学风"></label>
-      <label class="form-field">风格说明（可选）<input id="creation-config-style-summary" type="text" maxlength="500" placeholder="例如：低饱和蓝绿、亲和信息图"></label>
-      <label class="form-field">图片风格提示词<textarea id="creation-config-style-system-content" rows="8" maxlength="30000" spellcheck="false" placeholder="描述配色、构图、材质、氛围、字体气质与需要避免的内容。"></textarea></label>
-      <label class="form-field">参考图（可选，最多 3 张）<input id="creation-config-style-reference-files" type="file" accept="image/*" multiple></label>
-      <div id="creation-config-style-reference-preview" class="creation-config-style-reference-preview" aria-live="polite"></div>
+      <div class="creation-config-style-body">
+        <p class="config-editor-note">填写风格名称和创作提示词；可选上传 1–3 张参考图。创建后会自动选中这个风格。</p>
+        <label class="form-field">风格名称<input id="creation-config-style-name" type="text" maxlength="120" placeholder="例如：轻松教学风"></label>
+        <label class="form-field">风格说明（可选）<input id="creation-config-style-summary" type="text" maxlength="500" placeholder="例如：低饱和蓝绿、亲和信息图"></label>
+        <label class="form-field">图片风格提示词<textarea id="creation-config-style-system-content" rows="6" maxlength="30000" spellcheck="false" placeholder="描述配色、构图、材质、氛围、字体气质与需要避免的内容。"></textarea></label>
+        <label class="form-field">参考图（可选，最多 3 张）<input id="creation-config-style-reference-files" type="file" accept="image/*" multiple></label>
+        <div id="creation-config-style-reference-preview" class="creation-config-style-reference-preview" aria-live="polite"></div>
+      </div>
       <div class="modal-actions">
         <button id="btn-creation-config-style-cancel" class="secondary" type="button">取消</button>
         <button id="btn-creation-config-style-submit" class="success" type="button">创建并选用</button>
@@ -1393,12 +1389,12 @@
 
   <!-- Modal: 模型设置。独立于创作配置，避免跨概念切换。 -->
   <div id="modal-model-management" class="modal-overlay" style="display: none;">
-    <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="model-management-title" style="max-width: 1080px; width:min(1080px, calc(100vw - 32px));">
+    <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="model-management-title">
+      <div class="prompt-title-row">
+        <h3 id="model-management-title" class="highlight-title">模型设置</h3>
+        <button id="btn-model-management-close-icon" class="icon-button" type="button" data-modal-close aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
+      </div>
       <div class="config-editor-scroll">
-        <div class="prompt-title-row">
-          <h3 id="model-management-title" class="highlight-title">模型设置</h3>
-          <button id="btn-model-management-close-icon" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
-        </div>
         <p id="model-management-status" class="config-editor-note" aria-live="polite"></p>
         <div class="mm-split">
         <section class="model-library-section">
@@ -1416,7 +1412,6 @@
                 <h4 id="model-setup-title">新增文本模型</h4>
                 <div id="model-test-editor-actions" aria-label="模型测试操作" hidden></div>
               </div>
-              <p id="model-setup-description">使用 OpenAI 或任意兼容 OpenAI Chat Completions 的服务。</p>
             </div>
           </div>
           <div class="model-setup-grid">
@@ -1459,11 +1454,10 @@
               <label>API Token<input id="model-form-minimax-token" type="password" maxlength="2000" autocomplete="off" placeholder="保存后不会再次显示"></label>
               <label>语音模型<input id="model-form-minimax-model" type="text" maxlength="160" value="speech-2.8-hd"></label>
               <label>音色 ID<input id="model-form-minimax-voice-id" type="text" maxlength="200" placeholder="例如：Chinese (Mandarin)_News_Anchor"></label>
-              <label>语速<input id="model-form-minimax-speed" type="number" min="0.5" max="2" step="0.05" value="1" aria-describedby="model-form-minimax-controls-help"></label>
-              <label>音量<input id="model-form-minimax-volume" type="number" min="0" max="10" step="0.1" value="1" aria-describedby="model-form-minimax-controls-help"></label>
-              <label>音调<input id="model-form-minimax-pitch" type="number" min="-12" max="12" step="1" value="0" aria-describedby="model-form-minimax-controls-help"></label>
+              <div class="model-minimax-tuning"><label>语速<input id="model-form-minimax-speed" type="number" min="0.5" max="2" step="0.05" value="1"></label>
+              <label>音量<input id="model-form-minimax-volume" type="number" min="0" max="10" step="0.1" value="1"></label>
+              <label>音调<input id="model-form-minimax-pitch" type="number" min="-12" max="12" step="1" value="0"></label></div>
             </div>
-            <p id="model-form-minimax-controls-help" class="config-editor-note">MiniMax 会在合成时使用语速、音量和音调；留在常用范围内可保持声音稳定。</p>
           </div>
           <div id="model-form-comfyui" class="model-provider-panel" hidden>
             <label>ComfyUI 服务地址<input id="model-form-comfyui-endpoint" type="url" maxlength="1000" value="http://127.0.0.1:8188"></label>
@@ -1491,22 +1485,27 @@
           <p id="model-setup-editing-status" class="config-editor-note" aria-live="polite" hidden></p>
         </section>
         </div>
-        <div class="model-setup-actions">
-            <button id="btn-save-model" class="success" type="button">保存文本模型</button>
-            <button id="btn-cancel-model-edit" class="secondary" type="button" hidden>取消编辑</button>
-        </div>
+      </div>
+      <div class="model-setup-actions">
+        <button id="btn-save-model" class="success" type="button">保存文本模型</button>
+        <button id="btn-cancel-model-edit" class="secondary" type="button" hidden>取消编辑</button>
       </div>
     </div>
   </div>
 
-  <!-- Modal: 通用确认对话框（2026-10-06 重设计：图标徽章 + 语义化主按钮） -->
+  <!-- Modal: 通用确认对话框 -->
   <div id="modal-confirm" class="modal-overlay" style="display: none;">
     <div class="modal-content confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-      <div class="confirm-modal-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+      <div class="confirm-modal-header">
+        <h3 id="confirm-title">操作确认</h3>
+        <button id="btn-confirm-close" class="icon-button" type="button" aria-label="关闭">×</button>
       </div>
-      <h3 id="confirm-title">操作确认</h3>
-      <p id="confirm-message"></p>
+      <div class="confirm-modal-body">
+        <div class="confirm-modal-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+        </div>
+        <p id="confirm-message"></p>
+      </div>
       <div class="confirm-modal-actions">
         <button id="btn-confirm-no" class="secondary" type="button">取消</button>
         <button id="btn-confirm-yes" type="button">确认</button>
@@ -1518,10 +1517,7 @@
     <div id="step3-editor" class="modal-content step3-ai-modal" role="dialog" aria-modal="true" aria-labelledby="step3-ai-title">
       <div class="step3-ai-header">
         <h3 id="step3-ai-title">AI 生成图片：<span id="step3-slide-id-label" hidden>--</span><span id="step3-slide-display-label"></span></h3>
-        <button id="step3-btn-close-editor" class="secondary step3-ai-close" type="button" data-modal-close>
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-          关闭
-        </button>
+        <button id="step3-btn-close-editor" class="icon-button step3-ai-close" type="button" data-modal-close aria-label="关闭">×</button>
       </div>
       <div class="step3-ai-layout">
         <section class="step3-ai-pane">
@@ -1529,7 +1525,7 @@
             <label class="step3-ai-label" for="step3-prompt-input">生图提示词 (Prompt)</label>
             <button class="prompt-help-button" type="button" data-prompt-help="step3-image" aria-label="查看图片生成 Prompt 的输入输出示例">?</button>
           </div>
-          <textarea id="step3-prompt-input" rows="14"></textarea>
+          <textarea id="step3-prompt-input" rows="7"></textarea>
           <button id="step3-btn-generate" class="success step3-ai-generate" type="button">
             <svg class="icon" viewBox="0 0 24 24"><path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 14.7255 3.09032 17.1962 4.85857 19C5.01445 19.1559 5.09238 19.3789 5.06456 19.5977C5.01915 19.9549 5 20.3197 5 20.69C5 21.4135 5.58654 22 6.31 22H12Z"></path><circle cx="7.5" cy="10.5" r="1.5" fill="currentColor"></circle><circle cx="11.5" cy="7.5" r="1.5" fill="currentColor"></circle><circle cx="16.5" cy="9.5" r="1.5" fill="currentColor"></circle><circle cx="15.5" cy="14.5" r="1.5" fill="currentColor"></circle></svg>
             立即 AI 生成
@@ -1674,10 +1670,14 @@
   </div>
 
   <div id="modal-step2-batch-import" class="modal-overlay" style="display: none;">
-    <div class="modal-content step2-batch-import-modal">
-      <button type="button" class="modal-corner-close" data-modal-close aria-label="关闭">×</button>
-      <h3 class="highlight-title">批量导入分镜</h3>
-      <p class="config-editor-note">下载模板包含填写说明和标准格式示例，可连同文章或演讲稿发给 Agent / AI。将 AI 输出保存为 UTF-8 的 TXT 后上传；导入文件只包含标准 JSON 数组，不含说明或代码围栏。narration 是整页完整演讲稿；segments 从中摘取片段，分别对应标题和正文画面。标题用 role: title；正文支持 text 文字和 picture 画面元素。</p>
+    <div class="modal-content step2-batch-import-modal" role="dialog" aria-modal="true" aria-labelledby="step2-batch-import-title">
+      <header class="modal-header-row step2-batch-import-header">
+        <div>
+          <h3 id="step2-batch-import-title" class="highlight-title">批量导入分镜</h3>
+          <p class="config-editor-note">下载模板包含填写说明和标准格式示例，可连同文章或演讲稿发给 Agent / AI。将 AI 输出保存为 UTF-8 的 TXT 后上传；导入文件只包含标准 JSON 数组，不含说明或代码围栏。narration 是整页完整演讲稿；segments 从中摘取片段，分别对应标题和正文画面。标题用 role: title；正文支持 text 文字和 picture 画面元素。</p>
+        </div>
+        <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
+      </header>
       <div class="step2-batch-import-actions">
         <button id="step2-batch-import-download" class="secondary" type="button">
           <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"></path></svg>
@@ -1798,7 +1798,7 @@
           <h3 class="highlight-title">字幕样式与位置</h3>
           <p class="config-editor-note">优先使用当前项目第一张 Slide；没有 Slide 时使用图片风格中的模板参考图。预览样式会直接进入最终视频。</p>
         </div>
-        <button id="btn-subtitle-settings-close" class="secondary" type="button" data-modal-close>关闭</button>
+        <button id="btn-subtitle-settings-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
       </div>
       <div class="subtitle-settings-layout">
         <div class="subtitle-preview-stage">
@@ -1876,7 +1876,7 @@
           <h3 class="highlight-title">统一动画设置</h3>
           <p class="config-editor-note">当前设置会同步到全部 Slide 的全部语块。预览使用当前页已经涂抹的 Mask。</p>
         </div>
-        <button id="btn-animation-settings-close" class="secondary" type="button" data-modal-close>关闭</button>
+        <button id="btn-animation-settings-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
       </div>
       <div class="subtitle-settings-layout">
         <div class="animation-preview-stage">
@@ -1910,45 +1910,71 @@
   <!-- 主业务 JavaScript 脚本 -->
   <script src="flow.js?v=20261009.9"></script>
   <script src="workflow_state.js?v=20260928.1"></script>
-  <script src="ui_foundation.js?v=20261006.18"></script>
+  <script src="ui_foundation.js?v=20261212.1"></script>
   <script src="api_client.js?v=20261005.1"></script>
   <script src="artifact_repair.js?v=20261005.1"></script>
   <script src="prompt_help.js?v=20261006.2"></script>
   <script src="settings.js?v=20260928.1"></script>
   <script src="projects.js?v=20260916.1"></script>
   <script src="model_connection_tests.js?v=20261009.3"></script>
-  <script src="creation_config_management.js?v=20261009.11"></script>
+  <script src="creation_config_management.js?v=20261213.4"></script>
   <script src="select_menus.js?v=20260906.1"></script>
-  <script src="courses.js?v=20261009.10"></script>
+  <script src="courses.js?v=20261212.3"></script>
   <script src="article.js?v=20261106.1"></script>
-  <script src="storyboard.js?v=20261016.1"></script>
+  <dialog id="storyboard-settings-modal" class="modal-content" aria-labelledby="storyboard-settings-title">
+    <form id="storyboard-settings-form">
+      <header class="prompt-title-row">
+        <h2 id="storyboard-settings-title">分镜设置</h2>
+        <button type="button" class="icon-button storyboard-settings-close" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="storyboard-settings-fields">
+        <fieldset><legend>版式模式</legend>
+          <label><input type="radio" name="mode" value="classic_ppt" checked>经典 PPT</label>
+          <label><input type="radio" name="mode" value="open_canvas">开放画布</label>
+        </fieldset>
+        <fieldset><legend>内容密度</legend>
+          <label><input type="radio" name="density" value="standard" checked>标准密度</label>
+          <label><input type="radio" name="density" value="dense">高密度</label>
+        </fieldset>
+        <fieldset><legend>全景画面是否需要主标题</legend>
+          <label><input type="radio" name="titleEnabled" value="yes" checked>是</label>
+          <label><input type="radio" name="titleEnabled" value="no">否</label>
+        </fieldset>
+      </div>
+      <footer class="modal-actions">
+        <button type="button" class="secondary storyboard-settings-close">取消</button>
+        <button type="submit" class="success">保存设置</button>
+      </footer>
+    </form>
+  </dialog>
+  <script src="storyboard.js?v=20261213.5"></script>
   <script src="storyboard_prompts.js?v=20261006.2"></script>
-  <script src="images.js?v=20261210.1"></script>
+  <script src="images.js?v=20261213.10"></script>
   <script src="image_prompts.js?v=20260801.1"></script>
   <script src="ip_character_manager.js?v=20261005.1"></script>
   <script src="mask_reveal.js?v=20260801.1"></script>
-  <script src="mask_workspace.js?v=20261006.17"></script>
-  <script src="mask_editor.js?v=20261006.1"></script>
+  <script src="mask_workspace.js?v=20261213.9"></script>
+  <script src="mask_editor.js?v=20261213.27"></script>
   <script src="subtitle_settings.js?v=20260801.1"></script>
-  <script src="narration_audio.js?v=20261006.17"></script>
+  <script src="narration_audio.js?v=20261213.22"></script>
   <script src="annotation_playback.js?v=20261019.1"></script>
   <script src="annotations_core.js?v=20261021.1"></script>
-  <script src="annotations_workspace.js?v=20261021.1"></script>
+  <script src="annotations_workspace.js?v=20261213.31"></script>
   <script src="annotation_audio_calibration.js?v=20261006.2"></script>
-  <script src="annotations_editor.js?v=20261021.1"></script>
+  <script src="annotations_editor.js?v=20261213.31"></script>
   <script src="annotation_preview.js?v=20261021.1"></script>
-  <script src="video_controls.js?v=20261010.1"></script>
-  <script src="output_render.js?v=20261009.6"></script>
-  <script src="account_management.js?v=20261009.4"></script>
-  <script src="workspace_navigation.js?v=20261006.BCD2"></script>
+  <script src="video_controls.js?v=20261213.22"></script>
+  <script src="output_render.js?v=20261213.17"></script>
+  <script src="account_management.js?v=20261213.4"></script>
+  <script src="workspace_navigation.js?v=20261213.31"></script>
   <script src="generation_controls.js?v=20261005.1"></script>
-  <script src="event_bindings.js?v=20261021.1"></script>
-  <script src="project_profile_extension.js?v=20261009.4"></script>
+  <script src="event_bindings.js?v=20261213.31"></script>
+  <script src="project_profile_extension.js?v=20261213.31"></script>
   <script src="storyboard_background_extension.js?v=20261006.6"></script>
   <script src="style_reference_manager_extension.js?v=20261005.1"></script>
   <script src="ai_mask_auto_state.js?v=20260809.1"></script>
-  <script src="digital_human_panel.js?v=20261006.17"></script>
-  <script src="ai_mask_extension.js?v=20261006.17"></script>
-  <script src="one_click_extension.js?v=20261006.17"></script>
+  <script src="digital_human_panel.js?v=20261213.22"></script>
+  <script src="ai_mask_extension.js?v=20261213.8"></script>
+  <script src="one_click_extension.js?v=20261213.24"></script>
 </body>
 </html>

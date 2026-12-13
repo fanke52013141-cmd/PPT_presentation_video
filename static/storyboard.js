@@ -108,21 +108,9 @@ function populateStep2DiagramLayoutSelect(catalog) {
   select.value = currentValue;
 }
 
-function syncStep2LayoutDensityControl(density, modeOverride) {
-  const resolved = density === 'dense' ? 'dense' : 'standard';
-  state.step2LayoutDensity = resolved;
-  const select = document.getElementById('step2-layout-density-select');
-  if (select) select.value = resolved;
-  const control = document.getElementById('step2-layout-density-control');
-  const effectiveMode = modeOverride || state.step2LayoutMode || 'classic_ppt';
-  if (control) control.hidden = effectiveMode !== 'open_canvas';
-}
-
 function syncStep2LayoutModeControl(mode, diagramLayouts, density) {
   const resolved = mode === 'open_canvas' ? 'open_canvas' : 'classic_ppt';
   state.step2LayoutMode = resolved;
-  const select = document.getElementById('step2-layout-mode-select');
-  if (select) select.value = resolved;
   if (Array.isArray(diagramLayouts) && diagramLayouts.length) {
     populateStep2DiagramLayoutSelect(diagramLayouts);
   } else if (!state.step2DiagramLayoutCatalog?.length) {
@@ -130,61 +118,7 @@ function syncStep2LayoutModeControl(mode, diagramLayouts, density) {
   }
   const field = document.getElementById('step2-diagram-layout-field');
   if (field) field.hidden = resolved !== 'open_canvas';
-  syncStep2LayoutDensityControl(density || state.step2LayoutDensity || 'standard', resolved);
-}
-
-async function changeStep2LayoutDensity(density) {
-  const projectId = step2CurrentProjectId();
-  const nextDensity = density === 'dense' ? 'dense' : 'standard';
-  const prevDensity = state.step2LayoutDensity || 'standard';
-  syncStep2LayoutDensityControl(nextDensity);
-  if (!projectId) return;
-  try {
-    const res = await API.put(`/api/projects/${projectId}/steps/3/visual-settings`, {
-      layout: { density: nextDensity },
-    });
-    syncStep2LayoutDensityControl(res?.layout?.density || nextDensity);
-    showToast(
-      nextDensity === 'dense'
-        ? '已开启高密度全景模式（单页支持 6–13 个复杂信息图元素，重新生成演讲稿与可视化后生效）'
-        : '已切换为标准密度（单页 2–5 个清爽模块，重新生成演讲稿与可视化后生效）',
-      'success',
-    );
-  } catch (err) {
-    syncStep2LayoutDensityControl(prevDensity);
-    showToast(err?.message || '更新画面密度失败', 'error');
-  }
-}
-
-async function changeStep2LayoutMode(mode) {
-  const projectId = step2CurrentProjectId();
-  const nextMode = mode === 'open_canvas' ? 'open_canvas' : 'classic_ppt';
-  const prevMode = state.step2LayoutMode || 'classic_ppt';
-  syncStep2LayoutModeControl(nextMode);
-  if (!projectId) return;
-  try {
-    const res = await API.put(`/api/projects/${projectId}/steps/3/visual-settings`, {
-      layout: { mode: nextMode },
-    });
-    syncStep2LayoutModeControl(res?.layout?.mode || nextMode, res?.diagram_layouts);
-    const activeSlide = state.slides?.[state.activeSlideIndex];
-    const blueprintSelect = document.getElementById('step2-slide-diagram-layout');
-    if (blueprintSelect && activeSlide) {
-      blueprintSelect.value = nextMode === 'open_canvas' ? String(activeSlide.diagram_layout || '') : '';
-    }
-    if (!isManualMode() && state.step2ScriptPlan?.slides?.length) {
-      renderStep2ScriptVisualStage(step2ActivePlanSlide());
-    }
-    showToast(
-      nextMode === 'open_canvas'
-        ? '已切换为开放画布模式（启用 12 种信息图蓝图，重新生成可视化或图片后生效）'
-        : '已切换为经典 PPT 模式（标题 + 规整分栏/卡片/网格，重新生成可视化或图片后生效）',
-      'success',
-    );
-  } catch (err) {
-    syncStep2LayoutModeControl(prevMode);
-    showToast(err?.message || '更新版式模式失败', 'error');
-  }
+  state.step2LayoutDensity = (density || state.step2LayoutDensity) === 'dense' ? 'dense' : 'standard';
 }
 
 function handleStep2DiagramLayoutChange(value) {
@@ -199,36 +133,56 @@ function handleStep2DiagramLayoutChange(value) {
 function syncStep2SlideTitleToggle(enabled) {
   const value = enabled !== false;
   state.step2SlideTitleEnabled = value;
-  const input = document.getElementById('step2-slide-title-enabled');
-  if (input) input.checked = value;
 }
 
-async function toggleStep2SlideTitleSetting(enabled) {
-  const projectId = step2CurrentProjectId();
-  const nextValue = Boolean(enabled);
-  syncStep2SlideTitleToggle(nextValue);
-  if (!projectId) return;
-  try {
-    const res = await API.put(`/api/projects/${projectId}/steps/3/visual-settings`, {
-      slide_title: { enabled: nextValue },
-    });
-    syncStep2SlideTitleToggle(res?.slide_title?.enabled !== false);
-    showToast(
-      nextValue
-        ? '已开启页面主标题（重新生成内容可视化与图片后生效）'
-        : '已关闭页面主标题（将释放顶部空间，重新生成内容可视化与图片后生效）',
-      'success',
-    );
-  } catch (err) {
-    syncStep2SlideTitleToggle(!nextValue);
-    showToast(err?.message || '更新页面主标题设置失败', 'error');
-  }
+function bindStoryboardSettings() {
+  const dialog = document.getElementById('storyboard-settings-modal');
+  const form = document.getElementById('storyboard-settings-form');
+  const save = form.querySelector('[type="submit"]');
+  document.getElementById('step2-btn-settings').addEventListener('click', () => {
+    form.elements.mode.value = state.step2LayoutMode || 'classic_ppt';
+    form.elements.density.value = state.step2LayoutDensity || 'standard';
+    form.elements.titleEnabled.value = state.step2SlideTitleEnabled === false ? 'no' : 'yes';
+    dialog.showModal();
+  });
+  dialog.querySelectorAll('.storyboard-settings-close').forEach(button => {
+    button.addEventListener('click', () => dialog.close());
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const projectId = step2CurrentProjectId();
+    if (!projectId || save.disabled) return;
+    const session = workspaceNavigationVersion;
+    const { mode, density, titleEnabled } = Object.fromEntries(new FormData(form));
+    save.disabled = true;
+    try {
+      const result = await API.put(`/api/projects/${projectId}/steps/3/visual-settings`, {
+        layout: { mode, density },
+        slide_title: { enabled: titleEnabled === 'yes' },
+      });
+      if (session !== workspaceNavigationVersion || projectId !== step2CurrentProjectId()) return;
+      syncStep2LayoutModeControl(result.layout.mode, result.diagram_layouts, result.layout.density);
+      syncStep2SlideTitleToggle(result.slide_title.enabled);
+      const slide = state.slides?.[state.activeSlideIndex];
+      const blueprint = document.getElementById('step2-slide-diagram-layout');
+      if (blueprint && slide) blueprint.value = result.layout.mode === 'open_canvas' ? String(slide.diagram_layout || '') : '';
+      if (!isManualMode() && state.step2ScriptPlan?.slides?.length) renderStep2ScriptVisualStage(step2ActivePlanSlide());
+      dialog.close();
+      showToast('已保存分镜设置', 'success');
+    } catch (error) {
+      if (session === workspaceNavigationVersion) showToast(error.message || '保存分镜设置失败', 'error');
+    } finally {
+      save.disabled = false;
+    }
+  });
 }
 
 async function loadStep2Data() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
+  const settingsButton = document.getElementById('step2-btn-settings');
+  settingsButton.disabled = true;
   state.step2ScriptPlan = null;
   // 重新载入意味着上一视图实例的在途生成不可能再回写本视图；丢弃悬挂的
   // “生成中”相位，任务状态改由服务端真实数据（产物是否过期）重新推导。
@@ -245,9 +199,11 @@ async function loadStep2Data() {
       visualSettings?.layout?.density || 'standard',
     );
   } catch (e) {
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     syncStep2SlideTitleToggle(true);
     syncStep2LayoutModeControl('classic_ppt', null, 'standard');
   }
+  settingsButton.disabled = false;
   try {
     const configRes = await API.get(`/api/projects/${projectId}/steps/2/rules`);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
@@ -475,12 +431,12 @@ function renderStep2ScriptReview() {
   list.innerHTML = `
     <article class="step2-script-slide" data-script-slide-index="${slideIndex}">
       <label class="step2-script-field step2-script-field--title">
-        <span>标题</span>
+        <span>页面标题</span>
         <input type="text" data-script-field="slide_title" aria-label="第 ${pageNumber} 页标题" value="${escHtml(planSlide.slide_title || '')}">
       </label>
       <div class="step2-script-field step2-script-field--narration">
         <div class="step2-script-field-head">
-          <label><span>演讲稿</span></label>
+          <label><span>演讲稿正文</span></label>
 
         </div>
         <textarea rows="1" data-script-field="narration" aria-label="第 ${pageNumber} 页演讲稿">${escHtml(planSlide.narration || '')}</textarea>

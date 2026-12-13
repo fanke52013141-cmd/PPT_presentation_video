@@ -1,0 +1,304 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PPT Studio — AI Mask 全屏标注</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="dbb1d1e6804b726d===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#F5C518',
+        'brand-cyan': '#FFE066',
+        'brand-blue': '#F5C518',
+        'success': '#2F7A4D',
+        'warning': '#D97706',
+        'light-primary': '#946200',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#FFE066',
+        'light-on-primary-container': '#1E1E1C',
+        'light-secondary': '#666660',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#F7F7F3',
+        'light-on-secondary-container': '#1E1E1C',
+        'light-tertiary': '#2F7A4D',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFF6CC',
+        'light-on-tertiary-container': '#1E1E1C',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#FFFFFF',
+        'light-on-background': '#1E1E1C',
+        'light-surface': '#FCFCF9',
+        'light-surface-dim': '#E8E7E0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F7F7F3',
+        'light-surface-container': '#FDFBF3',
+        'light-surface-container-high': '#EAEAE3',
+        'light-surface-container-highest': '#E2E2DA',
+        'light-on-surface': '#1E1E1C',
+        'light-surface-variant': '#FFF6CC',
+        'light-on-surface-variant': '#666660',
+        'light-outline': '#8C8C84',
+        'light-outline-variant': '#E8E7E0',
+        'light-inverse-surface': '#1E1E1C',
+        'light-inverse-on-surface': '#FFFFFF',
+        'light-inverse-primary': '#FFE066',
+        'dark-primary': '#94CCFF',
+        'dark-on-primary': '#003352',
+        'dark-primary-container': '#0369A1',
+        'dark-on-primary-container': '#CBE4FF',
+        'dark-secondary': '#BEC6E0',
+        'dark-on-secondary': '#283044',
+        'dark-secondary-container': '#3F465C',
+        'dark-on-secondary-container': '#ADB4CE',
+        'dark-tertiary': '#62DF7D',
+        'dark-on-tertiary': '#003914',
+        'dark-tertiary-container': '#1CA64D',
+        'dark-on-tertiary-container': '#00270C',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#101415',
+        'dark-on-background': '#E0E3E5',
+        'dark-surface': '#101415',
+        'dark-surface-dim': '#101415',
+        'dark-surface-bright': '#363A3B',
+        'dark-surface-container-lowest': '#0B0F10',
+        'dark-surface-container-low': '#191C1E',
+        'dark-surface-container': '#1D2022',
+        'dark-surface-container-high': '#272A2C',
+        'dark-surface-container-highest': '#323537',
+        'dark-on-surface': '#E0E3E5',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#E0E3E5',
+        'dark-inverse-on-surface': '#1E293B',
+        'dark-inverse-primary': '#006399',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"DM Sans"', 'sans-serif'],
+        'headline': ['"DM Sans"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-rounded, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-screen flex flex-col">
+
+    <!-- Minimal Fullscreen Top Bar -->
+    <header class="sticky top-0 z-30 bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-lg h-14 flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <span class="w-1 h-5 rounded-full bg-accent" aria-hidden="true"></span>
+        <h1 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">AI Mask 全屏标注 · 第 1 页</h1>
+        <span data-design-text-token="mono-sm" class="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm tabular-nums">slide_001</span>
+      </div>
+
+      <a href="../ai-mask-annotation/AiMaskAnnotation.html" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+        <span class="material-symbols-rounded text-title-sm" aria-hidden="true">fullscreen_exit</span>
+        <span data-design-text-token="label-sm">退出全屏</span>
+      </a>
+    </header>
+
+    <!-- Fullscreen Workspace: Canvas + AI Semantic Block Sidebar -->
+    <div class="flex-1 flex flex-col lg:flex-row">
+
+      <!-- Left/Center Interactive Mask Canvas -->
+      <main class="flex-1 p-gutter-lg flex flex-col gap-gutter-md justify-center bg-light-surface-container-low">
+        <div class="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-md shadow-sm">
+          <div class="relative aspect-video rounded-md overflow-hidden border border-light-outline-variant bg-light-surface-container">
+            <img src="assets/img_01.jpg" alt="第 1 页雨水花园全屏标注画布" class="w-full h-full object-cover" data-stitch-original-src="453e372afc2d432d===../../images/slide_rain_garden.jpg">
+
+            <!-- Mask Region 1: 绿色涂抹区 -->
+            <button type="button" onclick="selectMask(1)" id="mask-box-1" class="absolute top-3 left-10 right-10 h-14 rounded-[28px_42px_32px_36px] bg-light-tertiary/25 backdrop-blur-[0.5px] shadow-[0_0_0_2px_rgba(47,122,77,0.55)] flex items-start justify-start p-gutter-xs transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm" class="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-light-tertiary text-light-on-tertiary font-mono text-mono-sm shadow-sm">
+                <span class="w-2 h-2 rounded-full bg-white/90" aria-hidden="true"></span>
+                1 · 语块 1 · 涂抹区
+              </span>
+            </button>
+
+            <!-- Mask Region 2: 黄色涂抹区 -->
+            <button type="button" onclick="selectMask(2)" id="mask-box-2" class="absolute left-[12%] top-[24%] w-[48%] h-[44%] rounded-[44%_56%_52%_48%/48%_42%_58%_52%] bg-light-primary-container/35 backdrop-blur-[0.5px] shadow-[0_0_0_2px_rgba(245,197,24,0.85)] flex items-start justify-start p-gutter-sm transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm" class="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-light-primary-container text-light-on-primary-container font-mono text-mono-sm shadow-sm">
+                <span class="w-2 h-2 rounded-full bg-accent" aria-hidden="true"></span>
+                2 · 语块 2 · 涂抹区
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Bottom Beat Timeline Pills -->
+        <section aria-label="旁白节拍关联列表" class="flex flex-wrap items-center gap-gutter-sm">
+          <button type="button" onclick="selectMask(1)" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary/15 border border-light-tertiary text-light-on-surface font-body text-body-sm">
+            <span data-design-text-token="mono-sm" class="w-4 h-4 rounded-full bg-light-tertiary text-light-on-tertiary font-mono text-mono-sm flex items-center justify-center tabular-nums">1</span>
+            <span data-design-text-token="body-sm">先看雨水花园的收水起点。</span>
+          </button>
+          <button type="button" onclick="selectMask(2)" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-body text-body-sm hover:border-light-primary">
+            <span data-design-text-token="mono-sm" class="w-4 h-4 rounded-full bg-light-surface-container text-light-on-surface font-mono text-mono-sm flex items-center justify-center tabular-nums">2</span>
+            <span data-design-text-token="body-sm">雨滴下来先在屋顶聚集。</span>
+          </button>
+          <button type="button" onclick="selectMask(2)" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-body text-body-sm hover:border-light-primary">
+            <span data-design-text-token="mono-sm" class="w-4 h-4 rounded-full bg-light-surface-container text-light-on-surface font-mono text-mono-sm flex items-center justify-center tabular-nums">3</span>
+            <span data-design-text-token="body-sm">顺着排水槽流。</span>
+          </button>
+          <button type="button" onclick="selectMask(2)" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-body text-body-sm hover:border-light-primary">
+            <span data-design-text-token="mono-sm" class="w-4 h-4 rounded-full bg-light-surface-container text-light-on-surface font-mono text-mono-sm flex items-center justify-center tabular-nums">4</span>
+            <span data-design-text-token="body-sm">让雨水在植物根系中...</span>
+          </button>
+          <button type="button" onclick="selectMask(2)" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant font-body text-body-sm hover:border-light-primary">
+            <span data-design-text-token="mono-sm" class="w-4 h-4 rounded-full bg-light-surface-container text-light-on-surface font-mono text-mono-sm flex items-center justify-center tabular-nums">5</span>
+            <span data-design-text-token="body-sm">再由导流沟把水送去花园的低处。</span>
+          </button>
+        </section>
+      </main>
+
+      <!-- Right Sidebar: AI 语块关联 -->
+      <aside class="w-full lg:w-96 shrink-0 bg-light-surface-container-lowest border-t lg:border-t-0 lg:border-l border-light-outline-variant p-gutter-sm flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between pb-1.5 border-b border-light-surface-container">
+          <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">AI 语块关联</h2>
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change whitespace-nowrap">
+            <span class="material-symbols-rounded text-title-sm" aria-hidden="true">add</span>
+            <span data-design-text-token="label-sm">添加语块</span>
+          </button>
+        </div>
+
+        <!-- Block 1 (Full Green Header down to 90deg edge, compact card) -->
+        <article id="block-card-1" class="rounded-md border border-light-outline-variant bg-light-surface-container-lowest overflow-hidden flex flex-col shadow-sm">
+          <header class="px-2.5 py-1.5 bg-light-tertiary text-light-on-tertiary flex items-center justify-between gap-gutter-xs">
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-tertiary leading-none">语块 1</span>
+            <div class="flex items-center gap-1">
+              <button type="button" aria-label="画笔涂抹" title="画笔涂抹" class="p-0.5 text-light-on-tertiary/85 hover:text-light-on-tertiary transition-colors"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">brush</span></button>
+              <button type="button" aria-label="橡皮擦" title="橡皮擦" class="p-0.5 text-light-on-tertiary/85 hover:text-light-on-tertiary transition-colors"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">ink_eraser</span></button>
+              <button type="button" aria-label="删除语块" title="删除语块" class="p-0.5 text-light-on-tertiary/85 hover:text-light-on-tertiary transition-colors"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span></button>
+            </div>
+          </header>
+
+          <div class="px-2.5 py-2 flex flex-col gap-1">
+            <div class="flex flex-col gap-0.5">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant leading-tight">el_001-title-text</span>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface text-pretty leading-snug">主标题：画面中可见文字“雨水花园：从屋顶到花园低处”，位置为画面上方居中。</p>
+            </div>
+
+            <div class="rounded bg-light-surface-container-low border border-light-outline-variant px-2 py-1 flex flex-col gap-0.5">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant leading-tight">关联旁白</span>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface leading-snug">先看雨水花园的收水起点。</p>
+            </div>
+          </div>
+        </article>
+
+        <!-- Block 2 (Full Yellow Header down to 90deg edge, compact card) -->
+        <article id="block-card-2" class="rounded-md border border-light-outline-variant bg-light-surface-container-lowest overflow-hidden flex flex-col">
+          <header class="px-2.5 py-1.5 bg-light-primary-container text-light-on-primary-container flex items-center justify-between gap-gutter-xs">
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-primary-container leading-none">语块 2</span>
+            <div class="flex items-center gap-1">
+              <button type="button" aria-label="画笔涂抹" title="画笔涂抹" class="p-0.5 text-light-on-primary-container/80 hover:text-light-on-primary-container transition-colors"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">brush</span></button>
+              <button type="button" aria-label="橡皮擦" title="橡皮擦" class="p-0.5 text-light-on-primary-container/80 hover:text-light-on-primary-container transition-colors"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">ink_eraser</span></button>
+              <button type="button" aria-label="删除语块" title="删除语块" class="p-0.5 text-light-on-primary-container/80 hover:text-light-error transition-colors"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span></button>
+            </div>
+          </header>
+
+          <div class="px-2.5 py-2 flex flex-col gap-1">
+            <div class="flex flex-col gap-0.5">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant leading-tight">el_002-content_body-picture</span>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface text-pretty leading-snug">正文内容：屋顶水流顺排水槽流下，沿导流沟汇入花园低洼蓄水区域，展示完整雨水收集路径。</p>
+            </div>
+
+            <div class="rounded bg-light-surface-container-low border border-light-outline-variant px-2 py-1 flex flex-col gap-0.5">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant leading-tight">关联旁白</span>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface leading-snug">雨滴下来先在屋顶聚集，顺着排水槽流，让雨水在植物根系中下渗并送去花园低处。</p>
+            </div>
+          </div>
+        </article>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    function selectMask(id) {
+      const c1 = document.getElementById('block-card-1');
+      const c2 = document.getElementById('block-card-2');
+      if (id === 1) {
+        c1.classList.add('shadow-sm');
+        c2.classList.remove('shadow-sm');
+      } else {
+        c2.classList.add('shadow-sm');
+        c1.classList.remove('shadow-sm');
+      }
+    }
+  </script>
+
+
+</body></html>

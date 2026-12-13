@@ -1,0 +1,665 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PPT Studio — 视频库首页</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="dbb1d1e6804b726d===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#F5C518',
+        'brand-cyan': '#FFE066',
+        'brand-blue': '#F5C518',
+        'success': '#2F7A4D',
+        'warning': '#D97706',
+        'light-primary': '#946200',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#FFE066',
+        'light-on-primary-container': '#1E1E1C',
+        'light-secondary': '#666660',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#F7F7F3',
+        'light-on-secondary-container': '#1E1E1C',
+        'light-tertiary': '#2F7A4D',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFF6CC',
+        'light-on-tertiary-container': '#1E1E1C',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#FFFFFF',
+        'light-on-background': '#1E1E1C',
+        'light-surface': '#FCFCF9',
+        'light-surface-dim': '#E8E7E0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F7F7F3',
+        'light-surface-container': '#FDFBF3',
+        'light-surface-container-high': '#EAEAE3',
+        'light-surface-container-highest': '#E2E2DA',
+        'light-on-surface': '#1E1E1C',
+        'light-surface-variant': '#FFF6CC',
+        'light-on-surface-variant': '#666660',
+        'light-outline': '#8C8C84',
+        'light-outline-variant': '#E8E7E0',
+        'light-inverse-surface': '#1E1E1C',
+        'light-inverse-on-surface': '#FFFFFF',
+        'light-inverse-primary': '#FFE066',
+        'dark-primary': '#94CCFF',
+        'dark-on-primary': '#003352',
+        'dark-primary-container': '#0369A1',
+        'dark-on-primary-container': '#CBE4FF',
+        'dark-secondary': '#BEC6E0',
+        'dark-on-secondary': '#283044',
+        'dark-secondary-container': '#3F465C',
+        'dark-on-secondary-container': '#ADB4CE',
+        'dark-tertiary': '#62DF7D',
+        'dark-on-tertiary': '#003914',
+        'dark-tertiary-container': '#1CA64D',
+        'dark-on-tertiary-container': '#00270C',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#101415',
+        'dark-on-background': '#E0E3E5',
+        'dark-surface': '#101415',
+        'dark-surface-dim': '#101415',
+        'dark-surface-bright': '#363A3B',
+        'dark-surface-container-lowest': '#0B0F10',
+        'dark-surface-container-low': '#191C1E',
+        'dark-surface-container': '#1D2022',
+        'dark-surface-container-high': '#272A2C',
+        'dark-surface-container-highest': '#323537',
+        'dark-on-surface': '#E0E3E5',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#E0E3E5',
+        'dark-inverse-on-surface': '#1E293B',
+        'dark-inverse-primary': '#006399',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"DM Sans"', 'sans-serif'],
+        'headline': ['"DM Sans"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-rounded, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-screen flex flex-col">
+
+    <!-- Global Top Bar -->
+    <header class="sticky top-0 z-30 bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-lg h-14 flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-md">
+        <a href="#home" class="flex items-center gap-gutter-sm text-light-on-surface">
+          <svg class="w-7 h-5 shrink-0" viewBox="0 0 36 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+              <linearGradient id="ppt-infinity" x1="0" y1="10" x2="36" y2="10" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFE066"></stop>
+                <stop offset="50%" stop-color="#F5C518"></stop>
+                <stop offset="100%" stop-color="#E5A800"></stop>
+              </linearGradient>
+            </defs>
+            <path d="M9.5 4C5.9 4 3 6.7 3 10C3 13.3 5.9 16 9.5 16C13.8 16 16.5 10 18 10C19.5 10 22.2 4 26.5 4C30.1 4 33 6.7 33 10C33 13.3 30.1 16 26.5 16C22.2 16 19.5 10 18 10C16.5 10 13.8 4 9.5 4Z" stroke="url(#ppt-infinity)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <span data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">PPT Studio</span>
+        </a>
+      </div>
+
+      <div class="flex items-center gap-gutter-sm flex-wrap">
+        <!-- Account Switcher Pill -->
+        <div class="inline-flex items-center gap-gutter-xs bg-light-surface-container-low border border-light-outline-variant rounded-full px-gutter-sm py-gutter-xs">
+          <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="已连接" class="inline-block w-2 h-2 rounded-full bg-light-tertiary shrink-0"></span>
+          <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-xs text-light-on-surface font-label text-label-md">
+            <span data-design-text-token="label-md" class="leading-none">默认账号</span>
+            <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">expand_more</span>
+          </button>
+          <span class="w-px h-4 bg-light-outline-variant" aria-hidden="true"></span>
+          <button type="button" aria-label="添加账号" class="p-gutter-xs rounded-full text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-rounded text-title-sm" aria-hidden="true">add</span>
+          </button>
+          <button type="button" aria-label="编辑账号" class="p-gutter-xs rounded-full text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-rounded text-title-sm" aria-hidden="true">edit</span>
+          </button>
+        </div>
+
+        <span class="w-px h-5 bg-light-outline-variant hidden lg:inline-block" aria-hidden="true"></span>
+
+        <!-- Global Workspace Config Actions -->
+        <nav aria-label="全局设置" class="flex items-center gap-gutter-xs">
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">tune</span>
+            <span data-design-text-token="label-sm">创作配置</span>
+          </button>
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">hub</span>
+            <span data-design-text-token="label-sm">模型设置</span>
+          </button>
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">smart_toy</span>
+            <span data-design-text-token="label-sm">Agent 对接</span>
+          </button>
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">配置导出</span>
+          </button>
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">配置导入</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Body: Left Library Rail + Right Video Grid -->
+    <div class="flex-1 flex flex-col lg:flex-row">
+
+      <!-- Left Library Sidebar -->
+      <aside class="w-full lg:w-64 shrink-0 bg-light-surface-container-lowest border-b lg:border-b-0 lg:border-r border-light-outline-variant flex flex-col justify-between p-gutter-md gap-gutter-lg">
+        <div class="flex flex-col gap-gutter-lg">
+          <!-- Primary Library Filter with Action Menu -->
+          <div class="relative">
+            <div class="flex items-center justify-between px-gutter-sm py-gutter-sm rounded-md bg-light-tertiary-container border border-light-primary-container text-light-on-surface">
+              <a href="#all-videos" class="flex items-center gap-gutter-sm font-label text-label-lg flex-1 min-w-0">
+                <span class="w-7 h-7 rounded bg-light-primary-container/60 flex items-center justify-center shrink-0">
+                  <span class="material-symbols-rounded text-title-md text-light-on-surface" aria-hidden="true">grid_view</span>
+                </span>
+                <span data-design-text-token="label-lg" class="truncate">全部视频</span>
+              </a>
+              <button type="button" aria-label="全部视频操作菜单" aria-expanded="false" onclick="toggleSidebarMenu(&#39;menu-all-videos&#39;, event)" class="w-7 h-7 rounded bg-light-primary/10 hover:bg-light-primary/20 text-light-primary flex items-center justify-center shrink-0 transition-colors duration-state-change">
+                <span class="material-symbols-rounded text-title-sm" aria-hidden="true">more_horiz</span>
+              </button>
+            </div>
+
+            <!-- Dropdown Menu: 全部视频 -->
+            <div id="menu-all-videos" hidden role="menu" aria-label="全部视频操作" class="absolute right-0 top-full mt-1 w-40 bg-light-surface-container-lowest border border-light-outline-variant rounded-md shadow-md py-1 z-30">
+              <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">add_circle</span>
+                <span data-design-text-token="label-sm">新建视频</span>
+              </button>
+              <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">add</span>
+                <span data-design-text-token="label-sm">新建课程</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Course Systems Tree -->
+          <section class="flex flex-col gap-gutter-sm">
+            <div class="flex items-center justify-between px-gutter-xs">
+              <h2 data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">课程体系 (5)</h2>
+              <button type="button" aria-label="新建课程" class="p-gutter-xs rounded text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change">
+                <span class="material-symbols-rounded text-title-sm" aria-hidden="true">add</span>
+              </button>
+            </div>
+            <ul class="flex flex-col gap-gutter-xs">
+              <li class="relative rounded bg-light-surface-container-low border border-light-outline-variant p-gutter-sm flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between gap-gutter-xs">
+                  <span class="flex items-center gap-1.5 text-light-on-surface font-label text-label-md min-w-0">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant shrink-0" aria-hidden="true">expand_more</span>
+                    <span class="material-symbols-rounded text-title-sm text-light-primary shrink-0" aria-hidden="true">menu_book</span>
+                    <span data-design-text-token="label-md" class="truncate">生态与海绵城市</span>
+                  </span>
+                  <button type="button" aria-label="生态与海绵城市操作菜单" aria-expanded="false" onclick="toggleSidebarMenu(&#39;menu-course-1&#39;, event)" class="w-6 h-6 rounded hover:bg-light-surface-container text-light-primary flex items-center justify-center shrink-0">
+                    <span class="material-symbols-rounded text-title-sm" aria-hidden="true">more_horiz</span>
+                  </button>
+                </div>
+                <div class="pl-gutter-md flex items-center gap-gutter-xs text-light-on-surface-variant">
+                  <span class="material-symbols-rounded text-title-sm" aria-hidden="true">subdirectory_arrow_right</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">第 1 章 · 雨水花园</span>
+                </div>
+
+                <!-- Dropdown Menu: 课程操作 -->
+                <div id="menu-course-1" hidden role="menu" aria-label="课程操作" class="absolute right-0 top-9 w-40 bg-light-surface-container-lowest border border-light-outline-variant rounded-md shadow-md py-1 z-30">
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">add</span>
+                    <span data-design-text-token="label-sm">新建章节</span>
+                  </button>
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">add_circle</span>
+                    <span data-design-text-token="label-sm">新建视频</span>
+                  </button>
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">edit</span>
+                    <span data-design-text-token="label-sm">重命名</span>
+                  </button>
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-error hover:bg-light-error-container/40 font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span>
+                    <span data-design-text-token="label-sm">删除课程</span>
+                  </button>
+                </div>
+              </li>
+
+              <li class="relative px-gutter-sm py-gutter-xs rounded hover:bg-light-surface-container-low flex items-center justify-between text-light-on-surface-variant">
+                <span class="flex items-center gap-1.5 min-w-0">
+                  <span class="material-symbols-rounded text-title-sm shrink-0" aria-hidden="true">chevron_right</span>
+                  <span class="material-symbols-rounded text-title-sm text-light-primary shrink-0" aria-hidden="true">menu_book</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">AI 科普微课系列</span>
+                </span>
+                <button type="button" aria-label="AI 科普微课系列操作菜单" onclick="toggleSidebarMenu(&#39;menu-course-2&#39;, event)" class="w-6 h-6 rounded hover:bg-light-surface-container text-light-on-surface-variant flex items-center justify-center shrink-0">
+                  <span class="material-symbols-rounded text-title-sm" aria-hidden="true">more_horiz</span>
+                </button>
+                <div id="menu-course-2" hidden role="menu" aria-label="课程操作" class="absolute right-0 top-full mt-1 w-40 bg-light-surface-container-lowest border border-light-outline-variant rounded-md shadow-md py-1 z-30">
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">add</span>
+                    <span data-design-text-token="label-sm">新建章节</span>
+                  </button>
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">add_circle</span>
+                    <span data-design-text-token="label-sm">新建视频</span>
+                  </button>
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">edit</span>
+                    <span data-design-text-token="label-sm">重命名</span>
+                  </button>
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-error hover:bg-light-error-container/40 font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span>
+                    <span data-design-text-token="label-sm">删除课程</span>
+                  </button>
+                </div>
+              </li>
+
+              <li class="relative px-gutter-sm py-gutter-xs rounded hover:bg-light-surface-container-low flex items-center justify-between text-light-on-surface-variant">
+                <span class="flex items-center gap-1.5 min-w-0">
+                  <span class="material-symbols-rounded text-title-sm shrink-0" aria-hidden="true">chevron_right</span>
+                  <span class="material-symbols-rounded text-title-sm text-light-primary shrink-0" aria-hidden="true">menu_book</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">产品发布演示模板</span>
+                </span>
+                <button type="button" aria-label="产品发布演示模板操作菜单" onclick="toggleSidebarMenu(&#39;menu-course-3&#39;, event)" class="w-6 h-6 rounded hover:bg-light-surface-container text-light-on-surface-variant flex items-center justify-center shrink-0">
+                  <span class="material-symbols-rounded text-title-sm" aria-hidden="true">more_horiz</span>
+                </button>
+                <div id="menu-course-3" hidden role="menu" aria-label="课程操作" class="absolute right-0 top-full mt-1 w-40 bg-light-surface-container-lowest border border-light-outline-variant rounded-md shadow-md py-1 z-30">
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">add</span>
+                    <span data-design-text-token="label-sm">新建章节</span>
+                  </button>
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">add_circle</span>
+                    <span data-design-text-token="label-sm">新建视频</span>
+                  </button>
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-on-surface hover:bg-light-surface-container-low font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">edit</span>
+                    <span data-design-text-token="label-sm">重命名</span>
+                  </button>
+                  <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm text-left flex items-center gap-gutter-sm text-light-error hover:bg-light-error-container/40 font-label text-label-sm">
+                    <span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span>
+                    <span data-design-text-token="label-sm">删除课程</span>
+                  </button>
+                </div>
+              </li>
+            </ul>
+          </section>
+
+          <!-- Standalone Videos List -->
+          <section class="flex flex-col gap-gutter-sm">
+            <div class="flex items-center justify-between px-gutter-xs">
+              <h2 data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">独立视频 (78)</h2>
+              <button type="button" class="font-label text-label-sm text-light-primary hover:underline">
+                <span data-design-text-token="label-sm">批量管理</span>
+              </button>
+            </div>
+            <ul class="flex flex-col gap-gutter-xs">
+              <li>
+                <a href="#p1" class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded hover:bg-light-surface-container-low text-light-on-surface">
+                  <span class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm leading-none">数字人新闻播报测试</span>
+                </a>
+              </li>
+              <li>
+                <a href="#p2" class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low text-light-on-surface font-medium">
+                  <span class="w-1.5 h-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm leading-none">手绘课件预览：城市和雨水</span>
+                </a>
+              </li>
+              <li>
+                <a href="#p3" class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded hover:bg-light-surface-container-low text-light-on-surface-variant">
+                  <span class="w-1.5 h-1.5 rounded-full bg-light-outline-variant shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm leading-none">ai-mask-benchmark-11</span>
+                </a>
+              </li>
+              <li>
+                <a href="#p4" class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded hover:bg-light-surface-container-low text-light-on-surface-variant">
+                  <span class="w-1.5 h-1.5 rounded-full bg-light-outline-variant shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm leading-none">ai-mask-benchmark-10</span>
+                </a>
+              </li>
+              <li>
+                <a href="#p5" class="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded hover:bg-light-surface-container-low text-light-on-surface-variant">
+                  <span class="w-1.5 h-1.5 rounded-full bg-light-outline-variant shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm leading-none">ai-mask-benchmark-09</span>
+                </a>
+              </li>
+            </ul>
+          </section>
+        </div>
+
+        <!-- Pinned Sidebar Footer CTA -->
+        <div class="pt-gutter-md border-t border-light-outline-variant">
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded font-label text-label-lg transition-colors duration-state-change bg-light-primary-container text-light-on-primary-container rounded-full">
+            <span class="material-symbols-rounded text-title-md" aria-hidden="true">add_circle</span>
+            <span data-design-text-token="label-lg">新建视频</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Video Library Grid -->
+      <main class="flex-1 p-gutter-lg flex flex-col gap-gutter-lg">
+        <!-- Header & Search Row -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">全部视频</h1>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">80 个项目</span>
+          </div>
+
+          <div class="relative w-full sm:w-72">
+            <span class="material-symbols-rounded text-title-md text-light-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+            <input type="search" placeholder="搜索视频名称或标签" aria-label="搜索视频名称或标签" class="w-full pl-9 pr-gutter-md py-gutter-sm rounded bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface font-body text-body-sm placeholder:text-light-on-surface-variant focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+          </div>
+        </div>
+
+        <!-- Responsive Card Grid -->
+        <section aria-label="视频项目列表" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-gutter-md items-stretch">
+
+          <!-- Create New Video Card -->
+          <div role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="h-full min-h-44 bg-light-surface-container-low border border-dashed border-light-outline-variant rounded-md p-gutter-md flex flex-col items-center justify-center gap-gutter-sm hover:border-light-primary hover:bg-light-surface-variant/40 transition-colors duration-state-change cursor-pointer">
+            <span class="w-11 h-11 rounded-full bg-light-surface-container-lowest border border-light-outline-variant flex items-center justify-center text-light-primary">
+              <span class="material-symbols-rounded text-headline-md" aria-hidden="true">add</span>
+            </span>
+            <header class="text-center flex flex-col gap-gutter-xs">
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">新建视频</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">导入文章或输入话题创建</p>
+            </header>
+          </div>
+
+          <!-- Project Card 1: Digital Human News -->
+          <a href="#digital-news" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="group h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md overflow-hidden hover:border-light-primary hover:shadow-md transition-colors duration-state-change flex flex-col">
+            <div class="relative aspect-video bg-light-surface-container overflow-hidden">
+              <img src="assets/img_01.jpg" alt="数字人新闻播报测试封面" class="w-full h-full object-cover" data-stitch-original-src="a13c7fd50991e1a1===../../images/slide_digital_news.jpg">
+              <span class="absolute inset-0 bg-light-inverse-surface/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-state-change">
+                <span class="w-10 h-10 rounded-full bg-light-surface-container-lowest text-light-primary flex items-center justify-center shadow-sm">
+                  <span class="material-symbols-rounded text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+                </span>
+              </span>
+            </div>
+            <div class="px-3.5 py-2.5 flex flex-col gap-1.5">
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface group-hover:text-light-primary transition-colors duration-state-change truncate">数字人新闻播报测试</h3>
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between text-light-on-surface-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">进度</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums text-light-tertiary">5/7</span>
+                </div>
+                <div class="grid grid-cols-7 gap-gutter-xs" aria-hidden="true">
+                  <span class="h-1.5 rounded-full bg-light-tertiary"></span>
+                  <span class="h-1.5 rounded-full bg-light-tertiary"></span>
+                  <span class="h-1.5 rounded-full bg-light-tertiary"></span>
+                  <span class="h-1.5 rounded-full bg-light-tertiary"></span>
+                  <span class="h-1.5 rounded-full bg-light-tertiary"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                </div>
+              </div>
+            </div>
+          </a>
+
+          <!-- Project Card 2: Rain Garden -->
+          <a href="#rain-garden" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="group h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md overflow-hidden hover:border-light-primary hover:shadow-md transition-colors duration-state-change flex flex-col">
+            <div class="relative aspect-video bg-light-surface-container overflow-hidden">
+              <img src="assets/img_02.jpg" alt="手绘课件预览：城市和雨水封面" class="w-full h-full object-cover" data-stitch-original-src="453e372afc2d432d===../../images/slide_rain_garden.jpg">
+              <span class="absolute inset-0 bg-light-inverse-surface/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-state-change">
+                <span class="w-10 h-10 rounded-full bg-light-surface-container-lowest text-light-primary flex items-center justify-center shadow-sm">
+                  <span class="material-symbols-rounded text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+                </span>
+              </span>
+            </div>
+            <div class="px-3.5 py-2.5 flex flex-col gap-1.5">
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface group-hover:text-light-primary transition-colors duration-state-change truncate">手绘课件预览：城市和雨水</h3>
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between text-light-on-surface-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">进度</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums text-light-primary">5/7</span>
+                </div>
+                <div class="grid grid-cols-7 gap-gutter-xs" aria-hidden="true">
+                  <span class="h-1.5 rounded-full bg-accent"></span>
+                  <span class="h-1.5 rounded-full bg-accent"></span>
+                  <span class="h-1.5 rounded-full bg-accent"></span>
+                  <span class="h-1.5 rounded-full bg-accent"></span>
+                  <span class="h-1.5 rounded-full bg-accent"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                </div>
+              </div>
+            </div>
+          </a>
+
+          <!-- Project Card 3..8: Benchmark Cards -->
+          <a href="#b11" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="group h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md overflow-hidden hover:border-light-primary hover:shadow-md transition-colors duration-state-change flex flex-col">
+            <div class="aspect-video bg-light-surface-container-low flex items-center justify-center">
+              <span class="w-10 h-10 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant group-hover:text-light-primary flex items-center justify-center">
+                <span class="material-symbols-rounded text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+              </span>
+            </div>
+            <div class="px-3.5 py-2.5 flex flex-col gap-1.5">
+              <h3 data-design-text-token="title-md" class="font-mono text-title-md text-light-on-surface truncate">ai-mask-benchmark-11_halo_lines</h3>
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between text-light-on-surface-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">进度</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">0/7</span>
+                </div>
+                <div class="grid grid-cols-7 gap-gutter-xs" aria-hidden="true">
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                </div>
+              </div>
+            </div>
+          </a>
+
+          <a href="#b10" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="group h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md overflow-hidden hover:border-light-primary hover:shadow-md transition-colors duration-state-change flex flex-col">
+            <div class="aspect-video bg-light-surface-container-low flex items-center justify-center">
+              <span class="w-10 h-10 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant group-hover:text-light-primary flex items-center justify-center">
+                <span class="material-symbols-rounded text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+              </span>
+            </div>
+            <div class="px-3.5 py-2.5 flex flex-col gap-1.5">
+              <h3 data-design-text-token="title-md" class="font-mono text-title-md text-light-on-surface truncate">ai-mask-benchmark-10_dense_20</h3>
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between text-light-on-surface-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">进度</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">0/7</span>
+                </div>
+                <div class="grid grid-cols-7 gap-gutter-xs" aria-hidden="true">
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                </div>
+              </div>
+            </div>
+          </a>
+
+          <a href="#b09" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="group h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md overflow-hidden hover:border-light-primary hover:shadow-md transition-colors duration-state-change flex flex-col">
+            <div class="aspect-video bg-light-surface-container-low flex items-center justify-center">
+              <span class="w-10 h-10 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant group-hover:text-light-primary flex items-center justify-center">
+                <span class="material-symbols-rounded text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+              </span>
+            </div>
+            <div class="px-3.5 py-2.5 flex flex-col gap-1.5">
+              <h3 data-design-text-token="title-md" class="font-mono text-title-md text-light-on-surface truncate">ai-mask-benchmark-09_pale_nested</h3>
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between text-light-on-surface-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">进度</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">0/7</span>
+                </div>
+                <div class="grid grid-cols-7 gap-gutter-xs" aria-hidden="true">
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                </div>
+              </div>
+            </div>
+          </a>
+
+          <a href="#b08" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="group h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md overflow-hidden hover:border-light-primary hover:shadow-md transition-colors duration-state-change flex flex-col">
+            <div class="aspect-video bg-light-surface-container-low flex items-center justify-center">
+              <span class="w-10 h-10 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant group-hover:text-light-primary flex items-center justify-center">
+                <span class="material-symbols-rounded text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+              </span>
+            </div>
+            <div class="px-3.5 py-2.5 flex flex-col gap-1.5">
+              <h3 data-design-text-token="title-md" class="font-mono text-title-md text-light-on-surface truncate">ai-mask-benchmark-08_detached</h3>
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between text-light-on-surface-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">进度</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">0/7</span>
+                </div>
+                <div class="grid grid-cols-7 gap-gutter-xs" aria-hidden="true">
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                </div>
+              </div>
+            </div>
+          </a>
+
+          <a href="#b07" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="group h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md overflow-hidden hover:border-light-primary hover:shadow-md transition-colors duration-state-change flex flex-col">
+            <div class="aspect-video bg-light-surface-container-low flex items-center justify-center">
+              <span class="w-10 h-10 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant group-hover:text-light-primary flex items-center justify-center">
+                <span class="material-symbols-rounded text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+              </span>
+            </div>
+            <div class="px-3.5 py-2.5 flex flex-col gap-1.5">
+              <h3 data-design-text-token="title-md" class="font-mono text-title-md text-light-on-surface truncate">ai-mask-benchmark-07_nested</h3>
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between text-light-on-surface-variant">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm">进度</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">0/7</span>
+                </div>
+                <div class="grid grid-cols-7 gap-gutter-xs" aria-hidden="true">
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                  <span class="h-1.5 rounded-full bg-light-surface-container-high"></span>
+                </div>
+              </div>
+            </div>
+          </a>
+
+        </section>
+      </main>
+    </div>
+  </div>
+  <script>
+    function toggleSidebarMenu(menuId, event) {
+      if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      var target = document.getElementById(menuId);
+      if (!target) return;
+      var isHidden = target.classList.contains('hidden');
+      document.querySelectorAll('[data-sidebar-menu]').forEach(function (el) {
+        el.classList.add('hidden');
+      });
+      if (isHidden) {
+        target.classList.remove('hidden');
+      }
+    }
+
+    document.addEventListener('click', function (event) {
+      if (!event.target.closest('[data-sidebar-menu]') && !event.target.closest('[data-sidebar-menu-trigger]')) {
+        document.querySelectorAll('[data-sidebar-menu]').forEach(function (el) {
+          el.classList.add('hidden');
+        });
+      }
+    });
+  </script>
+
+
+</body></html>

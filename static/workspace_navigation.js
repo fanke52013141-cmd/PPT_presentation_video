@@ -144,6 +144,7 @@ async function enterWorkspace(projectId) {
 }
 
 async function exitWorkspace() {
+  document.querySelector('#annotation-range audio')?.pause();
   await flushProjectPendingEdits();
   ++workspaceNavigationVersion;
   resetProjectScopedAsyncUi();
@@ -207,7 +208,7 @@ async function toggleProjectAiMode() {
       }
       // 重新加载当前步骤以应用模式变化（如 Step 2 UI 切换）
       if (typeof navigateToStep === 'function' && state.currentProject) {
-        const visibleStep = resolveProjectVisibleStep(state.currentProject);
+        const visibleStep = normalizeVisibleStep(state.currentStep);
         await navigateToStep(visibleStep);
       }
     }
@@ -241,7 +242,7 @@ async function setProjectAiMode(mode) {
         window.__aiMaskResetAutoAttempted();
       }
       if (typeof navigateToStep === 'function' && state.currentProject) {
-        const visibleStep = resolveProjectVisibleStep(state.currentProject);
+        const visibleStep = normalizeVisibleStep(state.currentStep);
         await navigateToStep(visibleStep);
       }
     }
@@ -362,6 +363,7 @@ async function navigateToStep(step) {
     if (!document.getElementById(`step-panel-${fallback}`)) return;
     step = fallback;
   }
+  if (step !== 10) document.querySelector('#annotation-range audio')?.pause();
   state.currentStep = step;
   const modeButton = document.getElementById('btn-toggle-ai-mode');
   if (modeButton) modeButton.style.display = step === 2 ? 'inline-block' : 'none';

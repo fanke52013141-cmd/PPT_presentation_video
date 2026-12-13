@@ -443,12 +443,13 @@
     modal.className = 'modal-overlay';
     modal.style.display = 'none';
     modal.innerHTML = `
-      <div class="modal-content config-editor-modal" style="max-width:900px;width:min(900px,94vw)">
+      <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="ai-mask-settings-title" style="max-width:900px;width:min(900px,94vw)">
+        <header class="prompt-title-row">
+          <h3 id="ai-mask-settings-title" class="highlight-title">AI Mask 自动标注设置</h3>
+          <button class="prompt-help-button" type="button" data-prompt-help="ai-mask" aria-label="查看 AI Mask 的输入输出示例">?</button>
+          <button class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
+        </header>
         <div class="ai-mask-modal-scroll">
-          <div class="prompt-title-row">
-            <h3 class="highlight-title">AI Mask 自动标注设置</h3>
-            <button class="prompt-help-button" type="button" data-prompt-help="ai-mask" aria-label="查看 AI Mask 的输入输出示例">?</button>
-          </div>
           <p class="config-editor-note">支持 Top-down VLM 语义定位 + ComfyUI 原生 SAM 3.1 / SAM 2 / 纯 CPU 像素证据吸附自动级联。</p>
           <div id="ai-mask-engine-banner" class="ai-mask-engine-banner"></div>
           <div class="ai-mask-section-title"><h4 style="margin:0">引擎与 Mask 参数</h4><span class="config-editor-note" style="margin:0">悬停问号查看说明</span></div>

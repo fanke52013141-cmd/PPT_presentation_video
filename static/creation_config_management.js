@@ -32,9 +32,9 @@
     ['annotation_planning', '勾画重点识别'],
   ];
   const MODEL_BINDING_GROUPS = [
-    ['text', '文本模型', '文章、分镜、可视化、旁白、AI Mask 和勾画重点识别', 'text'],
-    ['image', '图片模型', '图片生成及需要图片理解的阶段', 'image'],
-    ['tts', '语音模型', '旁白语音合成', 'tts'],
+    ['text', '文本模型', 'text'],
+    ['image', '图片模型', 'image'],
+    ['tts', '语音模型', 'tts'],
   ];
   const TEXT_BINDING_KEYS = [
     'article_generation', 'storyboard', 'visualization', 'ai_mask', 'narration_annotation', 'annotation_planning',
@@ -138,32 +138,24 @@
     if (!promptTarget || !bindingTarget || promptTarget.childElementCount || bindingTarget.childElementCount) return;
 
     PROMPT_MODULES.forEach(([key, label]) => {
-      const section = document.createElement('details');
+      const section = document.createElement('section');
       section.className = 'creation-config-prompt-card';
-      section.open = true;
-      const summary = document.createElement('summary');
-      summary.className = 'creation-config-prompt-summary';
-      const summaryTitle = document.createElement('strong');
-      summaryTitle.textContent = label;
-      const summaryHint = document.createElement('span');
-      summaryHint.textContent = key === 'image_generation'
-        ? '编辑创作指引；生产合同由系统锁定'
-        : '编辑提示词与输出示例';
-      summary.append(summaryTitle, summaryHint);
       const headingRow = document.createElement('div');
       headingRow.className = 'creation-config-prompt-heading';
+      const title = document.createElement('strong');
+      title.textContent = label;
       const restore = document.createElement('button');
       restore.type = 'button';
       restore.className = 'secondary creation-config-restore-prompt';
       restore.textContent = '恢复默认';
       restore.title = `将${label}的提示词恢复为系统默认值`;
       restore.addEventListener('click', () => restorePromptModule(key, label));
-      headingRow.append(restore);
+      headingRow.append(title, restore);
       const systemLabel = document.createElement('label');
-      systemLabel.textContent = key === 'image_generation' ? '创作指引（可编辑）' : '系统提示词';
+      systemLabel.textContent = key === 'image_generation' ? '创作指引' : '系统提示词';
       const system = document.createElement('textarea');
       system.id = `creation-config-prompt-${key}-system-content`;
-      system.rows = 10;
+      system.rows = 4;
       system.placeholder = '新建配置默认已填入；留空则沿用系统默认提示词';
       system.spellcheck = false;
       systemLabel.append(system);
@@ -171,33 +163,15 @@
       exampleLabel.textContent = '输出示例（JSON，可选）';
       const example = document.createElement('textarea');
       example.id = `creation-config-prompt-${key}-output-example`;
-      example.rows = 8;
+      example.rows = 3;
       example.spellcheck = false;
       example.placeholder = '没有示例可以留空；如果有，请保留完整 JSON 结构，便于后续流程校验和优化';
       exampleLabel.append(example);
-      section.append(summary, headingRow, systemLabel, exampleLabel);
-      if (key === 'image_generation') {
-        const lockedLabel = document.createElement('label');
-        lockedLabel.className = 'creation-config-locked-prompt';
-        lockedLabel.textContent = '固定生产合同（系统锁定）';
-        const locked = document.createElement('textarea');
-        locked.rows = 8;
-        locked.readOnly = true;
-        locked.value = [
-          '1920×1080 横屏或项目选定画布比例；外围画布保持纯白。',
-          '主标题只能有一个，并完整位于标题保护区；禁止页面副标题。',
-          '正文、人物、图标、箭头和装饰必须位于正文安全区。',
-          '仅在开启视频字幕时，底部约 14% 为字幕安全区，必须完全留空并保持纯白。',
-          '独立语义元素保持清楚边界和可见白色间距。',
-          '以上规则由服务端在每次生图请求末尾强制追加，配置包无法覆盖。',
-        ].join('\n');
-        lockedLabel.append(locked);
-        section.append(lockedLabel);
-      }
+      section.append(headingRow, systemLabel, exampleLabel);
       promptTarget.append(section);
     });
 
-    MODEL_BINDING_GROUPS.forEach(([key, label, help, kind]) => {
+    MODEL_BINDING_GROUPS.forEach(([key, label, kind]) => {
       const labelNode = document.createElement('label');
       labelNode.className = 'creation-config-binding-field';
       const title = document.createElement('span');
@@ -206,15 +180,13 @@
       select.id = `creation-config-binding-${key}`;
       select.dataset.kind = kind;
       select.dataset.binding = key;
-      const hint = document.createElement('small');
-      hint.textContent = help;
-      labelNode.append(title, select, hint);
+      labelNode.append(title, select);
       bindingTarget.append(labelNode);
     });
   }
 
   function renderConnectionSelectors() {
-    MODEL_BINDING_GROUPS.forEach(([key, , , kind]) => {
+    MODEL_BINDING_GROUPS.forEach(([key, , kind]) => {
       const select = element(`creation-config-binding-${key}`);
       if (!select) return;
       const selected = select.value;
@@ -278,7 +250,7 @@
 
   // Live preview for the creation-package subtitle style: renders the chosen
   // font, size, weight, colors, position, and token-highlight effect on a
-  // 1920x1080-proportional stage so the style is visible before saving.
+  // stage with a design inset so the style is visible before saving.
   function updateCreationConfigSubtitlePreview() {
     const stage = document.querySelector('.creation-config-subtitle-preview-stage');
     const text = element('creation-config-subtitle-preview-text');
@@ -296,7 +268,7 @@
     text.style.fontFamily = `"${family}", "Noto Sans SC", "Microsoft YaHei", sans-serif`;
     text.style.fontSize = `${fontSize * scale}px`;
     text.style.fontWeight = String(fontWeight);
-    text.style.bottom = `${bottom * scale}px`;
+    text.style.bottom = `calc(var(--config-subtitle-preview-inset) + ${bottom * scale}px)`;
     text.style.left = `${margin * scale}px`;
     text.style.right = `${margin * scale}px`;
     text.style.lineHeight = String(lineHeight);
@@ -355,7 +327,7 @@
       if (!item?.id) return;
       const option = document.createElement('option');
       option.value = item.id;
-      option.textContent = `${item.built_in ? '系统内置 · ' : ''}${item.name || '未命名风格'} · ${item.reference_count || 0} 张参考图`;
+      option.textContent = `${item.built_in ? '系统内置 · ' : ''}${item.name || '未命名风格'}`;
       option.dataset.version = String(item.version || 1);
       select.append(option);
     });
@@ -414,11 +386,7 @@
         preview.textContent = '加载预览中';
         card.append(preview);
       }
-      const meta = document.createElement('small');
-      const count = detail?.references?.images?.length ?? item.reference_count ?? 0;
-      meta.textContent = count ? `${count} 张参考图` : (item.built_in ? '系统内置' : '');
-      if (meta.textContent) copy.append(name, meta);
-      else copy.append(name);
+      copy.append(name);
       wrap.append(card, copy);
       target.append(wrap);
     });
@@ -824,8 +792,9 @@
     if (cancel) { cancel.hidden = false; cancel.textContent = '放弃修改'; }
     const status = element('creation-config-editing-status');
     if (status) {
-      status.hidden = false;
-      status.textContent = '当前为新建配置，不会修改已有项目。修改已有项目的字幕，请先在左侧点击对应配置包的“编辑”，再保存修改。';
+      // 新建配置不再显示“不会修改已有项目”的说明；此状态区只保留校验错误和保存结果。
+      status.hidden = true;
+      status.textContent = '';
     }
   }
 
@@ -924,21 +893,18 @@
   const MODEL_KIND_COPY = {
     text: {
       title: '新增文本模型',
-      description: '适用于文章、分镜、可视化、旁白标注和 AI Mask。',
       action: '另存为文本模型模板',
       name: '例如：豆包写作模型',
       model: '例如：doubao-seed-2-1-turbo-260628',
     },
     image: {
       title: '新增图片模型',
-      description: '适用于整页图片生成；支持 OpenAI 兼容接口或 ToAPIs 异步图片中转。',
       action: '另存为图片模型模板',
       name: '例如：GPT Image 图片模型',
       model: '例如：gpt-image-2',
     },
     tts: {
       title: '新增语音模型',
-      description: '支持 MiniMax、豆包音频生成 1.0 参考音频生成，以及本地 ComfyUI / IndexTTS。',
       action: '另存为语音模型模板',
       name: '例如：自然讲解语音',
       model: '',
@@ -985,13 +951,11 @@
       tab.setAttribute('aria-selected', active ? 'true' : 'false');
     });
     const title = element('model-setup-title');
-    const description = element('model-setup-description');
     const action = element('btn-save-model');
     const editing = state.connections.find(item => item.id === state.editingConnectionId);
     const isEditing = !!editing && editing.kind === kind;
     window.PPTModelTests.mountEditorActions(isEditing ? editing : null);
     if (title) title.textContent = isEditing ? `编辑${{ text: '文本', image: '图片', tts: '语音' }[kind]}模型` : copy.title;
-    if (description) description.textContent = copy.description;
     if (action) action.textContent = isEditing ? '保存修改' : copy.action;
     const name = element('model-form-name');
     const model = element('model-form-model');
@@ -1664,6 +1628,8 @@
     document.querySelectorAll('[data-creation-config-panel]').forEach(panel => {
       panel.hidden = panel.dataset.creationConfigPanel !== selected;
     });
+    const editorScroll = element('creation-config-editor-scroll');
+    if (editorScroll) editorScroll.scrollTop = 0;
     if (selected === 'output') requestAnimationFrame(updateCreationConfigSubtitlePreview);
   }
 
@@ -1745,75 +1711,6 @@
         syncEditor();
       });
     });
-    const applyScenePreset = kind => {
-      const presetMap = {
-        ppt: {
-          label: '标准 PPT 精讲（经典模式）',
-          layoutMode: 'classic_ppt',
-          slideTitle: true,
-          styleTemplate: 'government_brief',
-          reveal: 'crop_fade_up',
-          scratchPen: 'auto',
-          annotation: true,
-        },
-        whiteboard: {
-          label: '白底手绘科普（开放画布）',
-          layoutMode: 'open_canvas',
-          slideTitle: false,
-          styleTemplate: 'handdrawn',
-          reveal: 'scratch_reveal',
-          scratchPen: 'always',
-          annotation: false,
-        },
-        handdrawn_science: {
-          label: '手绘科普信息图（开放画布）',
-          layoutMode: 'open_canvas',
-          slideTitle: false,
-          styleTemplate: 'handdrawn_science',
-          reveal: 'crop_fade_up',
-          scratchPen: 'auto',
-          annotation: true,
-        },
-        modern_infographic: {
-          label: '现代扁平信息图（开放画布）',
-          layoutMode: 'open_canvas',
-          slideTitle: false,
-          styleTemplate: 'science_fresh',
-          reveal: 'crop_fade_up',
-          scratchPen: 'auto',
-          annotation: true,
-        },
-      };
-      const preset = presetMap[kind] || presetMap.ppt;
-      const layoutRadio = document.querySelector(`input[name="creation-config-layout-mode"][value="${preset.layoutMode}"]`);
-      if (layoutRadio) layoutRadio.checked = true;
-      const slideTitleToggle = element('creation-config-slide-title-enabled');
-      if (slideTitleToggle) slideTitleToggle.checked = preset.slideTitle;
-      const styleSelect = element('creation-config-image-style-template');
-      if (styleSelect && [...styleSelect.options].some(opt => opt.value === preset.styleTemplate)) {
-        styleSelect.value = preset.styleTemplate;
-        updateImageStyleSummary();
-      }
-      const autoAnchorToggle = element('creation-config-auto-style-anchor');
-      if (autoAnchorToggle) autoAnchorToggle.checked = true;
-      setStringField('creation-config-mask-default-reveal', preset.reveal);
-      setStringField('creation-config-scratch-pen-mode', preset.scratchPen);
-      const sfxToggle = element('creation-config-sfx-enabled');
-      if (sfxToggle) sfxToggle.checked = true;
-      setStringField('creation-config-transition-type', 'crossfade');
-      const maskRadio = document.querySelector('input[name="creation-config-mask-annotation"][value="true"]');
-      if (maskRadio) maskRadio.checked = true;
-      const annRadio = document.querySelector(
-        `input[name="creation-config-annotation-annotation"][value="${preset.annotation ? 'true' : 'false'}"]`,
-      );
-      if (annRadio) annRadio.checked = true;
-      syncEditor();
-      toast(`已套用「${preset.label}」场景预设`);
-    };
-    element('btn-creation-preset-ppt')?.addEventListener('click', () => applyScenePreset('ppt'));
-    element('btn-creation-preset-whiteboard')?.addEventListener('click', () => applyScenePreset('whiteboard'));
-    element('btn-creation-preset-handdrawn-science')?.addEventListener('click', () => applyScenePreset('handdrawn_science'));
-    element('btn-creation-preset-modern-infographic')?.addEventListener('click', () => applyScenePreset('modern_infographic'));
     element('modal-creation-config-management')?.addEventListener('click', event => {
       if (event.target?.id === 'modal-creation-config-management') closeCreationConfigManagement();
     });

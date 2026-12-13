@@ -330,7 +330,6 @@ function handleAnnotationDrawPointerUp(event) {
     if (finalPoint) points.push([Math.round(finalPoint.x), Math.round(finalPoint.y)]);
     if (points.length < 2 || new Set(points.map(point => point.join(','))).size < 2) {
       ghost?.remove();
-      showToast('笔迹太短，请再画一次。');
       return;
     }
     if (ANNOTATIONS_ED.freehandStrokes.length >= 12) {
@@ -370,6 +369,70 @@ function handleAnnotationDrawPointerCancel() {
   ANNOTATIONS_ED.regionGhost = null;
 }
 
+function renderAnnotationRange() {
+  const panel = document.getElementById('annotation-range');
+  const slide = ANNOTATIONS_WS.page?.slide_id;
+  if (!panel || !slide) return;
+  const audio = panel.querySelector('audio');
+  if (!audio) return;
+  const url = `/api/projects/${encodeURIComponent(ANNOTATIONS_WS.projectId)}/slides/${encodeURIComponent(slide)}/audio`;
+  if (audio.getAttribute('src') === url) return;
+  audio.pause();
+  audio.src = url;
+  const [start, duration] = panel.querySelectorAll('input');
+  const [mark, listen] = panel.querySelectorAll('button');
+  start.oninput = duration.oninput = () => { ANNOTATIONS_WS.pendingNarrationAnchor = null; };
+  start.value = 0;
+  duration.value = 2;
+  audio.ontimeupdate = null;
+  audio.onpause = () => { audio.ontimeupdate = null; };
+  mark.onclick = () => {
+    audio.pause();
+    start.value = audio.currentTime.toFixed(2);
+    ANNOTATIONS_WS.pendingNarrationAnchor = null;
+  };
+  listen.onclick = async () => {
+    const range = annotationAudioRange();
+    if (!range) return;
+    audio.currentTime = range.start;
+    audio.ontimeupdate = () => {
+      if (audio.currentTime >= range.start + range.length) {
+        audio.pause();
+        audio.ontimeupdate = null;
+      }
+    };
+    try { await audio.play(); }
+    catch { showToast('本页音频暂不可播放'); }
+  };
+}
+
+function annotationAudioRange() {
+  const panel = document.getElementById('annotation-range');
+  const audio = panel.querySelector('audio');
+  const [start, duration] = panel.querySelectorAll('input');
+  const from = start.valueAsNumber;
+  const available = Number.isFinite(audio.duration) ? audio.duration - from : Infinity;
+  const length = Math.min(duration.valueAsNumber, available);
+  if (!(from >= 0 && length >= 0.2 && length <= 120)) {
+    showToast('请选择页内起点和 0.2 至 120 秒的时长');
+    return null;
+  }
+  return {start: from, length};
+}
+
+function applyAnnotationRange(item) {
+  if (ANNOTATIONS_WS.pendingNarrationAnchor || !document.getElementById('annotation-range')?.querySelector('audio')) return true;
+  const range = annotationAudioRange();
+  if (!range) return false;
+  const draw = Math.min(0.6, range.length / 2);
+  item.timing = {
+    trigger_mode: 'manual', time_reference: 'audio', manual_start_sec: range.start,
+    offset_sec: 0, draw_duration_sec: draw, hold_mode: 'duration',
+    hold_duration_sec: range.length - draw, exit_duration_sec: 0,
+  };
+  return true;
+}
+
 function addAnnotationRegion(polygon) {
   if (commitAnnotationRepair(AnnotationsCore.buildRegionTarget(polygon))) return;
   const defaults = ANNOTATIONS_WS.summary?.settings?.defaults || {};
@@ -393,6 +456,7 @@ function addAnnotationRegion(polygon) {
       exit_duration_sec: defaults.exit_duration_sec != null ? Number(defaults.exit_duration_sec) : 0,
     },
   };
+  if (!applyAnnotationRange(item)) return;
   pushAnnotationHistory();
   const localId = nextLocalAnnotationId();
   if (ANNOTATIONS_WS.pendingNarrationAnchor) {
@@ -410,7 +474,7 @@ function addAnnotationRegion(polygon) {
   // 选中新条目(本地临时 id 在保存成功后被服务端 id 替换,此处选最后一项)
   selectAnnotationItem(ANNOTATIONS_WS.page.items[lastIndex].annotation_id);
   setAnnotationDrawMode(null);
-  showToast('已添加区域标注，默认从本页开始显示；可在右侧调整样式和出现时间。');
+  showToast('已添加勾画，可同步预览。');
 }
 
 function finishAnnotationFreehand(explicit = false) {
@@ -430,7 +494,6 @@ function addAnnotationFreehand(points, pathStrokes = null) {
   let right = Math.max(...xs);
   let bottom = Math.max(...ys);
   if (right - left < 1 && bottom - top < 1) {
-    showToast('笔迹范围太小，请画出更明显的轨迹。');
     return;
   }
   const geometry = getProjectCanvasGeometry();
@@ -448,6 +511,7 @@ function addAnnotationFreehand(points, pathStrokes = null) {
   if (pathStrokes) item.target.path_strokes = pathStrokes;
   else item.target.path_points = limitAnnotationPathPoints(points);
   if (commitAnnotationRepair(item.target)) return;
+  if (!applyAnnotationRange(item)) return;
   pushAnnotationHistory();
   const localId = nextLocalAnnotationId();
   if (ANNOTATIONS_WS.pendingNarrationAnchor) {
@@ -463,7 +527,7 @@ function addAnnotationFreehand(points, pathStrokes = null) {
   const lastItem = ANNOTATIONS_WS.page.items[ANNOTATIONS_WS.page.items.length - 1];
   selectAnnotationItem(lastItem.annotation_id);
   setAnnotationDrawMode(null);
-  showToast(stored.anchor ? '自由笔迹已关联讲稿，请同步预览。' : '自由笔迹已保存，请试听设置起笔点。');
+  showToast(stored.anchor ? '自由笔迹已关联讲稿，请同步预览。' : '已添加笔迹，可同步预览。');
 }
 
 function buildManualRegionItem(polygon) {
@@ -548,7 +612,7 @@ function renderAnnotationItemEditor() {
   const isDisabled = item.status?.content === 'disabled';
   editor.style.display = 'block';
   editor.innerHTML = `
-    <div class="annotation-editor-title">修改标注 · ${escHtml(item.anchor?.quote || '画面区域')}</div>
+    <details><summary>调整样式与时间</summary>
     <small>修改会自动保存；保存草稿后仍需同步预览并确认本页。人工修改的条目不会被 AI 重规划覆盖。</small>
     <div class="annotation-actions">
       <button type="button" id="annotation-repair-region" class="secondary compact-action-btn"${isDisabled ? ' disabled' : ''}>重新框选范围</button>
@@ -639,6 +703,7 @@ function renderAnnotationItemEditor() {
       <button type="button" id="annotation-btn-toggle-disable" class="secondary compact-action-btn">${isDisabled ? '重新启用' : '禁用此条'}</button>
       <button type="button" id="annotation-btn-delete" class="danger compact-action-btn">删除</button>
     </div>
+    </details>
   `;
   bindAnnotationEditorEvents(item.annotation_id);
 }

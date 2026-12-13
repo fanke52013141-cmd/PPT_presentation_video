@@ -1,0 +1,459 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PPT Studio — 创作配置 · 输出与交付</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="dbb1d1e6804b726d===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#F5C518',
+        'brand-cyan': '#FFE066',
+        'brand-blue': '#F5C518',
+        'success': '#2F7A4D',
+        'warning': '#D97706',
+        'light-primary': '#946200',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#FFE066',
+        'light-on-primary-container': '#1E1E1C',
+        'light-secondary': '#666660',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#F7F7F3',
+        'light-on-secondary-container': '#1E1E1C',
+        'light-tertiary': '#2F7A4D',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFF6CC',
+        'light-on-tertiary-container': '#1E1E1C',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#FFFFFF',
+        'light-on-background': '#1E1E1C',
+        'light-surface': '#FCFCF9',
+        'light-surface-dim': '#E8E7E0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F7F7F3',
+        'light-surface-container': '#FDFBF3',
+        'light-surface-container-high': '#EAEAE3',
+        'light-surface-container-highest': '#E2E2DA',
+        'light-on-surface': '#1E1E1C',
+        'light-surface-variant': '#FFF6CC',
+        'light-on-surface-variant': '#666660',
+        'light-outline': '#8C8C84',
+        'light-outline-variant': '#E8E7E0',
+        'light-inverse-surface': '#1E1E1C',
+        'light-inverse-on-surface': '#FFFFFF',
+        'light-inverse-primary': '#FFE066',
+        'dark-primary': '#94CCFF',
+        'dark-on-primary': '#003352',
+        'dark-primary-container': '#0369A1',
+        'dark-on-primary-container': '#CBE4FF',
+        'dark-secondary': '#BEC6E0',
+        'dark-on-secondary': '#283044',
+        'dark-secondary-container': '#3F465C',
+        'dark-on-secondary-container': '#ADB4CE',
+        'dark-tertiary': '#62DF7D',
+        'dark-on-tertiary': '#003914',
+        'dark-tertiary-container': '#1CA64D',
+        'dark-on-tertiary-container': '#00270C',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#101415',
+        'dark-on-background': '#E0E3E5',
+        'dark-surface': '#101415',
+        'dark-surface-dim': '#101415',
+        'dark-surface-bright': '#363A3B',
+        'dark-surface-container-lowest': '#0B0F10',
+        'dark-surface-container-low': '#191C1E',
+        'dark-surface-container': '#1D2022',
+        'dark-surface-container-high': '#272A2C',
+        'dark-surface-container-highest': '#323537',
+        'dark-on-surface': '#E0E3E5',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#E0E3E5',
+        'dark-inverse-on-surface': '#1E293B',
+        'dark-inverse-primary': '#006399',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"DM Sans"', 'sans-serif'],
+        'headline': ['"DM Sans"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-rounded {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-light-surface-dim text-light-on-surface font-body antialiased">
+  <div class="min-h-screen flex items-center justify-center p-gutter-lg">
+
+    <div role="dialog" aria-modal="true" aria-labelledby="modal-title-m03" class="w-full max-w-6xl bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-sm flex flex-col">
+
+      <!-- Modal Header -->
+      <header class="px-gutter-lg py-gutter-md border-b border-light-outline-variant bg-light-surface-container-lowest flex items-center justify-between gap-gutter-md">
+        <h1 id="modal-title-m03" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">创作配置</h1>
+        <button type="button" aria-label="关闭" class="w-9 h-9 rounded border border-light-outline-variant text-light-on-surface-variant hover:border-light-primary hover:bg-light-tertiary-container hover:text-light-primary flex items-center justify-center shrink-0 transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-title-md" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <!-- Modal Body -->
+      <div class="flex-1 flex flex-col lg:flex-row">
+
+        <!-- Left Rail -->
+        <aside class="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-light-outline-variant p-gutter-md flex flex-col gap-gutter-md bg-light-surface-container-lowest">
+          <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">创作配置包</h2>
+
+          <div class="rounded-md border border-light-outline-variant px-gutter-md py-gutter-sm bg-light-surface-container-lowest flex items-center justify-between gap-gutter-sm">
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface min-w-0 flex-1 truncate">默认创作配置</span>
+            <div class="shrink-0 flex items-center gap-gutter-xs text-light-on-surface-variant">
+              <button type="button" aria-label="编辑配置包" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">edit</span></button>
+              <button type="button" aria-label="复制配置包" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">content_copy</span></button>
+              <button type="button" aria-label="删除配置包" class="p-gutter-xs rounded text-light-error hover:bg-light-error-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span></button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="preset-name-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">当前配置包名称</label>
+            <input id="preset-name-m03" type="text" value="新建配置包" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+          </div>
+        </aside>
+
+        <!-- Right Workspace -->
+        <main class="flex-1 p-gutter-lg bg-light-surface-container-low flex flex-col gap-gutter-md">
+
+          <!-- 4 Category Tabs -->
+          <div role="tablist" aria-label="配置分类" class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-sm flex flex-wrap items-center gap-gutter-sm">
+            <button type="button" role="tab" aria-selected="false" class="px-gutter-md py-gutter-xs rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant font-label text-label-sm hover:bg-light-surface-container-low">
+              <span data-design-text-token="label-sm">基础与模型</span>
+            </button>
+            <button type="button" role="tab" aria-selected="false" class="px-gutter-md py-gutter-xs rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant font-label text-label-sm hover:bg-light-surface-container-low">
+              <span data-design-text-token="label-sm">视觉与风格</span>
+            </button>
+            <button type="button" role="tab" aria-selected="true" class="px-gutter-md py-gutter-xs rounded border border-light-primary bg-light-tertiary-container text-light-on-tertiary-container font-label text-label-sm">
+              <span data-design-text-token="label-sm">输出与交付</span>
+            </button>
+            <button type="button" role="tab" aria-selected="false" class="px-gutter-md py-gutter-xs rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant font-label text-label-sm hover:bg-light-surface-container-low">
+              <span data-design-text-token="label-sm">提示词工程</span>
+            </button>
+          </div>
+
+          <!-- 1. 输出设置 -->
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <h3 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">输出设置</h3>
+
+            <!-- 模块 1 & 2：版式模式 + 画面密度 -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+              <div class="rounded-md border border-light-outline-variant bg-light-surface-container-low/50 p-gutter-md flex flex-col gap-gutter-sm">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">版式模式</span>
+                <div class="grid grid-cols-2 gap-gutter-xs">
+                  <label class="px-gutter-sm py-2 rounded border border-light-primary bg-light-tertiary-container flex items-center gap-gutter-xs cursor-pointer font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                    <input type="radio" name="layout-mode-m03" checked class="text-light-primary focus:ring-light-primary shrink-0">
+                    <span>经典 PPT 模式</span>
+                  </label>
+                  <label class="px-gutter-sm py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center gap-gutter-xs cursor-pointer font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                    <input type="radio" name="layout-mode-m03" class="text-light-primary focus:ring-light-primary shrink-0">
+                    <span>开放画布信息图</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="rounded-md border border-light-outline-variant bg-light-surface-container-low/50 p-gutter-md flex flex-col gap-gutter-sm">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">画面密度</span>
+                <div class="grid grid-cols-2 gap-gutter-xs">
+                  <label class="px-gutter-sm py-2 rounded border border-light-primary bg-light-tertiary-container flex items-center gap-gutter-xs cursor-pointer font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                    <input type="radio" name="density-m03" checked class="text-light-primary focus:ring-light-primary shrink-0">
+                    <span>标准 (2–5 块)</span>
+                  </label>
+                  <label class="px-gutter-sm py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center gap-gutter-xs cursor-pointer font-body text-body-sm text-light-on-surface whitespace-nowrap">
+                    <input type="radio" name="density-m03" class="text-light-primary focus:ring-light-primary shrink-0">
+                    <span>高密度 (6–13 块)</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- 模块 3：输出内容 -->
+            <div class="rounded-md border border-light-outline-variant bg-light-surface-container-low/50 p-gutter-md flex flex-col gap-gutter-sm">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">输出内容</span>
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-gutter-sm">
+                <label class="px-gutter-sm py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center gap-gutter-xs font-body text-body-sm text-light-on-surface cursor-pointer hover:bg-light-surface-container-low">
+                  <input type="checkbox" checked class="rounded text-light-primary focus:ring-light-primary">
+                  <span>视频</span>
+                </label>
+                <label class="px-gutter-sm py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center gap-gutter-xs font-body text-body-sm text-light-on-surface cursor-pointer hover:bg-light-surface-container-low">
+                  <input type="checkbox" class="rounded text-light-primary focus:ring-light-primary">
+                  <span>PPT</span>
+                </label>
+                <label class="px-gutter-sm py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center gap-gutter-xs font-body text-body-sm text-light-on-surface cursor-pointer hover:bg-light-surface-container-low">
+                  <input type="checkbox" checked class="rounded text-light-primary focus:ring-light-primary">
+                  <span>字幕</span>
+                </label>
+                <label class="px-gutter-sm py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center gap-gutter-xs font-body text-body-sm text-light-on-surface cursor-pointer hover:bg-light-surface-container-low">
+                  <input type="checkbox" checked class="rounded text-light-primary focus:ring-light-primary">
+                  <span>页面主标题</span>
+                </label>
+                <label class="px-gutter-sm py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center gap-gutter-xs font-body text-body-sm text-light-on-surface cursor-pointer hover:bg-light-surface-container-low">
+                  <input type="checkbox" checked class="rounded text-light-primary focus:ring-light-primary">
+                  <span>首图风格锚定</span>
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. 字幕样式 -->
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <h3 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">字幕样式</h3>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-gutter-sm">
+              <div class="flex flex-col gap-1">
+                <label for="sub-font-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">字体</label>
+                <select id="sub-font-m03" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface">
+                  <option selected>霞鹜漫黑</option>
+                  <option>Noto Sans SC</option>
+                </select>
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="sub-size-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">字号</label>
+                <input id="sub-size-m03" type="number" value="40" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="sub-weight-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">字重</label>
+                <input id="sub-weight-m03" type="number" value="400" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="sub-bottom-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">距底部</label>
+                <input id="sub-bottom-m03" type="number" value="0" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="sub-margin-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">左右留白</label>
+                <input id="sub-margin-m03" type="number" value="110" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="sub-ms-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">分页MS (ms)</label>
+                <input id="sub-ms-m03" type="number" value="1300" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="sub-lines-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">最大行数</label>
+                <input id="sub-lines-m03" type="number" value="1" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="sub-lh-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">行高</label>
+                <input id="sub-lh-m03" type="text" value="1.4" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">文字颜色</span>
+                <div class="h-9 rounded border border-light-outline-variant bg-light-inverse-surface"></div>
+              </div>
+              <div class="flex flex-col gap-1">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">高亮颜色</span>
+                <div class="h-9 rounded border border-light-outline-variant bg-light-inverse-surface"></div>
+              </div>
+            </div>
+
+            <label class="inline-flex items-center gap-gutter-xs font-body text-body-sm text-light-on-surface cursor-pointer">
+              <input type="checkbox" checked class="rounded text-light-primary focus:ring-light-primary">
+              <span>启用逐字高亮</span>
+            </label>
+
+            <div class="h-44 rounded-md border border-light-outline-variant bg-light-surface-variant flex items-end justify-center p-gutter-md">
+              <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface">这是一段视频字幕效果预览</span>
+            </div>
+          </section>
+
+          <!-- 3. 自动模式配置 -->
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <h3 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">自动模式配置</h3>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">一键生成暂停点</span>
+
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-gutter-sm">
+              <label class="rounded border border-light-outline-variant px-gutter-md py-gutter-sm flex items-center gap-gutter-sm font-body text-body-sm cursor-pointer"><input type="checkbox" class="rounded text-light-primary focus:ring-light-primary"><span>分镜规划</span></label>
+              <label class="rounded border border-light-outline-variant px-gutter-md py-gutter-sm flex items-center gap-gutter-sm font-body text-body-sm cursor-pointer"><input type="checkbox" class="rounded text-light-primary focus:ring-light-primary"><span>图片生成</span></label>
+              <label class="rounded border border-light-outline-variant px-gutter-md py-gutter-sm flex items-center gap-gutter-sm font-body text-body-sm cursor-pointer"><input type="checkbox" class="rounded text-light-primary focus:ring-light-primary"><span>AI Mask 标注</span></label>
+              <label class="rounded border border-light-outline-variant px-gutter-md py-gutter-sm flex items-center gap-gutter-sm font-body text-body-sm cursor-pointer"><input type="checkbox" class="rounded text-light-primary focus:ring-light-primary"><span>旁白与音频</span></label>
+              <label class="rounded border border-light-outline-variant px-gutter-md py-gutter-sm flex items-center gap-gutter-sm font-body text-body-sm cursor-pointer"><input type="checkbox" class="rounded text-light-primary focus:ring-light-primary"><span>语音合成</span></label>
+              <label class="rounded border border-light-outline-variant px-gutter-md py-gutter-sm flex items-center gap-gutter-sm font-body text-body-sm cursor-pointer"><input type="checkbox" class="rounded text-light-primary focus:ring-light-primary"><span>勾画标注</span></label>
+              <label class="rounded border border-light-outline-variant px-gutter-md py-gutter-sm flex items-center gap-gutter-sm font-body text-body-sm cursor-pointer"><input type="checkbox" class="rounded text-light-primary focus:ring-light-primary"><span>数字人讲解</span></label>
+              <label class="rounded border border-light-outline-variant px-gutter-md py-gutter-sm flex items-center gap-gutter-sm font-body text-body-sm cursor-pointer"><input type="checkbox" class="rounded text-light-primary focus:ring-light-primary"><span>作品输出</span></label>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-md pt-gutter-xs">
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">AI 语音合成标注</span>
+                <div class="grid grid-cols-2 gap-gutter-xs">
+                  <label class="px-gutter-sm py-1.5 rounded border border-light-primary bg-light-tertiary-container flex items-center gap-gutter-xs font-body text-body-sm cursor-pointer"><input type="radio" name="tts-tag-m03" checked class="text-light-primary focus:ring-light-primary"><span>不需要</span></label>
+                  <label class="px-gutter-sm py-1.5 rounded border border-light-outline-variant flex items-center gap-gutter-xs font-body text-body-sm cursor-pointer"><input type="radio" name="tts-tag-m03" class="text-light-primary focus:ring-light-primary"><span>需要</span></label>
+                </div>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">AI Mask 标注</span>
+                <div class="grid grid-cols-2 gap-gutter-xs">
+                  <label class="px-gutter-sm py-1.5 rounded border border-light-primary bg-light-tertiary-container flex items-center gap-gutter-xs font-body text-body-sm cursor-pointer"><input type="radio" name="mask-tag-m03" checked class="text-light-primary focus:ring-light-primary"><span>不需要</span></label>
+                  <label class="px-gutter-sm py-1.5 rounded border border-light-outline-variant flex items-center gap-gutter-xs font-body text-body-sm cursor-pointer"><input type="radio" name="mask-tag-m03" class="text-light-primary focus:ring-light-primary"><span>需要</span></label>
+                </div>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="reveal-fx-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">默认显现动效</label>
+                <select id="reveal-fx-m03" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface">
+                  <option selected>柔和淡入（PPT 默认）</option>
+                </select>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">勾画标注</span>
+                <div class="grid grid-cols-2 gap-gutter-xs">
+                  <label class="px-gutter-sm py-1.5 rounded border border-light-primary bg-light-tertiary-container flex items-center gap-gutter-xs font-body text-body-sm cursor-pointer"><input type="radio" name="hl-tag-m03" checked class="text-light-primary focus:ring-light-primary"><span>不需要</span></label>
+                  <label class="px-gutter-sm py-1.5 rounded border border-light-outline-variant flex items-center gap-gutter-xs font-body text-body-sm cursor-pointer"><input type="radio" name="hl-tag-m03" class="text-light-primary focus:ring-light-primary"><span>需要</span></label>
+                </div>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="marker-fx-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">手绘粗马克笔擦出</label>
+                <select id="marker-fx-m03" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface">
+                  <option selected>自动（仅在有勾画/标注时启用）</option>
+                </select>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">音效与页间转场</span>
+                <label class="px-gutter-sm py-1.5 rounded border border-light-outline-variant flex items-center gap-gutter-xs font-body text-body-sm cursor-pointer">
+                  <input type="checkbox" checked class="rounded text-light-primary focus:ring-light-primary">
+                  <span>纸面笔触轻音效</span>
+                </label>
+                <select aria-label="转场" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface">
+                  <option selected>柔和淡入淡出</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <!-- 4. 自动化并发 & 5. 视频渲染加速 -->
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <h3 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">自动化并发</h3>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-gutter-md">
+              <div class="flex flex-col gap-1">
+                <label for="conc-img-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">图片生成并发</label>
+                <input id="conc-img-m03" type="number" value="5" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="conc-tts-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">语音合成并发</label>
+                <input id="conc-tts-m03" type="number" value="4" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="conc-doubao-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">豆包语音合成并发</label>
+                <input id="conc-doubao-m03" type="number" value="5" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="conc-minimax-m03" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">MiniMax 每分钟上限</label>
+                <input id="conc-minimax-m03" type="number" value="10" class="rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+              </div>
+            </div>
+          </section>
+
+          <section class="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+            <h3 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">视频渲染加速</h3>
+            <select aria-label="视频渲染加速" class="max-w-md rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface">
+              <option selected>自动检测 GPU（推荐）</option>
+              <option>仅 CPU 渲染</option>
+            </select>
+          </section>
+
+          <!-- 高级 JSON 编辑 -->
+          <details class="rounded-md border border-dashed border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm">
+            <summary data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant cursor-pointer select-none">高级 JSON 编辑</summary>
+            <textarea rows="4" class="mt-gutter-sm w-full rounded border border-light-outline-variant bg-light-surface-container-low font-mono text-mono-sm text-light-on-surface p-gutter-sm">{
+  &#34;layoutMode&#34;: &#34;classic_ppt&#34;,
+  &#34;density&#34;: &#34;standard&#34;,
+  &#34;gpuAcceleration&#34;: &#34;auto&#34;
+}</textarea>
+          </details>
+
+        </main>
+      </div>
+
+      <!-- Modal Footer -->
+      <footer class="px-gutter-lg py-gutter-md border-t border-light-outline-variant bg-light-surface-container-lowest flex items-center justify-end gap-gutter-sm">
+        <button type="button" class="px-gutter-md py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant font-label text-label-sm hover:bg-light-surface-container-low">
+          <span data-design-text-token="label-sm">放弃修改</span>
+        </button>
+        <button type="button" class="px-gutter-md py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-label-sm hover:bg-light-surface-container-low">
+          <span data-design-text-token="label-sm">另存为新配置</span>
+        </button>
+        <button type="button" class="px-gutter-md py-gutter-sm rounded-full bg-light-primary-container text-light-on-primary-container font-label text-label-sm hover:opacity-90">
+          <span data-design-text-token="label-sm">创建配置包</span>
+        </button>
+      </footer>
+
+    </div>
+
+  </div>
+
+</body></html>

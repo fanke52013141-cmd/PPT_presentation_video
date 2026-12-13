@@ -1,0 +1,453 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PPT Studio — 模型设置</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="dbb1d1e6804b726d===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#F5C518',
+        'brand-cyan': '#FFE066',
+        'brand-blue': '#F5C518',
+        'success': '#2F7A4D',
+        'warning': '#D97706',
+        'light-primary': '#946200',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#FFE066',
+        'light-on-primary-container': '#1E1E1C',
+        'light-secondary': '#666660',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#F7F7F3',
+        'light-on-secondary-container': '#1E1E1C',
+        'light-tertiary': '#2F7A4D',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFF6CC',
+        'light-on-tertiary-container': '#1E1E1C',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#FFFFFF',
+        'light-on-background': '#1E1E1C',
+        'light-surface': '#FCFCF9',
+        'light-surface-dim': '#E8E7E0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F7F7F3',
+        'light-surface-container': '#FDFBF3',
+        'light-surface-container-high': '#EAEAE3',
+        'light-surface-container-highest': '#E2E2DA',
+        'light-on-surface': '#1E1E1C',
+        'light-surface-variant': '#FFF6CC',
+        'light-on-surface-variant': '#666660',
+        'light-outline': '#8C8C84',
+        'light-outline-variant': '#E8E7E0',
+        'light-inverse-surface': '#1E1E1C',
+        'light-inverse-on-surface': '#FFFFFF',
+        'light-inverse-primary': '#FFE066',
+        'dark-primary': '#94CCFF',
+        'dark-on-primary': '#003352',
+        'dark-primary-container': '#0369A1',
+        'dark-on-primary-container': '#CBE4FF',
+        'dark-secondary': '#BEC6E0',
+        'dark-on-secondary': '#283044',
+        'dark-secondary-container': '#3F465C',
+        'dark-on-secondary-container': '#ADB4CE',
+        'dark-tertiary': '#62DF7D',
+        'dark-on-tertiary': '#003914',
+        'dark-tertiary-container': '#1CA64D',
+        'dark-on-tertiary-container': '#00270C',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#101415',
+        'dark-on-background': '#E0E3E5',
+        'dark-surface': '#101415',
+        'dark-surface-dim': '#101415',
+        'dark-surface-bright': '#363A3B',
+        'dark-surface-container-lowest': '#0B0F10',
+        'dark-surface-container-low': '#191C1E',
+        'dark-surface-container': '#1D2022',
+        'dark-surface-container-high': '#272A2C',
+        'dark-surface-container-highest': '#323537',
+        'dark-on-surface': '#E0E3E5',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#E0E3E5',
+        'dark-inverse-on-surface': '#1E293B',
+        'dark-inverse-primary': '#006399',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"DM Sans"', 'sans-serif'],
+        'headline': ['"DM Sans"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-rounded, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface-dim text-light-on-surface font-body antialiased">
+  <div class="min-h-screen flex items-center justify-center p-gutter-lg">
+
+    <!-- Model Settings Modal (m06) -->
+    <div role="dialog" aria-modal="true" aria-labelledby="model-modal-title" class="w-full max-w-5xl bg-light-surface-container-lowest border border-light-outline-variant rounded-lg shadow-sm flex flex-col overflow-hidden">
+
+      <header class="px-gutter-lg py-gutter-md border-b border-light-outline-variant flex items-center justify-between">
+        <h1 id="model-modal-title" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">模型设置</h1>
+        <button type="button" aria-label="关闭" class="w-9 h-9 rounded border border-light-outline-variant text-light-on-surface-variant hover:border-light-primary hover:bg-light-tertiary-container hover:text-light-primary flex items-center justify-center shrink-0 transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-title-md" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <div class="p-gutter-lg flex flex-col lg:flex-row gap-gutter-lg">
+
+        <!-- Left Model Category & Saved Templates -->
+        <aside class="w-full lg:w-72 shrink-0 rounded-md border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-md bg-light-surface-container-lowest">
+          <div role="tablist" aria-label="模型类别" class="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded bg-light-surface-container">
+            <button type="button" role="tab" aria-selected="true" onclick="switchModelTab(&#39;text&#39;)" id="mtab-text" class="px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container text-light-on-surface font-label text-label-sm border border-light-primary-container"><span data-design-text-token="label-sm">文本模型</span></button>
+            <button type="button" role="tab" aria-selected="false" onclick="switchModelTab(&#39;image&#39;)" id="mtab-image" class="px-gutter-sm py-gutter-xs rounded text-light-on-surface-variant hover:bg-light-surface-container-lowest font-label text-label-sm"><span data-design-text-token="label-sm">图片模型</span></button>
+            <button type="button" role="tab" aria-selected="false" onclick="switchModelTab(&#39;voice&#39;)" id="mtab-voice" class="px-gutter-sm py-gutter-xs rounded text-light-on-surface-variant hover:bg-light-surface-container-lowest font-label text-label-sm"><span data-design-text-token="label-sm">语音模型</span></button>
+          </div>
+
+          <!-- Saved List: Text -->
+          <div id="mlist-text" class="flex flex-col gap-gutter-sm">
+            <div class="rounded-md border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">默认文本模型</span>
+              <div class="flex items-center gap-gutter-xs text-light-on-surface-variant">
+                <button type="button" aria-label="编辑模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">edit</span></button>
+                <button type="button" aria-label="复制模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">content_copy</span></button>
+                <button type="button" aria-label="删除模型" class="p-gutter-xs rounded text-light-error hover:bg-light-error-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Saved List: Image (m07) -->
+          <div id="mlist-image" hidden class="flex flex-col gap-gutter-sm">
+            <div class="rounded-md border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">ToAPIs</span>
+              <div class="flex items-center gap-gutter-xs text-light-on-surface-variant">
+                <button type="button" aria-label="编辑模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">edit</span></button>
+                <button type="button" aria-label="复制模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">content_copy</span></button>
+                <button type="button" aria-label="删除模型" class="p-gutter-xs rounded text-light-error hover:bg-light-error-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span></button>
+              </div>
+            </div>
+            <div class="rounded-md border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">默认图片模型</span>
+              <div class="flex items-center gap-gutter-xs text-light-on-surface-variant">
+                <button type="button" aria-label="编辑模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">edit</span></button>
+                <button type="button" aria-label="复制模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">content_copy</span></button>
+                <button type="button" aria-label="删除模型" class="p-gutter-xs rounded text-light-error hover:bg-light-error-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Saved List: Voice (m08) -->
+          <div id="mlist-voice" hidden class="flex flex-col gap-gutter-sm">
+            <div class="rounded-md border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">本地 ComfyUI / Index...</span>
+              <div class="flex items-center gap-gutter-xs text-light-on-surface-variant">
+                <button type="button" aria-label="编辑模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">edit</span></button>
+                <button type="button" aria-label="复制模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">content_copy</span></button>
+                <button type="button" aria-label="删除模型" class="p-gutter-xs rounded text-light-error hover:bg-light-error-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span></button>
+              </div>
+            </div>
+            <div class="rounded-md border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">默认 MiniMax 语音</span>
+              <div class="flex items-center gap-gutter-xs text-light-on-surface-variant">
+                <button type="button" aria-label="编辑模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">edit</span></button>
+                <button type="button" aria-label="复制模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">content_copy</span></button>
+                <button type="button" aria-label="删除模型" class="p-gutter-xs rounded text-light-error hover:bg-light-error-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span></button>
+              </div>
+            </div>
+            <div class="rounded-md border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">默认豆包音频生成 1.0</span>
+              <div class="flex items-center gap-gutter-xs text-light-on-surface-variant">
+                <button type="button" aria-label="编辑模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">edit</span></button>
+                <button type="button" aria-label="复制模型" class="p-gutter-xs rounded hover:bg-light-surface-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">content_copy</span></button>
+                <button type="button" aria-label="删除模型" class="p-gutter-xs rounded text-light-error hover:bg-light-error-container"><span class="material-symbols-rounded text-title-sm" aria-hidden="true">delete</span></button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Forms -->
+        <main class="flex-1 flex flex-col gap-gutter-md">
+
+          <!-- Panel 1: 新增文本模型 (m06) -->
+          <section id="mpanel-text" class="flex flex-col gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">新增文本模型</h2>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">适用于文章、分镜、可视化、旁白标注和 AI Mask。</p>
+            </div>
+
+            <form class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="model-display-name" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">显示名称</label>
+                <input id="model-display-name" type="text" placeholder="例如：豆包写作模型" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="model-access" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">接入方式</label>
+                <select id="model-access" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+                  <option>OpenAI 兼容接口</option>
+                  <option>火山引擎方舟</option>
+                </select>
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="model-base-url" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">接口地址（Base URL）</label>
+                <input id="model-base-url" type="url" placeholder="https://api.example.com/v1" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="model-api-key" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">API 密钥</label>
+                <input id="model-api-key" type="password" placeholder="保存后不会再次显示" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="model-id" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">模型 ID</label>
+                <input id="model-id" type="text" placeholder="例如：doubao-seed-2-1-turbo-260628" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="model-context" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">上下文窗口（Token，可选）</label>
+                <input id="model-context" type="text" placeholder="例如：128000" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface tabular-nums focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="model-max-tokens" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">单次最大输出（Token，可选）</label>
+                <input id="model-max-tokens" type="text" placeholder="例如：24000" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface tabular-nums focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="model-temp" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">温度（可选）</label>
+                <input id="model-temp" type="text" placeholder="例如：0.35" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface tabular-nums focus:border-light-primary focus:ring-light-primary">
+              </div>
+            </form>
+          </section>
+
+          <!-- Panel 2: 新增图片模型 (m07) -->
+          <section id="mpanel-image" hidden class="flex flex-col gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">新增图片模型</h2>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">适用于整页图片生成；支持 OpenAI 兼容接口或 ToAPIs 异步图片中转。</p>
+            </div>
+
+            <form class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="img-model-name" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">显示名称</label>
+                <input id="img-model-name" type="text" placeholder="例如：GPT Image 图片模型" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="img-model-access" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">接入方式</label>
+                <select id="img-model-access" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+                  <option>OpenAI 兼容接口</option>
+                  <option>ToAPIs 异步图片中转</option>
+                </select>
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="img-model-url" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">接口地址（Base URL）</label>
+                <input id="img-model-url" type="url" placeholder="https://api.example.com/v1" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="img-model-key" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">API 密钥</label>
+                <input id="img-model-key" type="password" placeholder="保存后不会再次显示" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="img-model-id" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">模型 ID</label>
+                <input id="img-model-id" type="text" placeholder="例如：gpt-image-2" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">参考图能力</span>
+                <label class="px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center gap-gutter-sm cursor-pointer">
+                  <input type="checkbox" checked class="rounded text-light-primary focus:ring-light-primary">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">支持上传参考图生成</span>
+                </label>
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="img-max-ref" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">最多参考图</label>
+                <select id="img-max-ref" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+                  <option>3 张</option>
+                  <option>1 张</option>
+                  <option>5 张</option>
+                </select>
+              </div>
+            </form>
+          </section>
+
+          <!-- Panel 3: 新增语音模型 (m08) -->
+          <section id="mpanel-voice" hidden class="flex flex-col gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">新增语音模型</h2>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">支持 MiniMax、豆包音频生成 1.0 参考音频生成，以及本地 ComfyUI / IndexTTS。</p>
+            </div>
+
+            <form class="flex flex-col gap-gutter-md">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="voice-name" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">显示名称</label>
+                  <input id="voice-name" type="text" placeholder="例如：自然讲解语音" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+                </div>
+
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="voice-mode" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">语音方式</label>
+                  <select id="voice-mode" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-light-primary">
+                    <option>MiniMax 云端语音</option>
+                    <option>豆包音频生成 1.0</option>
+                    <option>本地 ComfyUI / IndexTTS</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="rounded-md border border-light-outline-variant p-gutter-md grid grid-cols-1 md:grid-cols-2 gap-gutter-md bg-light-surface-container-low">
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="voice-url" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">MiniMax 接口地址</label>
+                  <input id="voice-url" type="url" value="https://api.minimax.com/v1/t2a_async_v2" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+                </div>
+
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="voice-token" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">API Token</label>
+                  <input id="voice-token" type="password" placeholder="保存后不会再次显示" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface">
+                </div>
+
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="voice-model-id" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">语音模型</label>
+                  <input id="voice-model-id" type="text" value="speech-2.8-hd" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+                </div>
+
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="voice-speaker" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">音色 ID</label>
+                  <input id="voice-speaker" type="text" placeholder="例如：Chinese (Mandarin)_News_Anchor" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface">
+                </div>
+
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="voice-speed" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">语速</label>
+                  <input id="voice-speed" type="text" value="1" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface tabular-nums">
+                </div>
+
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="voice-vol" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">音量</label>
+                  <input id="voice-vol" type="text" value="1" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface tabular-nums">
+                </div>
+
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="voice-pitch" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">音调</label>
+                  <input id="voice-pitch" type="text" value="0" class="w-full px-gutter-sm py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest font-mono text-mono-sm text-light-on-surface tabular-nums">
+                </div>
+
+                <div class="md:col-span-2">
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">MiniMax 会在合成时使用语速、音量和音调；留在常用范围内可保持声音稳定。</p>
+                </div>
+              </div>
+            </form>
+          </section>
+
+        </main>
+      </div>
+
+      <footer class="px-gutter-lg py-gutter-md border-t border-light-outline-variant bg-light-surface-container-lowest flex items-center justify-end gap-gutter-sm">
+        <button type="button" class="px-gutter-lg py-gutter-sm rounded-full bg-light-primary-container text-light-on-primary-container font-label text-label-md hover:opacity-90">
+          <span id="model-save-btn-text" data-design-text-token="label-md">另存为文本模型模板</span>
+        </button>
+        <button type="button" class="px-gutter-md py-gutter-sm rounded border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface font-label text-label-md hover:bg-light-surface-container-low">
+          <span data-design-text-token="label-md">取消编辑</span>
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <script>
+    function switchModelTab(type) {
+      const btnText = { text: '另存为文本模型模板', image: '另存为图片模型模板', voice: '另存为语音模型模板' };
+      document.getElementById('model-save-btn-text').textContent = btnText[type];
+      ['text', 'image', 'voice'].forEach(t => {
+        const active = (t === type);
+        document.getElementById('mpanel-' + t).hidden = !active;
+        document.getElementById('mlist-' + t).hidden = !active;
+        const tab = document.getElementById('mtab-' + t);
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        tab.className = active
+          ? 'px-gutter-sm py-gutter-xs rounded bg-light-inverse-surface text-light-inverse-on-surface font-label text-label-sm'
+          : 'px-gutter-sm py-gutter-xs rounded text-light-on-surface-variant hover:bg-light-surface-container-lowest font-label text-label-sm';
+      });
+    }
+  </script>
+
+
+</body></html>

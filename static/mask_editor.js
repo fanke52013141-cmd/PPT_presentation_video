@@ -1115,7 +1115,7 @@ function startSmartSelection(idx) {
   selectStep5MaskBox(idx);
   ensureSmartActionBar();
   redrawCanvas();
-  Toast.show('点击放正点（Alt/右键负点），也可切换“框选模式”拖拽或填概念词', 'info');
+  Toast.show('点击要保留的区域。按 Alt 点击或右键标记要排除的位置，也可拖拽框选', 'info');
 }
 
 function cancelSmartSelection() {
@@ -1311,7 +1311,7 @@ function renderSmartPoints(ctx) {
 function ensureSmartActionBar() {
   const bar = document.getElementById('step5-smart-bar');
   if (bar) {
-    bar.hidden = false;
+    if (!bar.open) bar.show();
     updateSmartActionBar();
     if (bar.dataset.bound) return;
     document.getElementById('step5-smart-box-mode')?.addEventListener('click', toggleSmartBoxMode);
@@ -1322,6 +1322,11 @@ function ensureSmartActionBar() {
     document.getElementById('step5-smart-concept')?.addEventListener('input', (event) => {
       smartSelectState().textPrompt = String(event.target.value || '').trim();
     });
+    bar.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || smartSelectState().loading) return;
+      event.preventDefault();
+      cancelSmartSelection();
+    });
     bar.dataset.bound = '1';
     return;
   }
@@ -1330,7 +1335,7 @@ function ensureSmartActionBar() {
 
 function removeSmartActionBar() {
   const bar = document.getElementById('step5-smart-bar');
-  if (bar) bar.hidden = true;
+  if (bar?.open) bar.close();
 }
 
 function updateSmartActionBar() {
@@ -1339,11 +1344,17 @@ function updateSmartActionBar() {
   if (!bar) return;
   const count = document.getElementById('step5-smart-count');
   const boxTag = smart.bbox ? ' · 已框选' : '';
-  if (count) count.textContent = `正点 ${smart.positive.length} · 负点 ${smart.negative.length}${boxTag}`;
+  if (count) count.textContent = `保留点 ${smart.positive.length} · 排除点 ${smart.negative.length}${boxTag}`;
   const boxButton = document.getElementById('step5-smart-box-mode');
-  if (boxButton) boxButton.classList.toggle('active', !!smart.boxMode);
+  if (boxButton) {
+    boxButton.classList.toggle('active', !!smart.boxMode);
+    boxButton.setAttribute('aria-pressed', String(!!smart.boxMode));
+  }
   const negativeButton = document.getElementById('step5-smart-negative');
-  if (negativeButton) negativeButton.classList.toggle('active', smart.negativeMode);
+  if (negativeButton) {
+    negativeButton.classList.toggle('active', smart.negativeMode);
+    negativeButton.setAttribute('aria-pressed', String(!!smart.negativeMode));
+  }
   const generateButton = document.getElementById('step5-smart-generate');
   if (generateButton) {
     generateButton.disabled = smart.loading;

@@ -645,6 +645,8 @@ async function confirmAnnotationPage() {
 function annotationTriggerNeedsSelection(items = ANNOTATIONS_WS.page.items || []) {
   const unresolved = items.filter(item => item.status?.content !== 'disabled'
     && !item.anchor && item.status?.content !== 'confirmed'
+    && !(item.timing?.trigger_mode === 'manual' && item.timing.time_reference === 'audio'
+      && Number.isFinite(item.timing.manual_start_sec) && item.timing.hold_mode === 'duration')
     && !(item.protection?.modified_fields || []).includes('timing'));
   if (!unresolved.length) return false;
   showToast('请为未关联标注选择讲稿，或明确设置指定起笔时间后再预览确认。');
@@ -755,9 +757,7 @@ function renderAnnotationThumbnails() {
   const strip = document.getElementById('annotation-thumb-strip');
   if (!strip) return;
   strip.innerHTML = '';
-  const summaryBySlide = new Map((ANNOTATIONS_WS.summary?.slides || []).map(item => [item.slide_id, item]));
   ANNOTATIONS_WS.slideIds.forEach((slideId, index) => {
-    const counts = summaryBySlide.get(slideId)?.counts || { total: 0 };
     const item = document.createElement('button');
     item.type = 'button';
     // 文字页签与 Step 4 的「第 N 页」同构；数量角标保留为已有标注指示
@@ -767,11 +767,7 @@ function renderAnnotationThumbnails() {
     const label = document.createElement('span');
     label.className = 'page-label';
     label.textContent = `第 ${index + 1} 页`;
-    const badge = document.createElement('span');
-    badge.className = 'annotation-thumb-badge';
-    badge.textContent = counts.total ? String(counts.total) : '';
     item.appendChild(label);
-    item.appendChild(badge);
     item.addEventListener('click', () => {
       if (index !== ANNOTATIONS_WS.activeIndex) {
         selectAnnotationPage(index).catch(() => showToast('页面加载失败,请重试。'));
@@ -938,6 +934,7 @@ function renderAnnotationFlow(task) {
 }
 
 function renderAnnotationItems() {
+  if (typeof renderAnnotationRange === 'function') renderAnnotationRange();
   const container = document.getElementById('annotation-items');
   if (!container) return;
   const items = ANNOTATIONS_WS.page.items || [];
@@ -949,7 +946,11 @@ function renderAnnotationItems() {
   }
   container.innerHTML = items.map((item, index) => {
     const selected = item.annotation_id === ANNOTATIONS_WS.selectedAnnotationId;
-    const quote = item.anchor?.quote || '(未关联讲稿)';
+    const timing = item.timing || {};
+    const start = Number(timing.manual_start_sec || 0);
+    const end = start + Number(timing.draw_duration_sec || 0) + Number(timing.hold_duration_sec || 0);
+    const quote = item.anchor?.quote || (timing.hold_mode === 'duration'
+      ? `${start.toFixed(2)} – ${end.toFixed(2)} 秒` : `${start.toFixed(2)} 秒起笔`);
     const lockBadge = item.protection?.locked ? '<span class="annotation-chip locked">🔒 已锁定</span>' : '';
     const disabledBadge = item.status?.content === 'disabled' ? '<span class="annotation-chip disabled-chip">已禁用</span>' : '';
     const reason = item.recommendation?.reason

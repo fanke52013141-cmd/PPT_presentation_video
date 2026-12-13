@@ -70,6 +70,16 @@ function renderAccountPicker() {
     row.append(option, remove);
     menu.appendChild(row);
   });
+  // 菜单末尾常驻“新建账号”，与顶栏的“＋”打开同一个创建弹窗。
+  const createRow = document.createElement('button');
+  createRow.type = 'button';
+  createRow.className = 'account-picker-create';
+  createRow.innerHTML = '<span class="sb-icon-fallback">＋</span><span class="sb-icon" aria-hidden="true">person_add</span><span>新建账号</span>';
+  createRow.addEventListener('click', () => {
+    closeAccountPicker();
+    document.getElementById('btn-create-account')?.click();
+  });
+  menu.appendChild(createRow);
   syncAccountPickerWidth();
 }
 
@@ -224,7 +234,7 @@ function ensureAgentTokenDialog() {
     <div class="modal-content account-create-panel" role="dialog" aria-modal="true" aria-labelledby="agent-token-title">
       <div class="modal-header-row">
         <div><h3 id="agent-token-title" class="highlight-title">生成 Agent Token</h3></div>
-        <button type="button" class="icon-button" data-agent-close aria-label="关闭">×</button>
+        <button type="button" class="icon-button" data-agent-close aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
       <label class="form-field"><span>Token 名称</span><input id="agent-token-name" type="text" maxlength="200" value="PPT Studio Agent"></label>
       <div id="agent-token-result" class="agent-token-result" hidden>

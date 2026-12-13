@@ -50,17 +50,20 @@
   }
   function fitOutputPreview(host, video) {
     if (!host.isConnected) return;
-    const ratio = (video.videoWidth || 1920) / (video.videoHeight || 1080);
+    const fallbackRatio = Number(document.documentElement.style.getPropertyValue('--project-aspect-ratio-scale')) || 16 / 9;
+    const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : fallbackRatio;
+    host.dataset.previewOrientation = ratio < 1 ? 'portrait' : 'landscape';
     host.style.setProperty('--output-aspect-ratio', ratio);
     const toolsHeight = host.querySelector('.shared-video-tools')?.offsetHeight || 0;
     const actionsHeight = host.closest('.step8-video-card')?.querySelector('.step8-video-actions')?.offsetHeight || 48;
     const firstPreview = host.closest('.step8-video-list')?.querySelector('.video-preview-box') || host;
-    const previewTop = Math.max(140, firstPreview.getBoundingClientRect().top);
+    const workspace = host.closest("#workspace-main");
+    const previewTop = Math.max(140, firstPreview.getBoundingClientRect().top + (workspace?.scrollTop || 0));
     const fullscreen = document.fullscreenElement === host;
     const height = fullscreen
       ? Math.max(120, window.innerHeight - toolsHeight - 32)
       // Keep the card footer and workspace padding inside the viewport as well.
-      : Math.max(120, Math.min(520, window.innerHeight - previewTop - toolsHeight - actionsHeight - 112));
+      : Math.max(120, Math.min(520, window.innerHeight - previewTop - toolsHeight - actionsHeight - 72));
     host.style.setProperty('--output-preview-height', `${height}px`);
     host.style.setProperty('--output-preview-width', `${Math.min(host.clientWidth, height * ratio)}px`);
   }
@@ -88,6 +91,14 @@
       });
       detachObserver.observe(document.getElementById('step8-video-list'), {childList:true});
       requestAnimationFrame(() => fitOutputPreview(host, video));
+      const showMetadata = () => {
+        const metadata = host.closest('.step8-video-card').querySelector('.step8-video-metadata');
+        if (!metadata || !video.videoWidth || !Number.isFinite(video.duration)) return;
+        const seconds = Math.floor(video.duration);
+        const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+        metadata.textContent = `${video.videoWidth} × ${video.videoHeight} · ${duration}`;
+        metadata.hidden = false;
+      };
       const mount = async () => {
         if (video.dataset.outputPlayer || !Number.isFinite(video.duration) || video.duration <= 0) return;
         video.dataset.outputPlayer='loading';
@@ -105,7 +116,9 @@
           requestAnimationFrame(() => fitOutputPreview(host, video));
         } catch(error) {delete video.dataset.outputPlayer;showToast(error.message);}
       };
+      video.addEventListener('loadedmetadata', showMetadata, { once: true });
       video.addEventListener('loadedmetadata',mount,{once:true});
+      showMetadata();
       mount();
     });
   }

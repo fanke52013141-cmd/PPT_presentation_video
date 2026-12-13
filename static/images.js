@@ -514,7 +514,10 @@ function openStep3AI(slideId) {
     prevEl.innerHTML = '<span>暂无图片</span>';
   }
   document.getElementById('modal-step3-ai').style.display = 'flex';
-  document.getElementById('step3-prompt-input').focus();
+  const promptField = document.getElementById('step3-prompt-input');
+  promptField.focus();
+  promptField.setSelectionRange(0, 0);
+  promptField.scrollTop = 0;
 }
 
 window.openStep3AI = openStep3AI;

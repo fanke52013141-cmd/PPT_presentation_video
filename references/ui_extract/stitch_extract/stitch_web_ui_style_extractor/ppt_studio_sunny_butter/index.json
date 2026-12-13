@@ -1,0 +1,230 @@
+[
+ {
+  "folder": "p01_视频库首页",
+  "title": "PPT Studio — 视频库首页 (p01 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p02_导入文章",
+  "title": "PPT Studio — 导入文章 (p02 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p03_分镜规划",
+  "title": "PPT Studio — 分镜规划 (p03 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p04_图片生成",
+  "title": "PPT Studio — 图片生成 (p04 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p05_AI_Mask_标注",
+  "title": "PPT Studio — AI Mask 标注 (p05 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p06_旁白与音频",
+  "title": "PPT Studio — 旁白与音频 (p06 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p07_勾画标注",
+  "title": "PPT Studio — 勾画标注 (p07 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p08_数字人讲解",
+  "title": "PPT Studio — 数字人讲解 (p08 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p09_AI_Mask_全屏标注",
+  "title": "PPT Studio — AI Mask 全屏标注 (p09 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p10_作品输出",
+  "title": "PPT Studio — 作品输出 (p10 完整截图)",
+  "width": "1280",
+  "height": "1100"
+ },
+ {
+  "folder": "m15_Step2_生成演讲稿",
+  "title": "PPT Studio — Step2 生成演讲稿 (m15 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m16_Step2_批量导入分镜",
+  "title": "PPT Studio — Step2 批量导入分镜 (m16 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m17_Step2_演讲稿Prompt",
+  "title": "PPT Studio — Step2 演讲稿Prompt (m17 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m18_Step3_图片生成Prompt",
+  "title": "PPT Studio — Step3 图片生成Prompt (m18 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m19_Step3_AI图片编辑器",
+  "title": "PPT Studio — Step3 AI图片编辑器 (m19 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m22_Step3_图片风格设置",
+  "title": "PPT Studio — Step3 图片风格设置 (m22 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m20_IP_形象管理",
+  "title": "PPT Studio — IP 形象管理 (m20 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m23_AI_标注参数",
+  "title": "PPT Studio — AI 标注参数 (m23 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m21_视频背景设置",
+  "title": "PPT Studio — 视频背景设置 (m21 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m24_字幕样式与位置",
+  "title": "PPT Studio — 字幕样式与位置 (m24 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m25_统一动画设置",
+  "title": "PPT Studio — 统一动画设置 (m25 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m26_旁白AI标注Prompt",
+  "title": "PPT Studio — 旁白AI标注Prompt (m26 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m05_新建图片风格",
+  "title": "PPT Studio — 新建图片风格 (m05 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m10_新建视频项目",
+  "title": "PPT Studio — 新建视频项目 (m10 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m06_模型设置_文本模型",
+  "title": "PPT Studio — 模型设置 · 文本模型 (m06 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m09_Agent_对接_生成Token",
+  "title": "PPT Studio — Agent 对接 · 生成Token (m09 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m11_修改视频设定",
+  "title": "PPT Studio — 修改视频设定 (m11 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m12_修改创作账号",
+  "title": "PPT Studio — 修改创作账号 (m12 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m14_通用确认弹窗",
+  "title": "PPT Studio — 通用确认弹窗 (m14 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m01_创作配置_基础与模型",
+  "title": "PPT Studio — 创作配置 · 基础与模型 (m01 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m02_创作配置_视觉与风格",
+  "title": "PPT Studio — 创作配置 · 视觉与风格 (m02 完整截图)",
+  "width": "1280",
+  "height": "1086"
+ },
+ {
+  "folder": "m03_创作配置_输出与交付",
+  "title": "PPT Studio — 创作配置 · 输出与交付 (m03 完整截图)",
+  "width": "1280",
+  "height": "1775"
+ },
+ {
+  "folder": "m04_创作配置_提示词工程",
+  "title": "PPT Studio — 创作配置 · 提示词工程 (m04 完整截图)",
+  "width": "1280",
+  "height": "2321"
+ },
+ {
+  "folder": "m07_模型设置_图片模型",
+  "title": "PPT Studio — 模型设置 · 图片模型 (m07 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m08_模型设置_语音模型",
+  "title": "PPT Studio — 模型设置 · 语音模型 (m08 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "m13_账号切换菜单",
+  "title": "PPT Studio — 账号切换菜单 (m13 完整截图)",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p11_",
+  "title": "PPT Studio — 准备文章 · 输入话题",
+  "width": "1280",
+  "height": "1024"
+ },
+ {
+  "folder": "p12_",
+  "title": "PPT Studio — Step2 分镜设置",
+  "width": "1280",
+  "height": "1024"
+ }
+]

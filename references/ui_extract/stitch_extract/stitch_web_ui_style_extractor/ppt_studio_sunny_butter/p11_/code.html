@@ -1,0 +1,370 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PPT Studio — 准备文章 · 输入话题</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="dbb1d1e6804b726d===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#F5C518',
+        'brand-cyan': '#FFE066',
+        'brand-blue': '#F5C518',
+        'success': '#2F7A4D',
+        'warning': '#D97706',
+        'light-primary': '#946200',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#FFE066',
+        'light-on-primary-container': '#1E1E1C',
+        'light-secondary': '#666660',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#F7F7F3',
+        'light-on-secondary-container': '#1E1E1C',
+        'light-tertiary': '#2F7A4D',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#FFF6CC',
+        'light-on-tertiary-container': '#1E1E1C',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-background': '#FFFFFF',
+        'light-on-background': '#1E1E1C',
+        'light-surface': '#FCFCF9',
+        'light-surface-dim': '#E8E7E0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F7F7F3',
+        'light-surface-container': '#FDFBF3',
+        'light-surface-container-high': '#EAEAE3',
+        'light-surface-container-highest': '#E2E2DA',
+        'light-on-surface': '#1E1E1C',
+        'light-surface-variant': '#FFF6CC',
+        'light-on-surface-variant': '#666660',
+        'light-outline': '#8C8C84',
+        'light-outline-variant': '#E8E7E0',
+        'light-inverse-surface': '#1E1E1C',
+        'light-inverse-on-surface': '#FFFFFF',
+        'light-inverse-primary': '#FFE066',
+        'dark-primary': '#94CCFF',
+        'dark-on-primary': '#003352',
+        'dark-primary-container': '#0369A1',
+        'dark-on-primary-container': '#CBE4FF',
+        'dark-secondary': '#BEC6E0',
+        'dark-on-secondary': '#283044',
+        'dark-secondary-container': '#3F465C',
+        'dark-on-secondary-container': '#ADB4CE',
+        'dark-tertiary': '#62DF7D',
+        'dark-on-tertiary': '#003914',
+        'dark-tertiary-container': '#1CA64D',
+        'dark-on-tertiary-container': '#00270C',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#101415',
+        'dark-on-background': '#E0E3E5',
+        'dark-surface': '#101415',
+        'dark-surface-dim': '#101415',
+        'dark-surface-bright': '#363A3B',
+        'dark-surface-container-lowest': '#0B0F10',
+        'dark-surface-container-low': '#191C1E',
+        'dark-surface-container': '#1D2022',
+        'dark-surface-container-high': '#272A2C',
+        'dark-surface-container-highest': '#323537',
+        'dark-on-surface': '#E0E3E5',
+        'dark-surface-variant': '#334155',
+        'dark-on-surface-variant': '#CBD5E1',
+        'dark-outline': '#94A3B8',
+        'dark-outline-variant': '#334155',
+        'dark-inverse-surface': '#E0E3E5',
+        'dark-inverse-on-surface': '#1E293B',
+        'dark-inverse-primary': '#006399',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"DM Sans"', 'sans-serif'],
+        'headline': ['"DM Sans"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"Noto Sans SC"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-rounded, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-screen flex flex-col">
+
+    <!-- Studio Top Bar -->
+    <header class="sticky top-0 z-30 bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-lg h-14 flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-md">
+        <a href="../video-library/VideoLibrary.html" class="flex items-center gap-gutter-sm text-light-on-surface">
+          <svg class="w-7 h-5 shrink-0" viewBox="0 0 36 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+              <linearGradient id="ppt-infinity" x1="0" y1="10" x2="36" y2="10" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFE066"></stop>
+                <stop offset="50%" stop-color="#F5C518"></stop>
+                <stop offset="100%" stop-color="#E5A800"></stop>
+              </linearGradient>
+            </defs>
+            <path d="M9.5 4C5.9 4 3 6.7 3 10C3 13.3 5.9 16 9.5 16C13.8 16 16.5 10 18 10C19.5 10 22.2 4 26.5 4C30.1 4 33 6.7 33 10C33 13.3 30.1 16 26.5 16C22.2 16 19.5 10 18 10C16.5 10 13.8 4 9.5 4Z" stroke="url(#ppt-infinity)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <span data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">PPT Studio</span>
+        </a>
+        <span class="w-px h-5 bg-light-outline-variant" aria-hidden="true"></span>
+        <div class="flex items-center gap-gutter-sm">
+          
+          <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-tertiary-container text-light-on-tertiary-container font-label text-label-sm">
+            <span class="material-symbols-rounded text-title-sm" aria-hidden="true">folder_open</span>
+            <span data-design-text-token="label-sm">数字人新闻播报测试</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-gutter-sm">
+        
+        
+        <a href="../video-library/VideoLibrary.html" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-low text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+          <span class="material-symbols-rounded text-title-sm" aria-hidden="true">home</span>
+          <span data-design-text-token="label-sm">首页</span>
+        </a>
+      </div>
+    </header>
+
+    <div class="flex-1 flex flex-col lg:flex-row">
+      <!-- Left 8-Step Workflow Sidebar -->
+      <aside class="w-full lg:w-60 shrink-0 bg-light-surface-container-lowest border-b lg:border-b-0 lg:border-r border-light-outline-variant flex flex-col justify-between p-gutter-md gap-gutter-lg">
+        <div class="flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between px-gutter-xs pb-gutter-sm border-b border-light-surface-container">
+            <span class="inline-flex items-center gap-gutter-xs text-light-tertiary font-label text-label-sm">
+              <span class="w-2 h-2 rounded-full bg-light-tertiary shrink-0" aria-hidden="true"></span>
+              <span data-design-text-token="label-sm" class="leading-none">已完成</span>
+            </span>
+            <span class="inline-flex items-center gap-gutter-xs text-light-primary font-label text-label-sm">
+              <span class="w-2 h-2 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+              <span data-design-text-token="label-sm" class="leading-none">进行中</span>
+            </span>
+            <span class="inline-flex items-center gap-gutter-xs text-light-on-surface-variant font-label text-label-sm">
+              <span class="w-2 h-2 rounded-full bg-light-outline-variant shrink-0" aria-hidden="true"></span>
+              <span data-design-text-token="label-sm" class="leading-none">未完成</span>
+            </span>
+          </div>
+
+          <nav aria-label="制作流程" class="flex flex-col gap-gutter-xs">
+            <a href="#step-1" aria-current="step" class="flex items-center justify-between px-gutter-sm py-gutter-sm rounded bg-light-tertiary-container text-light-on-tertiary-container transition-colors duration-state-change">
+              <span class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="mono-sm" class="w-6 h-6 rounded-full bg-light-primary-container text-light-on-primary-container font-mono text-mono-sm flex items-center justify-center tabular-nums">1</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">准备文章</span>
+              </span>
+              <span class="w-2 h-2 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+            </a>
+
+            <a href="../storyboard-planning/StoryboardPlanning.html" class="flex items-center justify-between px-gutter-sm py-gutter-sm rounded hover:bg-light-surface-container-low text-light-on-surface transition-colors duration-state-change">
+              <span class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="mono-sm" class="w-6 h-6 rounded-full bg-light-surface-container text-light-tertiary font-mono text-mono-sm flex items-center justify-center tabular-nums">2</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">分镜规划</span>
+              </span>
+              <span class="material-symbols-rounded text-title-md text-light-tertiary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+            </a>
+
+            <a href="../image-generation/ImageGeneration.html" class="flex items-center justify-between px-gutter-sm py-gutter-sm rounded hover:bg-light-surface-container-low text-light-on-surface transition-colors duration-state-change">
+              <span class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="mono-sm" class="w-6 h-6 rounded-full bg-light-surface-container text-light-tertiary font-mono text-mono-sm flex items-center justify-center tabular-nums">3</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">图片生成</span>
+              </span>
+              <span class="material-symbols-rounded text-title-md text-light-tertiary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+            </a>
+
+            <a href="../ai-mask-annotation/AiMaskAnnotation.html" class="flex items-center justify-between px-gutter-sm py-gutter-sm rounded hover:bg-light-surface-container-low text-light-on-surface transition-colors duration-state-change">
+              <span class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="mono-sm" class="w-6 h-6 rounded-full bg-light-surface-container text-light-tertiary font-mono text-mono-sm flex items-center justify-center tabular-nums">4</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">AI Mask 标注</span>
+              </span>
+              <span class="material-symbols-rounded text-title-md text-light-tertiary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+            </a>
+
+            <a href="../voiceover-audio/VoiceoverAudio.html" class="flex items-center justify-between px-gutter-sm py-gutter-sm rounded hover:bg-light-surface-container-low text-light-on-surface-variant transition-colors duration-state-change">
+              <span class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="mono-sm" class="w-6 h-6 rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm flex items-center justify-center tabular-nums">5</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">旁白与音频</span>
+              </span>
+              <span class="w-2 h-2 rounded-full bg-light-outline-variant shrink-0" aria-hidden="true"></span>
+            </a>
+
+            <a href="../highlight-annotation/HighlightAnnotation.html" class="flex items-center justify-between px-gutter-sm py-gutter-sm rounded hover:bg-light-surface-container-low text-light-on-surface-variant transition-colors duration-state-change">
+              <span class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="mono-sm" class="w-6 h-6 rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm flex items-center justify-center tabular-nums">6</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">勾画标注</span>
+              </span>
+              <span class="w-2 h-2 rounded-full bg-light-outline-variant shrink-0" aria-hidden="true"></span>
+            </a>
+
+            <a href="../digital-human/DigitalHuman.html" class="flex items-center justify-between px-gutter-sm py-gutter-sm rounded hover:bg-light-surface-container-low text-light-on-surface-variant transition-colors duration-state-change">
+              <span class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="mono-sm" class="w-6 h-6 rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm flex items-center justify-center tabular-nums">7</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">数字人讲解</span>
+              </span>
+              <span class="w-2 h-2 rounded-full bg-light-outline-variant shrink-0" aria-hidden="true"></span>
+            </a>
+
+            <a href="../work-export/WorkExport.html" class="flex items-center justify-between px-gutter-sm py-gutter-sm rounded hover:bg-light-surface-container-low text-light-on-surface-variant transition-colors duration-state-change">
+              <span class="flex items-center gap-gutter-sm">
+                <span data-design-text-token="mono-sm" class="w-6 h-6 rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-mono-sm flex items-center justify-center tabular-nums">8</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">作品输出</span>
+              </span>
+              <span class="w-2 h-2 rounded-full bg-light-outline-variant shrink-0" aria-hidden="true"></span>
+            </a>
+          </nav>
+        </div>
+
+        <div class="pt-gutter-md border-t border-light-outline-variant">
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded font-label text-label-lg hover:bg-light-surface-container-low transition-opacity duration-state-change bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded">
+            <span class="material-symbols-rounded text-title-md" aria-hidden="true">bolt</span>
+            <span data-design-text-token="label-lg">一键生成视频</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Topic Input Workspace -->
+      <main class="flex-1 pt-2 px-2.5 pb-2.5 flex flex-col gap-2 min-h-0">
+
+        <!-- Compact Top Title & Action Card -->
+        <div class="shrink-0 bg-light-surface-container-lowest border border-light-outline-variant rounded-md shadow-sm px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-1 h-4 rounded-full bg-accent" aria-hidden="true"></span>
+            <h1 data-design-text-token="title-md" class="font-headline text-title-md text-light-on-surface">准备文章</h1>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-2.5 py-1 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change whitespace-nowrap">
+              <span data-design-text-token="label-sm">内容创作prompt</span>
+            </button>
+            <button data-component-id="button-ink" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center gap-gutter-xs px-2.5 py-1 rounded-full bg-light-primary-container text-light-on-primary-container font-label text-label-sm hover:opacity-90 transition-opacity duration-state-change whitespace-nowrap">
+              <span data-design-text-token="label-sm">进入分镜规划</span>
+              <span class="material-symbols-rounded text-title-sm" aria-hidden="true">arrow_forward</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Mode Tabs & Content Area -->
+        <div data-component-id="tabs-with-icon" data-component-type="tabs" data-component-variant="secondary" class="flex-1 flex flex-col gap-2 min-h-0">
+          <div role="tablist" aria-label="准备文章方式" class="shrink-0 inline-flex items-center gap-1 p-1 rounded bg-light-surface-container border border-light-outline-variant self-start">
+            <a href="../node_12544380422206311693/index.html" role="tab" aria-selected="false" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm text-light-on-surface-variant hover:text-light-on-surface font-label text-label-sm whitespace-nowrap">
+              <span class="material-symbols-rounded text-title-sm" aria-hidden="true">description</span>
+              <span data-design-text-token="label-sm">导入文章</span>
+            </a>
+            <button role="tab" aria-selected="true" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-sm bg-light-surface-container-lowest text-light-primary shadow-sm font-label text-label-sm whitespace-nowrap">
+              <span class="material-symbols-rounded text-title-sm" aria-hidden="true">edit_note</span>
+              <span data-design-text-token="label-sm">输入话题</span>
+            </button>
+          </div>
+
+          <!-- Topic Input & Generated Article Card -->
+          <section data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="flex-1 min-h-[580px] bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md shadow-sm flex flex-col gap-gutter-md overflow-y-auto">
+            <!-- Topic Input Row -->
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-sm">
+              <input type="text" aria-label="输入创作话题" placeholder="输入你想创作的视频话题或核心要点..." class="flex-1 px-gutter-md py-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant text-light-on-surface placeholder:text-light-on-surface-variant font-body text-body-md focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+              <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded font-label text-label-md hover:bg-light-surface-container-low transition-opacity duration-state-change whitespace-nowrap shrink-0 bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface rounded">
+                <span class="material-symbols-rounded text-title-sm" aria-hidden="true">auto_awesome</span>
+                <span data-design-text-token="label-md">AI 生成文章</span>
+              </button>
+            </div>
+
+            <!-- Status & Actions Row -->
+            <div class="flex items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-2 h-2 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-light-on-surface">文章内容</span>
+                <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-light-tertiary-container text-light-on-tertiary-container font-label text-label-sm">
+                  <span data-design-text-token="label-sm">已生成 · 287 字符</span>
+                </span>
+              </div>
+
+              <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change whitespace-nowrap">
+                <span class="material-symbols-rounded text-title-sm text-light-on-surface-variant" aria-hidden="true">content_copy</span>
+                <span data-design-text-token="label-sm">复制</span>
+              </button>
+            </div>
+
+            <!-- Generated Article Preview -->
+            <article class="flex flex-col gap-gutter-md pt-gutter-sm">
+              <div class="flex items-center gap-gutter-sm pb-gutter-sm border-b border-light-surface-container">
+                <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-primary">#</span>
+                <h2 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">城市观察</h2>
+              </div>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant leading-relaxed text-pretty">
+                各位观众，大家好，欢迎收看今天的城市观察。走进城市街道，我们会发现，越来越多的公共空间正在变得更加友好。树荫下的步行道，让居民在通勤路上多一份舒适。社区里的小花园，为附近的老人和孩子提供了休憩的地方。雨天，透水铺装和绿地可以帮助雨水慢慢进入土壤，减轻路面积水。城市的变化，也体现在日常生活的细节里。公交站点更清晰的指引，图书馆里便捷的借阅服务，以及社区活动中心的丰富课程，都让人们感受到便利。建设更宜居的城市，需要规划者、建设者和每一位居民共同参与。从爱护公共设施，到节约用水用电，每一个小小的行动，都能为生活环境带来积极的改变。感谢您的收看，我们下次再见。
+              </p>
+            </article>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+
+</body></html>

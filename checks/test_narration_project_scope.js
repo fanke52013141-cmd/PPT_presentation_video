@@ -20,7 +20,7 @@ function makeElement(id) {
     innerText: '',
     value: '',
     textContent: '',
-    style: {},
+    style: { setProperty() {} },
     disabled: false,
     hidden: false,
     dataset: {},

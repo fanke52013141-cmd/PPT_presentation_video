@@ -47,13 +47,13 @@ async function refreshStep8DigitalHumanStatus(
     const status = await panel.getOutputStatus();
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return null;
     message.innerText = status.message;
-    box.style.borderColor = status.canRender ? '' : '#d73333';
+    box.classList.toggle('is-blocked', !status.canRender);
     return status;
   } catch (error) {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return null;
     const failureMessage = '数字人状态读取失败，无法确认本次 MP4 是否包含数字人；请刷新后重试。';
     message.innerText = failureMessage;
-    box.style.borderColor = '#d73333';
+    box.classList.add('is-blocked');
     return { enabled: true, canRender: false, unknown: true, message: failureMessage };
   }
 }
@@ -574,7 +574,7 @@ function showStep8PptxResults(artifacts) {
   if (!box || !list) return;
   const items = Array.isArray(artifacts) ? artifacts : [];
   if (!items.length) {
-    box.style.display = 'none';
+    list.hidden = true;
     list.innerHTML = '';
     return;
   }
@@ -603,7 +603,7 @@ function showStep8PptxResults(artifacts) {
         </div>
         <div class="step8-pptx-actions">
           ${item.exists ? `
-            <a href="${item.download_url}" download class="btn success">
+            <a href="${escHtml(item.download_url || '')}" download class="btn success">
               <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 3v12"></path></svg>
               下载 PPTX
             </a>
@@ -618,7 +618,7 @@ function showStep8PptxResults(artifacts) {
   list.querySelectorAll('.step8-pptx-delete').forEach(button => {
     button.addEventListener('click', () => deleteStep8Pptx(button.dataset.artifactId || ''));
   });
-  box.style.display = 'block';
+  list.hidden = false;
 }
 
 function deleteStep8Pptx(artifactId) {
@@ -653,7 +653,7 @@ function showStep8VideoResult(videos) {
         ? formatProjectTotalElapsed(item.project_total_elapsed_sec)
         : '';
       const artifactBadge = item.artifact_state === 'current'
-        ? ''
+        ? '<span class="step8-current-badge">已就绪</span>'
         : item.artifact_state === 'stale'
           ? '<span class="step8-legacy-badge">输入已变化 · 需重渲染</span>'
           : item.artifact_state === 'invalid'
@@ -663,7 +663,8 @@ function showStep8VideoResult(videos) {
         <div class="step8-video-card">
           <div class="step8-video-card-head">
             <strong>
-              ${idx === 0 ? '最新渲染' : `历史版本 ${idx + 1}`}
+              ${idx === 0 ? '成片视频 (.MP4)' : `历史版本 ${idx + 1}`}
+              <span class="step8-video-metadata" hidden></span>
               ${item.is_speed_variant ? `<span class="step8-speed-badge">${escHtml(speedLabel)} 调速版</span>` : ''}
               ${totalElapsed ? `<span class="step8-video-total-elapsed">总耗时：${escHtml(totalElapsed)}</span>` : ''}
               ${artifactBadge}

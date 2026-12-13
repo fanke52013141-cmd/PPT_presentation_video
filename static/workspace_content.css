@@ -1,10 +1,10 @@
 /* Content below the existing workspace titlebars. The menu, global header,
    and per-step titlebars keep their established styling and behavior. */
 body.workspace-open :is(#step-panel-5, #step-panel-6, #step-panel-8, #step-panel-9, #step-panel-10) {
-  --content-line: #e2e8f0;
-  --content-ink: #0f172a;
-  --content-muted: #64748b;
-  --content-orange: #ee5d36;
+  --content-line: #e8e7e0;
+  --content-ink: #1e1e1c;
+  --content-muted: #777771;
+  --content-orange: #ffe066;
   --content-card-shadow: 0 1px 3px rgba(15, 23, 42, .04);
 }
 
@@ -63,7 +63,7 @@ body.workspace-open #step-panel-5 .step5-side-header {
   flex: 0 0 auto;
   margin: 0 0 10px !important;
   padding: 0 0 10px !important;
-  border-bottom: 1px solid #f1f5f9 !important;
+  border-bottom: 1px solid #fdfbf3 !important;
 }
 body.workspace-open #step-panel-5 #step5-boxes-list {
   flex: 1 1 auto;
@@ -79,7 +79,7 @@ body.workspace-open #step-panel-5 .mask-block-card {
   border-radius: 10px !important;
 }
 body.workspace-open #step-panel-5 .mask-block-card.highlight-glow {
-  box-shadow: 0 0 0 2px rgba(238, 93, 54, .12) !important;
+  box-shadow: 0 0 0 2px rgba(245, 197, 24, 1) !important;
 }
 body.workspace-open #step-panel-5 .mask-visual-card,
 body.workspace-open #step-panel-5 .mask-narration-card {
@@ -150,12 +150,12 @@ body.workspace-open #step-panel-6 .step6-tts-input {
 body.workspace-open #step-panel-6 .step6-tts-input:focus {
   outline: none !important;
   border-color: var(--content-orange) !important;
-  box-shadow: 0 0 0 2px rgba(238, 93, 54, .12) !important;
+  box-shadow: 0 0 0 2px rgba(245, 197, 24, 1) !important;
 }
 body.workspace-open #step-panel-6 .step6-slide-audio {
   margin-top: 12px !important;
   padding-top: 12px !important;
-  border-top: 1px solid #f1f5f9 !important;
+  border-top: 1px solid #fdfbf3 !important;
 }
 body.workspace-open #step-panel-6 .step7-audio-player {
   display: block;
@@ -189,7 +189,7 @@ body.workspace-open #step-panel-10 :is(.annotation-canvas-pane, .annotation-narr
   box-shadow: var(--content-card-shadow) !important;
 }
 body.workspace-open #step-panel-10 .annotation-canvas-frame {
-  border: 1px solid #f1f5f9;
+  border: 1px solid #fdfbf3;
   border-radius: 8px;
   background: #fff;
 }
@@ -219,7 +219,7 @@ body.workspace-open #step-panel-10 .annotation-card {
   border-radius: 8px;
 }
 body.workspace-open #step-panel-10 .annotation-card.selected {
-  outline: 2px solid rgba(238, 93, 54, .35);
+  outline: 2px solid rgba(245, 197, 24, 1);
 }
 body.workspace-open #step-panel-10 .annotation-item-editor {
   gap: 8px;
@@ -365,13 +365,13 @@ body.workspace-open #step-panel-8 .step8-pptx-list {
 .field-error { color: #b91c1c; font-size: 12px; margin: 6px 0; }
 [aria-invalid="true"] { border-color: #b91c1c !important; }
 #step3-btn-stop-queue[hidden] { display: none !important; }
-.workspace-operation-status { color: #64748b; font-size: 12px; margin: 12px 0; }
+.workspace-operation-status { color: #777771; font-size: 12px; margin: 12px 0; }
 .workspace-operation-status:empty { display: none; }
 .step3-empty { grid-column: 1 / -1; padding: 32px; text-align: center; }
 .step-item:focus-visible, .step2-slide-thumb:focus-visible,
 .modal-overlay button:focus-visible, .modal-overlay input:focus-visible,
 .modal-overlay textarea:focus-visible, .modal-overlay select:focus-visible {
-  outline: 2px solid var(--spec-brand, #f46a38); outline-offset: 3px;
+  outline: 2px solid var(--spec-brand, #ffe066); outline-offset: 3px;
 }
 .generation-control { display: flex; align-items: center; gap: 12px; }
 .generation-control[hidden] { display: none !important; }
@@ -417,7 +417,7 @@ body.workspace-open #step-panel-6 .step6-slide-status {
   height: 26px !important;
   padding: 0 10px !important;
   border-radius: 999px !important;
-  background: #f1f5f9 !important;
+  background: #fdfbf3 !important;
   font-size: 12px !important;
   line-height: 1 !important;
 }
@@ -459,7 +459,7 @@ body.workspace-open #step-panel-10 .annotation-enable-toggle {
   gap: 8px !important;
   cursor: pointer !important;
   font-size: 13px !important;
-  color: #1d1d1f !important;
+  color: #1e1e1c !important;
   user-select: none !important;
 }
 body.workspace-open #step-panel-10 .annotation-enable-toggle input[type="checkbox"] {
@@ -490,7 +490,7 @@ body.workspace-open #step-panel-10 .annotation-enable-toggle input[type="checkbo
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 body.workspace-open #step-panel-10 .annotation-enable-toggle input:checked + .annotation-switch-slider {
-  background: var(--ws-orange, #ee5d36) !important;
+  background: var(--ws-orange, #ffe066) !important;
 }
 body.workspace-open #step-panel-10 .annotation-enable-toggle input:checked + .annotation-switch-slider::before {
   transform: translateX(20px) !important;

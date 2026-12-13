@@ -726,7 +726,7 @@ for (const settingsOwner of ['LLM_PROVIDER_PRESETS', 'detectLlmProvider', 'apply
 const fullscreenStart = maskWorkspace.indexOf('function toggleStep5Fullscreen');
 const fullscreenEnd = maskWorkspace.indexOf('function uuid', fullscreenStart);
 const fullscreenImplementation = maskWorkspace.slice(fullscreenStart, fullscreenEnd);
-if (!fullscreenImplementation.includes("fullscreenLabel.textContent = state.canvasState.maskFullscreen ? '退出全屏' : '全屏标注'")) {
+if (!fullscreenImplementation.includes("syncStep5FullscreenHeading();") || !maskWorkspace.includes("label.textContent = fullscreen ? '退出全屏' : '全屏标注'")) {
   throw new Error('Step 5 fullscreen toggle does not update its label directly');
 }
 if (fullscreenImplementation.includes('renderStep5Workspace')) {
@@ -1350,9 +1350,7 @@ if (!fs.readFileSync(path.join(root, 'static/index.html'), 'utf8').includes('vid
 
 for (const layoutId of [
   'name="creation-config-layout-mode"',
-  'id="btn-creation-preset-handdrawn-science"',
-  'id="btn-creation-preset-modern-infographic"',
-  'id="step2-layout-mode-select"',
+  'id="storyboard-settings-modal"',
   'id="step2-diagram-layout-field"',
   'id="step2-slide-diagram-layout"',
 ]) {
@@ -1360,7 +1358,7 @@ for (const layoutId of [
     throw new Error(`Layout mode / 12-blueprint UI control missing from index.html: ${layoutId}`);
   }
 }
-for (const storyboardFn of ['function syncStep2LayoutModeControl(', 'async function changeStep2LayoutMode(', 'function handleStep2DiagramLayoutChange(']) {
+for (const storyboardFn of ['function syncStep2LayoutModeControl(', 'function bindStoryboardSettings(', 'function handleStep2DiagramLayoutChange(']) {
   if (!storyboard.includes(storyboardFn)) {
     throw new Error(`storyboard.js is missing layout/blueprint control owner: ${storyboardFn}`);
   }
@@ -1368,6 +1366,11 @@ for (const storyboardFn of ['function syncStep2LayoutModeControl(', 'async funct
     throw new Error(`layout/blueprint control must not enter workflow_state.js: ${storyboardFn}`);
   }
 }
-if (!creationConfigManagement.includes('creation-config-layout-mode') || !creationConfigManagement.includes('modern_infographic')) {
-  throw new Error('creation_config_management.js must wire layout.mode and modern_infographic preset');
+if (!creationConfigManagement.includes('creation-config-layout-mode')) {
+  throw new Error('creation_config_management.js must wire layout.mode');
+}
+// 一键套用场景模板 was removed on request (2026-12-12); the four presets are
+// gone together with their handlers, so neither may return.
+if (html.includes('btn-creation-preset-') || creationConfigManagement.includes('applyScenePreset')) {
+  throw new Error('Removed scene-template presets must not return');
 }

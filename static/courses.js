@@ -52,6 +52,23 @@ const CourseTree = (() => {
     search: '<svg class="stitch-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>',
   };
 
+  // 设计稿图标：Material Symbols Rounded 字体加载成功后（html.icons-msr）显示
+  // 同名字形，否则保留原来的线性 SVG，离线时不会露出字形名称。
+  const OVERFLOW_ICON_NAMES = {
+    'add-chapter': 'add',
+    'add-project-course': 'add_circle',
+    'edit-course': 'edit',
+    'delete-course': 'delete',
+    'add-project-chapter': 'add_circle',
+    'edit-chapter': 'edit',
+    'delete-chapter': 'delete',
+    'library-new-video': 'add_circle',
+    'library-new-course': 'add',
+  };
+  function msr(name, svg) {
+    return `<span class="sb-icon-wrap">${svg || ''}<span class="sb-icon${name === 'play_arrow' ? ' is-filled' : ''}" aria-hidden="true">${name}</span></span>`;
+  }
+
   // ===== 初始化 =====
 
   function init() {
@@ -181,7 +198,7 @@ const CourseTree = (() => {
     createCourse.className = 'stitch-tree-add-course icon-btn-hover';
     createCourse.title = '添加课程';
     createCourse.setAttribute('aria-label', '添加课程');
-    createCourse.innerHTML = ICON.plus;
+    createCourse.innerHTML = msr('add', ICON.plus);
     createCourse.addEventListener('click', createCourseQuick);
     curriculumHeading.append(curriculumLabel, createCourse);
     // Keep the two visual regions named separately for styling while the
@@ -248,6 +265,11 @@ const CourseTree = (() => {
     const titleWrap = document.createElement('div');
     titleWrap.className = 'stitch-main-title-wrap flex items-baseline gap-2';
     titleWrap.append(title);
+    // 标题旁的数量只反映当前筛选结果，与下方卡片列表保持一致。
+    const titleCount = document.createElement('span');
+    titleCount.className = 'stitch-main-title-count';
+    titleCount.textContent = `${filterVideoRecords(videoRecords).length} 个项目`;
+    titleWrap.append(titleCount);
     heading.append(titleWrap, renderLibrarySearchTools());
     // 标题本身已完整表达当前筛选；不再重复渲染一行“全部视频”面包屑。
     mainHeader.append(heading);
@@ -385,7 +407,7 @@ const CourseTree = (() => {
     button.className = 'home-library-all-videos-selector stitch-all-videos-selector flex items-center justify-between px-3 py-2 rounded-xl';
     button.setAttribute('aria-pressed', String(isLibraryFilterSelected('all')));
     if (isLibraryFilterSelected('all')) button.classList.add('is-selected');
-    button.innerHTML = `<span class="stitch-all-videos-leading">${ICON.grid}<span>全部视频</span></span>`;
+    button.innerHTML = `<span class="stitch-all-videos-leading">${msr('grid_view', ICON.grid)}<span>全部视频</span></span>`;
     button.addEventListener('click', () => selectLibraryFilter({ type: 'all', id: null }));
 
     const overflowHost = document.createElement('div');
@@ -606,20 +628,23 @@ const CourseTree = (() => {
   function renderNewVideoCard() {
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = 'home-library-video-card home-library-new-video-card stitch-new-video-card group relative border-2 border-dashed border-line-border rounded-xl p-5 flex flex-col items-center justify-center text-center min-h-[220px]';
+    card.className = 'home-library-video-card home-library-new-video-card stitch-new-video-card';
     card.setAttribute('aria-label', '新建视频');
 
     const preview = document.createElement('span');
-    preview.className = 'home-library-video-preview stitch-new-video-icon w-11 h-11 rounded-full';
-    // 预览里包含常驻操作按钮，因此不能对整个区域标记 aria-hidden。
-    preview.innerHTML = ICON.plus;
+    preview.className = 'stitch-new-video-icon';
+    preview.setAttribute('aria-hidden', 'true');
+    preview.innerHTML = msr('add', ICON.plus);
 
     const content = document.createElement('span');
-    content.className = 'home-library-video-content stitch-new-video-content';
+    content.className = 'stitch-new-video-content';
     const name = document.createElement('strong');
-    name.className = 'home-library-video-name stitch-new-video-name';
+    name.className = 'stitch-new-video-name';
     name.textContent = '新建视频';
-    content.append(name);
+    const hint = document.createElement('span');
+    hint.className = 'stitch-new-video-hint';
+    hint.textContent = '导入文章或输入话题创建';
+    content.append(name, hint);
     card.append(preview, content);
     card.addEventListener('click', createStandaloneVideoFromLibrary);
     return card;
@@ -669,7 +694,7 @@ const CourseTree = (() => {
     more.type = 'button';
     more.className = 'stitch-video-more icon-btn-hover';
     more.setAttribute('aria-label', `视频操作：${project.name || '未命名视频'}`);
-    more.innerHTML = ICON.more;
+    more.innerHTML = msr('more_horiz', ICON.more);
     const menu = document.createElement('div');
     menu.className = 'stitch-video-menu';
     const openFromMenu = createProjectActionButton('继续', ICON.playMenu, 'open-project', project, () => enterWorkspace(project.id));
@@ -711,7 +736,7 @@ const CourseTree = (() => {
     menu.addEventListener('mouseleave', closeMenu);
     const play = document.createElement('span');
     play.className = 'stitch-video-play w-10 h-10 rounded-full';
-    play.innerHTML = '<svg class="stitch-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+    play.innerHTML = msr('play_arrow', '<svg class="stitch-ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>');
     const pattern = document.createElement('span');
     pattern.className = 'stitch-video-pattern';
     if (bulk.active) preview.append(pattern);
@@ -725,6 +750,7 @@ const CourseTree = (() => {
     const name = document.createElement('h3');
     name.className = 'home-library-video-name stitch-video-name';
     name.textContent = project.name || '未命名视频';
+    name.title = name.textContent;
 
     const progressRow = document.createElement('div');
     progressRow.className = 'home-library-video-progress-row stitch-video-progress-row';
@@ -738,6 +764,8 @@ const CourseTree = (() => {
     progressRow.append(progressLabel, progressValue);
     const progressTrack = document.createElement('div');
     progressTrack.className = 'home-library-video-progress stitch-video-progress grid grid-cols-7 gap-1 h-1.5 w-full';
+    // 全部必做步骤完成后进度条转为完成绿；未完成时保持鹅黄进度色。
+    progressTrack.classList.toggle('is-complete', completedSegments === 7);
     progressTrack.setAttribute('role', 'progressbar');
     progressTrack.setAttribute('aria-label', `${project.name} 完成进度`);
     progressTrack.setAttribute('aria-valuemin', '0');
@@ -745,7 +773,7 @@ const CourseTree = (() => {
     progressTrack.setAttribute('aria-valuenow', String(progress));
     for (let index = 0; index < 7; index += 1) {
       const segment = document.createElement('span');
-      segment.className = `stitch-progress-segment rounded-full ${index < completedSegments ? 'is-complete bg-emerald-500 progress-bar-fill' : 'bg-neutral-200'}`;
+      segment.className = `stitch-progress-segment rounded-full ${index < completedSegments ? 'is-complete progress-bar-fill' : 'bg-neutral-200'}`;
       segment.title = `步骤 ${index + 1}${index < completedSegments ? '：已完成' : '：未完成'}`;
       progressTrack.appendChild(segment);
     }
@@ -830,12 +858,12 @@ const CourseTree = (() => {
   function renderTreeOverflowMenu(menuLabel, actions) {
     const items = actions.map(action => `
       <button type="button" class="tree-overflow-item${action.danger ? ' is-danger' : ''}" data-action="${escHtml(action.action)}" ${action.idAttribute} title="${escHtml(action.title)}">
-        ${action.icon || ''}<span>${escHtml(action.label)}</span>
+        ${msr(OVERFLOW_ICON_NAMES[action.action] || '', action.icon || '')}<span>${escHtml(action.label)}</span>
       </button>`).join('');
     return `
       <div class="tree-overflow" role="group" aria-label="${escHtml(menuLabel)}">
         <button type="button" class="tree-overflow-trigger icon-btn-hover" aria-haspopup="menu" aria-expanded="false" aria-label="${escHtml(menuLabel)}">
-          ${ICON.more}
+          ${msr('more_horiz', ICON.more)}
         </button>
         <div class="tree-overflow-menu" role="menu" aria-label="${escHtml(menuLabel)}">${items}</div>
       </div>
@@ -876,7 +904,7 @@ const CourseTree = (() => {
           menu.style.top = `${Math.round(rect.bottom + 4)}px`;
           // Keep the compact action surface aligned to the trigger's right
           // edge instead of reserving the former wide menu footprint.
-          menu.style.left = `${Math.round(Math.max(8, rect.right - 142))}px`;
+          menu.style.left = `${Math.round(Math.max(8, rect.right - 160))}px`;
           menuPortalized = true;
         }
         menu.classList.add('is-open');
@@ -941,8 +969,8 @@ const CourseTree = (() => {
 
     node.innerHTML = `
       <div class="course-card-header stitch-course-header group flex items-center justify-between px-2.5 py-1.5 rounded-lg">
-        <button type="button" class="tree-toggle" data-toggle="${nodeId}" aria-label="${expanded ? '收起' : '展开'}课程 ${escHtml(course.name)}" aria-expanded="${expanded}">${expanded ? ICON.chevronDown : ICON.chevronRight}</button>
-        ${ICON.book}
+        <button type="button" class="tree-toggle" data-toggle="${nodeId}" aria-label="${expanded ? '收起' : '展开'}课程 ${escHtml(course.name)}" aria-expanded="${expanded}">${expanded ? msr('expand_more', ICON.chevronDown) : msr('chevron_right', ICON.chevronRight)}</button>
+        ${msr('menu_book', ICON.book)}
         <span class="course-name" data-course-name="${course.id}">${escHtml(course.name)}</span>
         ${renderTreeOverflowMenu('课程操作', [
           { action: 'add-chapter', idAttribute: `data-course-id="${course.id}"`, title: '新建章节', label: '新建章节', icon: ICON.plus },
@@ -1031,8 +1059,7 @@ const CourseTree = (() => {
 
     node.innerHTML = `
       <div class="chapter-node-header stitch-chapter-header group flex items-center justify-between px-2 py-1 rounded-md">
-        <button type="button" class="tree-toggle" data-toggle="${nodeId}" aria-label="${expanded ? '收起' : '展开'}章节 ${escHtml(chapter.name)}" aria-expanded="${expanded}">${expanded ? ICON.chevronDown : ICON.chevronRight}</button>
-        ${ICON.folder}
+        <button type="button" class="tree-toggle" data-toggle="${nodeId}" aria-label="${expanded ? '收起' : '展开'}章节 ${escHtml(chapter.name)}" aria-expanded="${expanded}">${expanded ? msr('expand_more', ICON.chevronDown) : msr('chevron_right', ICON.chevronRight)}</button>
         <span class="chapter-name" data-chapter-name="${chapter.id}">${escHtml(chapter.name)}</span>
         ${renderTreeOverflowMenu('章节操作', [
           { action: 'add-project-chapter', idAttribute: `data-chapter-id="${chapter.id}"`, title: '新建视频', label: '新建视频', icon: ICON.plusCircle },
@@ -1100,7 +1127,7 @@ const CourseTree = (() => {
     leaf.setAttribute('aria-label', `打开视频项目：${project.name}`);
 
     leaf.innerHTML = `
-      <span class="project-leaf-play" aria-hidden="true">${ICON.playTiny}</span>
+      <span class="project-leaf-play" aria-hidden="true">${msr('play_arrow', ICON.playTiny)}</span>
       <span class="project-name" data-project-id="${project.id}">${escHtml(project.name)}</span>
     `;
 

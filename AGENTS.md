@@ -86,36 +86,54 @@ When writing user-facing documentation, prefer the visible steps above. When cha
 
 ## UI Style Source of Truth
 
-The UI is a 1:1 implementation of the supplied Stitch design code
-(`references/ui_extract/stitch_extract/stitch_web_ui_style_extractor/*/code.html`):
-orange `#f46a38` brand, white rounded cards, dark primary buttons, the
-8-step workspace rail, and the course-library home. The former global
-"Soft Pastel Studio" mandate is retired; do not restore it. The early
-`Flat Outline UI` and `Soft Pastel Studio` blocks in `static/style.css` are
-legacy compatibility foundations only — visible surfaces are styled by the
-appended strict-parity layers at the end of the file.
-For the shared workspace chrome in visible Steps 1–6, the user-supplied
-storyboard HTML is the exact reference: its header, three-state sidebar, and
-59px right title bar use `#ee5d36` / `#fff5f0` as documented in
-`docs/ui-spec.md`. Keep these four regions uniform across the six steps.
-The current header uses a blue Möbius logo and orange `PPT Studio` wordmark.
-The two Step 1 content views follow the supplied Prepare Article reference;
-its sidebar, global header, and `准备文章` heading are outside that reference scope.
+The UI is a 1:1 implementation of the supplied Stitch design code. The current
+reference is the Bright Sunny Butter & Crisp White set
+(`references/ui_extract/stitch_extract/stitch_web_ui_style_extractor/ppt_studio_sunny_butter/`,
+38 screens listed in its `index.json`; embedded screenshots under each screen's
+`assets/` stay local and are not committed). Its palette, typography and
+component roles are defined in `ppt_studio_design_system.md`: pure white and
+warm-neutral surfaces (`#FFFFFF`, `#FCFCF9`, `#FDFBF3`), charcoal ink
+`#1E1E1C`, one butter focal colour (`#FFE066` pills, `#F5C518` accents and
+progress, `#FFF6CC` active tints), and green `#2F7A4D` reserved for completion.
+The implementation is `static/sunny_butter.css` (the `Sunny Butter
+parity layer`, loaded after `workspace_content.css`); it wins over every
+earlier layer. The earlier orange
+`#f46a38` / `#ee5d36` brand, the dark primary buttons, the blue logo and the
+"Soft Pastel Studio" mandate are retired; do not restore them. The early
+`Flat Outline UI`, `Soft Pastel Studio`, Stitch parity and spec layers in
+`static/style.css` / `static/stitch.css` are legacy compatibility foundations
+only — visible surfaces are styled by the appended layers.
+
+The butter pill is reserved for progression CTAs (进入…, 生成 MP4), the home
+新建视频 action and modal confirms; every other action is a white secondary
+button with a 1px `#E8E7E0` outline. Use `#946200` when a brand colour is
+needed for text on a light surface, never `#F5C518`/`#FFE066`. Home video cards
+follow p01: a 16:9 cover (`aspect-ratio`), 14/10 content padding and 6px between
+the single-line `text-overflow: ellipsis` title and the progress block; do not
+reintroduce the two-line clamp or a fixed-height cover.
+
+Parity rules are restated from the design code with its own tokens (gutter
+4/8/16/24, radius 12/16/20, DM Sans labels, Noto Sans SC body, JetBrains Mono
+numbers), never estimated from screenshots: read the screen's `code.html`
+first, then measure the live DOM. The design draws Material Symbols Rounded;
+restyled surfaces emit `<span class="sb-icon">name</span>` (the `msr()` helper
+in `courses.js` keeps the stroke SVG as fallback) and `event_bindings.js` adds
+`html.icons-msr` only once that font has loaded, so an offline machine never
+shows raw ligature names. Modal grammar follows m01/m09/m10: a 24/16 header
+with a 36px outlined close button, one-layer focus (brand border, no halo),
+32px outlined secondary buttons with a 12px radius, and the butter pill for
+the confirm.
 
 ### Workspace shell spec (docs/ui-spec.md)
 
-The workspace shell (Möbius logo, 8-step rail states and motion, borderless
-bottom CTA, 返回首页 pill, per-step header title/buttons at 30px with the
-8px rhythm and 1px group divider, slide-tab secondary menu, auto-height
-content cards, and the Step 2 two-phase 生成演讲稿 → 内容可视化 gating)
-is governed by `docs/ui-spec.md`. Its implementation is the
-`Storyboard workspace UI spec layer` block at the end of `static/stitch.css`
-(including the ID-strength parity addendum); the behavioral rules live in
-`static/storyboard.js`. New workspace surfaces must reuse those tokens and
-geometry instead of introducing a second orange or new button sizes. When
-this spec and the older Stitch parity layers disagree on the workspace
-shell, `docs/ui-spec.md` wins; the home/course library still follows the
-Stitch layers.
+The workspace shell (yellow gradient Möbius logo, 8-step rail states, secondary bottom CTA,
+首页 button, per-step title card with 28px buttons, segmented page tabs on a
+grey track, auto-height content cards, and the Step 2 two-phase 生成演讲稿 →
+内容可视化 gating) is governed by `docs/ui-spec.md`; its 明媚鹅黄改版 section
+outranks the older values in the same file. The behavioral rules live in
+`static/storyboard.js`. New workspace surfaces must reuse the `--sb-*` tokens
+and that geometry instead of introducing a second accent colour or new button
+sizes.
 
 ## Frontend Module Boundaries
 
@@ -217,7 +235,7 @@ Stitch layers.
 - `static/digital_human_panel.js` owns optional visible Step 7 configuration and jobs.
 - Extension-local DOM bindings are allowed and must be idempotent; transport and
   HTML escaping reuse api_client.js and ui_foundation.js.
-- `static/event_bindings.js` owns shared DOM startup and core page-level event binding.
+- `static/event_bindings.js` owns shared DOM startup and core page-level event binding. It also runs `initDesignIconFont`, which enables the design icon font once it has loaded.
   It must load after every core workflow module, while its DOMContentLoaded
   callback remains the shared core frontend boot entry.
 - New extractions must preserve current DOM IDs and API paths, add an explicit

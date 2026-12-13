@@ -131,10 +131,15 @@
     if (!modal || !content || content.dataset.projectProfileWizard === '1') return;
     content.dataset.projectProfileWizard = '1';
     content.className = 'modal-content project-profile-modal';
+    content.setAttribute('role', 'dialog');
+    content.setAttribute('aria-modal', 'true');
+    content.setAttribute('aria-labelledby', 'project-profile-title');
     content.innerHTML = `
+      <header class="modal-header-row">
+        <h3 id="project-profile-title" class="highlight-title">新建视频项目</h3>
+        <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
+      </header>
       <div class="project-profile-scroll">
-        <button type="button" class="modal-corner-close" data-modal-close aria-label="关闭">×</button>
-        <h3 class="highlight-title" style="margin-bottom: .8rem;">新建视频项目</h3>
         <div id="create-running-hint" class="project-profile-running-hint" hidden></div>
         <section class="project-profile-section">
           <h4>1. 基础信息</h4>
@@ -143,33 +148,15 @@
           <label>项目描述</label>
           <textarea id="input-project-desc" rows="1" placeholder="可选：说明项目用途、受众或备注。"></textarea>
           <label>可选文章内容</label>
-          <textarea id="input-project-article" rows="8" placeholder="可选：创建后自动导入为 Step 1 文章；留空则稍后手动导入。"></textarea>
+          <textarea id="input-project-article" rows="4" placeholder="可选：创建后自动导入为 Step 1 文章；留空则稍后手动导入。"></textarea>
         </section>
         <section class="project-profile-section" id="create-creation-config-section">
           <h4>2. 创作配置包</h4>
           <span class="project-profile-field-label">选择创作配置包</span>
           <select id="input-creation-config" class="project-profile-native-select" data-select-menu-native="true" aria-label="选择创作配置包">${creationConfigOptions(creationConfigs)}</select>
         </section>
-        <section class="project-profile-section" id="create-ai-mode-section">
-          <h4>3. 创建方式</h4>
-          <div class="project-profile-mode-grid" role="radiogroup" aria-label="创建方式">
-            ${optionCards([
-              { id: 'auto', name: '自动模式' },
-              { id: 'manual', name: '手动模式' },
-            ], 'ai_mode', 'auto')}
-          </div>
-        </section>
-        <section class="project-profile-section project-profile-aspect-section">
-          <h4>4. 画面比例</h4>
-          <div class="project-profile-mode-grid">
-            ${optionCards([
-              { id: 'landscape_16_9', name: '横屏 16:9' },
-              { id: 'portrait_9_16', name: '竖屏 9:16' },
-            ], 'canvas_profile', 'landscape_16_9')}
-          </div>
-        </section>
         <section class="project-profile-section">
-          <h4>5. 目标视频时长</h4>
+          <h4>3. 目标视频时长</h4>
           <label for="input-project-target-duration">时长</label>
           <select id="input-project-target-duration" class="project-profile-native-select" data-select-menu-native="true">
             <option value="" selected>不设置（默认）</option>
@@ -181,7 +168,24 @@
             <option value="150">2 分 30 秒</option><option value="120">2 分钟</option><option value="90">1 分 30 秒</option>
             <option value="60">1 分钟</option><option value="30">30 秒</option>
           </select>
-          <small>仅在选择时控制 Step 2 的演讲稿长度；不设置则不注入时长限制。</small>
+        </section>
+        <section class="project-profile-section" id="create-ai-mode-section">
+          <h4>4. 创建方式</h4>
+          <div class="project-profile-mode-grid" role="radiogroup" aria-label="创建方式">
+            ${optionCards([
+              { id: 'auto', name: '自动模式' },
+              { id: 'manual', name: '手动模式' },
+            ], 'ai_mode', 'auto')}
+          </div>
+        </section>
+        <section class="project-profile-section project-profile-aspect-section">
+          <h4>5. 画面比例</h4>
+          <div class="project-profile-mode-grid">
+            ${optionCards([
+              { id: 'landscape_16_9', name: '横屏 16:9' },
+              { id: 'portrait_9_16', name: '竖屏 9:16' },
+            ], 'canvas_profile', 'landscape_16_9')}
+          </div>
         </section>
       </div>
       <div class="config-editor-actions">

@@ -112,6 +112,8 @@ function presentCustomConfirm(title, message, onYes, onNo = null, labels = {}) {
   newNo.textContent = labels.cancel || '取消';
   btnYes.parentNode.replaceChild(newYes, btnYes);
   btnNo.parentNode.replaceChild(newNo, btnNo);
+  const close = document.getElementById('btn-confirm-close');
+  if (close) close.onclick = () => newNo.click();
 
   modal.style.display = 'flex';
   newNo.focus();

@@ -247,12 +247,16 @@ function renderStep6Workspace() {
     slideRow.className = 'step6-slide-row';
     slideRow.dataset.slideId = slide.slide_id;
     slideRow.innerHTML = `
-      <div class="step6-slide-row-head">
-        <h3>第 ${slideIndex + 1} 页</h3>
-        <span class="step6-slide-state" hidden></span>
-        <span class="step6-slide-status">${slide.beats.length ? `${slide.beats.length} 条旁白` : '暂无旁白'}</span>
-        <button class="secondary compact-action-btn step6-generate-slide" type="button" data-slide-id="${escHtml(slide.slide_id)}" title="只重新生成当前 Slide 的旁白音频" ${slide.beats.length ? '' : 'disabled'}>单独生成</button>
-      </div>
+      <header class="step6-slide-row-head">
+        <div class="step6-slide-heading">
+          <h3>第 ${slideIndex + 1} 页</h3>
+          <span class="step6-slide-state" hidden></span>
+        </div>
+        <button class="secondary compact-action-btn step6-generate-slide" type="button" data-slide-id="${escHtml(slide.slide_id)}" title="只重新生成当前 Slide 的旁白音频" ${slide.beats.length ? '' : 'disabled'}>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.4 5.7M20 4v7h-7"/></svg>
+          单独生成
+        </button>
+      </header>
       <div class="step6-slide-beats"></div>
       <div class="step6-slide-audio" data-audio-slide-id="${escHtml(slide.slide_id)}"></div>
     `;
@@ -426,6 +430,61 @@ async function saveStep6Narration(options = {}) {
 // 本次合成任务的目标页：这些卡片显示「生成中」，任务结束后清空并重取状态。
 let step7ActiveTtsSlides = new Set();
 
+function mountNarrationAudioPlayer(slot, audioUrl, slideId) {
+  slot.innerHTML = `
+    <audio controls preload="metadata" src="${escHtml(audioUrl)}" class="step7-audio-player" aria-label="${escHtml(slideId)} 音频"></audio>
+    <div class="step6-audio-transport">
+      <button type="button" class="step6-audio-play" aria-label="播放音频">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path class="audio-play-icon" d="M8 5v14l11-7z"/><path class="audio-pause-icon" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+      </button>
+      <span class="step6-audio-time">0:00 / 0:00</span>
+      <input type="range" min="0" max="0" step="any" value="0" aria-label="播放进度" disabled>
+      <button type="button" class="step6-audio-mute" aria-label="静音" aria-pressed="false">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9z"/><path class="audio-volume-wave" d="M15 8a5 5 0 0 1 0 8m2-11a9 9 0 0 1 0 14"/><path class="audio-mute-icon" d="m16 9 5 6m0-6-5 6"/></svg>
+      </button>
+    </div>`;
+  const audio = slot.querySelector('audio');
+  const transport = slot.querySelector('.step6-audio-transport');
+  const play = transport.querySelector('.step6-audio-play');
+  const mute = transport.querySelector('.step6-audio-mute');
+  const time = transport.querySelector('.step6-audio-time');
+  const seek = transport.querySelector('input');
+  const clock = seconds => {
+    const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  };
+  const update = () => {
+    const duration = Number.isFinite(audio.duration) ? audio.duration : 0;
+    const position = Math.min(audio.currentTime, duration);
+    seek.disabled = duration <= 0;
+    seek.max = duration;
+    seek.value = position;
+    seek.style.setProperty('--audio-progress', `${duration > 0 ? position / duration * 100 : 0}%`);
+    seek.setAttribute('aria-valuetext', `${clock(position)} / ${clock(duration)}`);
+    time.textContent = `${clock(position)} / ${clock(duration)}`;
+    play.setAttribute('aria-label', audio.paused ? '播放音频' : '暂停音频');
+    play.classList.toggle('is-playing', !audio.paused);
+    mute.setAttribute('aria-pressed', String(audio.muted));
+  };
+  play.addEventListener('click', () => {
+    if (audio.paused) {
+      audio.play().catch(error => {
+        if (error.name !== 'AbortError' && audio.isConnected) showToast('无法播放当前音频', 'error');
+      });
+    } else {
+      audio.pause();
+    }
+  });
+  seek.addEventListener('input', () => { audio.currentTime = Number(seek.value); });
+  mute.addEventListener('click', () => { audio.muted = !audio.muted; });
+  for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'ended', 'volumechange']) {
+    audio.addEventListener(event, update);
+  }
+  audio.controls = false;
+  audio.hidden = true;
+  update();
+}
+
 function renderStep7SlideState(stateBadge, slideId, audio) {
   if (!stateBadge) return;
   stateBadge.classList.remove('is-generating', 'is-done', 'is-pending');
@@ -520,7 +579,7 @@ async function loadStep7Data() {
     if (target === 'audio') {
       // 仅在（重新）进入已完成态时加时间戳，避免轮询期间反复穿透缓存。
       const audioUrl = `/api/projects/${projectId}/slides/${img.slide_id}/audio?t=${Date.now()}`;
-      slot.innerHTML = `<audio controls preload="metadata" src="${audioUrl}" class="step7-audio-player" aria-label="${escHtml(img.slide_id)} 音频"></audio>`;
+      mountNarrationAudioPlayer(slot, audioUrl, img.slide_id);
       slot.classList.add('has-audio');
     } else {
       slot.innerHTML = '';

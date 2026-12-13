@@ -612,8 +612,7 @@ function renderStep5Workspace() {
   updateStep5SemanticButton();
   updateStep5ConfirmButton();
   document.body.classList.toggle('step5-fullscreen-mode', !!state.canvasState.maskFullscreen);
-  const fullscreenLabel = document.getElementById('step5-fullscreen-label');
-  if (fullscreenLabel) fullscreenLabel.textContent = state.canvasState.maskFullscreen ? '退出全屏' : '全屏标注';
+  syncStep5FullscreenHeading();
   const thumbsContainer = document.getElementById('step5-thumbs');
   thumbsContainer.className = 'step5-slides-grid'; // 改用平铺换行类名
   thumbsContainer.innerHTML = '';
@@ -687,6 +686,19 @@ function renderStep5Workspace() {
 // In focused annotation mode, keep slide navigation visible beside the title
 // instead of spending a second row on it.  Moving the existing element keeps
 // its dynamically rendered tab handlers intact.
+function syncStep5FullscreenHeading() {
+  const fullscreen = !!state.canvasState.maskFullscreen;
+  const button = document.getElementById('step5-btn-fullscreen');
+  const label = document.getElementById('step5-fullscreen-label');
+  const title = document.getElementById('step5-fullscreen-title');
+  if (label) label.textContent = fullscreen ? '退出全屏' : '全屏标注';
+  if (button) button.title = fullscreen ? '退出全屏' : '全屏标注';
+  if (title) {
+    title.hidden = !fullscreen;
+    title.textContent = `AI Mask 全屏标注 · 第 ${state.activeSlideIndex + 1} 页`;
+  }
+}
+
 function syncStep5FullscreenThumbs() {
   const panel = document.getElementById('step-panel-5');
   const header = panel?.querySelector('.step5-mask-header');
@@ -718,13 +730,10 @@ function toggleStep5Fullscreen(force) {
   state.canvasState.maskFullscreen = nextFullscreen;
   document.body.classList.toggle('step5-fullscreen-mode', !!state.canvasState.maskFullscreen);
   syncStep5FullscreenThumbs();
-  const fullscreenLabel = document.getElementById('step5-fullscreen-label');
-  if (fullscreenLabel) fullscreenLabel.textContent = state.canvasState.maskFullscreen ? '退出全屏' : '全屏标注';
+  syncStep5FullscreenHeading();
   const canvas = document.getElementById('step5-canvas');
-  setTimeout(() => {
-    applyMaskCanvasZoom(canvas);
-    redrawCanvas({ updateDiagnostics: false });
-  }, 0);
+  applyMaskCanvasZoom(canvas);
+  redrawCanvas({ updateDiagnostics: false });
 }
 
 function uuid() {
@@ -777,6 +786,7 @@ function renderStep5BoxesForm() {
     const blockingIssues = aiMaskIssuesForBox(box, currentSlide?.slide_id)
       .filter(issue => issue?.severity === 'blocking');
     item.className = `mask-block-card soft-outline${isSelected ? ' highlight-glow' : ''}${isPaintTarget ? ' paint-active' : ''}${isEraseTarget ? ' erase-active' : ''}${blockingIssues.length ? ' ai-review-blocking' : ''}`;
+    item.classList.toggle('has-visible-mask', hasVisibleMaskPixels(box));
     const maskColor = getBoxColor(box, idx);
     item.style.setProperty('--mask-color', maskColor);
 

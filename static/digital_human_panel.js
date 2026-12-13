@@ -324,12 +324,6 @@
     }
 
     syncSliders(circle, videoCfg);
-    var diaEl = document.getElementById("dh-info-diameter");
-    var pxEl = document.getElementById("dh-info-px");
-    var pyEl = document.getElementById("dh-info-py");
-    if (diaEl) diaEl.textContent = Math.round(D);
-    if (pxEl) pxEl.textContent = Math.round(circle.cx * c.w);
-    if (pyEl) pyEl.textContent = Math.round(circle.cy * c.h);
   }
 
   function captureVideoFirstFrame() {
@@ -379,6 +373,19 @@
           src = base() + "/slides/" + encodeURIComponent(firstDone) + "/video?t=" + Date.now();
         }
       }
+    }
+    video.parentElement.classList.toggle("has-preview-video", Boolean(src));
+    if (!src) {
+      video.pause();
+      video.onloadedmetadata = video.onloadeddata = video.oncanplay = video.onseeked = null;
+      if (video.hasAttribute("src")) {
+        video.removeAttribute("src");
+        video.load();
+      }
+      dhState.videoSize = null;
+      document.getElementById("dh-video-ref-box").style.display = "none";
+      applyCircleToPreview();
+      return;
     }
     if (src) {
       var captured = false;
@@ -531,8 +538,11 @@
     map.forEach(function (m) {
       var sl = document.getElementById(m.s);
       var vl = document.getElementById(m.v);
-      if (sl) sl.value = String(m.val);
-      if (vl) vl.textContent = m.fmt(Number(m.val) || 0);
+      if (sl) {
+        sl.value = String(m.val);
+        sl.style.setProperty("--dh-progress", ((sl.value - sl.min) / (sl.max - sl.min) * 100) + "%");
+      }
+      if (vl && document.activeElement !== vl) vl.value = m.fmt(Number(m.val) || 0).replace("%", "");
     });
   }
 
@@ -852,6 +862,25 @@
     dhSliders.forEach(function (s) {
       var el = document.getElementById(s.id);
       if (!el) return;
+      const field = document.getElementById(s.id.replace("slider", "val"));
+      const factor = s.prop === "zoom" ? 100 : 1;
+      if (field) {
+        for (const key of ["min", "max", "step"]) field[key] = String(Math.round(Number(el[key]) * factor * 100) / 100);
+        const apply = () => {
+          if (!dhState.config[s.key] || field.value === "") return;
+          el.value = String(Number(field.value) / factor);
+          dhState.config[s.key][s.prop] = Number(el.value);
+          applyCircleToPreview();
+        };
+        field.addEventListener("input", apply);
+        field.addEventListener("change", () => {
+          apply();
+          field.value = String(Math.round(Number(el.value) * factor * 100) / 100);
+          saveConfig();
+        });
+        field.addEventListener("blur", () => { field.value = String(Math.round(Number(el.value) * factor * 100) / 100); });
+        field.addEventListener("keydown", event => { if (event.key === "Enter") field.blur(); });
+      }
       el.addEventListener("input", function () {
         if (!dhState.config[s.key]) return;
         dhState.config[s.key][s.prop] = Number(el.value);
@@ -949,6 +978,12 @@
     }
 
     initCircleDrag();
+    const canvas = document.getElementById("dh-circle-canvas");
+    if (canvas && typeof ResizeObserver === "function") {
+      new ResizeObserver(() => {
+        if (canvas.clientWidth && canvas.clientHeight) applyCircleToPreview();
+      }).observe(canvas);
+    }
     updateLockUI();
     loadHealth();
     loadConfig();
@@ -998,9 +1033,27 @@
   // ---- 统一命名空间挂载（兼容旧接口） ----
   // 所有公开接口通过 window.DigitalHumanPanel 暴露，
   // 同时保留原有 window.loadStep9Data 等别名确保向后兼容
+  async function loadPreviewSlide() {
+    const image = document.getElementById("dh-preview-slide");
+    const pid = projectId();
+    if (!image || !pid) return;
+    image.hidden = true;
+    image.removeAttribute("src");
+    try {
+      const result = await API.get(`/api/projects/${encodeURIComponent(pid)}/steps/3/images`, { silent: true });
+      if (pid !== projectId()) return;
+      const cover = result.images?.find(item => item.exists && item.url);
+      if (!cover) return;
+      image.src = cover.url;
+      image.hidden = false;
+    } catch (_) {
+      // A failed slide preview must not prevent configuring the presenter.
+    }
+  }
+
   var dhPanel = {
     loadStep9Data: async function () {
-      await Promise.all([loadHealth(), loadConfig()]);
+      await Promise.all([loadHealth(), loadConfig(), loadPreviewSlide()]);
     },
     navigateToStep: null,  // 下方赋值（需要先保存 originalNavigate）
     markEnabled: function (enabled) {

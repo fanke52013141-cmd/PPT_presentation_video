@@ -257,11 +257,19 @@ function initModalAccessibility() {
   const stack = [];
   const inertBefore = new Map();
   const visible = node => node.isConnected && !node.hidden && getComputedStyle(node).display !== 'none';
+  const canRestore = node => node?.isConnected && !node.matches(':disabled, [aria-disabled="true"]')
+    && !node.closest('[inert], [hidden], [aria-hidden="true"]')
+    && node.getClientRects().length && getComputedStyle(node).visibility === 'visible';
   const controls = modal => [...modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')]
     .filter(node => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length && !node.closest('[inert]'));
   const closeControl = modal => modal.querySelector('#btn-confirm-no') || [...modal.querySelectorAll('button')]
     .find(button => !button.disabled && (/^(取消|关闭|返回)$/.test(button.textContent.trim()) || /(?:close|cancel)/.test(button.id)));
   function sync() {
+    // Release the old background before measuring a newly opened sibling.
+    // Chromium may otherwise lay out its textarea as inert and keep rejecting
+    // input even after focus and the inert attribute have been restored.
+    for (const [node, value] of inertBefore) node.inert = value;
+    inertBefore.clear();
     let restore = null;
     for (let i = stack.length - 1; i >= 0; i--) {
       if (!visible(stack[i].modal)) {
@@ -281,9 +289,6 @@ function initModalAccessibility() {
       stack.push({ modal, opener: modal.returnFocus || document.activeElement, panel });
       delete modal.returnFocus;
     }
-    // Restore previous inert values before applying the current top dialog.
-    for (const [node, value] of inertBefore) node.inert = value;
-    inertBefore.clear();
     const top = stack.at(-1);
     if (top) {
       let branch = top.modal;
@@ -295,10 +300,15 @@ function initModalAccessibility() {
         }
         branch = branch.parentElement;
       }
+      // On child dismissal, prefer its opener in the now-active parent. A
+      // parent that deliberately focused another control keeps that choice.
+      if (!top.modal.contains(document.activeElement) && top.modal.contains(restore) && canRestore(restore)) {
+        restore.focus();
+      }
       if (!top.modal.contains(document.activeElement)) {
         (top.modal.id === 'modal-confirm' ? closeControl(top.modal) : controls(top.modal)[0] || top.panel)?.focus();
       }
-    } else if (restore?.isConnected && !restore.closest('[inert]')) restore.focus();
+    } else if (canRestore(restore)) restore.focus();
   }
   const observer = new MutationObserver(records => {
     if (records.some(record => record.type === 'childList'

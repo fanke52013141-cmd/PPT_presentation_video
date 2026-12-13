@@ -193,8 +193,11 @@ html body #modal-create .project-profile-scroll .project-profile-section:nth-of-
 html body #modal-create .project-profile-scroll .project-profile-section > :is(label, .project-profile-field-label) {
   line-height: 18px !important;
 }
-html body #modal-create .project-profile-scroll .project-profile-section:has(.project-profile-native-select) {
+html body #modal-create .project-profile-scroll :is(#create-creation-config-section, #create-target-duration-section) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto var(--profile-row);
+  align-content: start;
 }
 html #modal-create .project-profile-section > :is(#input-project-name, #input-project-desc, #input-project-target-duration, #input-creation-config) {
   height: var(--profile-row) !important;
@@ -299,12 +302,11 @@ html #modal-creation-config-management #creation-config-editor-scroll .creation-
   font-size: 13px;
   font-weight: 600;
 }
-/* The original style picker is visually replaced by the image cards. Bound
-   its clipped native select so it never widens the scrollable modal. */
-html #modal-creation-config-management #creation-config-image-style-template.creation-config-native-select {
-  width: 1px !important;
-  min-height: 1px !important;
-  height: 1px !important;
+/* Cards already own selection. Keep the value sources out of the tab order
+   and override legacy display:block, not merely a one-pixel focus target. */
+html #modal-creation-config-management #creation-config-image-style-template[hidden],
+html #current-account-select[hidden] {
+  display: none !important;
 }
 @media (max-width: 1050px) {
   html body #modal-creation-config-management #creation-config-management-body .cc-main .creation-config-section .creation-config-subtitle-grid {
@@ -426,4 +428,10 @@ html #modal-creation-config-management #creation-config-image-style-template.cre
     flex-wrap: wrap;
   }
   html #modal-creation-config-management #creation-config-model-binding-fields .creation-config-binding-field .ppt-select-menu { min-width: 120px; }
+}
+
+/* A keyboard dismissal must win over legacy :hover / :focus-within menus. */
+html body:not(.workspace-open) #page-home #project-list .tree-overflow .tree-overflow-menu:not(.is-open),
+html body:not(.workspace-open) #page-home #project-list .stitch-video-preview .stitch-video-menu:not(.is-open) {
+  display: none !important;
 }

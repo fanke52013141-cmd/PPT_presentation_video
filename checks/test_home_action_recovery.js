@@ -1,0 +1,178 @@
+// Real Chromium; every URL is handled in-memory. No server, files outside
+// static/, model requests, live accounts, or real token issuance are involved.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+function holdRoute(label, setHandler) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Expected request: ' + label)), 8000);
+    setHandler(route => { clearTimeout(timer); resolve(route); });
+  });
+}
+
+async function main() {
+  const browser = await chromium.launch({
+    executablePath: process.env.PPT_STUDIO_TEST_BROWSER || chromium.executablePath(),
+    headless: true,
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 650 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const files = path.resolve(__dirname, '..', 'static');
+    const course = { id: 'lesson', name: '旧课名', chapters: [{ id: 'chapter', name: '旧章名', projects: [] }] };
+    const standalone = [{ id: 'video', name: '示例', step_status: {} }];
+    const writes = [];
+    let fail;
+    let issuance;
+    let packages;
+    await page.route('**/*', route => {
+      const { hostname, pathname } = new URL(route.request().url());
+      if (hostname !== '127.0.0.1') return route.abort();
+      if (!pathname.startsWith('/api/')) {
+        const file = path.resolve(files, decodeURIComponent(pathname.slice(1)));
+        if (!file.startsWith(files + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+          return route.fulfill({ status: 404 });
+        }
+        return route.fulfill({ path: file });
+      }
+      const method = route.request().method();
+      const ok = json => route.fulfill({ json });
+      if (method === 'GET') {
+        if (pathname === '/api/courses/tree') return ok({ courses: [course], standalone_projects: standalone });
+        if (pathname === '/api/accounts') return ok({ accounts: [{ id: 'default' }] });
+        if (pathname === '/api/accounts/current') return ok({ account: { id: 'default' } });
+        if (pathname === '/api/creation-configs' && packages) return packages(route);
+        return ok({ success: true, items: [], packages: [], settings: {}, images: [] });
+      }
+      if (pathname.endsWith('/agent-tokens')) return issuance(route);
+      if (method === 'PATCH') {
+        const model = pathname === '/api/courses/lesson' ? course : course.chapters[0];
+        model.name = route.request().postDataJSON().name;
+        return ok({ name: model.name });
+      }
+      writes.push(pathname);
+      if (pathname === '/api/projects') {
+        const project = { id: 'id' + standalone.length, name: route.request().postDataJSON().name, step_status: {} };
+        standalone.push(project);
+        if (fail === 'lost') return route.abort();
+        return ok({ success: true, project });
+      }
+      if (fail && pathname.endsWith(fail)) return route.fulfill({ status: 503, json: { detail: '模拟失败' } });
+      return ok({ success: true });
+    });
+    await page.goto('http://127.0.0.1:8796/index.html');
+    const by = selector => page.locator(selector).first();
+    const press = key => page.keyboard.press(key);
+    const focused = selector => by(selector).evaluate(el => el === document.activeElement);
+    await by('.home-library-new-video-card').waitFor();
+
+    await by('#account-picker-trigger').click();
+    await press('Escape');
+    assert.equal(await by('#account-picker-menu').isVisible(), false);
+    assert.ok(await focused('#account-picker-trigger'));
+
+    const openAgent = () => by('#btn-open-agent').click();
+    await openAgent();
+    const delayed = holdRoute('Agent placeholder', handler => { issuance = handler; });
+    await by('[data-agent-submit]').click();
+    const held = await delayed;
+    await by('[data-agent-cancel]').click();
+    await openAgent();
+    assert.equal(await by('[data-agent-submit]').isDisabled(), true);
+    await held.fulfill({ json: { token: { token: 'not-a-credential' } } });
+    await page.waitForSelector('[data-agent-submit]:enabled');
+    assert.equal(await by('#agent-token-value').inputValue(), '');
+    issuance = route => route.fulfill({ json: { token: { token: 'not-a-credential' } } });
+    await by('[data-agent-submit]').click();
+    await by('#agent-token-result').waitFor();
+    await by('[data-agent-close]').click();
+    assert.equal(await by('#agent-token-value').inputValue(), '');
+
+    const menu = '.tree-overflow-menu.is-open';
+    for (const [type, label] of [['course', '新课名'], ['chapter', '新章名']]) {
+      const row = type === 'course' ? '.stitch-course-header' : '.chapter-node-header';
+      const trigger = by(row + ' .tree-overflow-trigger');
+      await trigger.press('Enter');
+      await press('Tab');
+      assert.ok(await focused(menu + ' button'));
+      await by(menu + ' [data-action="edit-' + type + '"]').click();
+      assert.equal(await by(menu).isVisible(), false);
+      await by('.inline-rename-input').fill(label);
+      await press('Enter');
+      await by('.inline-rename-input').waitFor({ state: 'detached' });
+      const toggle = by(row + ' .tree-toggle');
+      await toggle.click();
+      assert.equal(await by(row + ' .' + type + '-name').textContent(), label);
+      await toggle.click();
+    }
+    await by('.chapter-node-header .tree-overflow-trigger').click();
+    await by(menu + ' [data-action="delete-chapter"]').click();
+    await by('#modal-confirm').waitFor();
+    assert.equal(await by('#btn-confirm-yes.danger').textContent(), '删除章节');
+    assert.equal(await by(menu).isVisible(), false);
+    await press('Escape');
+    await by('.stitch-video-card').hover();
+    await by('.stitch-video-more').click();
+    await press('Tab');
+    await press('Escape');
+    assert.ok(await focused('.stitch-video-more'));
+    assert.equal(await by('.stitch-video-menu').isVisible(), false);
+
+    // Capture navigation, but let the real create handler prepare and submit
+    // every request; the editor itself has an independent integration suite.
+    await page.evaluate(() => { window.enterWorkspace = id => { window.lastEntered = id; }; });
+    const create = () => by('.home-library-new-video-card').click();
+    const submit = by('#btn-create-submit');
+    const deferredPackages = holdRoute('creation packages', handler => { packages = handler; });
+    await create();
+    const pendingPackages = await deferredPackages;
+    assert.ok(await submit.isDisabled());
+    packages = null;
+    await pendingPackages.fulfill({ json: { packages: [] } });
+    await submit.click();
+    assert.ok(await focused('#input-project-name'));
+    assert.equal(writes.length, 0);
+    const duration = by('[data-select-menu-for="input-project-target-duration"] .ppt-select-menu-trigger');
+    await duration.click();
+    await press('End');
+    await press('Enter');
+    assert.equal(await by('#input-project-target-duration').inputValue(), '30');
+    await by('#btn-create-cancel').click();
+    for (const fault of ['project-profile', 'steps/1/import', 'lost']) {
+      fail = fault;
+      const previous = standalone.length;
+      await create();
+      assert.equal(await by('#input-project-target-duration').inputValue(), '');
+      await by('#input-project-name').fill('本地验证 ' + fault);
+      await by('#input-project-article').fill('非付费示例文章');
+      await by('[data-value="manual"]').click();
+      await submit.click();
+      await page.waitForFunction(() => document.getElementById('create-project-destination').textContent.includes('项目已创建')
+        || document.getElementById('create-project-destination').textContent.includes('未确认'));
+      if (fault === 'lost') {
+        assert.ok(await submit.isDisabled());
+        await by('#btn-create-cancel').click();
+      } else {
+        fail = null;
+        await submit.click();
+        await page.waitForFunction(id => window.lastEntered === id, 'id' + previous);
+      }
+      assert.equal(standalone.length, previous + 1);
+    }
+    assert.deepEqual(writes, [
+      '/api/projects', '/api/projects/id1/project-profile', '/api/projects/id1/project-profile', '/api/projects/id1/steps/1/import',
+      '/api/projects', '/api/projects/id2/project-profile', '/api/projects/id2/steps/1/import', '/api/projects/id2/steps/1/import',
+      '/api/projects',
+    ]);
+    assert.deepEqual(errors, []);
+    console.log('Home actions passed: menus, rename, late placeholder, create retries and unknown acknowledgement.');
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

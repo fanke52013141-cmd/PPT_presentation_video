@@ -105,7 +105,7 @@
         </nav>
         <main class="style-ref-workbench">
           <section class="style-ref-view" data-style-view="template">
-            <div class="style-workbench-panel"><h4>选择模板</h4><select id="style-panel-template-select"><option value="current">当前图片风格</option></select><div id="style-template-catalog" class="style-template-catalog"></div></div>
+            <div class="style-workbench-panel"><h4>选择模板</h4><select id="style-panel-template-select" hidden><option value="current">当前图片风格</option></select><div id="style-template-catalog" class="style-template-catalog"></div></div>
             <div class="style-workbench-panel">
               <label class="style-panel-label" for="style-template-system-content">System Content</label>
               <textarea id="style-template-system-content" class="style-system-textarea" rows="8" readonly placeholder="选择模板后显示对应的 System Content"></textarea>
@@ -408,12 +408,25 @@
       const lock = item.built_in ? '<span class="style-template-lock">系统锁定</span>' : '';
       return `<article class="style-template-card ${item.id === STATE.selectedTemplateId ? 'active' : ''}" data-template-id="${esc(item.id)}"><span class="style-template-thumb">${thumb}</span><span><span class="style-template-name">${esc(item.name)} ${lock}</span><span class="style-template-meta">风格指引 + ${count} 张参考图</span></span><span class="style-template-check">✓</span>${item.id !== 'current' && !item.built_in ? '<button class="style-template-delete" type="button">删除</button>' : ''}</article>`;
     }).join('');
-    catalog.querySelectorAll('.style-template-card').forEach(card => card.addEventListener('click', event => {
-      if (event.target.closest('.style-template-delete')) return;
-      STATE.selectedTemplateId = card.dataset.templateId;
-      renderTemplates();
-      renderTemplateOutput();
-    }));
+    catalog.querySelectorAll('.style-template-card').forEach(card => {
+      // This card is the only picker. The hidden select mirrors its value.
+      const choice = card.querySelector('.style-template-name');
+      choice.tabIndex = 0;
+      choice.setAttribute('role', 'button');
+      choice.setAttribute('aria-pressed', String(card.classList.contains('active')));
+      choice.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        choice.click();
+      });
+      card.addEventListener('click', event => {
+        if (event.target.closest('.style-template-delete')) return;
+        const restoreFocus = document.activeElement === choice;
+        STATE.selectedTemplateId = card.dataset.templateId;
+        renderTemplates();
+        if (restoreFocus) catalog.querySelector('.style-template-card.active .style-template-name')?.focus({preventScroll: true});
+      });
+    });
     catalog.querySelectorAll('.style-template-delete').forEach(button => button.addEventListener('click', event => {
       event.stopPropagation();
       STATE.selectedTemplateId = button.closest('.style-template-card').dataset.templateId;

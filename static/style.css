@@ -5935,37 +5935,6 @@ body.step5-fullscreen-mode #step-panel-5 .workspace-left{align-items:center;just
 .creation-config-package-default-badge { flex: 0 0 auto; border-radius: 999px; padding: .14rem .45rem; background: #e7f7ed; color: #16803a; font-size: .72rem; font-style: normal; font-weight: 700; }
 .creation-config-choice span { color: var(--color-text-tertiary); font-size: .82rem; line-height: 1.4; }
 .creation-config-native-select { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; clip-path: inset(50%); }
-/* The project-creation form uses ordinary, always-visible native selects.
- * Do not reuse the visually-hidden configuration-manager source control here:
- * a user must be able to inspect and change the creation package and optional
- * target duration before submitting the video project. */
-#modal-create .project-profile-native-select {
-  display: block !important;
-  position: static !important;
-  box-sizing: border-box;
-  width: 100% !important;
-  min-height: 46px;
-  height: 46px !important;
-  margin: 0;
-  padding: 0 .85rem;
-  overflow: visible !important;
-  clip: auto !important;
-  clip-path: none !important;
-  white-space: normal;
-  appearance: auto;
-  border: 1px solid var(--color-border-default);
-  border-radius: 10px;
-  background: #fff;
-  color: var(--color-text-primary);
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-}
-#modal-create .project-profile-native-select:focus-visible {
-  outline: 3px solid rgba(245, 197, 24, .25);
-  outline-offset: 2px;
-  border-color: var(--color-primary-base);
-}
 .profile-upload-box { display: flex; flex-direction: column; gap: .3rem; align-items: flex-start; padding: 1rem; border: 1px dashed var(--color-border-strong); border-radius: 12px; background: var(--color-bg-subtle); cursor: pointer; }
 .profile-upload-box:hover { border-color: var(--color-primary-base); background: var(--color-primary-light); }
 .profile-upload-box strong { color: var(--color-text-primary); }
@@ -9425,15 +9394,24 @@ body.step5-full-frame #step-panel-5 .step5-toolbar { display: flex !important; }
 }
 
 /* Shared select menus.  Native selects remain the data source, but the menu
- * itself follows the studio's Soft Pastel surface instead of OS popup chrome. */
+ * itself follows the studio's Sunny Butter surface instead of OS popup chrome. */
 .ppt-select-menu { position: relative; width: 100%; min-width: 0; }
-.ppt-select-menu > select[data-select-menu-native="true"] { position: absolute !important; width: 1px !important; height: 1px !important; margin: -1px !important; padding: 0 !important; overflow: hidden !important; clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important; white-space: nowrap !important; opacity: 0 !important; pointer-events: none !important; }
+.ppt-select-menu > select:is([data-ppt-select-source], [data-select-menu-native="true"]) { position: absolute !important; width: 1px !important; height: 1px !important; margin: -1px !important; padding: 0 !important; overflow: hidden !important; clip: rect(0 0 0 0) !important; clip-path: inset(50%) !important; white-space: nowrap !important; opacity: 0 !important; pointer-events: none !important; }
 .ppt-select-menu-trigger { display: flex; align-items: center; width: 100%; min-height: 2.6rem; margin: 0 !important; padding: .5rem .76rem !important; border: 1px solid var(--color-border-default) !important; border-radius: var(--radius-md) !important; background: var(--color-bg-subtle) !important; color: var(--color-text-secondary) !important; box-shadow: none !important; font: inherit; font-size: .95rem !important; font-weight: 500 !important; text-align: left; }
 .ppt-select-menu-trigger:hover, .ppt-select-menu-trigger[aria-expanded="true"] { border-color: var(--color-primary-base) !important; background: var(--color-bg-surface) !important; color: var(--color-text-primary) !important; }
 .ppt-select-menu-trigger:focus-visible { outline: none; border-color: var(--color-primary-base) !important; box-shadow: 0 0 0 4px rgba(207, 221, 254, .55) !important; }
 .ppt-select-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ppt-select-menu-chevron { width: .55rem; height: .55rem; margin-left: auto; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform .16s ease; }
-.ppt-select-menu-trigger[aria-expanded="true"] .ppt-select-menu-chevron { transform: rotate(225deg) translate(-1px, -1px); }
+/* The default icon must also be stable before the component layer loads. */
+.ppt-select-menu-chevron {
+  flex: 0 0 auto;
+  justify-self: end;
+  width: var(--ppt-select-arrow, 14px);
+  height: var(--ppt-select-arrow, 14px);
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  pointer-events: none;
+}
+.ppt-select-menu-trigger[aria-expanded="true"] .ppt-select-menu-chevron { transform: rotate(180deg); }
 .ppt-select-menu-list { position: absolute; z-index: 1550; top: calc(100% + .36rem); left: 0; width: 100%; max-height: min(18rem, 52vh); padding: .35rem; overflow: auto; border: 1px solid var(--color-border-default); border-radius: 12px; background: var(--color-bg-surface); box-shadow: 0 18px 38px rgba(44, 55, 95, .18); }
 .ppt-select-menu-option { display: block; width: 100%; min-height: 2.35rem; margin: 0 !important; padding: .48rem .6rem !important; border: 0 !important; border-radius: 8px !important; background: transparent !important; color: var(--color-text-secondary) !important; font: inherit; font-size: .88rem !important; font-weight: 500 !important; text-align: left; box-shadow: none !important; }
 .ppt-select-menu-option:hover, .ppt-select-menu-option:focus-visible, .ppt-select-menu-option.is-selected { background: var(--color-primary-light) !important; color: var(--color-primary-text) !important; outline: none; }

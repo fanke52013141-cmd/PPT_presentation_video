@@ -288,7 +288,9 @@ if (html.includes('兼容项目')
   || projectProfile.includes('profile-style-tile')) {
   throw new Error('new-video creation still exposes duplicated project-level image-style controls');
 }
-if (!html.includes('select_menus.js') || !selectMenus.includes('initPptSelectMenus') || !selectMenus.includes('HTMLSelectElement')) {
+if (!html.includes('select_menus.js') || !html.includes('ui_component_contract.css')
+  || !['initPptSelectMenus', 'refreshPptSelectMenus', 'releasePptSelectMenus'].every(name => selectMenus.includes('window.' + name))
+  || !selectMenus.includes("querySelectorAll('select')") || !selectMenus.includes('data-ppt-select-source')) {
   throw new Error('shared select-menu component is not loaded correctly');
 }
 const accountManagement = fs.readFileSync(path.join(root, 'static', 'account_management.js'), 'utf8');
@@ -1286,8 +1288,8 @@ if (!annotationsWorkspace.includes('function confirmAnnotationPage(')
   throw new Error('annotation workspace must implement page confirm and decision entries');
 }
 if (!annotationsEditor.includes('function previewAnnotationAnimation(')
-  || !annotationsEditor.includes('function cancelAnnotationPreviewLoop(')) {
-  throw new Error('annotation editor must own the animation preview lifecycle');
+  || !annotationPreview.includes('function stopAnnotationSyncPreview(')) {
+  throw new Error('annotation editor must launch the preview; the preview owns playback cleanup');
 }
 if (!eventBindings.includes('previewAnnotationAnimation')
   || !eventBindings.includes('confirmAnnotationPage')) {

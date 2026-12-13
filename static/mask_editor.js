@@ -1002,27 +1002,41 @@ async function flushStep5Draft() {
   return saveStep5Draft();
 }
 
+let step5SemanticOperation = null;
+
 async function runStep5SemanticBlocks() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   const currentSlide = getCurrentManifestSlide();
-  if (state.canvasState.semanticLoading || !projectId || !currentSlide?.slide_id) return;
+  if (state.canvasState.semanticLoading || state.canvasState.confirmingMasks
+    || !projectId || !currentSlide?.slide_id) return false;
   const ownsWorkspace = () => isCurrentWorkspaceProject(projectId, sessionVersion);
+  const operation = step5SemanticOperation = {};
   state.canvasState.semanticLoading = true;
   updateStep5SemanticButton();
+  updateStep5ConfirmButton();
   showToast(`正在为 ${currentSlide.slide_id} 识别语义块，不会自动绘制 Mask…`);
 
   try {
-    if (!(await flushStep5PendingEdits()) || !ownsWorkspace()) return;
+    if (!(await flushStep5PendingEdits()) || !ownsWorkspace()) return false;
     const res = await API.post(`/api/projects/${projectId}/steps/5/semantic-blocks`, {
       slide_id: currentSlide.slide_id, expected_manifest_sha256: manifestVersion,
     });
-    if (res.success && ownsWorkspace()) {
-      showToast(res.message || '已用分镜合约生成语义分块');
-      await loadStep5Data();
+    if (!ownsWorkspace()) return false;
+    if (!res?.success) {
+      showToast(`语义分块失败：${res?.message || res?.detail || '请稍后重试'}`);
+      return false;
     }
+    showToast(res.message || '已用分镜合约生成语义分块');
+    return await loadStep5Data();
+  } catch (error) {
+    // The API client has already reported HTTP and timeout errors. The click
+    // listener doesn't await this action; consume the rejection here once.
+    if (ownsWorkspace()) console.warn('Mask semantic blocks failed:', error);
+    return false;
   } finally {
-    if (state.currentProject?.id === projectId) {
+    if (step5SemanticOperation === operation && state.currentProject?.id === projectId) {
+      step5SemanticOperation = null;
       state.canvasState.semanticLoading = false;
       updateStep5SemanticButton();
       updateStep5ConfirmButton();

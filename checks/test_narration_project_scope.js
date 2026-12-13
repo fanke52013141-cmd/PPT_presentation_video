@@ -32,6 +32,7 @@ function makeElement(id) {
     },
     childNodes: [],
     appendChild(node) { this.childNodes.push(node); },
+    pause() { this.paused = true; },
     replaceChildren(...nodes) { this.childNodes = nodes; },
     remove() {},
     querySelector() { return makeElement(`${id}-child`); },
@@ -510,7 +511,63 @@ async function scenarioTtsReconfirmationAndFailedInitialStatus() {
   assert.equal(box.element('step6-btn-audio-confirm-next').disabled, false);
 }
 
+async function scenarioNarrationAudition() {
+  const box = createSandbox();
+  box.openWorkspace();
+  box.state.currentProject = projectFixture('proj-A');
+  const players = [];
+  const query = box.document.querySelectorAll;
+  box.document.querySelectorAll = s => s === '#step-panel-6 audio.step7-audio-player' ? players : query(s);
+  function mount(id) {
+    const slot = box.registerAudioSlot(id);
+    const audio = makeElement('audio');
+    const button = makeElement('play');
+    const transport = makeElement('transport');
+    const playEvents = [];
+    audio.isConnected = true;
+    audio.paused = true;
+    audio.currentTime = 0;
+    audio.play = async () => { audio.paused = false; };
+    audio.addEventListener = (event, callback) => { if (event === 'play') playEvents.push(callback); };
+    audio.deliverPlay = () => playEvents.forEach(callback => callback());
+    button.addEventListener = (event, callback) => { button[event] = callback; };
+    transport.querySelector = s => s === '.step6-audio-play' ? button : makeElement(s);
+    slot.querySelector = s => s === '.step6-audio-transport' ? transport : audio;
+    players.push(audio);
+    box.mountNarrationAudioPlayer(slot, 'local', id);
+    return { audio, button };
+  }
+  const first = mount('slide_001');
+  const second = mount('slide_002');
+  first.button.click();
+  first.audio.currentTime = 2.7;
+  second.button.click();
+  first.audio.deliverPlay(); // stale event, after the second button won
+  assert.deepEqual(players.map(e => e.paused), [true, false]);
+  assert.equal(first.audio.currentTime, 2.7);
+  await first.audio.play();
+  first.audio.deliverPlay(); // native playback
+  assert.deepEqual(players.map(e => e.paused), [false, true]);
+  box.flushStep6PendingEdits = async () => false;
+  assert.equal(await box.navigateToStep(5), false);
+  assert.equal(first.audio.paused, false);
+  box.flushStep6PendingEdits = async () => true;
+  box.state.currentProject.current_step = 5;
+  box.loadStep5Data = async () => {};
+  await box.navigateToStep(5);
+  assert.equal(box.state.currentStep, 5);
+  assert.ok(players.every(e => e.paused));
+  await first.audio.play();
+  first.audio.deliverPlay();
+  assert.equal(first.audio.paused, true, 'a hidden player must not resume');
+  box.state.currentStep = 6;
+  first.button.click();
+  box.resetStep6ProjectState();
+  assert.ok(players.every(e => e.paused));
+}
+
 (async () => {
+  await scenarioNarrationAudition();
   await scenarioSwitchWithinDebounce();
   await scenarioRetryStaysOnOriginalProject();
   await scenarioStaleResponsesDoNotOverwrite();

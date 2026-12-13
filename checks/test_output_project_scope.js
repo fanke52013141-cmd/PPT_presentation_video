@@ -34,11 +34,15 @@ function fixture() {
   }
   const target = element('target'); target.dataset.videoFilename = 'out.mp4'; target.setAttribute('src', 'A video');
   const unrelated = element('presenter'); unrelated.dataset.videoFilename = 'presenter'; unrelated.setAttribute('src', 'A presenter');
-  for (const id of ['digital-human-panel', 'dh-upload-video-file', 'dh-btn-generate-all', 'dh-enabled', 'dh-generate-status']) {
+  for (const id of ['digital-human-panel', 'dh-upload-video-file', 'dh-btn-generate-all', 'dh-enabled', 'dh-generate-status',
+    'dh-comfyui-avatar-file', 'dh-comfyui-avatar-status', 'dh-tab-upload']) {
     elements.set(id, element(id));
   }
   for (const id of ['dh-circle-canvas', 'dh-circle-layer', 'dh-preview-video', 'dh-btn-save']) {
     elements.set(id, element(id));
+  }
+  for (const id of ['step6-btn-export-audio', 'dh-btn-export-audio', 'dh-audio-export-status']) {
+    elements.set(id, Object.assign(element(id), { textContent: id }));
   }
   const canvas = elements.get('dh-circle-canvas');
   canvas.clientWidth = 200; canvas.clientHeight = 100;
@@ -101,7 +105,68 @@ function fixture() {
   return { box, requests, routes, toasts, rendered, timers, elements, listeners, target, unrelated, pickVideo, video };
 }
 
+async function testSharedAudioExport() {
+  const f = fixture();
+  const audio = f.elements.get('step6-btn-export-audio');
+  const presenter = f.elements.get('dh-btn-export-audio');
+  const fromAudio = f.listeners.get('step6-btn-export-audio:click');
+  const fromPresenter = f.listeners.get('dh-btn-export-audio:click');
+  const writes = () => f.requests.filter(r => r.method === 'POST' && r.url.endsWith('/export-audio'));
+  const pendingA = defer(), pendingB = defer();
+  const enter = id => {
+    f.box.switchTo(id);
+    f.listeners.get('ppt:workspace-opened')();
+  };
+  f.routes.set('POST /api/projects/A/digital-human/export-audio', () => pendingA.promise);
+  f.routes.set('POST /api/projects/B/digital-human/export-audio', () => pendingB.promise);
+  const first = fromAudio();
+  assert.ok(audio.disabled && presenter.disabled);
+  assert.match(audio.textContent, /导出中/);
+  assert.equal(audio.getAttribute('aria-busy'), 'true');
+  await fromPresenter();
+  assert.equal(writes().length, 1);
+  enter('B');
+  assert.ok(!audio.disabled && !presenter.disabled);
+  const second = fromPresenter();
+  assert.equal(writes().length, 2);
+  pendingA.reject(new Error('stale A'));
+  await first;
+  assert.ok(audio.disabled && presenter.disabled);
+  assert.ok(!f.toasts.some(text => text.includes('stale A')));
+  pendingB.reject(new Error('503 fixture'));
+  await second;
+  assert.ok(!audio.disabled && !presenter.disabled);
+  assert.equal(audio.textContent, 'step6-btn-export-audio');
+  assert.equal(presenter.textContent, 'dh-btn-export-audio');
+  assert.equal(f.toasts.filter(text => text.includes('503 fixture')).length, 1);
+  const retry = defer(), downloads = [];
+  f.box.document.body = { appendChild() {} };
+  f.box.document.createElement = () => ({ click() { downloads.push(this.href); }, remove() {} });
+  f.routes.set('POST /api/projects/B/digital-human/export-audio', () => retry.promise);
+  const trying = fromAudio();
+  f.box.workspaceNavigationVersion++; // another step, same project entry
+  retry.resolve({ success: true, url: '/local/output.mp3', slides: 2, duration_sec: 18 });
+  await trying;
+  assert.equal(writes().length, 3);
+  assert.deepEqual(downloads, ['/local/output.mp3']);
+  assert.ok(!audio.disabled && !presenter.disabled);
+  const stale = defer();
+  f.routes.set('POST /api/projects/B/digital-human/export-audio', () => stale.promise);
+  const oldEntry = fromPresenter();
+  enter('A');
+  assert.ok(!audio.disabled && !presenter.disabled);
+  enter('B');
+  assert.ok(audio.disabled && presenter.disabled);
+  await fromAudio();
+  assert.equal(writes().length, 4);
+  stale.resolve({ success: true, url: '/local/obsolete.mp3' });
+  await oldEntry;
+  assert.deepEqual(downloads, ['/local/output.mp3']);
+  assert.ok(!audio.disabled && !presenter.disabled);
+}
+
 async function main() {
+  await testSharedAudioExport();
   const f = fixture();
   await drain();
   const upload = defer();
@@ -127,6 +192,28 @@ async function main() {
   await f.listeners.get('dh-btn-generate-all:click')();
   assert.ok(f.toasts.some(s => s.includes('素材 A 失败')), 'original upload error is lost');
   f.routes.set('POST /api/projects/A/digital-human/upload', () => ({ success: true }));
+  await f.pickVideo();
+  await f.box.DigitalHumanPanel.waitForPendingPersistence();
+
+  // Failed remote footage cannot poison the unrelated local upload branch.
+  const avatar = f.elements.get('dh-comfyui-avatar-file');
+  avatar.files = [{name: 'footage.mp4'}];
+  const refusal = Object.assign(new Error('内部错误: [Errno 111] Connection refused'), {status: 500});
+  const footage = 'POST /api/projects/A/digital-human/avatars';
+  f.routes.set(footage, () => { throw refusal; });
+  f.listeners.get('dh-comfyui-avatar-file:change')();
+  await drain();
+  const avatarStatus = f.elements.get('dh-comfyui-avatar-status');
+  assert.match(avatarStatus.textContent, /启动对口型服务.*直接上传视频/);
+  assert.doesNotMatch(avatarStatus.textContent, /Errno/);
+  await assert.rejects(f.box.DigitalHumanPanel.waitForPendingPersistence(), /Connection refused/);
+  const unsuitable = Object.assign(new Error('请上传 MP4 或 MOV 实拍底片'), {status: 422});
+  f.routes.set(footage, () => { throw unsuitable; });
+  f.listeners.get('dh-comfyui-avatar-file:change')();
+  await drain();
+  assert.match(avatarStatus.textContent, /请上传 MP4 或 MOV/);
+  f.listeners.get('dh-tab-upload:click')();
+  await f.box.DigitalHumanPanel.waitForPendingPersistence();
   await f.pickVideo();
   await f.box.DigitalHumanPanel.waitForPendingPersistence();
 

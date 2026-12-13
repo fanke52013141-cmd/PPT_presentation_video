@@ -119,7 +119,8 @@ function initGlobalEvents() {
   document.getElementById('btn-create-project')?.addEventListener('click', () => {
     document.getElementById('input-project-name').value = '';
     document.getElementById('input-project-desc').value = '';
-    loadCreationConfigs();
+    // The enhanced form owns an account-scoped request. Load the static fallback only once.
+    if (!document.querySelector('#modal-create [data-project-profile-wizard="1"]')) loadCreationConfigs();
     document.getElementById('modal-create').style.display = 'flex';
   });
   document.getElementById('btn-create-cancel')?.addEventListener('click', () => {

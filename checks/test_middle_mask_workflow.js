@@ -219,11 +219,64 @@ async function testMaskConfirmationGuard() {
   assert.equal(ctx.state.canvasState.confirmingMasks, false);
 }
 
+async function testClearAndSemanticControls() {
+  const ctx = makeContext();
+  const clear = {}, semantic = { classList: { toggle() {} } }, confirm = { classList: { toggle() {} } };
+  ctx.document.getElementById = id => ({
+    'step5-btn-clear-current': clear, 'step5-btn-semantic-blocks': semantic, 'step5-btn-confirm-next': confirm,
+  })[id];
+  ctx.updateStep5ClearButton();
+  assert.equal(clear.disabled, true);
+  assert.match(clear.title, /没有可清除/);
+  ctx.state.canvasState.boxes.push(makeGroup('g1'));
+  ctx.updateStep5ClearButton();
+  assert.equal(clear.disabled, false);
+  ctx.renderPageTaskState = () => {};
+  ctx.resetStep5ProjectState();
+  assert.equal(clear.disabled, true);
+
+  const writes = [], warnings = [];
+  ctx.console = { warn: (...args) => warnings.push(args) };
+  ctx.API = { post: (url, body) => new Promise((resolve, reject) => writes.push({ url, body, resolve, reject })) };
+  const open = () => run(ctx, 'manifestData = {slides:[{slide_id:"s1"}]}; manifestProjectId = "p1"; manifestVersion = "v1";');
+  open();
+  const first = ctx.runStep5SemanticBlocks();
+  assert.equal(await ctx.runStep5SemanticBlocks(), false);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].body.expected_manifest_sha256, 'v1');
+  assert.ok(semantic.disabled && confirm.disabled);
+  // Reopening the same project must not let an obsolete finally release a newer request.
+  ctx.workspaceNavigationVersion++;
+  ctx.resetStep5ProjectState();
+  open();
+  const next = ctx.runStep5SemanticBlocks();
+  await Promise.resolve();
+  writes[0].reject(new Error('old 409'));
+  assert.equal(await first, false);
+  assert.ok(semantic.disabled && confirm.disabled);
+  assert.equal(warnings.length, 0);
+  writes[1].reject(Object.assign(new Error('conflict'), { status: 409 }));
+  assert.equal(await next, false);
+  assert.ok(!semantic.disabled && !confirm.disabled);
+  const retry = ctx.runStep5SemanticBlocks();
+  await Promise.resolve();
+  writes[2].reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }));
+  assert.equal(await retry, false);
+  assert.ok(!semantic.disabled && !confirm.disabled);
+  ctx.loadStep5Data = async () => true;
+  const recovered = ctx.runStep5SemanticBlocks();
+  await Promise.resolve();
+  writes[3].resolve({ success: true });
+  assert.equal(await recovered, true);
+  assert.ok(!semantic.disabled && !confirm.disabled);
+}
+
 (async () => {
   await testSmartLastResponse();
   testExplicitUnlink();
   await testRetryFailedDraftBeforeNavigation();
   await testMaskConfirmationGuard();
   await testDraftOwnershipAcrossProjects();
-  console.log('Middle Mask checks passed: 5');
+  await testClearAndSemanticControls();
+  console.log('Middle Mask checks passed: 6');
 })().catch(error => { console.error(error); process.exitCode = 1; });

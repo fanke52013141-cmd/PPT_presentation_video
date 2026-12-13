@@ -797,7 +797,7 @@ function showStep8VideoResult(videos) {
             ` : `
               <label class="step8-speed-control">
                 <span>导出语速</span>
-                <select data-select-menu-native="true" class="step8-speed-select" data-filename="${escHtml(item.filename || '')}">
+                <select aria-label="导出语速" class="step8-speed-select" data-filename="${escHtml(item.filename || '')}">
                   ${[0.8, 0.9, 1, 1.1, 1.2, 1.25, 1.3, 1.4, 1.5].map(rate => `<option value="${rate}" ${rate === 1 ? 'selected' : ''}>${rate}×</option>`).join('')}
                 </select>
               </label>
@@ -816,6 +816,8 @@ function showStep8VideoResult(videos) {
         </div>
       `;
     }).join('');
+    // Hydrate rebuilt cards before measuring the player's available height.
+    window.refreshPptSelectMenus?.();
     list.querySelectorAll('.step8-speed-generate').forEach(button => {
       button.addEventListener('click', () => {
         const card = button.closest('.step8-video-card');

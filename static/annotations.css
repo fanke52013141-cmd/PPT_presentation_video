@@ -508,10 +508,6 @@
   width: min(100%, calc(var(--annotation-preview-picture-height) * var(--annotation-preview-ratio, 1.777778)));
   margin-inline: auto;
 }
-#annotation-sync-preview .shared-video-tools select[aria-label="音量增强"] {
-  width: 92px;
-  min-width: 92px;
-}
 #annotation-sync-preview .annotation-video-transport { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
 #annotation-sync-preview .annotation-video-frame-actions, #annotation-sync-preview .annotation-video-geometry-actions { display: flex; gap: 8px; }
 #annotation-sync-preview #annotation-video-clock { color: #666660; font: 12px/1.5 Consolas, monospace; font-variant-numeric: tabular-nums; }
@@ -522,7 +518,7 @@
 #annotation-sync-preview .annotation-video-section label { display: block; font-size: 12px; color: #666660; margin-bottom: 8px; }
 #annotation-sync-preview .annotation-video-section p { font-size: 14px; color: #666660; line-height: 1.6; margin: 0 0 12px; }
 #annotation-sync-preview .annotation-video-section select { width: 100%; margin-bottom: 12px; min-height: 36px; }
-#annotation-sync-preview .annotation-video-section .ppt-select-menu { width: 100%; margin-bottom: 16px !important; }
+#annotation-sync-preview .annotation-video-section > .ppt-select-menu { width: 100%; margin-bottom: 16px !important; }
 #annotation-sync-preview .annotation-video-section > button { width: 100%; }
 #annotation-sync-preview .annotation-video-geometry-actions > button { flex: 1; min-width: 0; }
 #annotation-sync-preview .annotation-video-footer {
@@ -546,7 +542,11 @@
 }
 #annotation-sync-preview .annotation-video-footer-actions > button { flex-shrink: 0; }
 #annotation-sync-preview .annotation-video-footer span { font-size: 13px; color: #666660; }
-#annotation-sync-preview #annotation-video-change { margin: 0; font-size: 13px; line-height: 1.6; }
+#annotation-sync-preview .annotation-video-feedback { min-width: 0; overflow-wrap: anywhere; }
+#annotation-sync-preview :is(#annotation-video-change, #annotation-video-job-status) {
+  margin: 0; font-size: 13px; line-height: 1.6;
+}
+#annotation-sync-preview #annotation-video-job-status > button { margin-inline-start: 6px; }
 #annotation-sync-preview #annotation-video-change:empty { display: none; }
 #annotation-sync-preview button.secondary, #annotation-sync-preview button.primary { min-height: 36px; padding: 8px 12px; margin: 0; font-size: 12px; line-height: 18px; border-radius: 8px; box-shadow: none; white-space: nowrap; justify-content: center; transition: background .15s, transform .15s; }
 #annotation-sync-preview button.secondary { color: #666660; border: 1px solid #e8e7e0; background: #fff; }

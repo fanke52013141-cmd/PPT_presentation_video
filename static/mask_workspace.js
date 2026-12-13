@@ -22,6 +22,7 @@ function resetStep5ProjectState() {
   state.step5SavedRevision = 0;
   state.canvasState.confirmingMasks = false;
   step5ConfirmOperation = null;
+  step5SemanticOperation = null;
   state.canvasState.semanticLoading = false;
   state.step5AutoSavePromise = null;
   state.step5AutoSaveInFlight = false;
@@ -32,6 +33,7 @@ function resetStep5ProjectState() {
   step5SourceCanvas = null;
   state.canvasState.boxes = [];
   state.canvasState.selectedBoxIndex = -1;
+  updateStep5ClearButton();
 }
 
 const MASK_COLORS = [
@@ -833,7 +835,15 @@ function aiMaskIssuesForBox(box, slideId) {
 }
 
 // 渲染右侧的 box 编辑表单列表
+function updateStep5ClearButton() {
+  const button = document.getElementById('step5-btn-clear-current');
+  if (!button) return;
+  button.disabled = !state.canvasState.boxes.length;
+  button.title = button.disabled ? '当前页没有可清除的语块' : '只清除当前页的 AI Mask 与手动修正';
+}
+
 function renderStep5BoxesForm() {
+  updateStep5ClearButton();
   const container = document.getElementById('step5-boxes-list');
   const addBlockButton = document.getElementById('step5-btn-new-block');
   container.innerHTML = '';

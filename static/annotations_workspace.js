@@ -73,7 +73,7 @@ function resetAnnotationsProjectState() {
   ANNOTATIONS_WS.page = { slide_id: '', revision: 0, items: [] };
   ANNOTATIONS_WS.selectedAnnotationId = null;
   ANNOTATIONS_WS.pendingNarrationAnchor = null;
-  if (typeof cancelAnnotationPreviewLoop === 'function') cancelAnnotationPreviewLoop();
+  window.stopAnnotationSyncPreview?.();
   window.__annotationsEnabled = false;
   window.__annotationModuleState = 'not_started';
   renderAnnotationSaveStatus('idle');
@@ -581,6 +581,7 @@ async function submitAnnotationConfirm(projectId, slideId, acceptedReviewIds) {
         prepared_build_id: typeof ANNOTATION_PREVIEW !== 'undefined'
           && ANNOTATION_PREVIEW.prepared?.projectId === projectId
           && ANNOTATION_PREVIEW.prepared?.slideId === slideId
+          && ANNOTATION_PREVIEW.prepared?.pageGeneration === ANNOTATIONS_WS.pageGeneration
           && ANNOTATION_PREVIEW.prepared?.revision === ANNOTATIONS_WS.page.revision
           ? ANNOTATION_PREVIEW.prepared.result.build_id : undefined },
       { silent: true }
@@ -706,6 +707,9 @@ function annotationTriggerNeedsSelection(items = ANNOTATIONS_WS.page.items || []
 
 async function selectAnnotationPage(index) {
   if (window.AnnotationTimeline?.canLeave() === false) return;
+  // Only explicit page transitions/reloads cancel the sync player, never an
+  // overlay paint after a timing patch or its save response.
+  window.stopAnnotationSyncPreview?.();
   const request = (ANNOTATIONS_WS.pageRequest || 0) + 1;
   ANNOTATIONS_WS.pageRequest = request;
   ANNOTATIONS_WS.switchingPage = true;

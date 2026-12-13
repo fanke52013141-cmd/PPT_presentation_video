@@ -3570,11 +3570,16 @@ html body #modal-model-management .model-setup-grid > label > input:not([type="c
 }
 
 /* Form selects share the input surface and a compact, neutral option list. */
+/* Never center a value + arrow as a button group, even if the shared
+   component sheet is still loading or a client has a stale copy. */
 html body .ppt-select-menu .ppt-select-menu-trigger.ppt-select-menu-trigger {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  justify-items: stretch;
+  text-align: start;
   gap: 8px;
   min-height: 36px !important;
-  padding: 0 10px !important;
+  padding: 0 var(--ppt-select-inset, 12px) !important;
   border: 1px solid var(--sb-line) !important;
   border-radius: 12px !important;
   background: #fff !important;
@@ -3589,13 +3594,15 @@ html body .ppt-select-menu .ppt-select-menu-trigger:is(:hover, :focus-visible, [
 }
 html body .ppt-select-menu .ppt-select-menu-trigger:disabled { color: var(--sb-ink-3) !important; background: var(--sb-surface-low) !important; }
 html #workspace-main :is(.step2-layout-mode-control, .step8-speed-control) .ppt-select-menu-trigger.ppt-select-menu-trigger { min-height: 28px !important; }
-html body .ppt-select-menu .ppt-select-menu-chevron {
-  flex: 0 0 7px;
-  width: 7px;
-  height: 7px;
-  margin-right: 2px;
-  color: var(--sb-ink-2);
+html body .ppt-select-menu[data-compact] {
+  --ppt-select-inset: 8px;
+  --ppt-select-arrow: 12px;
 }
+html body .ppt-select-menu .ppt-select-menu-label {
+  flex: 1 1 auto;
+  text-align: start;
+}
+html body .ppt-select-menu .ppt-select-menu-chevron { color: var(--sb-ink-2); }
 html body .ppt-select-menu-list.ppt-select-menu-list {
   padding: 4px !important;
   border: 1px solid var(--sb-line);
@@ -4376,12 +4383,6 @@ html .modal-overlay .modal-content :is(.modal-header-row,.prompt-title-row) butt
   gap: 0 !important;
   text-indent: 0 !important;
 }
-html body .ppt-select-menu .ppt-select-menu-trigger .ppt-select-menu-chevron {
-  width: 8px !important;
-  height: 8px !important;
-  margin: -3px 6px 0 8px !important;
-  border-width: 0 1.5px 1.5px 0 !important;
-}
 @layer nativeSelectArrow {
 html body select:not([multiple]):not([size]):not([hidden]) {
   appearance: none !important;
@@ -4391,17 +4392,6 @@ html body select:not([multiple]):not([size]):not([hidden]) {
   background-size: 16px !important;
   background-position: right 12px center !important;
 }
-}
-html #modal-create .project-profile-scroll .project-profile-section:has(.project-profile-native-select) {
-  display: grid;
-  grid-template-rows: auto 22px 40px;
-  gap: 8px;
-  align-content: start;
-}
-html #modal-create .project-profile-scroll .project-profile-section > select.project-profile-native-select {
-  margin: 0 !important;
-  height: 40px !important;
-  min-height: 40px !important;
 }
 html #modal-create .project-profile-scroll .project-profile-section:has(select) > :is(label, span) {
   margin: 0 !important;

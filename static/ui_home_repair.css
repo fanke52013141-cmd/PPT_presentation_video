@@ -98,7 +98,7 @@ html #modal-create .project-profile-card-option:has(input:focus-visible) {
   outline: 2px solid var(--sb-primary);
   outline-offset: 2px;
 }
-html #modal-create #create-target-duration-section .ppt-select-menu[data-select-menu-for="input-project-target-duration"] {
+html #modal-create :is(#create-creation-config-section, #create-target-duration-section) > .ppt-select-menu {
   min-inline-size: 0;
   width: 100%;
 }
@@ -271,4 +271,9 @@ html #modal-model-management .config-editor-scroll {
     min-height: 80px !important;
     height: 90px !important;
   }
+}
+
+/* Footer button layout must not expose the edit-only action on a new model. */
+html #modal-model-management #btn-cancel-model-edit[hidden] {
+  display: none !important;
 }

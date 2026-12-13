@@ -410,7 +410,11 @@ async function navigateToStep(step, { initial = false } = {}) {
     if (!document.getElementById(`step-panel-${fallback}`)) return;
     step = fallback;
   }
-  if (step !== 10) document.querySelector('#annotation-range audio')?.pause();
+  if (step !== 6 && typeof pauseNarrationAudio === 'function') pauseNarrationAudio();
+  if (step !== 10) {
+    document.querySelector('#annotation-range audio')?.pause();
+    window.stopAnnotationSyncPreview?.();
+  }
   state.currentStep = step;
   if (state.currentProject) applyProjectAiMode(state.currentProject.ai_mode || 'auto');
   

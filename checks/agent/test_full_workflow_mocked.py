@@ -131,11 +131,19 @@ def _patch_providers():
 
 
 @pytest.fixture(scope="module")
-def workflow(api):
+def workflow(api, request):
     """全流程种子项目：规划 → 图片 → 确认 → TTS → 音频确认。"""
     import tts_service as tts
 
     saved = _patch_providers()
+
+    def restore_providers():
+        for module, name, original in reversed(saved):
+            setattr(module, name, original)
+        # 即使种子项目初始化失败，也立即恢复 provider mock，不能污染其他模块。
+        assert tts.run_tts_command_with_retries is not None
+
+    request.addfinalizer(restore_providers)
     seeded = invoke(api, "settings.update", {"payload": {
         "llm_api_key": "mock-key",
         "image_api_key": "mock-key",
@@ -196,13 +204,7 @@ def workflow(api):
     confirmed_audio = invoke(api, "tts.audio.confirm", {"project_id": project_id})
     assert confirmed_audio.status_code == 200, confirmed_audio.text
 
-    try:
-        yield {"project_id": project_id}
-    finally:
-        for module, name, original in reversed(saved):
-            setattr(module, name, original)
-        # 该模块结束后恢复 TTS 依赖；后续模块级 fixture 不再依赖 mock。
-        assert tts.run_tts_command_with_retries is not None
+    yield {"project_id": project_id}
 
 
 # ---- 数字人讲师就绪门禁（真实项目存储 + 已确认音频） ----

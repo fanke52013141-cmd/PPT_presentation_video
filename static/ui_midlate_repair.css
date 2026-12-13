@@ -226,8 +226,37 @@ html body.workspace-open #workspace-main #step-panel-8 .step8-video-card .video-
   gap: 8px;
   padding: 6px 0;
 }
-html body.workspace-open #workspace-main #step-panel-8 .shared-video-tools select {
-  min-width: 68px;
+/* Application playback controls, not the browser's native video controls.
+   Reserve the longest number, unit and chevron even when the bar wraps. */
+.shared-video-tools > label > .ppt-select-menu {
+  flex: 0 0 80px;
+  width: 80px;
+  margin: 0 !important;
+}
+.shared-video-tools > .player-volume-control > .ppt-select-menu {
+  flex-basis: 88px;
+  width: 88px;
+}
+.shared-video-tools > label,
+#step8-video-list .step8-speed-control {
+  margin: 0 !important;
+}
+#step8-video-list .step8-speed-control {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+html body :is(.shared-video-tools, .step8-speed-control) .ppt-select-menu .ppt-select-menu-trigger {
+  height: 32px !important;
+  min-height: 32px !important;
+  padding-block: 0 !important;
+  font-size: 12px !important;
+  font-variant-numeric: tabular-nums;
 }
 
 

@@ -19,12 +19,13 @@
         slides: {},
       },
       audioReady: {}, polling: {}, uploadVideoExists: false, videoSize: null,
-      avatarUploaded: false, audioReadyCount: 0, totalSlides: 0,
+      avatarUploaded: false, avatarUploadFeedback: null, audioReadyCount: 0, totalSlides: 0,
     };
   }
 
   var dhState = initialState();
   var persistence = new Map();
+  const pendingAudioExports = new Set();
   var dhHealthSequence = 0;
   var dhConfigReadSequence = 0;
   var dhConfigWriteRevision = 0;
@@ -82,10 +83,9 @@
     dhState = initialState();
     dhConfigReadSequence++;
     dhConfigWriteRevision++;
-    for (const id of ["dh-btn-generate-all", "dh-btn-export-audio"]) {
-      const btn = document.getElementById(id);
-      if (btn) btn.disabled = false;
-    }
+    const generate = document.getElementById("dh-btn-generate-all");
+    if (generate) generate.disabled = false;
+    syncAudioExportState();
     applyConfigToUI();
     loadPreview();
     const image = document.getElementById("dh-preview-slide");
@@ -166,6 +166,8 @@
     if (uploadStart) uploadStart.value = dhState.config.upload_start_sec || 0;
     var uploadPolicy = document.getElementById("dh-upload-short-policy");
     if (uploadPolicy) uploadPolicy.value = dhState.config.upload_short_video_policy || "reject";
+    // Restore the visible values together with the saved configuration.
+    window.refreshPptSelectMenus?.();
     // 上传视频状态
     var uploadStatus = document.getElementById("dh-upload-video-status");
     if (uploadStatus) {
@@ -178,21 +180,22 @@
       uploadVideoBtn.parentElement.classList.toggle("dh-uploaded", !!dhState.uploadVideoExists);
     }
     // 实拍底片状态
-    var avatarStatus = document.getElementById("dh-comfyui-avatar-status");
-    if (avatarStatus) {
-      if (dhState.avatarUploaded) {
-        avatarStatus.textContent = "已上传";
-        avatarStatus.style.color = "#4CAF50";
-      } else {
-        avatarStatus.textContent = "未上传实拍底片";
-        avatarStatus.style.color = "";
-      }
-    }
+    updateAvatarUploadStatus();
     var avatarBtn = document.querySelector("#dh-comfyui-avatar-file");
     if (avatarBtn && avatarBtn.parentElement) {
       avatarBtn.parentElement.classList.toggle("dh-uploaded", !!dhState.avatarUploaded);
     }
 
+  }
+
+  function updateAvatarUploadStatus() {
+    const status = document.getElementById("dh-comfyui-avatar-status");
+    if (!status) return;
+    const feedback = dhState.avatarUploadFeedback;
+    status.textContent = feedback?.message || (dhState.avatarUploaded ? "已上传" : "未上传实拍底片");
+    status.style.color = !feedback && dhState.avatarUploaded ? "#4CAF50" : "";
+    if (feedback) status.dataset.uploadState = feedback.state;
+    else delete status.dataset.uploadState;
   }
 
   function updateModeTabs() {
@@ -241,9 +244,11 @@
         showToast("数字人讲解设置已保存");
         if ("enabled" in payload) window.__dhMarkEnabled?.(payload.enabled);
       }
-      if (payload.enabled === false) {
-        const errors = persistence.get(context.pid)?.errors;
-        errors?.delete("video");
+      const errors = persistence.get(context.pid)?.errors;
+      if (payload.enabled === false) errors?.delete("video");
+      if (payload.enabled === false || payload.mode === "upload") {
+        // Selecting the direct-upload branch supersedes the failed attempt to
+        // select footage; that old error must not block the output step.
         errors?.delete("avatar");
       }
       return res;
@@ -315,6 +320,7 @@
       if (!res?.success) throw new Error(res?.detail || "服务器未确认数字人视频上传成功。");
       // The upload endpoint already persists enabled/mode. Never issue a
       // second PUT using a stale UI snapshot.
+      persistence.get(context.pid)?.errors.delete("avatar");
       return res;
     }).then(() => {
       if (!context.owns()) return;
@@ -675,37 +681,49 @@
 
   // ---------------- 整段语音导出 ----------------
 
+  function syncAudioExportState(status = "") {
+    const running = pendingAudioExports.has(projectId());
+    for (const id of ["step6-btn-export-audio", "dh-btn-export-audio"]) {
+      const button = document.getElementById(id);
+      if (!button) continue;
+      button.dataset.exportLabel ??= button.textContent;
+      button.textContent = running ? "语音导出中…" : button.dataset.exportLabel;
+      button.disabled = running;
+      button.setAttribute("aria-busy", String(running));
+    }
+    const feedback = document.getElementById("dh-audio-export-status");
+    if (feedback) feedback.textContent = running ? "导出中…" : status;
+  }
+
   async function exportFullAudio() {
     const context = projectContext();
-    if (!context.owns()) return;
-    var btn = document.getElementById("dh-btn-export-audio");
-    var statusEl = document.getElementById("dh-audio-export-status");
-    if (btn) { btn.disabled = true; }
-    if (statusEl) statusEl.textContent = "导出中...";
+    if (!context.owns() || pendingAudioExports.has(context.pid)) return;
+    // The two manual buttons belong to one project, not one step. Navigation
+    // within that workspace must not unlock a second export or lose the file.
+    const owner = dhState;
+    const ownsExport = () => projectId() === context.pid && dhState === owner;
+    pendingAudioExports.add(context.pid);
+    syncAudioExportState();
+    let status = "";
     try {
-      var res = await API.post(context.api + "/export-audio", { gap_sec: 0.6 }, { timeoutMs: 900000, silent: true });
-      if (!context.owns()) return;
-      if (res && res.success) {
-        var mins = res.duration_sec ? (res.duration_sec / 60).toFixed(1) : "?";
-        if (statusEl) statusEl.textContent = "已导出 " + res.slides + " 页，时长约 " + mins + " 分钟";
-        // 触发下载
-        var a = document.createElement("a");
-        a.href = res.url;
-        a.download = "course_audio_full.mp3";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      } else if (res && res.detail) {
-        if (statusEl) statusEl.textContent = "导出失败";
-        showToast(res.detail);
-      }
+      const res = await API.post(context.api + "/export-audio", { gap_sec: 0.6 }, { timeoutMs: 900000, silent: true });
+      if (!ownsExport()) return;
+      if (!res?.success || !res.url) throw new Error(res?.detail || res?.message || "未收到音频下载链接");
+      const mins = res.duration_sec ? (res.duration_sec / 60).toFixed(1) : "?";
+      status = "已导出 " + res.slides + " 页，时长约 " + mins + " 分钟";
+      const a = document.createElement("a");
+      a.href = res.url;
+      a.download = "course_audio_full.mp3";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     } catch (e) {
-      if (!context.owns()) return;
-      console.error("[DH] exportFullAudio failed:", e);
-      if (statusEl) statusEl.textContent = "导出失败";
-      showToast("导出失败：" + ((e && (e.detail || e.message)) || "未知错误"));
+      if (!ownsExport()) return;
+      status = "导出失败";
+      showToast("导出失败：" + (e?.detail || e?.message || "未知错误"));
     } finally {
-      if (btn && context.owns()) btn.disabled = false;
+      pendingAudioExports.delete(context.pid);
+      if (projectId() === context.pid) syncAudioExportState(status);
     }
   }
 
@@ -1068,6 +1086,7 @@
     // 第 6 步工具栏的导出按钮也复用同一逻辑
     var btnStep6Export = document.getElementById("step6-btn-export-audio");
     if (btnStep6Export) btnStep6Export.addEventListener("click", exportFullAudio);
+    document.addEventListener("ppt:workspace-opened", () => syncAudioExportState());
 
     document.querySelectorAll("[data-dh-shape]").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -1097,7 +1116,10 @@
   function uploadAvatar(file) {
     const context = projectContext();
     if (!file || !context.owns()) return;
-    const revision = ++dhConfigWriteRevision;
+    ++dhConfigWriteRevision;
+    const feedback = dhState.avatarUploadFeedback = {state: "loading", message: "正在上传实拍底片…"};
+    const ownsFeedback = () => context.owns() && dhState.avatarUploadFeedback === feedback;
+    updateAvatarUploadStatus();
     const fd = new FormData();
     fd.append("file", file);
     fd.append("name", file.name);
@@ -1109,12 +1131,23 @@
       await API.put(context.api + "/config", { avatar_id: res.avatar_id }, { silent: true });
     }).then(() => {
       if (!context.owns()) return;
-      loadConfig();
-      if (revision === dhConfigWriteRevision) showToast("真人实拍底片已上传");
-    }, error => {
-      if (context.owns() && revision === dhConfigWriteRevision) {
-        showToast("实拍底片上传失败：" + (error.detail || error.message || "未知错误"));
+      if (ownsFeedback()) {
+        dhState.avatarUploadFeedback = null;
+        dhState.avatarUploaded = true;
+        updateAvatarUploadStatus();
       }
+      loadConfig();
+    }, error => {
+      if (!ownsFeedback()) return;
+      const detail = error.detail || error.message || "未知错误";
+      const unavailable = [500, 502, 503, 504].includes(error.status)
+        && /数字人服务不可用|connection refused|ECONNREFUSED|\[WinError 10061\]|\[Errno (?:111|61)\]/i.test(detail);
+      feedback.state = "error";
+      feedback.message = unavailable
+        ? "上传失败：请启动对口型服务后重试，或切换到「直接上传视频」。"
+        : "实拍底片上传失败：" + detail;
+      updateAvatarUploadStatus();
+      showToast(feedback.message);
     });
   }
 

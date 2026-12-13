@@ -13,7 +13,6 @@ const ANNOTATIONS_ED = {
   groupId: null, // the in-progress multi-stroke annotation; remapped after the first save
   editorTimer: null,
   calibrationCleanup: null,
-  previewFrame: null,
 };
 window.hasAnnotationEditorEdits = () => Boolean(ANNOTATIONS_ED.pendingEdit || ANNOTATIONS_ED.repair
   || ANNOTATIONS_ED.freehandPoints.length || ANNOTATIONS_ED.freehandStrokes.length);
@@ -89,7 +88,6 @@ function annotationShapeMarkup(item, shape, extraAttrs = '') {
 }
 
 function renderAnnotationOverlay() {
-  cancelAnnotationPreviewLoop();
   const overlay = document.getElementById('annotation-canvas-overlay');
   const image = document.getElementById('annotation-canvas-image');
   if (!overlay || !image) return;
@@ -141,27 +139,6 @@ function renderAnnotationOverlay() {
 // ------------------------------------------------------------ 动画预览
 
 // 同步预览复用正式 Remotion 组件、真实音频和服务端构建的时间轴。
-function cancelAnnotationPreviewLoop() {
-  window.stopAnnotationSyncPreview?.();
-  if (ANNOTATIONS_ED.previewFrame) {
-    cancelAnimationFrame(ANNOTATIONS_ED.previewFrame);
-    ANNOTATIONS_ED.previewFrame = null;
-    setAnnotationPreviewButton(false);
-  }
-}
-
-function stopAnnotationPreview() {
-  cancelAnnotationPreviewLoop();
-  renderAnnotationOverlay();
-}
-
-function setAnnotationPreviewButton(playing) {
-  const button = document.getElementById('annotation-btn-preview');
-  if (!button) return;
-  button.classList.toggle('active', playing);
-  button.textContent = playing ? '停止预览' : '预览动画';
-}
-
 function previewAnnotationAnimation() {
   if (window.AnnotationTimeline?.canLeave() === false || !finishAnnotationFreehand(true)) return;
   window.AnnotationTimeline?.pause();
@@ -301,7 +278,7 @@ function handleAnnotationDrawPointerDown(event) {
     }
     window.AnnotationTimeline.pause();
   }
-  cancelAnnotationPreviewLoop();
+  window.stopAnnotationSyncPreview?.();
   const frame = document.getElementById('annotation-canvas-frame');
   const image = document.getElementById('annotation-canvas-image');
   if (!frame || !image) return;
@@ -1186,6 +1163,7 @@ function redoAnnotationEdit() {
 
 function annotationEditorKeyboardHandler(event) {
   if (!(event.ctrlKey || event.metaKey) || event.key !== 'z') return;
+  if (document.getElementById('annotation-sync-preview')?.open) return;
   const target = event.target;
   if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
     return; // 输入控件内保留原生撤销
@@ -1227,7 +1205,6 @@ window.previewAnnotationAnimation = previewAnnotationAnimation;
 window.finishAnnotationFreehand = finishAnnotationFreehand;
 window.cancelAnnotationRepair = cancelAnnotationRepair;
 window.annotationRepairPending = () => Boolean(ANNOTATIONS_ED.repair);
-window.cancelAnnotationPreviewLoop = cancelAnnotationPreviewLoop;
 window.handleAnnotationDrawPointerDown = handleAnnotationDrawPointerDown;
 window.handleAnnotationDrawPointerMove = handleAnnotationDrawPointerMove;
 window.handleAnnotationDrawPointerUp = handleAnnotationDrawPointerUp;

@@ -11,11 +11,59 @@
       gain.gain.value=amount;
     }
   }
+  // Document PiP moves the host across documents. Preserve its select values
+  // and change handlers; mount the presentation in the window owning the player.
+  // Native video.requestPictureInPicture() does not move any of these controls.
+  async function movePlayerToPip(host, pip) {
+    document.querySelectorAll('style, link[rel=stylesheet]').forEach(style =>
+      pip.document.head.append(style.cloneNode(true)));
+    const menuSource = document.querySelector('script[src*="select_menus.js"]');
+    if (menuSource && window.releasePptSelectMenus) {
+      const script = pip.document.createElement('script');
+      script.src = menuSource.src;
+      try {
+        await new Promise((resolve, reject) => {
+          script.onload = resolve;
+          script.onerror = () => reject(new Error('播放工具加载失败，请重试'));
+          pip.document.head.append(script);
+        });
+      } catch (error) {
+        pip.close();
+        throw error;
+      }
+    }
+    if (pip.closed) return;
+    if (!host.isConnected) { pip.close(); return; }
+    const marker = document.createComment('player');
+    host.before(marker);
+    window.releasePptSelectMenus?.(host);
+    pip.document.body.style.margin = '0';
+    pip.document.body.append(host);
+    pip.refreshPptSelectMenus?.();
+    pip.addEventListener('pagehide', () => {
+      pip.releasePptSelectMenus?.(host);
+      marker.replaceWith(host);
+      window.refreshPptSelectMenus?.();
+    }, {once: true});
+  }
+
   window.attachVideoTools=function(host, adapter){
     if(!host) return;
     if(host.querySelector(':scope > .shared-video-tools')) return;
     const tools=document.createElement('div');tools.className='shared-video-tools';
-    tools.innerHTML='<label>倍速 <select data-select-menu-native="true" aria-label="播放倍速"><option>0.5</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label><label>音量增强 <select data-select-menu-native="true" aria-label="音量增强"><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select></label><button type="button">全屏</button><button type="button">画中画</button>';
+    tools.innerHTML = `
+      <label class="player-rate-control">倍速
+        <select aria-label="播放倍速">
+          <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+        </select>
+      </label>
+      <label class="player-volume-control">音量增强
+        <select aria-label="音量增强">
+          <option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option>
+        </select>
+      </label>
+      <button type="button">全屏</button><button type="button">画中画</button>`;
     const selects=tools.querySelectorAll('select');
     selects[0].onchange=()=>adapter.rate(Number(selects[0].value));
     selects[1].onchange=()=>amplify(adapter.media(),Number(selects[1].value)).catch(e=>showToast('音量增强不可用：'+e.message));
@@ -27,13 +75,12 @@
         if(video&&document.pictureInPictureEnabled){await video.requestPictureInPicture();return;}
         if(!window.documentPictureInPicture){showToast('当前浏览器不支持此预览的画中画');return;}
         const pip=await window.documentPictureInPicture.requestWindow({width:800,height:500});
-        document.querySelectorAll('style,link[rel=stylesheet]').forEach(style=>pip.document.head.append(style.cloneNode(true)));
-        const marker=document.createComment('player');host.before(marker);pip.document.body.style.margin='0';pip.document.body.append(host);
-        pip.addEventListener('pagehide',()=>{marker.replaceWith(host);});
+        await movePlayerToPip(host, pip);
       }catch(e){showToast('画中画不可用：'+e.message);}
     };
     if(adapter.download){const link=document.createElement('a');link.textContent='下载视频';link.href=adapter.download;link.download='video.mp4';tools.append(link);}
     host.append(tools);
+    window.refreshPptSelectMenus?.();
   };
   const outputObserved = new WeakSet();
   let playerLoading;

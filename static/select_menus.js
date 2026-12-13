@@ -3,7 +3,8 @@
 (function () {
   'use strict';
 
-  const menus = new Set();
+  const menus = new Map();
+  const COMPACT = '.step2-layout-mode-control, .step8-speed-control, .annotation-tool-inline, .shared-video-tools, [data-select-menu-compact]';
   const EDGE = 8, GAP = 6, MAX_HEIGHT = 320;
   let active = null, serial = 0, refreshQueued = false, positionQueued = false, initialized = false;
 
@@ -13,8 +14,10 @@
   }
 
   function eligible(select) {
-    return select instanceof HTMLSelectElement && !select.multiple && select.size <= 1
-      && !select.dataset.selectMenuNative && !explicitlyHidden(select)
+    // Player controls can move to/from a same-origin document PiP window.
+    // An adopted HTMLSelectElement may belong to the other JS realm.
+    return select?.localName === 'select' && select.ownerDocument === document && select.isConnected
+      && !select.multiple && select.size <= 1 && select.dataset.selectMenuNative !== 'true'
       && !select.classList.contains('creation-config-native-select')
       && !select.classList.contains('account-select-native');
   }
@@ -54,8 +57,21 @@
     });
   }
 
+  function restoreSource(select) {
+    const tabIndex = select.dataset.pptSelectSource;
+    if (tabIndex) select.setAttribute('tabindex', tabIndex);
+    else select.removeAttribute('tabindex');
+    delete select.dataset.pptSelectSource;
+  }
+
   function decorate(select) {
-    if (!eligible(select) || !select.parentNode) return;
+    if (!eligible(select) || menus.has(select) || explicitlyHidden(select)) return;
+    // A copied form row contains markup, not the listeners or unique IDs.
+    // Recover its source before attaching the new menu.
+    if (select.hasAttribute('data-ppt-select-source')) {
+      restoreSource(select);
+      if (select.parentElement?.classList.contains('ppt-select-menu')) select.parentElement.replaceWith(select);
+    }
     const wrapper = document.createElement('div');
     wrapper.className = 'ppt-select-menu';
     wrapper.dataset.selectMenuFor = select.id || 'anonymous';
@@ -78,20 +94,41 @@
     list.hidden = true;
     trigger.setAttribute('aria-controls', list.id);
 
-    select.dataset.selectMenuNative = 'true';
+    // 'data-select-menu-native' is reserved for a deliberate opt-out.
+    select.dataset.pptSelectSource = select.getAttribute('tabindex') || '';
+    trigger.tabIndex = select.tabIndex;
     select.tabIndex = -1;
     select.before(wrapper);
     wrapper.append(select, trigger, list);
     let lastSignature = '', nativePopover = false, naturalWidth = null, typeAhead = '', lastType = 0;
     const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(queuePosition) : null;
 
+    const onSourceChanged = () => menu.sync();
+    const onLabelClick = event => {
+      // A label forwards a click to its original control, hidden below us.
+      event.preventDefault();
+      if (!trigger.disabled) menu.open();
+    };
     const menu = {
       wrapper, trigger, list,
+      dispose() {
+        this.close();
+        menus.delete(select);
+        select.removeEventListener('click', onLabelClick);
+        select.removeEventListener('input', onSourceChanged);
+        select.removeEventListener('change', onSourceChanged);
+        restoreSource(select);
+        trigger.remove();
+        list.remove();
+        // Preserve replacements, including a select replaced in place.
+        wrapper.replaceWith(...wrapper.childNodes);
+      },
       options() {
         return [...list.querySelectorAll('[role=option]:not(:disabled)')];
       },
       visible() {
-        return wrapper.isConnected && !wrapper.hidden && !trigger.disabled
+        return wrapper.isConnected && select.parentNode === wrapper && trigger.parentNode === wrapper
+          && !wrapper.hidden && !trigger.disabled
           && !wrapper.closest('[hidden], [aria-hidden="true"], [inert], dialog:not([open])')
           && trigger.getClientRects().length > 0 && getComputedStyle(trigger).visibility === 'visible';
       },
@@ -127,15 +164,15 @@
           naturalWidth = list.getBoundingClientRect().width;
         }
         // Retain room for a platform scrollbar as well as full-width text.
-        const scrollReserve = list.scrollHeight > list.clientHeight + 1 ? 16 : 0;
+        const down = Math.max(0, bottom - EDGE - box.bottom - GAP);
+        const up = Math.max(0, box.top - GAP - vp.top - EDGE);
+        const scrollReserve = list.scrollHeight + 2 > Math.min(MAX_HEIGHT, Math.max(up, down)) ? 16 : 0;
         const width = Math.min(Math.max(0, vp.width - EDGE * 2), Math.max(box.width, naturalWidth + scrollReserve));
         const left = Math.max(vp.left + EDGE, Math.min(box.left, right - EDGE - width));
         list.style.width = width + 'px';
         list.style.maxWidth = 'none';
         list.style.left = left + 'px';
 
-        const down = Math.max(0, bottom - EDGE - box.bottom - GAP);
-        const up = Math.max(0, box.top - GAP - vp.top - EDGE);
         const preferredHeight = Math.min(MAX_HEIGHT, list.scrollHeight + 2);
         const openBelow = down >= preferredHeight || down >= up;
         const room = openBelow ? down : up;
@@ -169,8 +206,9 @@
         if (!item) return;
         item.focus({ preventScroll: true });
         const frame = list.getBoundingClientRect(), box = item.getBoundingClientRect();
-        if (box.top < frame.top + 4) list.scrollTop -= frame.top + 4 - box.top;
-        if (box.bottom > frame.bottom - 4) list.scrollTop += box.bottom - frame.bottom + 4;
+        const top = frame.top + list.clientTop, bottom = top + list.clientHeight;
+        if (box.top < top) list.scrollTop -= top - box.top;
+        else if (box.bottom > bottom) list.scrollTop += box.bottom - bottom;
       },
       open(fromEnd = false) {
         this.sync();
@@ -178,8 +216,10 @@
         active?.close();
         // Native dialogs are top-layer boundaries. Keep the popup inside the
         // active dialog's focus scope even though it itself enters top layer.
-        const host = trigger.closest('dialog[open]') || trigger.closest('.modal-overlay')
-          || document.fullscreenElement || document.body;
+        const scope = trigger.closest('dialog[open], .modal-overlay');
+        const fullscreen = document.fullscreenElement;
+        const host = fullscreen?.contains(trigger) && !fullscreen.contains(scope)
+          ? fullscreen : scope || document.body;
         list.hidden = false;
         list.style.top = '0px';
         list.style.left = '0px';
@@ -208,7 +248,10 @@
       },
       choose(index) {
         const option = select.options[index];
-        if (!option || option.disabled || option.parentElement?.disabled || option.hidden || trigger.disabled) return;
+        if (active !== this || !eligible(select) || select.matches(':disabled') || explicitlyHidden(select)) return this.close();
+        if (!option || option.disabled || option.parentElement?.disabled || explicitlyHidden(option)
+          || explicitlyHidden(option.parentElement)) return;
+        if (select.selectedIndex === index) return this.close(true);
         const sourceId = select.id;
         select.selectedIndex = index;
         this.close(true);
@@ -225,6 +268,13 @@
         }
       },
       sync() {
+        const compact = !!select.closest(COMPACT);
+        if (wrapper.hasAttribute('data-compact') !== compact) {
+          wrapper.toggleAttribute('data-compact', compact);
+          list.toggleAttribute('data-compact', compact);
+          naturalWidth = null;
+          queuePosition();
+        }
         const hidden = explicitlyHidden(select);
         if (wrapper.hidden !== hidden) wrapper.hidden = hidden;
         const disabled = select.matches(':disabled');
@@ -239,8 +289,8 @@
         if (list.getAttribute('aria-label') !== (name || '选项')) list.setAttribute('aria-label', name || '选项');
         const signature = JSON.stringify([...select.options].map(option => [
           option.value, optionLabel(option), option.index, option.selected, option.disabled,
-          option.hidden, option.style.display, option.parentElement?.label,
-          option.parentElement?.disabled, option.parentElement?.hidden,
+          explicitlyHidden(option), option.parentElement?.label,
+          option.parentElement?.disabled, explicitlyHidden(option.parentElement),
         ]));
         if (signature === lastSignature) return;
         lastSignature = signature;
@@ -248,7 +298,7 @@
         const focusedIndex = list.contains(document.activeElement) ? document.activeElement.dataset.optionIndex : null;
         const fragment = document.createDocumentFragment();
         function renderOption(option, root) {
-          if (option.hidden || option.style.display === 'none') return;
+          if (explicitlyHidden(option)) return;
           const item = document.createElement('button');
           item.type = 'button';
           item.className = 'ppt-select-menu-option';
@@ -264,7 +314,7 @@
           root.append(item);
         }
         for (const child of select.children) {
-          if (child instanceof HTMLOptGroupElement && !child.hidden) {
+          if (child.localName === 'optgroup' && !explicitlyHidden(child)) {
             const group = document.createElement('div');
             group.className = 'ppt-select-menu-group';
             group.setAttribute('role', 'group');
@@ -274,9 +324,9 @@
             title.setAttribute('aria-hidden', 'true');
             title.textContent = child.label;
             group.append(title);
-            for (const option of child.children) if (option instanceof HTMLOptionElement) renderOption(option, group);
+            for (const option of child.children) if (option.localName === 'option') renderOption(option, group);
             if (group.children.length > 1) fragment.append(group);
-          } else if (child instanceof HTMLOptionElement) renderOption(child, fragment);
+          } else if (child.localName === 'option') renderOption(child, fragment);
         }
         list.replaceChildren(fragment);
         if (active === this) {
@@ -295,6 +345,7 @@
     trigger.addEventListener('keydown', event => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
       event.preventDefault();
+      event.stopPropagation();
       menu.open(event.key === 'ArrowUp');
     });
     list.addEventListener('click', event => {
@@ -310,6 +361,7 @@
       const key = event.key;
       if (key === 'Enter' || key === ' ') {
         event.preventDefault();
+        event.stopPropagation();
         if (current >= 0) menu.choose(Number(options[current].dataset.optionIndex));
         return;
       }
@@ -326,21 +378,29 @@
         next = ordered.find(item => item.textContent.trim().toLocaleLowerCase().startsWith(typeAhead));
       } else return;
       event.preventDefault();
+      event.stopPropagation();
       menu.focusOption(next);
     });
-    select.addEventListener('change', () => menu.sync());
-    menus.add(menu);
+    select.addEventListener('click', onLabelClick);
+    select.addEventListener('input', onSourceChanged);
+    select.addEventListener('change', onSourceChanged);
+    menus.set(select, menu);
     menu.sync();
   }
 
   function refresh() {
     refreshQueued = false;
-    document.querySelectorAll('select').forEach(decorate);
-    menus.forEach(menu => {
-      if (!menu.wrapper.isConnected) {
-        menu.close();
-        menus.delete(menu);
+    menus.forEach((menu, select) => {
+      if (!eligible(select) || select.parentNode !== menu.wrapper || menu.trigger.parentNode !== menu.wrapper) {
+        menu.dispose();
       } else menu.sync();
+    });
+    document.querySelectorAll('select').forEach(decorate);
+  }
+
+  function release(host) {
+    menus.forEach((menu, select) => {
+      if (host?.contains(select)) menu.dispose();
     });
   }
 
@@ -370,6 +430,8 @@
       } else if (event.key === 'Tab') active.close(true);
     }, true);
     document.addEventListener('close', queuePosition, true);
+    document.addEventListener('fullscreenchange', () => active?.close());
+    document.addEventListener('reset', scheduleRefresh, true);
     document.addEventListener('scroll', event => {
       if (!active?.list.contains(event.target)) queuePosition();
     }, true);
@@ -380,13 +442,13 @@
       const sourceSelector = 'select, option, optgroup, fieldset';
       let refreshNeeded = false, repositionNeeded = false;
       for (const record of records) {
-        const target = record.target instanceof Element ? record.target : record.target.parentElement;
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
         if (target?.closest('.ppt-select-menu-popover')) continue;
         if (target?.matches(sourceSelector) || (active && target?.contains(active.wrapper))) {
           refreshNeeded = true;
           repositionNeeded = true;
         } else if (record.type === 'childList' && [...record.addedNodes, ...record.removedNodes].some(node =>
-          node instanceof Element && (node.matches('select, .ppt-select-menu') || node.querySelector('select')))) {
+          node.nodeType === 1 && (node.matches('select, .ppt-select-menu') || node.querySelector('select')))) {
           refreshNeeded = true;
         }
       }
@@ -394,13 +456,15 @@
       if (repositionNeeded) queuePosition();
     }).observe(document.body, {
       childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: ['disabled', 'selected', 'hidden', 'aria-hidden', 'inert', 'open', 'class', 'style', 'label', 'value'],
+      attributeFilter: ['disabled', 'selected', 'multiple', 'size', 'data-select-menu-native', 'data-select-menu-compact', 'hidden', 'aria-hidden', 'inert', 'open', 'class', 'style', 'label', 'value'],
     });
     // Some legacy modules assign select.value without dispatching change.
     window.setInterval(scheduleRefresh, 500);
   }
 
   window.initPptSelectMenus = init;
+  window.refreshPptSelectMenus = refresh;
+  window.releasePptSelectMenus = release;
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
   else init();
 })();

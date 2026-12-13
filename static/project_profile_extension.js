@@ -5,6 +5,11 @@
     creationConfigs: null,
     defaultCreationConfig: null,
     creating: false,
+    loading: false,
+    syncing: false,
+    pending: null,
+    revision: 0,
+    aiModeRequest: 0,
     // 用户手动点选"创建方式"后置 true，避免创作包同步覆盖显式选择；
     // 切换创作包或重新打开弹窗时重置。
     aiModeTouched: false,
@@ -37,12 +42,13 @@
 
   const esc = value => window.escHtml(String(value ?? ''));
 
-  async function loadCreationConfigs() {
+  async function loadCreationConfigs(revision) {
     try {
       const [response, accountResponse] = await Promise.all([
         apiGet('/api/creation-configs'),
         apiGet('/api/accounts/current'),
       ]);
+      if (revision !== PROFILE_STATE.revision) return [];
       const defaultConfig = accountResponse?.account?.default_creation_config;
       PROFILE_STATE.defaultCreationConfig = defaultConfig?.package_id
         ? {
@@ -55,6 +61,7 @@
         PROFILE_STATE.defaultCreationConfig,
       );
     } catch (_) {
+      if (revision !== PROFILE_STATE.revision) return [];
       // A package is optional; leaving the list empty preserves ordinary
       // project creation when the package registry is unavailable.
       PROFILE_STATE.creationConfigs = [];
@@ -109,7 +116,7 @@
 
   function refreshCreationConfigChoices(packages, { preferDefault = false } = {}) {
     // The former creation-config-choice-grid card wall is deliberately
-    // replaced by the compact native select below.
+    // replaced by a single shared menu; the original select retains its value.
     const select = document.getElementById('input-creation-config');
     if (!select) return;
     const defaultConfig = PROFILE_STATE.defaultCreationConfig;
@@ -122,6 +129,8 @@
       : (defaultId || available[0]?.id || '');
     select.innerHTML = creationConfigOptions(available, defaultConfig);
     select.value = selected;
+    select.disabled = !available.length;
+    window.refreshPptSelectMenus?.();
   }
 
   window.refreshCreationConfigChoices = refreshCreationConfigChoices;
@@ -142,7 +151,7 @@
       </header>
       <div class="project-profile-scroll">
         <div id="create-running-hint" class="project-profile-running-hint" hidden></div>
-        <p id="create-project-destination" class="project-profile-destination"></p>
+        <p id="create-project-destination" class="project-profile-destination" role="status" tabindex="-1"></p>
         <section class="project-profile-section">
           <h4>1. 基础信息</h4>
           <label for="input-project-name">项目名称</label>
@@ -154,8 +163,8 @@
         </section>
         <section class="project-profile-section" id="create-creation-config-section">
           <h4>2. 创作配置包</h4>
-          <span class="project-profile-field-label">选择创作配置包</span>
-          <select id="input-creation-config" class="project-profile-native-select" data-select-menu-native="true" aria-label="选择创作配置包">${creationConfigOptions(creationConfigs)}</select>
+          <label class="project-profile-field-label" for="input-creation-config">选择创作配置包</label>
+          <select id="input-creation-config" aria-label="选择创作配置包">${creationConfigOptions(creationConfigs)}</select>
         </section>
         <section class="project-profile-section" id="create-target-duration-section">
           <h4>3. 目标视频时长</h4>
@@ -213,6 +222,13 @@
 
   function bindModalEvents() {
     document.querySelectorAll('[data-profile-option]').forEach(card => {
+      card.addEventListener('click', () => {
+        // Clicking the already-selected radio does not dispatch change.
+        if (card.dataset.profileOption !== 'ai_mode' || card.querySelector('input').disabled) return;
+        PROFILE_STATE.aiModeTouched = true;
+        PROFILE_STATE.syncing = false;
+        updateCreateActions();
+      });
       card.addEventListener('change', () => {
         const field = card.getAttribute('data-profile-option');
         activateOption(field, card.dataset.value);
@@ -226,13 +242,13 @@
       syncAiModeFromSelectedCreationConfig();
     });
 
-    document.getElementById('btn-create-cancel')?.addEventListener('click', () => {
-      document.getElementById('modal-create').style.display = 'none';
-    });
+    document.getElementById('btn-create-cancel').addEventListener('click', closeCreateModal);
+    document.querySelector('#modal-create [data-modal-close]').addEventListener('click', closeCreateModal);
+    document.getElementById('input-project-article').addEventListener('input', updateCreateActions);
     document.getElementById('btn-create-submit')?.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
-      createProjectWithProfile().catch(error => toast(`❌ 创建失败：${error.message}`, 7000));
+      createProjectWithProfile().catch(error => toast(`❌ 打开项目失败：${error.message}`, 7000));
     }, true);
   }
 
@@ -242,8 +258,9 @@
     if (PROFILE_STATE.aiModeTouched) return;
     const packageId = document.getElementById('input-creation-config')?.value || '';
     if (!packageId) return;
-    const request = (PROFILE_STATE.aiModeRequest || 0) + 1;
-    PROFILE_STATE.aiModeRequest = request;
+    const request = ++PROFILE_STATE.aiModeRequest;
+    PROFILE_STATE.syncing = true;
+    updateCreateActions();
     try {
       const response = await apiGet(`/api/creation-configs/${encodeURIComponent(packageId)}`);
       if (request !== PROFILE_STATE.aiModeRequest || PROFILE_STATE.aiModeTouched ||
@@ -257,6 +274,11 @@
       activateOption('ai_mode', mode === 'manual' ? 'manual' : 'auto');
     } catch (_) {
       // 读取创作包失败时保持当前卡片状态，不阻断项目创建。
+    } finally {
+      if (request === PROFILE_STATE.aiModeRequest) {
+        PROFILE_STATE.syncing = false;
+        updateCreateActions();
+      }
     }
   }
 
@@ -278,81 +300,144 @@
     return select?.value ? { id: select.value } : null;
   }
 
-  async function createProjectWithProfile() {
+  function updateCreateActions() {
+    const { creating, loading, syncing, pending } = PROFILE_STATE;
+    const submit = document.getElementById('btn-create-submit');
+    const cancel = document.getElementById('btn-create-cancel');
+    const hasArticle = Boolean(document.getElementById('input-project-article')?.value.trim());
+    submit.disabled = creating || loading || syncing || Boolean(pending?.unknown);
+    submit.textContent = creating ? '正在保存…' : loading || syncing ? '读取配置中…'
+      : pending?.unknown ? '结果待核对' : !pending ? '创建项目'
+        : !pending.profileSaved ? '重试保存配置' : hasArticle ? '重试导入文章' : '进入项目';
+    cancel.textContent = pending ? '返回项目库' : '取消';
+    cancel.disabled = creating;
+    document.querySelector('#modal-create [data-modal-close]').disabled = creating;
+  }
+
+  function lockSavedFields(locked) {
+    // The project already exists after POST. A retry must not silently create a
+    // new one, nor imply that changing a previously committed field is saved.
+    document.querySelectorAll('#modal-create input, #input-project-desc, #input-project-target-duration').forEach(node => {
+      node.disabled = locked;
+    });
+    const config = document.getElementById('input-creation-config');
+    config.disabled = locked || !availableCreationConfigs(PROFILE_STATE.creationConfigs).length;
+    window.refreshPptSelectMenus?.();
+  }
+
+  async function refreshLibrary() {
+    try {
+      if (window.loadProjects) await window.loadProjects();
+      else await window.CourseTree?.load?.();
+    } catch (_) { /* The library owns its refresh error. */ }
+  }
+
+  function closeCreateModal() {
     if (PROFILE_STATE.creating) return;
-    const name = document.getElementById('input-project-name')?.value.trim() || '';
-    const desc = document.getElementById('input-project-desc')?.value.trim() || '';
-    const article = document.getElementById('input-project-article')?.value.trim() || '';
-    const targetDurationValue = document.getElementById('input-project-target-duration')?.value || '';
-    const targetDurationSec = targetDurationValue ? Number(targetDurationValue) : null;
+    const refresh = Boolean(PROFILE_STATE.pending);
+    PROFILE_STATE.revision += 1;
+    PROFILE_STATE.aiModeRequest += 1;
+    PROFILE_STATE.pending = null;
+    window.__pendingProjectParent = null;
+    window.__pendingProjectParentName = null;
+    document.getElementById('modal-create').style.display = 'none';
+    if (refresh) void refreshLibrary();
+  }
+
+  async function createProjectWithProfile() {
+    const state = PROFILE_STATE;
+    if (state.creating || state.loading || state.syncing || state.pending?.unknown) return;
+    const nameField = document.getElementById('input-project-name');
+    const name = nameField.value.trim();
     if (!name) {
       toast('⚠️ 请输入项目名称');
+      nameField.setAttribute('aria-invalid', 'true');
+      nameField.focus();
       return;
     }
-    PROFILE_STATE.creating = true;
-    const button = document.getElementById('btn-create-submit');
-    const original = button?.textContent || '创建项目';
-    if (button) {
-      button.disabled = true;
-      button.textContent = '创建中...';
-    }
+    const article = document.getElementById('input-project-article').value.trim();
+    const destination = document.getElementById('create-project-destination');
+    const fields = document.querySelector('#modal-create .project-profile-scroll');
+    state.creating = true;
+    fields.inert = true;
+    updateCreateActions();
+    let projectId;
     try {
-      const aiMode = selectedOption('ai_mode', 'auto');
-      const profile = collectProfile(aiMode);
-      const creationConfig = selectedCreationConfig();
-      const pendingParent = window.__pendingProjectParent || null;
-      const projectRes = await apiPost('/api/projects', {
-        name,
-        description: desc,
-        ai_mode: aiMode,
-        canvas_profile: profile.canvas_profile,
-        target_duration_sec: targetDurationSec,
-        ...(creationConfig ? {
-          config_package_id: creationConfig.id,
-        } : {}),
-        ...(pendingParent || {}),
-      });
-      const project = projectRes.project;
-      if (!project?.id) throw new Error('项目创建成功但未返回 project.id');
-      await apiPut(`/api/projects/${encodeURIComponent(project.id)}/project-profile`, { profile });
-
-      window.__pendingProjectParent = null;
-      window.__pendingProjectParentName = null;
-
+      if (!state.pending) {
+        const aiMode = selectedOption('ai_mode', 'auto');
+        const profile = collectProfile(aiMode);
+        const creationConfig = selectedCreationConfig();
+        const duration = document.getElementById('input-project-target-duration').value;
+        const response = await apiPost('/api/projects', {
+          name,
+          description: document.getElementById('input-project-desc').value.trim(),
+          ai_mode: aiMode,
+          canvas_profile: profile.canvas_profile,
+          target_duration_sec: duration ? Number(duration) : null,
+          ...(creationConfig ? { config_package_id: creationConfig.id } : {}),
+          ...(window.__pendingProjectParent || {}),
+        });
+        const id = response?.project?.id;
+        if (!id) throw new Error('创建请求未返回项目编号');
+        // Retain the confirmed ID only for this open dialog, never across users.
+        state.pending = { id, profile, profileSaved: false };
+        window.__pendingProjectParent = null;
+        window.__pendingProjectParentName = null;
+      }
+      const pending = state.pending;
+      const base = `/api/projects/${encodeURIComponent(pending.id)}`;
+      if (!pending.profileSaved) {
+        await apiPut(`${base}/project-profile`, { profile: pending.profile });
+        pending.profileSaved = true;
+      }
       if (article) {
-        if (button) button.textContent = '导入文章...';
         const form = new FormData();
         form.append('content', article);
-        await apiPost(`/api/projects/${encodeURIComponent(project.id)}/steps/1/import`, form);
+        await apiPost(`${base}/steps/1/import`, form);
       }
-      document.getElementById('modal-create').style.display = 'none';
-      // [创建后进入详情页 20260813]
-      // 先刷新课程树（让新视频出现在列表中），再自动进入工作台。
-      try {
-        if (window.loadProjects) { await window.loadProjects(); }
-        else if (window.CourseTree && window.CourseTree.load) { await window.CourseTree.load(); }
-      } catch (e) { /* 刷新失败不阻断进入 */ }
-      if (typeof window.enterWorkspace === 'function' && project?.id) {
-        await window.enterWorkspace(project.id);
-      } else if (typeof enterWorkspace === 'function' && project?.id) {
-        await enterWorkspace(project.id);
+      projectId = pending.id;
+      state.pending = null;
+    } catch (error) {
+      // A lost response tells us nothing about whether the server committed.
+      // Don't replay an ambiguous POST with a fresh project identifier.
+      if (!state.pending && !error?.status) state.pending = { unknown: true };
+      const { pending } = state;
+      if (pending) {
+        lockSavedFields(true);
+        destination.textContent = pending.unknown
+          ? '创建结果未确认，请返回项目库核对，避免重复创建。'
+          : pending.profileSaved
+            ? '项目已创建，文章尚未导入。重试只导入文章，不会重复创建。'
+            : '项目已创建，配置尚未保存。重试将继续保存，不会重复创建。';
+        destination.scrollIntoView({ block: 'nearest' });
       }
+      toast(`❌ ${pending ? '保存未完成' : '创建失败'}：${error.message}`, 7000);
     } finally {
-      PROFILE_STATE.creating = false;
-      if (button) {
-        button.disabled = false;
-        button.textContent = original;
-      }
+      state.creating = false;
+      fields.inert = false;
+      updateCreateActions();
+    }
+    if (!projectId) {
+      const target = state.pending ? destination : nameField;
+      target.focus();
+      return;
+    }
+    document.getElementById('modal-create').style.display = 'none';
+    const revision = state.revision;
+    await refreshLibrary();
+    if (state.revision === revision && typeof window.enterWorkspace === 'function') {
+      await window.enterWorkspace(projectId);
     }
   }
 
-  async function refreshRunningAutomationHint() {
+  async function refreshRunningAutomationHint(revision) {
     // 提示条（方案②）：打开创建弹窗时统计当前账号仍在运行的全自动任务，
     // 提前告知新任务在输出阶段会排队，避免多账号并行时互相等待的困惑。
     const hint = document.getElementById('create-running-hint');
     if (!hint) return;
     try {
       const res = await apiGet('/api/one-click-statuses');
+      if (revision !== PROFILE_STATE.revision) return;
       const items = Array.isArray(res?.items) ? res.items : [];
       const running = items.filter(item => item.status === 'running');
       if (running.length > 0) {
@@ -365,51 +450,53 @@
         hint.hidden = true;
       }
     } catch {
+      if (revision !== PROFILE_STATE.revision) return;
       hint.textContent = '';
       hint.hidden = true;
     }
   }
 
-  async function enhanceCreateModal(resetDraft = false) {
-    // Clear immediately, before account configuration requests can finish.
-    renderModal(PROFILE_STATE.creationConfigs || []);
+  async function enhanceCreateModal() {
+    const state = PROFILE_STATE;
+    if (state.creating) return;
+    const revision = ++state.revision;
+    state.pending = null;
+    state.loading = true;
+    state.syncing = false;
+    state.aiModeTouched = false;
+    state.aiModeRequest += 1;
     const destination = document.getElementById('create-project-destination');
-    if (destination) destination.textContent = `保存到：${window.__pendingProjectParentName || '独立视频'}`;
-    if (resetDraft) {
-      PROFILE_STATE.aiModeTouched = false;
-      PROFILE_STATE.aiModeRequest = (PROFILE_STATE.aiModeRequest || 0) + 1;
-      activateOption('ai_mode', 'auto');
-      activateOption('canvas_profile', 'landscape_16_9');
-      ['input-project-name', 'input-project-desc', 'input-project-article'].forEach(id => {
-        const input = document.getElementById(id);
-        if (input) input.value = '';
-      });
-      const scroll = document.querySelector('#modal-create .project-profile-scroll');
-      if (scroll) scroll.scrollTop = 0;
-    }
-    const creationConfigs = await loadCreationConfigs();
-    renderModal(creationConfigs);
+    destination.textContent = `保存到：${window.__pendingProjectParentName || '独立视频'}`;
+    activateOption('ai_mode', 'auto');
+    activateOption('canvas_profile', 'landscape_16_9');
+    ['input-project-name', 'input-project-desc', 'input-project-article', 'input-project-target-duration'].forEach(id => {
+      document.getElementById(id).value = '';
+    });
+    document.getElementById('input-project-name').removeAttribute('aria-invalid');
+    const notice = document.querySelector('#modal-create .inline-validation-notice');
+    if (notice) notice.hidden = true;
+    document.querySelector('#modal-create .project-profile-scroll').scrollTop = 0;
+    state.creationConfigs = [];
+    lockSavedFields(false);
+    refreshCreationConfigChoices([]);
+    updateCreateActions();
+    const creationConfigs = await loadCreationConfigs(revision);
+    if (state.revision !== revision) return;
     refreshCreationConfigChoices(creationConfigs, { preferDefault: true });
-    // 每次打开弹窗都先按选中创作包同步一次"创建方式"，再刷新运行任务提示。
+    state.loading = false;
+    updateCreateActions();
     syncAiModeFromSelectedCreationConfig();
-    refreshRunningAutomationHint();
+    refreshRunningAutomationHint(revision);
   }
 
   function boot() {
-    if (!document.getElementById('modal-create')) return;
-    enhanceCreateModal().catch(() => {});
     const createButton = document.getElementById('btn-create-project');
-    if (createButton && !createButton.__profileConfigBound) {
-      createButton.__profileConfigBound = true;
-      createButton.addEventListener('click', () => enhanceCreateModal(true).catch(() => {}));
-    }
+    if (!createButton || !document.getElementById('modal-create') || createButton.__profileConfigBound) return;
+    createButton.__profileConfigBound = true;
+    renderModal([]);
+    createButton.addEventListener('click', () => enhanceCreateModal().catch(error => toast(`❌ 初始化失败：${error.message}`)));
   }
 
-  document.addEventListener('DOMContentLoaded', boot);
-  const timer = setInterval(() => {
-    if (document.getElementById('modal-create')) {
-      boot();
-      clearInterval(timer);
-    }
-  }, 500);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
 })();

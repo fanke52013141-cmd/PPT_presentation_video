@@ -1,30 +1,43 @@
 /* Shared form and dialog layout. Page-specific widths and workflows stay in
    their own layers; only enhanced selects replace a native select surface. */
 html body :is(.ppt-select-menu, .ppt-select-menu-popover)[hidden],
-html body dialog:not([open]),
-html body .ppt-select-menu > select[data-select-menu-native="true"] {
+html body dialog:not([open]) {
   display: none !important;
 }
 /* Layered important declarations intentionally outrank older per-modal
    !important spacing, without changing those modals' field dimensions. */
 @layer selectControlContract {
+html body .ppt-select-menu > select:is([data-ppt-select-source], [data-select-menu-native="true"]) {
+  display: none !important;
+}
 html body .ppt-select-menu .ppt-select-menu-trigger.ppt-select-menu-trigger {
   --ppt-select-inset: 12px;
+  --ppt-select-arrow: 14px;
   display: grid !important;
-  grid-template-columns: minmax(0, 1fr) 14px !important;
+  grid-template-columns: minmax(0, 1fr) var(--ppt-select-arrow) !important;
   align-items: center !important;
   justify-content: stretch !important;
   justify-items: start !important;
   text-align: start !important;
   box-sizing: border-box;
-  min-width: 0;
+  width: 100% !important;
+  min-width: 0 !important;
   gap: 8px !important;
   padding-inline: var(--ppt-select-inset) !important;
+  /* An enhanced select is a form field, not a page-specific action button.
+     Keep normal/disabled surfaces immune to older scoped !important button rules. */
+  background-color: #fff !important;
+  color: var(--sb-ink, #1e1e1c) !important;
+}
+html body .ppt-select-menu .ppt-select-menu-trigger:disabled {
+  color: var(--sb-ink-3, #8b8a84) !important;
+  background-color: var(--sb-surface-low, #f6f5f0) !important;
 }
 html body .ppt-select-menu .ppt-select-menu-trigger > .ppt-select-menu-label {
   display: block !important;
-  justify-self: stretch;
-  min-width: 0;
+  grid-area: 1 / 1 !important;
+  justify-self: stretch !important;
+  min-width: 0 !important;
   overflow: hidden;
   text-align: start !important;
   white-space: nowrap;
@@ -32,14 +45,14 @@ html body .ppt-select-menu .ppt-select-menu-trigger > .ppt-select-menu-label {
 }
 html body .ppt-select-menu .ppt-select-menu-trigger > .ppt-select-menu-chevron.ppt-select-menu-chevron {
   display: block !important;
-  justify-self: end;
+  grid-area: 1 / 2 !important;
+  justify-self: end !important;
+  position: static !important;
   box-sizing: border-box;
-  width: 14px !important;
-  height: 14px !important;
+  width: var(--ppt-select-arrow) !important;
+  height: var(--ppt-select-arrow) !important;
   margin: 0 !important;
   border: 0 !important;
-  background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
   transform: none !important;
   transition: none !important;
   pointer-events: none;
@@ -50,14 +63,34 @@ html body .ppt-select-menu .ppt-select-menu-trigger[aria-expanded="true"] > .ppt
 html body .ppt-select-menu .ppt-select-menu-trigger:where(:disabled) > .ppt-select-menu-chevron {
   opacity: .5;
 }
-html body :is(.step2-layout-mode-control, .step8-speed-control, .annotation-tool-inline) .ppt-select-menu .ppt-select-menu-trigger.ppt-select-menu-trigger {
-  --ppt-select-inset: 8px;
-  grid-template-columns: minmax(0, 1fr) 12px !important;
-  gap: 6px !important;
+/* The workspace's generic button ring must not stack on the focus border. */
+html body .ppt-select-menu .ppt-select-menu-trigger:focus-visible {
+  border-color: var(--sb-primary, #946200) !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
-html body :is(.step2-layout-mode-control, .step8-speed-control, .annotation-tool-inline) .ppt-select-menu .ppt-select-menu-chevron.ppt-select-menu-chevron {
-  width: 12px !important;
-  height: 12px !important;
+html body .ppt-select-menu-popover .ppt-select-menu-option:focus-visible {
+  outline: 1px solid var(--sb-primary, #946200) !important;
+  outline-offset: -1px !important;
+}
+@media (forced-colors: active) {
+  html body .ppt-select-menu .ppt-select-menu-trigger:focus-visible,
+  html body .ppt-select-menu-popover .ppt-select-menu-option:focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: -2px !important;
+  }
+  html body .ppt-select-menu .ppt-select-menu-chevron {
+    forced-color-adjust: none;
+    background-color: ButtonText !important;
+  }
+}
+/* Match compact controls by context, including application-owned player
+   controls. The popup moves out of this subtree, so it carries its own flag. */
+html body .ppt-select-menu[data-compact] .ppt-select-menu-trigger.ppt-select-menu-trigger {
+  --ppt-select-inset: 8px;
+  --ppt-select-arrow: 12px;
+  gap: 6px !important;
+  min-height: 32px !important;
 }
 }
 
@@ -107,6 +140,9 @@ html body .ppt-select-menu-popover.ppt-select-menu-list::-webkit-scrollbar-track
   border-radius: 999px;
   background: #efede6;
 }
+html body .ppt-select-menu-popover[data-compact] {
+  --ppt-select-option-inset: 4px;
+}
 html body .ppt-select-menu-popover .ppt-select-menu-option.ppt-select-menu-option {
   box-sizing: border-box;
   display: grid !important;
@@ -119,7 +155,7 @@ html body .ppt-select-menu-popover .ppt-select-menu-option.ppt-select-menu-optio
   min-width: 0 !important;
   min-height: 32px !important;
   height: auto !important;
-  padding: 6px 8px !important;
+  padding: 6px var(--ppt-select-option-inset, 8px) !important;
   margin: 0 !important;
   overflow: visible;
   text-align: start !important;
@@ -141,12 +177,8 @@ html body .ppt-select-menu-popover .ppt-select-menu-option[aria-selected="true"]
   color: var(--sb-primary, #946200);
   text-align: center;
 }
-html body .ppt-select-menu-popover .ppt-select-menu-option:focus-visible {
-  outline: 1px solid var(--sb-primary, #946200) !important;
-  outline-offset: -1px;
-}
 html body .ppt-select-menu-group-label {
-  padding: 4px 8px;
+  padding: 4px var(--ppt-select-option-inset, 8px);
   color: var(--sb-ink-2, #666660);
   font-size: 11px;
   font-weight: 600;
@@ -172,14 +204,6 @@ html body .modal-content :is(label, .form-field) > input:is([type="text"], [type
   padding-inline: var(--ppt-text-inset, 12px) !important;
 }
 }
-@layer nativeSelectArrow {
-html body .shared-video-tools select[data-select-menu-native="true"]:not([hidden]) {
-  padding-inline: 10px 24px !important;
-  background-size: 14px !important;
-  background-position: right 7px center !important;
-}
-}
-
 /* Shared editor dialogs have a single bounded body. Do not force every
    modal to fill the available viewport or add a second outer scrollbar. */
 html body .modal-overlay > .config-editor-modal:has(> .config-editor-scroll) {

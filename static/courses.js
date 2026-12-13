@@ -15,6 +15,7 @@
 const CourseTree = (() => {
   const STORAGE_KEY = 'courseTree.expanded';
   let treeData = null;
+  let treeRevision = 0;
   let expandedNodes = new Set();
   // Persisted state always wins.  The homepage's initial tree only opens the
   // first course when this browser has never saved an explicit choice.
@@ -72,6 +73,27 @@ const CourseTree = (() => {
   // ===== 初始化 =====
 
   function init() {
+    if (!init.menuEvents) {
+      init.menuEvents = true;
+      const dismissOutside = event => {
+        if (activeMenu && !activeMenu.trigger.contains(event.target) && !activeMenu.menu.contains(event.target)) {
+          activeMenu.close();
+        }
+      };
+      document.addEventListener('pointerdown', dismissOutside, true);
+      document.addEventListener('focusin', dismissOutside);
+      document.addEventListener('scroll', event => {
+        if (activeMenu && !activeMenu.menu.contains(event.target)) activeMenu.close();
+      }, true);
+      window.addEventListener('resize', () => activeMenu?.close());
+      document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !activeMenu) return;
+        const { trigger, close } = activeMenu;
+        event.preventDefault();
+        close();
+        trigger.focus({ preventScroll: true });
+      });
+    }
     if (!init.bulkObserver && typeof MutationObserver !== 'undefined') {
       init.bulkObserver = new MutationObserver(() => {
         if (document.body.classList.contains('workspace-open')) resetBulkSelection();
@@ -140,11 +162,15 @@ const CourseTree = (() => {
   // ===== 数据加载 =====
 
   async function load() {
+    const revision = ++treeRevision;
     try {
       if (bulk.account && bulk.account !== currentLibraryAccount()) resetBulkSelection();
-      treeData = await API.get('/api/courses/tree');
+      const updated = await API.get('/api/courses/tree');
+      if (revision !== treeRevision) return;
+      treeData = updated;
       render();
     } catch (e) {
+      if (revision !== treeRevision) return;
       console.error('CourseTree load error:', e);
       const container = document.getElementById('project-list');
       if (container) {
@@ -159,8 +185,10 @@ const CourseTree = (() => {
     const container = document.getElementById('project-list');
     if (!container || !treeData) return;
 
+    activeMenu?.close();
     normalizeLibraryFilter();
     const sidebarScroll = container.querySelector('.home-library-navigation-body')?.scrollTop || 0;
+    const navScroll = container.querySelector('.home-library-navigation')?.scrollTop || 0;
     const mainScroll = container.querySelector('.home-library-main')?.scrollTop || 0;
     container.className = 'course-tree-container home-library';
     container.innerHTML = '';
@@ -324,10 +352,9 @@ const CourseTree = (() => {
 
     layout.append(navigation, main);
     container.appendChild(layout);
-    if (bulk.active) {
-      navigationBody.scrollTop = sidebarScroll;
-      main.scrollTop = mainScroll;
-    }
+    navigationBody.scrollTop = sidebarScroll;
+    navigation.scrollTop = navScroll;
+    if (bulk.active) main.scrollTop = mainScroll;
   }
 
   function normalizeLibraryFilter() {
@@ -744,39 +771,7 @@ const CourseTree = (() => {
     const editFromMenu = createProjectActionButton('编辑', ICON.edit, 'edit-project', project, () => openEditProjectModal(project));
     const deleteFromMenu = createProjectActionButton('删除', ICON.trash, 'delete-project', project, () => deleteProjectFromTree(project), false, true);
     menu.append(openFromMenu, editFromMenu, deleteFromMenu);
-    const openMenu = () => {
-      document.querySelectorAll('.stitch-video-menu.is-open').forEach(open => {
-        if (open !== menu) open.classList.remove('is-open');
-      });
-      menu.classList.add('is-open');
-      menuOpenedAt = Date.now();
-    };
-    const closeMenu = () => menu.classList.remove('is-open');
-    let closeTimer = null;
-    let menuOpenedAt = 0;
-    const cancelClose = () => {
-      if (closeTimer) window.clearTimeout(closeTimer);
-      closeTimer = null;
-    };
-    const scheduleClose = () => {
-      cancelClose();
-      closeTimer = window.setTimeout(closeMenu, 90);
-    };
-    more.addEventListener('mouseenter', openMenu);
-    more.addEventListener('focus', openMenu);
-    more.addEventListener('mouseleave', scheduleClose);
-    more.addEventListener('click', (event) => {
-      event.stopPropagation();
-      cancelClose();
-      // 悬停刚展开菜单后的首次点击视为"确认展开"，避免菜单闪断（UI 审查 2026-10-06）。
-      if (menu.classList.contains('is-open') && Date.now() - menuOpenedAt > 400) {
-        closeMenu();
-      } else {
-        openMenu();
-      }
-    });
-    menu.addEventListener('mouseenter', cancelClose);
-    menu.addEventListener('mouseleave', closeMenu);
+    bindActionMenu(more, menu);
     const play = document.createElement('span');
     play.className = 'stitch-video-play w-10 h-10 rounded-full';
     // The library card always opens the editor, even after export.
@@ -916,102 +911,111 @@ const CourseTree = (() => {
     `;
   }
 
+  // 一个页面只能有一个行动菜单。树菜单通过 body 逃出侧栏裁切；
+  // 在树重绘、滚动或打开对话框前必须还原，避免旧项仍指向之前的项目。
+  let activeMenu = null;
+
+  function bindActionMenu(trigger, menu, portal = false) {
+    const items = [...menu.querySelectorAll('button')];
+    trigger.setAttribute('aria-expanded', 'false');
+    menu.setAttribute('aria-label', trigger.getAttribute('aria-label') || '操作');
+    // Tree popups use menu navigation. The video preview retains its original
+    // accessible group of native action buttons, including the Edit button.
+    if (portal) items.forEach(item => item.setAttribute('role', 'menuitem'));
+    else menu.setAttribute('role', 'group');
+    const host = trigger.parentElement;
+    let pinned = false;
+    let closeTimer;
+    const cancelClose = () => window.clearTimeout(closeTimer);
+    const close = () => {
+      cancelClose();
+      pinned = false;
+      if (activeMenu?.menu === menu) activeMenu = null;
+      menu.classList.remove('is-open');
+      trigger.setAttribute('aria-expanded', 'false');
+      if (portal && menu.parentElement !== host) {
+        host.appendChild(menu);
+        menu.classList.remove('tree-overflow-menu--portal');
+        menu.removeAttribute('style');
+      }
+    };
+    const open = () => {
+      if (!trigger.isConnected) return;
+      cancelClose();
+      if (activeMenu?.menu === menu) return;
+      activeMenu?.close();
+      activeMenu = { trigger, menu, close };
+      menu.classList.add('is-open');
+      trigger.setAttribute('aria-expanded', 'true');
+      if (portal) {
+        const rect = trigger.getBoundingClientRect();
+        document.body.appendChild(menu);
+        menu.classList.add('tree-overflow-menu--portal');
+        const below = innerHeight - rect.bottom - 12;
+        const above = rect.top - 12;
+        const up = menu.offsetHeight > below && above > below;
+        menu.style.maxHeight = `${Math.max(0, up ? above : below)}px`;
+        menu.style.setProperty('overflow-y', 'auto', 'important');
+        menu.style.top = `${Math.round(up ? rect.top - 4 - menu.offsetHeight : rect.bottom + 4)}px`;
+        menu.style.left = `${Math.max(8, Math.min(innerWidth - 8 - menu.offsetWidth, Math.round(rect.right - menu.offsetWidth)))}px`;
+      }
+    };
+    const leave = () => {
+      cancelClose();
+      if (!pinned && !menu.contains(document.activeElement)) closeTimer = window.setTimeout(close, 260);
+    };
+    trigger.addEventListener('mouseenter', open);
+    trigger.addEventListener('mouseleave', leave);
+    menu.addEventListener('mouseenter', cancelClose);
+    menu.addEventListener('mouseleave', leave);
+    trigger.addEventListener('click', event => {
+      event.stopPropagation();
+      if (pinned) { close(); return; }
+      open();
+      pinned = true;
+    });
+    menu.addEventListener('click', event => {
+      if (!event.target.closest('button')) return;
+      close();
+      // 弹窗的焦点要返回可见的“更多”按钮，而不是刚刚隐藏的菜单项。
+      trigger.focus({ preventScroll: true });
+    }, true);
+    trigger.addEventListener('keydown', event => {
+      const intoMenu = event.key === 'Tab' && !event.shiftKey && activeMenu?.menu === menu;
+      if (!intoMenu && !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      open();
+      pinned = true;
+      items[event.key === 'ArrowUp' ? items.length - 1 : 0]?.focus();
+    });
+    menu.addEventListener('keydown', event => {
+      const current = items.indexOf(document.activeElement);
+      if (event.key === 'Tab') {
+        if ((event.shiftKey && current === 0) || (!event.shiftKey && current === items.length - 1)) {
+          close();
+          trigger.focus({ preventScroll: true });
+          if (event.shiftKey) event.preventDefault();
+        }
+        return;
+      }
+      const index = { Home: 0, End: items.length - 1,
+        ArrowUp: (current + items.length - 1) % items.length,
+        ArrowDown: (current + 1) % items.length }[event.key];
+      if (index !== undefined) {
+        event.preventDefault();
+        items[index]?.focus();
+      }
+    });
+  }
+
   function bindTreeOverflow(rootEl) {
     rootEl.querySelectorAll('.tree-overflow').forEach(overflow => {
       const trigger = overflow.querySelector('.tree-overflow-trigger');
       const menu = overflow.querySelector('.tree-overflow-menu');
       if (!trigger || !menu || trigger.__treeOverflowBound) return;
       trigger.__treeOverflowBound = true;
-      let menuPortalized = false;
-      let pinned = false;
-      const restoreMenu = () => {
-        if (!menuPortalized) return;
-        overflow.appendChild(menu);
-        menu.classList.remove('tree-overflow-menu--portal');
-        menu.removeAttribute('style');
-        menuPortalized = false;
-      };
-      const open = () => {
-        document.querySelectorAll('.tree-overflow-menu.is-open').forEach(openMenu => {
-          if (openMenu !== menu) {
-            if (typeof openMenu.__closeTreeOverflow === 'function') {
-              openMenu.__closeTreeOverflow();
-            } else {
-              openMenu.classList.remove('is-open');
-            }
-          }
-        });
-        document.querySelectorAll('.tree-overflow-trigger[aria-expanded="true"]').forEach(openTrigger => {
-          if (openTrigger !== trigger) openTrigger.setAttribute('aria-expanded', 'false');
-        });
-        if (!menuPortalized) {
-          const rect = trigger.getBoundingClientRect();
-          document.body.appendChild(menu);
-          menu.classList.add('tree-overflow-menu--portal');
-          menu.style.top = `${Math.round(rect.bottom + 4)}px`;
-          // Keep the compact action surface aligned to the trigger's right
-          // edge instead of reserving the former wide menu footprint.
-          menu.style.left = `${Math.round(Math.max(8, rect.right - 160))}px`;
-          menuPortalized = true;
-        }
-        menu.classList.add('is-open');
-        trigger.setAttribute('aria-expanded', 'true');
-      };
-      const close = () => {
-        pinned = false;
-        menu.classList.remove('is-open');
-        trigger.setAttribute('aria-expanded', 'false');
-        restoreMenu();
-      };
-      menu.__closeTreeOverflow = close;
-      let closeTimer = null;
-      const cancelClose = () => {
-        if (closeTimer) window.clearTimeout(closeTimer);
-        closeTimer = null;
-      };
-      const scheduleClose = () => {
-        cancelClose();
-        // 菜单与触发器之间有视觉间距，留出进入菜单的时间，避免刚移过去就消失。
-        if (!pinned) closeTimer = window.setTimeout(close, 260);
-      };
-      overflow.addEventListener('mouseenter', () => { cancelClose(); open(); });
-      overflow.addEventListener('mouseleave', scheduleClose);
-      menu.addEventListener('mouseenter', cancelClose);
-      menu.addEventListener('mouseleave', scheduleClose);
-      trigger.addEventListener('click', (event) => {
-        event.stopPropagation();
-        cancelClose();
-        if (pinned && menu.classList.contains('is-open')) {
-          close();
-          return;
-        }
-        // A click after hover pins the open menu rather than closing it.
-        pinned = true;
-        open();
-      });
-      const closeOnEscape = event => {
-        if (event.key !== 'Escape' || !menu.classList.contains('is-open')) return;
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-        trigger.focus();
-      };
-      menu.addEventListener('keydown', closeOnEscape);
-      trigger.addEventListener('keydown', closeOnEscape);
+      bindActionMenu(trigger, menu, true);
     });
-    if (!document.__treeOverflowDismissBound) {
-      document.__treeOverflowDismissBound = true;
-      document.addEventListener('click', (event) => {
-        if (event.target.closest('.tree-overflow')) return;
-        document.querySelectorAll('.tree-overflow-menu.is-open').forEach(menu => {
-          if (typeof menu.__closeTreeOverflow === 'function') menu.__closeTreeOverflow();
-          else menu.classList.remove('is-open');
-        });
-        document.querySelectorAll('.tree-overflow-trigger[aria-expanded="true"]').forEach(trigger => {
-          trigger.setAttribute('aria-expanded', 'false');
-        });
-      });
-    }
   }
 
   // 课程卡片
@@ -1407,8 +1411,19 @@ const CourseTree = (() => {
       }
       try {
         const url = type === 'course' ? `/api/courses/${id}` : `/api/chapters/${id}`;
-        await API.patch(url, { name: newName });
-        finishRename(newName);
+        const owner = currentLibraryAccount();
+        const result = await API.patch(url, { name: newName });
+        if (owner !== currentLibraryAccount()) return;
+        const target = type === 'course' ? findCourse(id) : findChapter(id)?.chapter;
+        if (!target) return;
+        target.name = result?.name || newName;
+        // 仅修改 DOM 会在下一次折叠、搜索或打开创建窗口时恢复旧名称。
+        // 用已确认的服务器名称重绘，名称、标题、菜单和归属同时更新。
+        const restoreFocus = !document.activeElement || document.activeElement === document.body;
+        render();
+        if (restoreFocus) {
+          document.querySelector(`[data-${type}-name="${id}"]`)?.focus({ preventScroll: true });
+        }
         showToast(type === 'course' ? '课程已重命名' : '章节已重命名');
       } catch (e) {
         finishRename(oldText);
@@ -1423,6 +1438,7 @@ const CourseTree = (() => {
 
     input.addEventListener('blur', commit);
     input.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); input.blur(); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
     });
@@ -1454,7 +1470,7 @@ const CourseTree = (() => {
           showToast('章节已删除');
           await load();
         } catch (e) { showToast('删除失败'); }
-      }
+      }, null, { danger: true, confirm: '删除章节' }
     );
   }
 
@@ -1525,6 +1541,7 @@ const CourseTree = (() => {
 
   function effectiveZone(srcType, targetType, rawZone) {
     if (srcType === 'project' && (targetType === 'chapter' || targetType === 'course')) return 'embed';
+    if (srcType === 'chapter' && targetType === 'course') return 'embed';
     if (rawZone === 'embed') return 'before'; // 同级元素不支持嵌入，回退为"插到前面"
     return rawZone;
   }
@@ -1789,6 +1806,7 @@ function openEditProjectModal(project) {
   if (notice) notice.textContent = '';
   modal.returnFocus = document.activeElement;
   modal.style.display = 'flex';
+  window.refreshPptSelectMenus?.();
   document.getElementById('edit-project-name').focus();
 }
 

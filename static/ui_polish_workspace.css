@@ -223,6 +223,21 @@ html body.workspace-open #workspace-main #step-panel-3
   color: #b42318 !important;
 }
 
+/* Locked image controls must not invite another upload or turn red on hover. */
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid
+  :is(.step3-delete-action, .step3-empty-image-upload):disabled,
+html body.workspace-open #workspace-main #step-panel-3 #step3-btn-delete-all-images:disabled {
+  color: var(--sb-ink-3) !important;
+  -webkit-text-fill-color: var(--sb-ink-3) !important;
+  background: var(--sb-surface-container) !important;
+  cursor: not-allowed !important;
+}
+html body.workspace-open #workspace-main #step-panel-3 #step3-images-grid .step3-empty-image-upload:disabled {
+  color: var(--sb-ink-2) !important;
+  -webkit-text-fill-color: var(--sb-ink-2) !important;
+  outline: none;
+}
+
 /* Mask: use the space beside the canvas before dropping the block list
    below it. All coordinates and full-screen drawing remain app-owned. */
 html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main #step-panel-5

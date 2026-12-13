@@ -160,6 +160,7 @@ function beginStep2PromptTemplateCreation() {
   const select = document.getElementById('step2-prompt-template-select');
   const nameInput = document.getElementById('step2-prompt-template-name');
   if (select) select.value = '';
+  window.refreshPptSelectMenus?.();
   if (nameInput) nameInput.value = '';
   updateStep2PromptTemplateDeleteButton();
   renderStep2PromptTemplateCreation();

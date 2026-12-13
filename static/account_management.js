@@ -4,6 +4,9 @@
 let _accounts = [];
 let _editingAccountId = null;
 let _deletingAccount = false;
+let accountListRevision = 0;
+let agentDialogRevision = 0;
+let agentIssuing = false;
 
 // The system bootstrap account remains the same stored account (`default`),
 // but its UI label is deliberately stable and shorter than a user-created
@@ -180,6 +183,7 @@ function ensureAccountDialog() {
     </div>`;
   document.body.appendChild(dialog);
   const close = () => {
+    if (dialog.querySelector('[data-account-submit]').disabled) return;
     dialog.style.display = 'none';
     _editingAccountId = null;
   };
@@ -197,12 +201,16 @@ function ensureAccountDialog() {
       return;
     }
     const submit = dialog.querySelector('[data-account-submit]');
+    const closeButtons = dialog.querySelectorAll('[data-account-cancel], [data-account-close]');
     submit.disabled = true;
+    closeButtons.forEach(button => { button.disabled = true; });
+    input.readOnly = true;
     const editingAccountId = _editingAccountId;
     try {
       const response = editingAccountId
         ? await API.put(`/api/accounts/${encodeURIComponent(editingAccountId)}`, { name })
         : await API.post('/api/accounts', { name });
+      submit.disabled = false;
       close();
       await loadAccounts();
       const select = document.getElementById('current-account-select');
@@ -214,11 +222,15 @@ function ensureAccountDialog() {
     } catch (_) {
       // API client renders the server error; keep the dialog open so the user
       // can correct the name without losing what they entered.
+      input.focus();
     } finally {
       submit.disabled = false;
+      closeButtons.forEach(button => { button.disabled = false; });
+      input.readOnly = false;
     }
   });
   document.getElementById('account-create-name')?.addEventListener('keydown', event => {
+    if (event.isComposing) return;
     if (event.key === 'Enter') dialog.querySelector('[data-account-submit]')?.click();
     if (event.key === 'Escape') close();
   });
@@ -248,33 +260,50 @@ function ensureAgentTokenDialog() {
       <div class="modal-actions"><button type="button" class="secondary" data-agent-cancel>取消</button><button type="button" class="success" data-agent-submit>生成 Token</button></div>
     </div>`;
   document.body.appendChild(dialog);
-  const close = () => { dialog.style.display = 'none'; };
+  const close = () => {
+    agentDialogRevision += 1;
+    dialog.style.display = 'none';
+    dialog.querySelector('#agent-token-value').value = '';
+    dialog.querySelector('#agent-token-result').hidden = true;
+    dialog.querySelector('.home-agent-copy-status').textContent = '';
+  };
   dialog.querySelector('[data-agent-close]')?.addEventListener('click', close);
   dialog.querySelector('[data-agent-cancel]')?.addEventListener('click', close);
   dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
   dialog.querySelector('[data-agent-copy]')?.addEventListener('click', async () => {
     const value = document.getElementById('agent-token-value')?.value || '';
+    if (!value) return;
+    const revision = agentDialogRevision;
     const status = dialog.querySelector('.home-agent-copy-status');
     try {
       await navigator.clipboard.writeText(value);
+      if (revision !== agentDialogRevision) return;
       status.textContent = 'Token 已复制，请妥善保存。';
     } catch (_) {
+      if (revision !== agentDialogRevision) return;
       document.getElementById('agent-token-value')?.select();
       status.textContent = '浏览器未授权自动复制，已选中文本，请手动复制。';
     }
   });
   dialog.querySelector('[data-agent-submit]')?.addEventListener('click', async () => {
     const submit = dialog.querySelector('[data-agent-submit]');
+    if (agentIssuing) return;
+    const revision = agentDialogRevision;
+    const isCurrent = () => revision === agentDialogRevision;
     const name = document.getElementById('agent-token-name')?.value.trim() || 'PPT Studio Agent';
+    agentIssuing = true;
     submit.disabled = true;
+    submit.textContent = '生成中…';
     let generated = false;
     try {
       const current = await API.get('/api/accounts/current');
+      if (!isCurrent()) return;
       const accountId = current?.account?.id;
       if (!accountId) throw new Error('未找到当前创作账号');
       const response = await API.post(`/api/accounts/${encodeURIComponent(accountId)}/agent-tokens`, { name });
+      if (!isCurrent()) return;
       const token = response?.token?.token || response?.token;
-      if (!token) throw new Error('服务未返回 Token');
+      if (typeof token !== 'string' || !token) throw new Error('服务未返回 Token');
       const result = document.getElementById('agent-token-result');
       const field = document.getElementById('agent-token-value');
       if (field) field.value = token;
@@ -283,15 +312,18 @@ function ensureAgentTokenDialog() {
       submit.textContent = '已生成';
       if (typeof window.showToast === 'function') window.showToast('Token 已生成，请立即复制并妥善保存');
     } catch (error) {
-      if (typeof window.showToast === 'function') window.showToast(`Token 生成失败：${error.message || error}`);
+      if (isCurrent() && typeof window.showToast === 'function') window.showToast(`Token 生成失败：${error.message || error}`);
     } finally {
-      submit.disabled = generated;
+      agentIssuing = false;
+      submit.disabled = generated && isCurrent();
+      if (!submit.disabled) submit.textContent = '生成 Token';
     }
   });
   return dialog;
 }
 
 function openAgentTokenDialog() {
+  agentDialogRevision += 1;
   const dialog = ensureAgentTokenDialog();
   dialog.style.display = 'flex';
   document.getElementById('agent-token-result')?.setAttribute('hidden', '');
@@ -300,11 +332,15 @@ function openAgentTokenDialog() {
   const status = dialog.querySelector('.home-agent-copy-status');
   if (status) status.textContent = '';
   const submit = dialog.querySelector('[data-agent-submit]');
-  if (submit) { submit.disabled = false; submit.textContent = '生成 Token'; }
+  if (submit) {
+    submit.disabled = agentIssuing;
+    submit.textContent = agentIssuing ? '等待上次请求…' : '生成 Token';
+  }
   document.getElementById('agent-token-name')?.focus();
 }
 
 async function loadAccounts() {
+  const revision = ++accountListRevision;
   const select = document.getElementById('current-account-select');
   if (!select) return;
   try {
@@ -312,6 +348,7 @@ async function loadAccounts() {
       API.get('/api/accounts'),
       API.get('/api/accounts/current')
     ]);
+    if (revision !== accountListRevision) return;
     _accounts = Array.isArray(data?.accounts) ? data.accounts : [];
     const currentId = current?.account?.id || 'default';
     select.replaceChildren();
@@ -323,7 +360,9 @@ async function loadAccounts() {
       select.appendChild(option);
     });
     renderAccountPicker();
+    window.resetCreationConfigForAccount?.(currentId);
   } catch (_) {
+    if (revision !== accountListRevision) return;
     select.replaceChildren();
     const option = document.createElement('option');
     option.textContent = '账号加载失败';
@@ -427,11 +466,20 @@ function initAccountManagement() {
   document.addEventListener('click', event => {
     if (!event.target.closest('.account-switcher')) closeAccountPicker();
   });
-  document.getElementById('account-picker-menu')?.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      closeAccountPicker();
-      document.getElementById('account-picker-trigger')?.focus();
-    }
+  const picker = document.getElementById('account-picker-menu');
+  const trigger = document.getElementById('account-picker-trigger');
+  const dismissPicker = event => {
+    if (picker?.hidden || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeAccountPicker();
+    trigger?.focus();
+  };
+  trigger?.addEventListener('keydown', dismissPicker);
+  picker?.addEventListener('keydown', dismissPicker);
+  trigger?.closest('.account-switcher')?.addEventListener('focusout', event => {
+    if (!picker?.hidden && event.relatedTarget && event.relatedTarget !== trigger &&
+        !picker.contains(event.relatedTarget)) closeAccountPicker();
   });
   document.getElementById('btn-create-account')?.addEventListener('click', createCreativeAccount);
   document.getElementById('btn-edit-current-account')?.addEventListener('click', editCurrentCreativeAccount);

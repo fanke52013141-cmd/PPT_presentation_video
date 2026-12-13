@@ -15,12 +15,15 @@
     defaultPackageId: null,
     defaultPackageVersion: null,
     currentAccountId: null,
+    accountRevision: 0,
     loading: false,
     editingPackageId: null,
     editingVersion: null,
     editingConnectionId: null,
     activeModelKind: 'text',
     editorDraftRevision: 0,
+    editorLoadSequence: 0,
+    loadedConfigJson: null,
     pendingEditorDefaultsRevision: null,
   };
 
@@ -412,6 +415,7 @@
         state.editorDraftRevision += 1;
         select.value = item.id;
         updateImageStyleSummary();
+        syncStructuredFieldsToJson();
         renderImageStyleCards();
         Array.from(target.querySelectorAll('[role="radio"]')).find(option => option.getAttribute('aria-checked') === 'true')?.focus({ preventScroll: true });
       };
@@ -525,7 +529,7 @@
       return;
     }
     if (files.length > 3) {
-      toast('最多只能上传 3 张参考图');
+      window.showInlineNotice('最多只能上传 3 张参考图，请重新选择。');
       return;
     }
     const submit = element('btn-creation-config-style-submit');
@@ -536,10 +540,13 @@
       form.append('style_summary', styleSummary);
       form.append('system_content', systemContent);
       files.forEach(file => form.append('files', file));
+      const revision = state.accountRevision;
       const response = await window.API.post('/api/image-style/project-templates/with-references', form);
+      if (revision !== state.accountRevision) return;
       const template = response?.template;
       if (!template?.id) throw new Error('风格已创建，但没有返回 ID');
       const detail = await window.API.get(`/api/image-style/project-templates/${encodeURIComponent(template.id)}`);
+      if (revision !== state.accountRevision) return;
       state.styleTemplates = [...state.styleTemplates, template];
       state.styleTemplateDetails.set(String(template.id), detail);
       renderImageStyleSelector();
@@ -605,17 +612,45 @@
     return Math.max(1, Math.min(5, Math.round(numeric)));
   }
 
-  function payloadFromEditor() {
+  function writeConfigJson(payload) {
+    const field = element('creation-config-package-payload');
+    if (!field) return;
+    field.value = JSON.stringify(payload, null, 2);
+    state.loadedConfigJson = field.value;
+    window.clearFieldError?.(field);
+  }
+
+  function hasPendingConfigJson() {
+    const field = element('creation-config-package-payload');
+    return field && state.loadedConfigJson !== null && field.value !== state.loadedConfigJson;
+  }
+
+  function configJsonError(message) {
+    const field = element('creation-config-package-payload');
+    const section = field?.closest('details');
+    if (section) section.open = true;
+    window.showFieldError(field, message);
+  }
+
+  function configPayloadForSave() {
+    // Raw edits need an explicit load. Never replace malformed or unapplied
+    // input with defaults or with an older version of the structured form.
+    if (hasPendingConfigJson()) {
+      try {
+        parseCreationConfigPayload();
+        configJsonError('JSON 已修改，请先点击“从 JSON 载入”，核对表单后再保存。');
+      } catch (error) {
+        configJsonError(error.message);
+      }
+      return null;
+    }
+    syncStructuredFieldsToJson();
     return parseCreationConfigPayload();
   }
 
   function syncStructuredFieldsToJson() {
-    let payload;
-    try {
-      payload = clonePayload(payloadFromEditor());
-    } catch (_) {
-      payload = {};
-    }
+    if (hasPendingConfigJson()) return;
+    const payload = clonePayload(parseCreationConfigPayload());
     const prompts = objectValue(payload.prompts);
     PROMPT_MODULES.forEach(([key]) => {
       const module = objectValue(prompts[key]);
@@ -730,8 +765,7 @@
       output_formats: outputFormats.length ? outputFormats : ['video'],
     };
 
-    const field = element('creation-config-package-payload');
-    if (field) field.value = JSON.stringify(payload, null, 2);
+    writeConfigJson(payload);
   }
 
   function loadPayloadIntoStructured(payload) {
@@ -796,7 +830,9 @@
     const outputFormats = Array.isArray(render.output_formats) && render.output_formats.length
       ? new Set(render.output_formats)
       : new Set(['video']);
-    document.querySelectorAll('[data-creation-config-output]').forEach(input => {
+    const formats = [...document.querySelectorAll('[data-creation-config-output]')];
+    if (!formats.some(input => outputFormats.has(input.dataset.creationConfigOutput))) outputFormats.add('video');
+    formats.forEach(input => {
       input.checked = outputFormats.has(input.dataset.creationConfigOutput);
     });
     const pauseSteps = automation.manual_pause_steps;
@@ -809,6 +845,7 @@
       `input[name="creation-config-annotation-annotation"][value="${automation.annotation_annotation === true ? 'true' : 'false'}"]`,
     );
     if (annotationAnnotationControl) annotationAnnotationControl.checked = true;
+    window.refreshPptSelectMenus?.();
   }
 
   function loadJsonIntoStructured() {
@@ -816,9 +853,10 @@
     try {
       payload = parseCreationConfigPayload();
     } catch (error) {
-      requestError('无法载入 JSON', error);
+      configJsonError(error.message);
       return;
     }
+    writeConfigJson(payload);
     loadPayloadIntoStructured(payload);
     syncStructuredFieldsToJson();
     toast('已从 JSON 更新结构化表单');
@@ -828,10 +866,10 @@
     state.editingPackageId = null;
     state.editingVersion = null;
     const name = element('creation-config-package-name');
-    const payload = element('creation-config-package-payload');
+    state.editorLoadSequence += 1;
     if (name) { name.value = '新建配置包'; name.readOnly = false; }
     const defaultPayload = clonePayload(state.defaultPayload);
-    if (payload) payload.value = JSON.stringify(defaultPayload, null, 2);
+    writeConfigJson(defaultPayload);
     loadPayloadIntoStructured(defaultPayload);
     // 新建配置包默认不绑定任何模型连接：自动预选“第一个启用连接”会让
     // 用户在不知情时把错误的文本/图片/语音模型保存进包里，需要时必须显式选择。
@@ -980,6 +1018,7 @@
     const isToApis = state.activeModelKind === 'image' && element('model-form-protocol')?.value === 'toapis';
     setHidden('model-form-toapis-resolution-row', !isToApis);
     setHidden('model-form-toapis-quality-row', !isToApis);
+    window.refreshPptSelectMenus?.();
   }
 
   function updateModelSetupForm() {
@@ -1002,6 +1041,12 @@
     if (name) name.placeholder = copy.name;
     if (model) model.placeholder = copy.model;
     const isTts = kind === 'tts';
+    const protocol = element('model-form-protocol');
+    const imageOnly = protocol?.querySelector('option[value="toapis"]');
+    if (imageOnly) {
+      imageOnly.disabled = imageOnly.hidden = kind !== 'image';
+      if (imageOnly.hidden && protocol.value === 'toapis') protocol.value = 'custom';
+    }
     setHidden('model-form-protocol-row', isTts);
     setHidden('model-form-endpoint-row', isTts);
     setHidden('model-form-api-key-row', isTts);
@@ -1025,10 +1070,33 @@
     renderConnections();
   }
 
+  // New-model tabs share these DOM fields. Isolate drafts without caching any
+  // API key or copying a credential from one model kind into another.
+  const modelDrafts = new Map();
+  const sharedModelFields = ['name', 'protocol', 'endpoint', 'model'];
+  function clearModelSecrets() {
+    for (const id of ['model-form-api-key', 'model-form-minimax-token', 'model-form-seed-audio-key']) {
+      const field = element(id);
+      if (!field) continue;
+      field.value = '';
+      field.placeholder = '保存后不会再次显示';
+    }
+  }
+
   function selectModelKind(kind) {
-    if (!MODEL_KIND_COPY[kind]) return;
+    if (!MODEL_KIND_COPY[kind] || kind === state.activeModelKind) return;
+    if (state.editingConnectionId) {
+      clearModelForm();
+    } else {
+      const draft = {};
+      for (const key of sharedModelFields) draft[key] = element('model-form-' + key)?.value || '';
+      modelDrafts.set(state.activeModelKind, draft);
+      clearModelSecrets();
+    }
+    const next = modelDrafts.get(kind) || { protocol: 'openai' };
+    modelDrafts.delete(kind);
+    for (const key of sharedModelFields) setStringField('model-form-' + key, next[key] || '');
     state.activeModelKind = kind;
-    if (state.editingConnectionId) clearModelForm();
     state.editingConnectionId = null;
     updateModelSetupForm();
   }
@@ -1047,9 +1115,36 @@
     updateModelProviderPanels();
   }
 
+  // Switching creative accounts does not reload the page. Never reactivate
+  // another account's in-memory settings, file inputs, credentials or lists.
+  function resetCreationConfigForAccount(accountId) {
+    if (!accountId || accountId === state.currentAccountId) return;
+    const previous = state.currentAccountId;
+    state.currentAccountId = accountId;
+    if (!previous) return;
+    state.accountRevision += 1;
+    state.loading = false;
+    state.packages = [];
+    state.connections = [];
+    state.credentials = [];
+    state.defaultPayload = {};
+    state.defaultPackageId = state.defaultPackageVersion = null;
+    state.styleTemplates = [];
+    state.styleTemplateDetails = new Map();
+    state.pendingEditorDefaultsRevision = null;
+    modelDrafts.clear();
+    state.activeModelKind = 'text';
+    cancelModelEdit();
+    renderConnectionSelectors();
+    renderImageStyleSelector();
+    renderPackages();
+    resetCreationConfigEditor();
+  }
+
   async function refreshCreationConfigManagement() {
     if (state.loading || !window.API) return;
     state.loading = true;
+    const revision = state.accountRevision;
     const statuses = [element('model-management-status')].filter(Boolean);
     statuses.forEach(status => { status.textContent = ''; });
     try {
@@ -1061,13 +1156,14 @@
         window.API.get('/api/accounts/current'),
         window.API.get('/api/image-style/project-templates'),
       ]);
+      if (revision !== state.accountRevision) return;
+      const accountId = accountResponse?.account?.id;
+      if (accountId && state.currentAccountId && accountId !== state.currentAccountId) return;
+      if (accountId) state.currentAccountId = accountId;
       state.packages = Array.isArray(packagesResponse?.packages) ? packagesResponse.packages : [];
       state.connections = Array.isArray(connectionsResponse?.connections) ? connectionsResponse.connections : [];
       state.credentials = Array.isArray(credentialsResponse?.credentials) ? credentialsResponse.credentials : [];
       state.defaultPayload = objectValue(defaultsResponse?.payload);
-      state.currentAccountId = typeof accountResponse?.account?.id === 'string'
-        ? accountResponse.account.id
-        : null;
       state.defaultPackageId = typeof accountResponse?.account?.default_creation_config?.package_id === 'string'
         ? accountResponse.account.default_creation_config.package_id
         : null;
@@ -1080,11 +1176,12 @@
         if (!item?.id) return;
         try {
           const detail = await window.API.get(`/api/image-style/project-templates/${encodeURIComponent(item.id)}`);
-          state.styleTemplateDetails.set(String(item.id), detail);
+          if (revision === state.accountRevision) state.styleTemplateDetails.set(String(item.id), detail);
         } catch (_) {
           // A preview failure must not prevent selecting a valid style package.
         }
       }));
+      if (revision !== state.accountRevision) return;
       buildStructuredEditor();
       renderConnectionSelectors();
       renderImageStyleSelector();
@@ -1102,10 +1199,11 @@
       // controls; no redundant aggregate status banner is shown.
       statuses.forEach(status => { status.textContent = ''; });
     } catch (error) {
+      if (revision !== state.accountRevision) return;
       statuses.forEach(status => { status.textContent = '加载失败，请检查服务状态后重试。'; });
       requestError('无法加载创作配置管理数据', error);
     } finally {
-      state.loading = false;
+      if (revision === state.accountRevision) state.loading = false;
     }
   }
 
@@ -1129,14 +1227,17 @@
     }
   }
 
-  async function editPackage(packageItem) {
-    if (!packageItem?.id) return;
-    if (state.editingPackageId === packageItem.id) {
+  async function editPackage(packageItem, { reload = false } = {}) {
+    if (!packageItem?.id) return false;
+    const request = ++state.editorLoadSequence;
+    const draftRevision = state.editorDraftRevision;
+    if (!reload && state.editingPackageId === packageItem.id) {
       element('creation-config-package-name')?.focus();
       return;
     }
     try {
       const response = await window.API.get(`/api/creation-configs/${encodeURIComponent(packageItem.id)}`);
+      if (request !== state.editorLoadSequence || draftRevision !== state.editorDraftRevision) return false;
       const current = response?.package;
       const versions = Array.isArray(current?.versions) ? current.versions : [];
       const version = versions.find(item => Number(item.version) === Number(current.latest_version)) || versions.at(-1);
@@ -1147,9 +1248,8 @@
       state.editingVersion = Number(version.version);
       renderPackages();
       const name = element('creation-config-package-name');
-      const payload = element('creation-config-package-payload');
       if (name) { name.value = current.name || ''; name.readOnly = false; }
-      if (payload) payload.value = JSON.stringify(version.payload, null, 2);
+      writeConfigJson(version.payload);
       renderConnectionSelectors();
       loadPayloadIntoStructured(version.payload);
       const submit = element('btn-create-creation-config');
@@ -1164,15 +1264,17 @@
       const cancel = element('btn-cancel-creation-config-edit');
       if (cancel) { cancel.hidden = false; cancel.textContent = '放弃修改'; }
       element('creation-config-package-name')?.focus();
+      return true;
     } catch (error) {
-      requestError('加载配置包失败', error);
+      if (request === state.editorLoadSequence) requestError('加载配置包失败', error);
+      return false;
     }
   }
 
   function parseCreationConfigPayload() {
     const field = element('creation-config-package-payload');
     const raw = field ? field.value.trim() : '';
-    if (!raw) return {};
+    if (!raw) throw new Error('配置内容必须是有效 JSON 对象');
     let parsed;
     try {
       parsed = JSON.parse(raw);
@@ -1193,14 +1295,15 @@
     }
     let payload;
     try {
-      syncStructuredFieldsToJson();
-      payload = parseCreationConfigPayload();
+      payload = configPayloadForSave();
+      if (!payload) return;
     } catch (error) {
       requestError('无法创建配置包', error);
       return;
     }
     const submit = element('btn-create-creation-config');
     if (submit) submit.disabled = true;
+    const revision = state.accountRevision;
     const savedPackageId = state.editingPackageId;
     try {
       if (state.editingPackageId) {
@@ -1212,6 +1315,7 @@
       }
       await refreshCreationConfigManagement();
       if (typeof window.loadCreationConfigs === 'function') window.loadCreationConfigs();
+      if (revision !== state.accountRevision) return;
       if (savedPackageId) {
         await editPackage({ id: savedPackageId });
         const status = element('creation-config-editing-status');
@@ -1229,8 +1333,7 @@
   async function discardCreationConfigChanges() {
     const current = state.packages.find(item => item.id === state.editingPackageId);
     if (current) {
-      await editPackage(current);
-      toast('已放弃未保存的修改');
+      if (await editPackage(current, { reload: true })) toast('已放弃未保存的修改');
       return;
     }
     resetCreationConfigEditor();
@@ -1244,19 +1347,21 @@
     }
     let payload;
     try {
-      syncStructuredFieldsToJson();
-      payload = parseCreationConfigPayload();
+      payload = configPayloadForSave();
+      if (!payload) return;
     } catch (error) {
       requestError('无法另存配置', error);
       return;
     }
     const saveAs = element('btn-prepare-save-creation-config-as');
     if (saveAs) saveAs.disabled = true;
+    const revision = state.accountRevision;
     try {
       await window.API.post('/api/creation-configs', { name, payload });
       toast('已按当前名称另存为新配置包');
       await refreshCreationConfigManagement();
       if (typeof window.loadCreationConfigs === 'function') window.loadCreationConfigs();
+      if (revision !== state.accountRevision) return;
       const created = state.packages.find(item => item.name === name);
       if (created) await editPackage(created);
       else resetCreationConfigEditor();
@@ -1356,7 +1461,9 @@
   }
 
   function clearModelForm() {
-    ['model-form-name', 'model-form-endpoint', 'model-form-api-key', 'model-form-model', 'model-form-minimax-token', 'model-form-minimax-voice-id', 'model-form-text-context-window', 'model-form-text-max-tokens', 'model-form-text-temperature']
+    element('modal-model-management')?.querySelectorAll('[data-error-id]').forEach(field => window.clearFieldError(field));
+    clearModelSecrets();
+    ['model-form-name', 'model-form-endpoint', 'model-form-model', 'model-form-minimax-voice-id', 'model-form-text-context-window', 'model-form-text-max-tokens', 'model-form-text-temperature']
       .forEach(id => { const field = element(id); if (field) field.value = ''; });
     setStringField('model-form-protocol', 'custom');
     const supportsReferences = element('model-form-image-supports-references');
@@ -1382,10 +1489,6 @@
       if (file) file.value = '';
       refreshHomeFileStatus(file);
     });
-    const genericSecret = element('model-form-api-key');
-    const minimaxSecret = element('model-form-minimax-token');
-    if (genericSecret) genericSecret.placeholder = '保存后不会再次显示';
-    if (minimaxSecret) minimaxSecret.placeholder = '保存后不会再次显示';
   }
 
   function setNumberField(id, value) {
@@ -1395,11 +1498,14 @@
   }
 
   function readOptionalNumber(id, min, max, label) {
-    const raw = element(id)?.value.trim() || '';
-    if (!raw) return undefined;
+    const field = element(id);
+    const raw = field?.value.trim() || '';
+    if (!raw && !field?.validity.badInput) return undefined;
     const value = Number(raw);
-    if (!Number.isFinite(value) || value < min || value > max) {
-      throw new Error(`${label}应在 ${min} 到 ${max} 之间`);
+    if (!raw || !Number.isFinite(value) || value < min || value > max) {
+      const error = new RangeError(`${label}应在 ${min} 到 ${max} 之间`);
+      error.modelField = field;
+      throw error;
     }
     return value;
   }
@@ -1439,7 +1545,7 @@
       setNumberField('model-form-seed-audio-pitch', publicConfig.pitch ?? 0);
       try {
         const providerExtra = JSON.parse(String(publicConfig.provider_extra || '{}'));
-        const savedPrefix = String(providerExtra.seed_audio_prompt_prefix || '').trim();
+        const savedPrefix = String(providerExtra.seed_audio_style_instruction || providerExtra.seed_audio_prompt_prefix || '').trim();
         setStringField(
           'model-form-seed-audio-prompt-prefix',
           !savedPrefix || savedPrefix === '参考上传的音频作为人物音色。一个人在做口播短视频，内容如下：'
@@ -1467,6 +1573,16 @@
   }
 
   async function saveModel() {
+    if (element('btn-save-model')?.disabled) return;
+    try {
+      await submitModelForm();
+    } catch (error) {
+      if (error.modelField) window.showFieldError(error.modelField, error.message);
+      else requestError('保存模型失败', error);
+    }
+  }
+
+  async function submitModelForm() {
     const kind = state.activeModelKind;
     const editingConnection = state.connections.find(item => item.id === state.editingConnectionId);
     const isEditing = !!editingConnection && editingConnection.kind === kind;
@@ -1490,7 +1606,7 @@
         model = element('model-form-minimax-model')?.value.trim() || 'speech-2.8-hd';
         const voiceId = element('model-form-minimax-voice-id')?.value.trim() || '';
         if ((!apiKey && !(isEditing && editingConnection?.revision?.credential_configured)) || !voiceId) {
-          toast(isEditing ? 'MiniMax 需要保留已保存的 Token 或填写新的 Token，并填写音色 ID' : 'MiniMax 需要填写 API Token 和音色 ID');
+          window.showInlineNotice(isEditing ? 'MiniMax 需要保留已保存的 Token 或填写新的 Token，并填写音色 ID' : 'MiniMax 需要填写 API Token 和音色 ID');
           return;
         }
         publicConfig = {
@@ -1505,12 +1621,12 @@
         apiKey = element('model-form-seed-audio-key')?.value.trim() || '';
         model = 'seed-audio-1.0';
         if (!apiKey && !(isEditing && editingConnection?.revision?.credential_configured)) {
-          toast('豆包音频生成 1.0 需要填写或保留已保存的 API Key');
+          window.showInlineNotice('豆包音频生成 1.0 需要填写或保留已保存的 API Key');
           return;
         }
         const referenceAudio = element('model-form-seed-audio-reference')?.files?.[0];
         if (!referenceAudio && !publicConfig.clone_voice_id) {
-          toast('豆包音频生成 1.0 需要先上传一条参考音频');
+          window.showInlineNotice('豆包音频生成 1.0 需要先上传一条参考音频');
           return;
         }
         publicConfig = {
@@ -1528,7 +1644,7 @@
         model = 'IndexTTS-2.5';
         const referenceAudio = element('model-form-comfyui-reference')?.files?.[0];
         if (!referenceAudio && !publicConfig.clone_voice_id) {
-          toast('ComfyUI / IndexTTS 需要先上传一条参考音频');
+          window.showInlineNotice('ComfyUI / IndexTTS 需要先上传一条参考音频');
           return;
         }
       }
@@ -1564,19 +1680,26 @@
           provider = 'toapis';
           publicConfig.toapis_resolution = element('model-form-toapis-resolution')?.value || '1k';
           publicConfig.toapis_quality = element('model-form-toapis-quality')?.value || 'low';
+        } else if (provider === 'toapis') {
+          provider = 'openai_compatible';
+          delete publicConfig.toapis_resolution;
+          delete publicConfig.toapis_quality;
         }
       }
     }
     const submit = element('btn-save-model');
     if (submit) submit.disabled = true;
     try {
+      const revision = state.accountRevision;
       const credentialRef = apiKey ? await saveApiSecret(provider, `${name} API 密钥`, apiKey) : null;
+      if (revision !== state.accountRevision) return;
       const payload = { name, provider, model, endpoint: endpoint || null, public_config: publicConfig };
       if (!isEditing) payload.kind = kind;
       if (credentialRef) payload.credential_ref = credentialRef;
       const saved = isEditing
         ? await window.API.put(`/api/model-connections/${encodeURIComponent(editingConnection.id)}`, payload)
         : await window.API.post('/api/model-connections', payload);
+      if (revision !== state.accountRevision) return;
       if (provider === 'volcengine_seed_audio' || provider === 'comfyui_tts') {
         const reference = provider === 'comfyui_tts'
           ? element('model-form-comfyui-reference')?.files?.[0]
@@ -1587,13 +1710,12 @@
           await window.API.post(`/api/model-connections/${encodeURIComponent(saved.id)}/reference-audio`, form);
         }
       }
+      if (revision !== state.accountRevision) return;
       state.editingConnectionId = null;
       clearModelForm();
       toast(isEditing ? '模型修改已保存' : `${MODEL_KIND_COPY[kind].title.replace('新增', '')}模板已保存`);
       await refreshCreationConfigManagement();
       updateModelSetupForm();
-    } catch (error) {
-      requestError('保存模型失败', error);
     } finally {
       if (submit) submit.disabled = false;
     }
@@ -1763,8 +1885,29 @@
     element('btn-create-creation-config')?.addEventListener('click', createCreationConfig);
     element('btn-cancel-creation-config-edit')?.addEventListener('click', discardCreationConfigChanges);
     element('btn-prepare-save-creation-config-as')?.addEventListener('click', saveCreationConfigAs);
-    document.querySelectorAll('[data-creation-config-tab]').forEach(button => {
+    const configTabs = [...document.querySelectorAll('[data-creation-config-tab]')];
+    configTabs.forEach((button, index) => {
       button.addEventListener('click', () => selectCreationConfigTab(button.dataset.creationConfigTab));
+      button.addEventListener('keydown', event => {
+        const next = {
+          ArrowRight: (index + 1) % configTabs.length,
+          ArrowLeft: (index + configTabs.length - 1) % configTabs.length,
+          Home: 0,
+          End: configTabs.length - 1,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        selectCreationConfigTab(configTabs[next].dataset.creationConfigTab);
+        configTabs[next].focus({ preventScroll: true });
+      });
+    });
+    document.querySelectorAll('[data-creation-config-output]').forEach(input => {
+      input.addEventListener('click', event => {
+        if (document.querySelector('[data-creation-config-output]:checked')) return;
+        // Cancel the native toggle so neither the UI nor the payload goes empty.
+        event.preventDefault();
+        window.showInlineNotice('至少保留一种输出格式。');
+      });
     });
     selectCreationConfigTab('models');
     element('btn-creation-config-load-json')?.addEventListener('click', loadJsonIntoStructured);
@@ -1842,6 +1985,7 @@
     resetCreationConfigEditor();
   }
 
+  window.resetCreationConfigForAccount = resetCreationConfigForAccount;
   window.openCreationConfigManagement = openCreationConfigManagement;
   window.openModelManagement = openModelManagement;
   window.closeCreationConfigManagement = closeCreationConfigManagement;

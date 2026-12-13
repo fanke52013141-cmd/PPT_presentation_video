@@ -26,6 +26,7 @@ function bindStep6ProjectScope(projectId, sessionVersion) {
 }
 
 function resetStep6ProjectState() {
+  pauseNarrationAudio();
   if (state.step6AutoSaveTimer) {
     clearTimeout(state.step6AutoSaveTimer);
     state.step6AutoSaveTimer = null;
@@ -337,6 +338,7 @@ function renderStep6Workspace() {
   const saveStatus = document.getElementById('step6-autosave-status');
   const defaultLane = document.getElementById('step6-async-feedback');
   if (saveStatus && defaultLane) defaultLane.appendChild(saveStatus);
+  pauseNarrationAudio();
   container.innerHTML = '';
 
   if (!narrationData?.slides?.length) {
@@ -598,6 +600,14 @@ function syncStep7GenerationControls({ clearObserved = false } = {}) {
   });
 }
 
+// Only the narration cards compete for playback. Preserve the paused card's
+// position, and never disturb the annotation timeline or output preview.
+function pauseNarrationAudio(except = null) {
+  document.querySelectorAll('#step-panel-6 audio.step7-audio-player').forEach(player => {
+    if (player !== except && !player.paused) player.pause();
+  });
+}
+
 function mountNarrationAudioPlayer(slot, audioUrl, slideId) {
   slot.innerHTML = `
     <audio controls preload="metadata" src="${escHtml(audioUrl)}" class="step7-audio-player" aria-label="${escHtml(slideId)} 音频"></audio>
@@ -636,6 +646,8 @@ function mountNarrationAudioPlayer(slot, audioUrl, slideId) {
   };
   play.addEventListener('click', () => {
     if (audio.paused) {
+      // Pause synchronously: the previous player's play event may be queued.
+      pauseNarrationAudio(audio);
       audio.play().catch(error => {
         if (error.name !== 'AbortError' && audio.isConnected) showToast('无法播放当前音频', 'error');
       });
@@ -645,6 +657,15 @@ function mountNarrationAudioPlayer(slot, audioUrl, slideId) {
   });
   seek.addEventListener('input', () => { audio.currentTime = Number(seek.value); });
   mute.addEventListener('click', () => { audio.muted = !audio.muted; });
+  audio.addEventListener('play', () => {
+    if (audio.paused) return;
+    if (!audio.isConnected || !state.currentProject || state.currentStep !== 6) {
+      audio.pause();
+      return;
+    }
+    // Also cover media keys that bypass the custom play button.
+    pauseNarrationAudio(audio);
+  });
   for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'ended', 'volumechange']) {
     audio.addEventListener(event, update);
   }
@@ -683,6 +704,7 @@ function renderStep7SlideState(stateBadge, slideId, audio) {
 
 // 清空全部音频槽位（仅在确需整体重置时调用；轮询刷新禁止整体清空重建）。
 function resetStep7AudioSlots() {
+  pauseNarrationAudio();
   document.querySelectorAll('.step6-slide-audio').forEach(slot => {
     if (!slot.dataset.step7Rendered && !slot.classList.contains('has-audio')) return;
     slot.innerHTML = '';
@@ -751,6 +773,7 @@ async function loadStep7Data() {
       ? slot.querySelector('audio.step7-audio-player')
       : slot.querySelector('[data-page-task-key="audio"]');
     if (slot.dataset.step7Rendered === target && rendered) return;
+    slot.querySelector('audio.step7-audio-player')?.pause();
     if (target === 'audio') {
       // 仅在（重新）进入已完成态时加时间戳，避免轮询期间反复穿透缓存。
       const audioUrl = `/api/projects/${projectId}/slides/${img.slide_id}/audio?t=${Date.now()}`;

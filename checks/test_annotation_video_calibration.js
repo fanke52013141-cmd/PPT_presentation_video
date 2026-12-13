@@ -24,4 +24,94 @@ assert.equal(label({
 }, 1), '第 2 条框选 · 页面 0.00 秒');
 assert.equal(label({annotation_id: 'ann_003', anchor: {quote: '  先求差\n  再求比例  '}}, 2), '第 3 条 · 先求差 再求比例');
 assert.equal(label({annotation_id: 'ann_004', anchor: {quote: '字'.repeat(29)}}, 3), `第 4 条 · ${'字'.repeat(28)}…`);
-console.log('video calibration clock boundary checks passed');
+
+function fixture() {
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return { promise, resolve };
+  };
+  const status = {style: {}, textContent: ''};
+  const data = new Map();
+  const calls = {posts: 0, gets: [], toasts: [], stops: 0};
+  const box = {
+    window: {AnnotationPlayer: {stop: () => calls.stops++}},
+    document: {getElementById: id => id === 'annotation-preview-status' ? status : null},
+    sessionStorage: {getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key)},
+    ANNOTATIONS_WS: {projectId: 'p', pageGeneration: 1, page: {slide_id: 's', revision: 3}, pendingOps: [], failedOps: []},
+    annotationsApiBase: pid => `/projects/${pid}/annotations`,
+    API: {},
+    clearInterval() {},
+    flushAnnotationsSave: async () => {},
+    annotationTriggerNeedsSelection: () => false,
+    showToast: text => calls.toasts.push(text),
+  };
+  vm.createContext(box);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../static/annotation_preview.js'), 'utf8'), box);
+  const state = vm.runInContext('ANNOTATION_PREVIEW', box);
+  return {box, deferred, calls, status, state};
+}
+
+async function lifecycle() {
+  {
+    const {box, deferred, calls, status, state} = fixture();
+    const flush = deferred();
+    box.flushAnnotationsSave = () => flush.promise;
+    box.API.post = () => { calls.posts++; };
+    const shown = box.window.showAnnotationSyncPreview();
+    box.window.stopAnnotationSyncPreview();
+    flush.resolve();
+    await shown;
+    assert.equal(calls.posts, 0, 'closing before save finishes must not start a build');
+    assert.equal(state.request, null);
+    assert.equal(status.textContent, '');
+  }
+  {
+    const {box, deferred, calls, status, state} = fixture();
+    const ack = deferred();
+    const jobResult = deferred();
+    box.API.post = () => { calls.posts++; return ack.promise; };
+    box.API.get = url => {
+      calls.gets.push(url);
+      return jobResult.promise;
+    };
+    const old = box.window.showAnnotationSyncPreview();
+    await new Promise(resolve => setImmediate(resolve)); // first POST started, acknowledgement still pending
+    assert.equal(calls.posts, 1);
+    box.window.stopAnnotationSyncPreview();
+    const current = box.window.showAnnotationSyncPreview();
+    const owner = state.request;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.posts, 1, 'reopen must attach to an in-flight submission');
+    ack.resolve({job_id: 'local-ack'});
+    await old;
+    assert.equal(state.request, owner, 'late cleanup cannot clear the newly opened operation');
+    assert.notEqual(status.textContent, '');
+    box.window.stopAnnotationSyncPreview();
+    jobResult.resolve({status: 'succeeded', result: {revision: 3}});
+    await current;
+    assert.equal(calls.gets.filter(url => url.includes('subtitle-settings')).length, 0);
+    assert.deepEqual(calls.toasts, []);
+  }
+  {
+    const {box, deferred, calls, state} = fixture();
+    const subtitleFetch = deferred();
+    const subtitleStarted = deferred();
+    box.API.post = async () => ({job_id: 'local-ready'});
+    box.API.get = async url => {
+      if (!url.includes('subtitle-settings')) return {status: 'succeeded', result: {revision: 3}};
+      subtitleStarted.resolve();
+      return subtitleFetch.promise;
+    };
+    const shown = box.window.showAnnotationSyncPreview();
+    await subtitleStarted.promise;
+    box.ANNOTATIONS_WS.editGeneration = 1;
+    subtitleFetch.resolve({subtitle_style: {}});
+    await shown;
+    assert.equal(state.prepared, null, 'edits after job success must still reject a stale timeline');
+    assert.deepEqual(calls.toasts, ['页面已经更新，请重新预览。']);
+  }
+}
+
+lifecycle().then(() => console.log('video calibration clock boundaries and request ownership checks passed'))
+  .catch(error => { console.error(error); process.exitCode = 1; });

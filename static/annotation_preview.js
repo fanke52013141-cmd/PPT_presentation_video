@@ -1,5 +1,7 @@
 // Formal audio + Reveal + ink preview. Uses the exact Remotion video component.
-const ANNOTATION_PREVIEW = { prepared: null, loading: null, generation: 0 };
+const ANNOTATION_PREVIEW = { prepared: null, loading: null, request: null, submissions: new Map() };
+const ANNOTATION_PREVIEW_REFRESH = '保存并更新预览';
+const ANNOTATION_PREVIEW_OLD = '起笔时间已修改；当前播放的是旧预览。请保存并更新后核对笔迹。';
 
 function annotationVideoAudioTime(frame, fps, audioTimeline, slideDuration) {
   const pageTime = frame / fps;
@@ -9,56 +11,111 @@ function annotationVideoAudioTime(frame, fps, audioTimeline, slideDuration) {
   return fps > 0 && Number.isFinite(pageTime) && pageTime >= delay && pageTime < end ? pageTime - delay : null;
 }
 
-async function waitAnnotationPreviewJob(projectId, slideId, revision, { deadlineMs = 360000 } = {}) {
-  const key = `annotation-preview:${projectId}:${slideId}`;
-  let saved;
-  try { saved = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (_) { saved = null; }
-  if (!saved || saved.revision !== revision) {
+function ownsAnnotationPreviewRequest(request) {
+  return ANNOTATION_PREVIEW.request === request
+    && ANNOTATIONS_WS.projectId === request.projectId
+    && ANNOTATIONS_WS.page.slide_id === request.slideId
+    && ANNOTATIONS_WS.pageGeneration === request.pageGeneration;
+}
+
+function annotationPreviewSnapshotCurrent(prepared) {
+  return prepared.projectId === ANNOTATIONS_WS.projectId
+    && prepared.slideId === ANNOTATIONS_WS.page.slide_id
+    && prepared.pageGeneration === ANNOTATIONS_WS.pageGeneration
+    && prepared.revision === ANNOTATIONS_WS.page.revision
+    && prepared.editGeneration === (ANNOTATIONS_WS.editGeneration || 0)
+    && !ANNOTATIONS_WS.saveInFlight && !ANNOTATIONS_WS.pendingOps.length
+    && !ANNOTATIONS_WS.failedOps.length && !ANNOTATIONS_WS.conflict;
+}
+
+function annotationPreviewSavedJob(key) {
+  try { return JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (_) { return null; }
+}
+
+async function annotationPreviewJob(request, revision, key) {
+  const existing = annotationPreviewSavedJob(key);
+  if (existing?.jobId) return existing;
+  // Closing and immediately reopening while the POST is in flight must not
+  // submit a second build. The acknowledged job remains resumable on return.
+  if (ANNOTATION_PREVIEW.submissions.has(key)) return ANNOTATION_PREVIEW.submissions.get(key);
+  const { projectId, slideId } = request;
+  const pending = (async () => {
     const job = await API.post(`${annotationsApiBase(projectId)}/jobs`, {
       operation: 'preview', slide_ids: [slideId], expected_revision: revision,
       request_key: `preview-${slideId}-${revision}-${Date.now()}`,
     }, {silent: true});
-    saved = {jobId: job.job_id, revision};
+    const saved = {jobId: job.job_id};
     sessionStorage.setItem(key, JSON.stringify(saved));
+    return saved;
+  })();
+  ANNOTATION_PREVIEW.submissions.set(key, pending);
+  try { return await pending; } finally { ANNOTATION_PREVIEW.submissions.delete(key); }
+}
+
+function renderAnnotationPreviewProgress(request, job, url) {
+  const node = request.statusNode;
+  if (!node) return;
+  const stage = {prepare: '准备输入', reveal: '构建画面', target_check: '检查同步', ink: '生成笔迹'}[job.stage] || '等待准备';
+  if (!request.progressLabel) {
+    const label = request.progressLabel = document.createElement('span');
+    const cancel = request.stopButton = document.createElement('button');
+    cancel.type = 'button'; cancel.className = 'secondary compact-action-btn'; cancel.textContent = '停止预览准备';
+    node.replaceChildren(label, cancel);
   }
+  const update = (text, disabled) => {
+    if (request.progressLabel.textContent !== text) request.progressLabel.textContent = text;
+    request.stopButton.disabled = disabled;
+  };
+  request.stopButton.onclick = async () => {
+    if (!ownsAnnotationPreviewRequest(request) || request.cancelRequested) return;
+    request.cancelRequested = true;
+    update('正在停止预览准备… ', true);
+    try { await API.post(`${url}/cancel`, {}, {silent: true}); }
+    catch (error) {
+      if (!ownsAnnotationPreviewRequest(request)) return;
+      request.cancelRequested = false;
+      update('停止预览失败，可重试。 ', false);
+    }
+  };
+  update(request.cancelRequested ? '正在停止预览准备… ' : `${stage} ${job.progress || 0}% `, Boolean(request.cancelRequested));
+}
+
+async function waitAnnotationPreviewJob(request, revision, { deadlineMs = 360000 } = {}) {
+  const { projectId, slideId } = request;
+  const key = `annotation-preview:${projectId}:${slideId}:${revision}`;
+  const saved = await annotationPreviewJob(request, revision, key);
+  const url = `${annotationsApiBase(projectId)}/jobs/${encodeURIComponent(saved.jobId)}`;
+  const forget = () => {
+    if (annotationPreviewSavedJob(key)?.jobId === saved.jobId) sessionStorage.removeItem(key);
+  };
   const deadline = Date.now() + deadlineMs;
-  for (;;) {
+  while (ownsAnnotationPreviewRequest(request)) {
     let job;
     try {
-      job = await API.get(`${annotationsApiBase(projectId)}/jobs/${encodeURIComponent(saved.jobId)}`, {silent: true});
+      job = await API.get(url, {silent: true});
     } catch (error) {
-      if ([404, 409].includes(error.status)) sessionStorage.removeItem(key);
+      if (!ownsAnnotationPreviewRequest(request)) return null;
+      if ([404, 409].includes(error.status)) forget();
       throw error;
     }
-    if (ANNOTATIONS_WS.projectId !== projectId || ANNOTATIONS_WS.page.slide_id !== slideId) {
-      throw new Error('已切换页面，预览任务继续执行；回到原页可恢复查看。');
-    }
+    if (!ownsAnnotationPreviewRequest(request)) return null;
     if (job.status === 'succeeded') {
-      sessionStorage.removeItem(key);
+      forget();
       return job.result;
     }
     if (!['queued', 'running'].includes(job.status)) {
-      sessionStorage.removeItem(key);
-      const error = new Error(job.error || `预览任务${job.status}，可重新生成。`);
+      forget();
+      const error = new Error(job.error || (job.status === 'cancelled' ? '预览准备已停止，可重新更新。' : '预览未完成，可重新更新。'));
       error.body = {detail: job.error_detail};
       throw error;
     }
     if (Date.now() > deadline) {
-      sessionStorage.removeItem(key);
       throw new Error('预览准备超时（超过 6 分钟），请重试或先检查本页音频与图片。');
     }
-    const node = document.getElementById('annotation-job-status');
-    if (node) {
-      const stage = {prepare: '准备输入', reveal: '构建画面', target_check: '检查同步', ink: '生成笔迹'}[job.stage] || '等待准备';
-      node.style.display = 'inline-block'; node.textContent = `${stage} ${job.progress || 0}% `;
-      const cancel = document.createElement('button');
-      cancel.type = 'button'; cancel.className = 'secondary compact-action-btn'; cancel.textContent = '停止预览准备';
-      cancel.onclick = () => API.post(`${annotationsApiBase(projectId)}/jobs/${encodeURIComponent(saved.jobId)}/cancel`, {}, {silent: true})
-        .catch(error => showToast(error.message));
-      node.appendChild(cancel);
-    }
+    renderAnnotationPreviewProgress(request, job, url);
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
+  return null;
 }
 
 async function loadAnnotationPlayer() {
@@ -113,14 +170,14 @@ function annotationPrepareError(error) {
   return error.message || '预览准备失败';
 }
 
-async function prepareAnnotationPreview() {
+async function prepareAnnotationPreview(request) {
   await flushAnnotationsSave();
+  if (!ownsAnnotationPreviewRequest(request)) return null;
   if (annotationTriggerNeedsSelection()) throw new Error('请先关联讲稿或明确设置起笔时间。');
   if (ANNOTATIONS_WS.pendingOps.length || ANNOTATIONS_WS.failedOps.length || ANNOTATIONS_WS.conflict) {
     throw new Error('请先处理未保存的编辑。');
   }
-  const projectId = ANNOTATIONS_WS.projectId;
-  const slideId = ANNOTATIONS_WS.page.slide_id;
+  const { projectId, slideId, pageGeneration } = request;
   const revision = ANNOTATIONS_WS.page.revision;
   const editGeneration = ANNOTATIONS_WS.editGeneration || 0;
   // 服务端在任务成功后会复核输入新鲜度,输入变化即拒绝复用结果(409
@@ -129,22 +186,19 @@ async function prepareAnnotationPreview() {
   let result;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      result = await waitAnnotationPreviewJob(projectId, slideId, revision);
+      result = await waitAnnotationPreviewJob(request, revision);
       break;
     } catch (error) {
       const stale = error.status === 409 && error.body?.detail?.code === 'stale_preview';
-      if (!stale || attempt >= 1) throw error;
-      sessionStorage.removeItem(`annotation-preview:${projectId}:${slideId}`);
+      if (!stale || attempt >= 1 || !ownsAnnotationPreviewRequest(request)) throw error;
+      request.cancelRequested = false;
     }
   }
+  if (!result || !ownsAnnotationPreviewRequest(request)) return null;
   window.flushAnnotationEditorEdits?.();
-  if (editGeneration !== (ANNOTATIONS_WS.editGeneration || 0)
-      || projectId !== ANNOTATIONS_WS.projectId || slideId !== ANNOTATIONS_WS.page.slide_id
-      || revision !== ANNOTATIONS_WS.page.revision || ANNOTATIONS_WS.pendingOps.length) {
-    throw new Error('页面已经更新，请重新预览。');
-  }
-  ANNOTATION_PREVIEW.prepared = {projectId, slideId, revision, result};
-  return ANNOTATION_PREVIEW.prepared;
+  const prepared = {projectId, slideId, pageGeneration, revision, editGeneration, result};
+  if (!annotationPreviewSnapshotCurrent(prepared)) throw new Error('页面已经更新，请重新预览。');
+  return prepared;
 }
 
 function annotationPreviewItemLabel(item, index) {
@@ -165,22 +219,60 @@ function annotationPreviewItemLabel(item, index) {
   return `第 ${index + 1} 条${kind} · ${source} ${start.toFixed(2)}${range} 秒`;
 }
 
-async function showAnnotationSyncPreview() {
-  if (ANNOTATION_PREVIEW.busy) return;
-  ANNOTATION_PREVIEW.busy = true;
+function finishAnnotationPreviewRequest(request) {
+  if (ANNOTATION_PREVIEW.request !== request) return;
+  ANNOTATION_PREVIEW.request = null;
+  if (request.statusNode) {
+    request.statusNode.style.display = 'none';
+    request.statusNode.textContent = '';
+  }
+  const button = request.dialog?.querySelector('#annotation-video-refresh');
+  if (button) {
+    button.disabled = false;
+    button.textContent = ANNOTATION_PREVIEW_REFRESH;
+    if (request.focusOnRefresh && !request.dialog.contains(document.activeElement)) button.focus();
+    request.dialog.querySelector('.annotation-video-layout').inert = false;
+    request.dialog.querySelector('.annotation-video-transport').inert = false;
+    request.dialog.querySelector('#annotation-video-download').disabled =
+      !ANNOTATION_PREVIEW.prepared || !annotationPreviewSnapshotCurrent(ANNOTATION_PREVIEW.prepared);
+  }
+}
+
+async function showAnnotationSyncPreview(refreshDialog = null) {
+  if (ANNOTATION_PREVIEW.request || !ANNOTATIONS_WS.projectId || !ANNOTATIONS_WS.page.slide_id) return;
+  const request = {
+    projectId: ANNOTATIONS_WS.projectId, slideId: ANNOTATIONS_WS.page.slide_id,
+    pageGeneration: ANNOTATIONS_WS.pageGeneration, dialog: refreshDialog,
+    statusNode: refreshDialog?.querySelector('#annotation-video-job-status')
+      ?? document.getElementById('annotation-preview-status'),
+  };
+  ANNOTATION_PREVIEW.request = request;
   window.AnnotationTimeline?.pause();
+  if (request.statusNode) {
+    request.statusNode.style.display = 'inline-block';
+    request.statusNode.textContent = refreshDialog ? '正在保存并更新预览…' : '正在准备预览…';
+  }
+  if (refreshDialog) {
+    window.AnnotationPlayer?.pause();
+    request.focusOnRefresh = refreshDialog.querySelector('#annotation-video-refresh') === document.activeElement;
+    refreshDialog.querySelector('#annotation-video-change').textContent = '';
+    const button = refreshDialog.querySelector('#annotation-video-refresh');
+    button.disabled = true;
+    button.textContent = '更新中…';
+    refreshDialog.querySelector('#annotation-video-download').disabled = true;
+    refreshDialog.querySelector('.annotation-video-layout').inert = true;
+    refreshDialog.querySelector('.annotation-video-transport').inert = true;
+  }
   try {
-    // Flush may refresh the editing overlay and cancel an older player. Capture
-    // the generation only after that barrier, otherwise first-click preview
-    // is silently cancelled when a just-completed stroke is being saved.
-    await flushAnnotationsSave();
-    const generation = ++ANNOTATION_PREVIEW.generation;
-    const prepared = await prepareAnnotationPreview();
+    const prepared = await prepareAnnotationPreview(request);
+    if (!prepared || !ownsAnnotationPreviewRequest(request)) return;
     await loadAnnotationPlayer();
-    if (generation !== ANNOTATION_PREVIEW.generation) return;
+    if (!ownsAnnotationPreviewRequest(request)) return;
     const {projectId, slideId, result} = prepared;
-    const subtitleSettings = await API.get(`/api/projects/${projectId}/subtitle-settings`);
-    if (generation !== ANNOTATION_PREVIEW.generation) return;
+    const subtitleSettings = await API.get(`/api/projects/${projectId}/subtitle-settings`, {silent: true});
+    if (!ownsAnnotationPreviewRequest(request)) return;
+    window.flushAnnotationEditorEdits?.();
+    if (!annotationPreviewSnapshotCurrent(prepared)) throw new Error('页面已经更新，请重新预览。');
     const base = `${annotationsApiBase(projectId)}/slides/${encodeURIComponent(slideId)}`;
     const absolute = value => new URL(value, window.location.origin).href;
     const scene = JSON.parse(JSON.stringify(result.scene));
@@ -231,48 +323,67 @@ async function showAnnotationSyncPreview() {
             <output id="annotation-video-clock" aria-live="off"></output>
           </div>
           <div class="annotation-video-footer-actions">
-            <p id="annotation-video-change" role="status"></p>
-            <button type="button" id="annotation-video-refresh" class="primary">保存并更新预览</button>
+            <div class="annotation-video-feedback"><p id="annotation-video-change" role="status"></p>
+              <p id="annotation-video-job-status" role="status" style="display:none"></p></div>
+            <button type="button" id="annotation-video-refresh" class="primary">${ANNOTATION_PREVIEW_REFRESH}</button>
           </div>
         </footer>`;
-      dialog.querySelector('#annotation-video-close').onclick = () => dialog.close();
-      dialog.addEventListener('close', () => {
-        // 用户关闭对话框后,任何在途的准备/字幕请求都不得再把弹窗拉起来
-        // (幽灵弹窗):递增 generation 使后续 continuation 全部失效。
-        ++ANNOTATION_PREVIEW.generation;
-        clearInterval(ANNOTATION_PREVIEW.clockTimer);
-        window.AnnotationPlayer?.stop();
+      dialog.querySelector('#annotation-video-close').onclick = stopAnnotationSyncPreview;
+      dialog.addEventListener('cancel', event => {
+        event.preventDefault();
+        stopAnnotationSyncPreview();
       });
       document.body.appendChild(dialog);
     }
     dialog.querySelector('#annotation-video-download').onclick = async event => {
+      if (!annotationPreviewSnapshotCurrent(prepared)) {
+        dialog.querySelector('#annotation-video-change').textContent = '页面已经更新，请先保存并更新预览。';
+        return;
+      }
       const button = event.currentTarget;
       button.disabled = true; button.textContent = '正在导出 MP4…';
       try {
         const exported = await API.post(`${base}/export-preview`, {expected_revision: result.revision, subtitle_style: subtitleSettings.subtitle_style}, {timeoutMs: 660000});
         const link = document.createElement('a'); link.href = exported.url; link.download = `${slideId}_annotation_preview.mp4`; link.click();
       } catch (error) { showToast(`预览导出失败：${error.message}`); }
-      finally { button.disabled = false; button.textContent = '下载预览 MP4'; }
+      finally {
+        if (ANNOTATION_PREVIEW.prepared === prepared && !ANNOTATION_PREVIEW.request) {
+          button.disabled = !annotationPreviewSnapshotCurrent(prepared);
+          button.textContent = '下载预览 MP4';
+        }
+      }
     };
     const [width, height] = timeline.canvas;
     if (width > 0 && height > 0) dialog.style.setProperty('--annotation-preview-ratio', String(width / height));
-    window.AnnotationPlayer.mount(document.getElementById('annotation-player-root'), {
+    const playerScreen = dialog.querySelector('.annotation-video-screen')
+      ?? window.documentPictureInPicture?.window?.document.querySelector('.annotation-video-screen');
+    window.AnnotationPlayer.mount(playerScreen.querySelector('#annotation-player-root'), {
       subtitle_style: subtitleSettings.subtitle_style,
       slides: [{slide_id: slideId, start_sec: 0, duration_sec: timeline.slide_duration_sec,
         scene, audio_timeline: result.audio_timeline, animation_timeline: result.animation_timeline,
         audio_file: absolute(result.audio_url), annotation_timeline: timeline}],
     }, timeline.fps, timeline.slide_duration_sec, width, height);
-    dialog.querySelector('.shared-video-tools')?.remove();
-    window.attachVideoTools?.(dialog.querySelector('.annotation-video-screen'), {rate: n => window.AnnotationPlayer.rate(n), media: () => Array.from(dialog.querySelectorAll('audio,video'))});
+    // Document PiP reparents the host. When mounted there, retain the tools
+    // and the dropdown lifecycle already owned by the floating document.
+    if (playerScreen.ownerDocument === document) {
+      window.releasePptSelectMenus?.(playerScreen);
+      playerScreen.querySelector('.shared-video-tools')?.remove();
+      window.attachVideoTools?.(playerScreen, {
+        rate: n => window.AnnotationPlayer.rate(n),
+        media: () => Array.from(playerScreen.querySelectorAll('audio,video')),
+      });
+    }
     window.AnnotationTimeline?.pause();
     const select = dialog.querySelector('#annotation-video-item');
+    const activeId = refreshDialog ? select.value : ANNOTATIONS_WS.selectedAnnotationId;
     select.replaceChildren(...ANNOTATIONS_WS.page.items.filter(item => item.status?.content !== 'disabled').map((item, index) => {
       const option = document.createElement('option'); option.value = item.annotation_id;
       option.textContent = annotationPreviewItemLabel(item, index); return option;
     }));
-    const activeId = ANNOTATIONS_WS.selectedAnnotationId;
     select.value = [...select.options].some(option => option.value === activeId) ? activeId : (select.options[0]?.value || '');
-    const validContext = () => prepared.projectId === ANNOTATIONS_WS.projectId && prepared.slideId === ANNOTATIONS_WS.page.slide_id;
+    window.refreshPptSelectMenus?.();
+    const validContext = () => dialog.open && prepared.projectId === ANNOTATIONS_WS.projectId
+      && prepared.slideId === ANNOTATIONS_WS.page.slide_id && prepared.pageGeneration === ANNOTATIONS_WS.pageGeneration;
     const selected = () => ANNOTATIONS_WS.page.items.find(item => item.annotation_id === select.value);
     const seek = frame => {window.AnnotationPlayer.pause(); window.AnnotationPlayer.seek(Math.max(0, Math.min(Math.ceil(timeline.slide_duration_sec * timeline.fps) - 1, frame)));};
     dialog.querySelector('#annotation-video-prev').onclick = () => seek(window.AnnotationPlayer.frame() - 1);
@@ -287,16 +398,22 @@ async function showAnnotationSyncPreview() {
       window.AnnotationPlayer.pause();
       const audioTime = annotationVideoAudioTime(window.AnnotationPlayer.frame(), timeline.fps, result.audio_timeline, timeline.slide_duration_sec);
       if (audioTime === null) {showToast('请定位到语音开始之后、结束之前。'); return;}
-      if (window.setAnnotationVideoStart?.(select.value, audioTime)) dialog.querySelector('#annotation-video-change').textContent = '起笔时间已修改；当前播放的仍是旧预览，请点击“保存并更新预览”核对完整笔迹。';
+      if (window.setAnnotationVideoStart?.(select.value, audioTime)) {
+        dialog.querySelector('#annotation-video-change').textContent = ANNOTATION_PREVIEW_OLD;
+        dialog.querySelector('#annotation-video-download').disabled = true;
+        const option = select.selectedOptions[0];
+        if (option) option.textContent = annotationPreviewItemLabel(selected(), select.selectedIndex);
+        window.refreshPptSelectMenus?.();
+      }
     };
     for (const [id, mode] of [['region', 'region'], ['path', 'freehand']]) dialog.querySelector(`#annotation-video-${id}`).onclick = () => {
       if (!validContext() || !selected()) return;
       ANNOTATIONS_WS.selectedAnnotationId = select.value;
-      dialog.close(); renderAnnotationItemEditor(); beginAnnotationRepair(mode);
+      stopAnnotationSyncPreview(); renderAnnotationItemEditor(); beginAnnotationRepair(mode);
     };
-    dialog.querySelector('#annotation-video-refresh').onclick = async () => {
+    dialog.querySelector('#annotation-video-refresh').onclick = () => {
       if (!validContext()) return;
-      dialog.close(); await showAnnotationSyncPreview();
+      return showAnnotationSyncPreview(dialog);
     };
     clearInterval(ANNOTATION_PREVIEW.clockTimer);
     ANNOTATION_PREVIEW.clockTimer = setInterval(() => {
@@ -306,21 +423,30 @@ async function showAnnotationSyncPreview() {
       const audioLabel = t === null ? (pageTime < Number(result.audio_timeline.audio_start_sec || 0) ? '语音未开始' : '语音已结束') : `语音 ${t.toFixed(3)} 秒`;
       dialog.querySelector('#annotation-video-clock').textContent = `视频 ${pageTime.toFixed(3)} 秒 · ${audioLabel}`;
     }, 100);
+    ANNOTATION_PREVIEW.prepared = prepared;
+    const download = dialog.querySelector('#annotation-video-download');
+    download.disabled = false;
+    download.textContent = '下载预览 MP4';
+    dialog.querySelector('#annotation-video-change').textContent = refreshDialog ? '预览已更新。' : '';
     if (!dialog.open) dialog.showModal();
   } catch (error) {
-    showToast(annotationPrepareError(error));
+    if (!ownsAnnotationPreviewRequest(request)) return;
+    const message = annotationPrepareError(error);
+    if (refreshDialog?.open) refreshDialog.querySelector('#annotation-video-change').textContent = `更新预览失败：${message}`;
+    else showToast(message);
   } finally {
-    ANNOTATION_PREVIEW.busy = false;
-    const node = document.getElementById('annotation-job-status');
-    // 同时清空文本:隐藏但残留"构建画面 10%"会在后续观察中被误读为仍在进行。
-    if (node) { node.style.display = 'none'; node.textContent = ''; }
+    finishAnnotationPreviewRequest(request);
   }
 }
 
 function stopAnnotationSyncPreview() {
-  ++ANNOTATION_PREVIEW.generation;
+  if (ANNOTATION_PREVIEW.request) finishAnnotationPreviewRequest(ANNOTATION_PREVIEW.request);
+  clearInterval(ANNOTATION_PREVIEW.clockTimer);
   window.AnnotationPlayer?.stop();
-  document.getElementById('annotation-sync-preview')?.close();
+  const dialog = document.getElementById('annotation-sync-preview');
+  if (dialog?.open) dialog.close();
+  const pip = window.documentPictureInPicture?.window;
+  if (pip?.document.querySelector('#annotation-player-root')) pip.close();
 }
 
 window.showAnnotationSyncPreview = showAnnotationSyncPreview;

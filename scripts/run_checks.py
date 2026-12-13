@@ -26,6 +26,7 @@ QUICK_JAVASCRIPT_CHECKS = {
     "test_subtitle_paging.js", "test_annotation_workspace.js",
     "test_annotation_save_flow.js", "test_annotation_edit_recovery.js",
     "test_annotation_job_progress.js", "test_annotation_playback.js",
+    "test_annotation_video_calibration.js",
     "test_narration_project_scope.js", "test_transport_contract.js",
     "test_middle_mask_workflow.js", "test_output_project_scope.js",
     "test_image_revision_ui.js", "test_storyboard_revision_ui.js", "test_article_draft_ui.js",

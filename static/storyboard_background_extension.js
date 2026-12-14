@@ -111,7 +111,7 @@
             <section id="storyboard-bg-solid-panel" class="storyboard-bg-section storyboard-bg-mode-panel">
               <h4 class="storyboard-bg-section-title">2. 设置背景颜色</h4>
               <label class="storyboard-bg-hex-label" for="storyboard-bg-color-text">颜色值（HEX）</label>
-              <div class="storyboard-bg-hex"><span>#</span><input id="storyboard-bg-color-text" type="text" maxlength="6" value="FFFFFF" inputmode="text"><input id="storyboard-bg-color" type="color" value="#FFFFFF" aria-label="选择背景颜色"></div>
+              <div class="storyboard-bg-hex"><span>#</span><input id="storyboard-bg-color-text" type="text" maxlength="7" value="FFFFFF" inputmode="text"><input id="storyboard-bg-color" type="color" value="#FFFFFF" aria-label="选择背景颜色"></div>
               <p class="storyboard-bg-help">请输入 6 位 HEX 颜色值，例如 #7B61FF</p>
             </section>
             <div id="storyboard-bg-image-panel" class="storyboard-bg-mode-panel">
@@ -159,6 +159,7 @@
     }));
     modal.querySelector('#storyboard-bg-color-text').addEventListener('input', syncColorFromText);
     modal.querySelector('#storyboard-bg-color').addEventListener('input', event => {
+      clearFieldError(modal.querySelector('#storyboard-bg-color-text'));
       modal.querySelector('#storyboard-bg-color-text').value = event.target.value.slice(1).toUpperCase();
       renderPreview();
     });
@@ -186,6 +187,7 @@
   function syncColorFromText() {
     const modal = ensureModal();
     const text = modal.querySelector('#storyboard-bg-color-text');
+    clearFieldError(text);
     text.value = text.value.replace(/[^0-9a-f]/gi, '').slice(0, 6).toUpperCase();
     if (text.value.length === 6) modal.querySelector('#storyboard-bg-color').value = `#${text.value}`;
     renderPreview();
@@ -208,9 +210,13 @@
     const modal = ensureModal();
     const file = modal.querySelector('#storyboard-bg-file').files?.[0];
     if (!file) return;
-    if (file.size > 12 * 1024 * 1024) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024) {
+      if (modal.dataset.previewObjectUrl) URL.revokeObjectURL(modal.dataset.previewObjectUrl);
+      modal.dataset.previewObjectUrl = '';
+      modal.querySelector('#storyboard-bg-file-name').textContent = modal.dataset.imageUrl ? '已上传背景图片' : '未选择任何文件';
+      renderPreview();
       modal.querySelector('#storyboard-bg-file').value = '';
-      return toast('背景图片不能超过 12MB。', 4500);
+      return toast('请选择不超过 12 MB 的 JPG、PNG 或 WEBP 图片。', 4500);
     }
     if (modal.dataset.previewObjectUrl) URL.revokeObjectURL(modal.dataset.previewObjectUrl);
     modal.dataset.previewObjectUrl = URL.createObjectURL(file);
@@ -249,13 +255,23 @@
     if (!projectId) return toast('请先打开项目。');
     const modal = ensureModal();
     modal.dataset.projectId = String(projectId);
+    modal.querySelector('#storyboard-bg-image-panel .storyboard-bg-help').textContent =
+      `支持 JPG / PNG / WEBP，建议尺寸 ${canvasSizeLabel()}，大小不超过 12MB`;
+    modal.querySelector('#storyboard-bg-dropzone small').textContent = `始终以 ${canvasAspectLabel()} 画面预览`;
+    modal.querySelector('.storyboard-bg-preview-meta').textContent = `${canvasAspectLabel()} 预览`;
     if (modal.dataset.previewObjectUrl) URL.revokeObjectURL(modal.dataset.previewObjectUrl);
     modal.dataset.previewObjectUrl = '';
-    modal.style.display = 'flex';
+    const session = beginEarlyDialog(modal, '.storyboard-bg-body', '#btn-storyboard-bg-save', openModal);
+    const save = modal.querySelector('#btn-storyboard-bg-save');
+    save.textContent = '保存设置';
+    clearFieldError(modal.querySelector('#storyboard-bg-color-text'));
+    modal.querySelector('#storyboard-bg-file').value = '';
     try {
       const result = await apiGet(`/api/projects/${encodeURIComponent(projectId)}/storyboard-background`);
       if (String(activeProjectId()) !== String(projectId) || modal.dataset.projectId !== String(projectId)) return;
-      const background = result.background || {};
+      if (!session.current()) return;
+      if (!result.background) return session.failed();
+      const background = result.background;
       modal.dataset.imageUrl = background.image_url || '';
       modal.querySelector('#storyboard-bg-fit').value = background.image_fit || 'cover';
       const color = String(background.solid_color || '#FFFFFF').toUpperCase();
@@ -265,8 +281,9 @@
       modal.querySelector('#storyboard-bg-file-name').textContent = background.image_exists ? '已上传背景图片' : '未选择任何文件';
       setMode(background.mode || (background.image_exists ? 'image' : 'solid'));
       renderPreview(background);
+      session.ready();
     } catch (error) {
-      toast(`背景设置加载失败：${error.message}`, 6000);
+      session.failed();
     }
   }
 
@@ -278,12 +295,18 @@
       modal.style.display = 'none';
       return toast('项目已切换，请重新打开背景设置。');
     }
+    const session = editableEarlyDialog(modal);
+    if (!session) return;
     const button = modal.querySelector('#btn-storyboard-bg-save');
     const mode = modal.dataset.mode || 'solid';
     const file = modal.querySelector('#storyboard-bg-file').files?.[0];
     if (mode === 'image' && !file && !modal.dataset.imageUrl) return toast('请先上传一张背景图片。', 4500);
+    const hex = modal.querySelector('#storyboard-bg-color-text');
+    if (mode === 'solid' && !/^[A-F0-9]{6}$/i.test(hex.value)) {
+      return showFieldError(hex, '请输入完整的 6 位颜色值，例如 7B61FF。');
+    }
     const payload = { mode, solid_color: normalizedColor(), image_fit: modal.querySelector('#storyboard-bg-fit').value || 'cover' };
-    button.disabled = true;
+    session.busy(true);
     button.textContent = '保存中...';
     try {
       // First persist the requested fit so the upload endpoint renders the new file correctly.
@@ -294,16 +317,17 @@
         await apiPostForm(`/api/projects/${encodeURIComponent(projectId)}/storyboard-background/image`, form);
       }
       const result = await apiPut(`/api/projects/${encodeURIComponent(projectId)}/storyboard-background`, payload);
+      if (!session.current()) return;
       if (modal.dataset.previewObjectUrl) URL.revokeObjectURL(modal.dataset.previewObjectUrl);
       modal.dataset.previewObjectUrl = '';
       modal.dataset.imageUrl = result.background?.image_url || modal.dataset.imageUrl || '';
       modal.style.display = 'none';
       toast('最终视频背景已保存。', 3500);
     } catch (error) {
-      toast(`最终视频背景保存失败：${error.message}`, 7000);
+      if (session.current()) toast(`最终视频背景保存失败：${error.message}`, 7000);
     } finally {
-      button.disabled = false;
-      button.textContent = '保存设置';
+      session.busy(false);
+      if (session.current()) button.textContent = '保存设置';
     }
   }
 

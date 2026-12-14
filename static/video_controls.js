@@ -64,19 +64,58 @@
         </select>
       </label>
       <button type="button">全屏</button><button type="button">画中画</button>`;
+    const feedback = document.createElement('span');
+    feedback.className = 'player-tool-feedback';
+    feedback.setAttribute('role', 'status');
+    feedback.hidden = true;
+    tools.append(feedback);
+    const notice = text => {
+      feedback.textContent = text || '';
+      feedback.hidden = !text;
+    };
     const selects=tools.querySelectorAll('select');
     selects[0].onchange=()=>adapter.rate(Number(selects[0].value));
-    selects[1].onchange=()=>amplify(adapter.media(),Number(selects[1].value)).catch(e=>showToast('音量增强不可用：'+e.message));
+    selects[1].onchange=()=> {
+      notice('');
+      amplify(adapter.media(),Number(selects[1].value)).catch(() => notice('音量增强不可用，请检查浏览器的音频权限。'));
+    };
     const buttons=tools.querySelectorAll('button');
-    buttons[0].onclick=()=>host.requestFullscreen().catch(e=>showToast(e.message));
+    const syncFullscreen = () => {
+      const current = host.ownerDocument;
+      const active = current.fullscreenElement === host;
+      buttons[0].textContent = active ? '退出全屏' : '全屏';
+      buttons[0].disabled = !active && (!current.fullscreenEnabled || !host.requestFullscreen);
+      buttons[0].title = buttons[0].disabled ? '当前浏览器不支持全屏' : '';
+    };
+    host.onfullscreenchange = syncFullscreen;
+    syncFullscreen();
+    buttons[0].onclick = async () => {
+      notice('');
+      const current = host.ownerDocument;
+      try {
+        if (current.fullscreenElement === host) await current.exitFullscreen();
+        else await host.requestFullscreen();
+      } catch {
+        notice('全屏切换失败，请检查浏览器权限。');
+      }
+    };
+    if (!window.documentPictureInPicture && (!document.pictureInPictureEnabled || host.querySelector('#annotation-player-root'))) {
+      buttons[1].disabled = true;
+      buttons[1].title = '当前浏览器不支持此预览的画中画';
+    }
     buttons[1].onclick=async()=>{
       try{
+        notice('');
         const video=adapter.media().find(n=>n.tagName==='VIDEO');
-        if(video&&document.pictureInPictureEnabled){await video.requestPictureInPicture();return;}
-        if(!window.documentPictureInPicture){showToast('当前浏览器不支持此预览的画中画');return;}
+        if(video&&document.pictureInPictureEnabled){
+          if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
+          else await video.requestPictureInPicture();
+          return;
+        }
+        if(!window.documentPictureInPicture){notice('当前浏览器不支持此预览的画中画');return;}
         const pip=await window.documentPictureInPicture.requestWindow({width:800,height:500});
         await movePlayerToPip(host, pip);
-      }catch(e){showToast('画中画不可用：'+e.message);}
+      }catch(e){notice('画中画不可用，请检查浏览器权限。');}
     };
     if(adapter.download){const link=document.createElement('a');link.textContent='下载视频';link.href=adapter.download;link.download='video.mp4';tools.append(link);}
     host.append(tools);

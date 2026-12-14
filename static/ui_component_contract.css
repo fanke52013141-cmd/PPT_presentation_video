@@ -246,3 +246,161 @@ html body .modal-overlay :is(.config-editor-scroll, .creation-config-editor-scro
     resize: none;
   }
 }
+
+html body .ppt-select-menu-popover .ppt-select-menu-empty {
+  padding: 9px 12px;
+  color: var(--sb-muted, #6b6860);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* Prompt help is one overlay reused by the article, storyboard, image,
+   styling, Mask and narration settings. Only the example body scrolls. */
+html body #modal-prompt-io-help > .prompt-io-help-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 24px)) !important;
+  max-block-size: min(88dvh, calc(100dvh - 48px)) !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+html body #modal-prompt-io-help .prompt-io-help-header {
+  position: relative;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  align-items: start;
+  flex: 0 0 auto;
+  gap: 12px;
+  padding: 16px 24px !important;
+  border-bottom: 1px solid var(--sb-line, #e8e7e0);
+  background: #fff;
+}
+html body #modal-prompt-io-help .prompt-io-help-header h3 {
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+html body #modal-prompt-io-help #btn-prompt-io-help-close {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  line-height: 1;
+}
+html body #modal-prompt-io-help .prompt-io-help-grid {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html body #modal-prompt-io-help .prompt-io-help-grid section {
+  border-color: var(--sb-line, #e8e7e0);
+  background: var(--sb-surface-container, #fdfbf3);
+}
+html body #modal-prompt-io-help .prompt-io-help-grid :is(h4, pre) {
+  color: var(--sb-ink, #1e1e1c);
+}
+html body #modal-prompt-io-help .prompt-io-help-grid pre {
+  overflow: visible;
+  border-color: var(--sb-line, #e8e7e0);
+}
+@media (max-width: 520px) {
+  html body #modal-prompt-io-help .prompt-io-help-header,
+  html body #modal-prompt-io-help .prompt-io-help-grid {
+    padding: 12px 16px !important;
+  }
+}
+
+/* At narrow widths the desktop rail stays too tall after the shell stacks.
+   Use the compact numbered rail consistently, including output and presenter. */
+@media (max-width: 620px) {
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace {
+    flex-direction: column;
+  }
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace > .sidebar {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto;
+    max-height: none !important;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 4px 8px !important;
+    align-content: center;
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--sb-line, #e8e7e0) !important;
+  }
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace > .sidebar .step-state-legend,
+  html body.workspace-open:not(.step5-fullscreen-mode) #project-activity-status:empty { display: none !important; }
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace > .sidebar .stepper {
+    display: flex !important;
+    flex-flow: row nowrap !important;
+    gap: 2px !important;
+    min-width: 0;
+    max-height: none !important;
+    margin: 0 !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    scrollbar-width: thin;
+  }
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace > .sidebar .step-item {
+    position: relative;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex: 0 0 30px;
+    min-width: 30px;
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 !important;
+    gap: 0 !important;
+  }
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace > .sidebar .step-num {
+    position: static !important;
+    margin: 0 !important;
+  }
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace > .sidebar .step-item
+    :is(.step-label,.step-complete,.step-running-tag),
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace > .sidebar .step-item::after { display: none !important; }
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace > .sidebar .step-item[data-state="completed"] .step-complete {
+    display: grid !important;
+    place-items: center;
+    position: absolute !important;
+    inset: auto 0 0 auto !important;
+    width: 11px !important;
+    height: 11px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: white !important;
+    background: #2f7a4d !important;
+    font-size: 8px !important;
+    line-height: 1 !important;
+  }
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace > .sidebar .one-click-sidebar-entry { padding: 0 !important; }
+  html body.workspace-open:not(.step5-fullscreen-mode) #app-viewport > #page-workspace #btn-one-click-generate {
+    height: 32px !important;
+    min-height: 32px !important;
+    padding-inline: 8px !important;
+    font-size: 11px !important;
+    white-space: nowrap;
+  }
+  html body.workspace-open:not(.step5-fullscreen-mode) #project-activity-status {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+}
+
+/* Keep transient errors below the navigation on narrow windows. The notice
+   remains clickable for copying details; do not place it over header actions. */
+@media (max-width: 620px) {
+  html body #toast-container {
+    top: auto !important;
+    bottom: max(12px, env(safe-area-inset-bottom)) !important;
+  }
+}

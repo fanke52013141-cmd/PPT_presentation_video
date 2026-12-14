@@ -27,7 +27,8 @@
   ];
 
   let ipManifest = null;
-  let ipConfigSaving = false;
+  const panel = () => document.getElementById("modal-ip-character");
+  const cardCount = () => panel().querySelectorAll(".ip-character-card").length;
 
   function invalidateImagePrompts() {
     window.invalidateStep3PromptCache?.();
@@ -76,17 +77,17 @@
       return;
     }
     container.innerHTML = '<div class="ip-character-slide-empty">正在加载页面列表...</div>';
+    const session = earlyDialogSessions.get(panel());
     API.get("/api/projects/" + pid + "/steps/2/result").then(function (res) {
+      if (!session?.current()) return;
       var fetched = (res && res.contract && res.contract.slides) || [];
-      try {
-        if (typeof state !== "undefined" && state) state.slides = fetched;
-      } catch (e) {}
       if (fetched.length) {
         _drawSlideChecklist(container, fetched, selectedIds || []);
       } else {
         container.innerHTML = '<div class="ip-character-slide-empty">暂无可用页面，请先完成第二步"分镜规划"。</div>';
       }
     }).catch(function () {
+      if (!session?.current()) return;
       container.innerHTML = '<div class="ip-character-slide-empty">页面列表加载失败，请稍后重试。</div>';
     });
   }
@@ -119,7 +120,6 @@
       scroll.before(header);
       document.getElementById('btn-ip-character-save-config')?.before(document.getElementById('ip-character-btn-add'));
     }
-    modal.style.display = "flex";
     loadConfig();
   }
 
@@ -134,14 +134,21 @@
       showToast("请先选择一个项目");
       return;
     }
+    const modal = panel();
+    const session = beginEarlyDialog(modal, ".config-editor-scroll",
+      "#btn-ip-character-save-config, #ip-character-btn-add", loadConfig);
+    ipManifest = null;
+    modal.querySelector(".ip-character-template-block").open = false;
     try {
       const res = await API.get("/api/projects/" + projectId + "/ip-characters");
-      ipManifest = res.data || {};
+      if (!session.current()) return;
+      if (!res.data) return session.failed();
+      ipManifest = res.data;
       renderConfig();
-    } catch (e) {
-      console.error("[IPCharacter] load failed:", e);
-      ipManifest = { enabled: false, page_scope: "all", selected_slide_ids: [], characters: [], positions: FALLBACK_POSITIONS };
-      renderConfig();
+      session.ready();
+      updateAddButtonState();
+    } catch {
+      session.failed();
     }
   }
 
@@ -150,7 +157,6 @@
     const enabledCheckbox = document.getElementById("ip-character-enabled");
     const scopeSelect = document.getElementById("ip-character-page-scope");
     const selectedRow = document.getElementById("ip-character-selected-row");
-    const selectedInput = document.getElementById("ip-character-selected-ids");
 
     if (enabledCheckbox) enabledCheckbox.checked = !!ipManifest.enabled;
     if (scopeSelect) scopeSelect.value = ipManifest.page_scope || "all";
@@ -167,9 +173,9 @@
   function updateAddButtonState() {
     const addBtn = document.getElementById("ip-character-btn-add");
     if (!addBtn) return;
-    const count = (ipManifest && ipManifest.characters ? ipManifest.characters.length : 0);
+    const count = cardCount();
     addBtn.disabled = count >= MAX_CHARACTERS;
-    addBtn.style.opacity = count >= MAX_CHARACTERS ? "0.5" : "1";
+    addBtn.title = addBtn.disabled ? "最多添加 2 个角色；删除一个后可继续添加。" : "";
   }
 
   function renderCharacterList() {
@@ -207,7 +213,7 @@
       '<div class="ip-character-fields">' +
       '<label class="storyboard-config-field">' +
       "<span>名称</span>" +
-      '<input type="text" class="ip-character-input ip-char-name" value="' + escHtml(char.name || "") + '" placeholder="角色名称">' +
+      '<input type="text" maxlength="100" class="ip-character-input ip-char-name" value="' + escHtml(char.name || "") + '" placeholder="角色名称">' +
       "</label>" +
       '<label class="storyboard-config-field">' +
       "<span>位置预设</span>" +
@@ -231,15 +237,17 @@
     document.querySelectorAll(".ip-character-btn-delete").forEach(function (btn) {
       btn.onclick = async function () {
         const id = btn.getAttribute("data-id");
+        const session = editableEarlyDialog(panel());
+        if (!session) return;
         if (!await window.confirmAction('删除 IP 形象', '确定删除该 IP 形象角色？关联的参考图也会一并移除，删除后无法恢复。', { danger: true })) return;
-        await deleteCharacter(id);
+        if (session.current()) await deleteCharacter(id, session);
       };
     });
 
     document.querySelectorAll(".ip-character-btn-save").forEach(function (btn) {
       btn.onclick = async function () {
         const card = btn.closest(".ip-character-card");
-        if (card) await saveCharacter(card);
+        if (card) await saveConfig(card);
       };
     });
 
@@ -248,9 +256,10 @@
         const card = input.closest(".ip-character-card");
         if (!card || !input.files[0]) return;
         const preview = card.querySelector(".ip-character-preview");
+        const file = input.files[0];
         const reader = new FileReader();
         reader.onload = function (e) {
-          preview.innerHTML = '<img src="' + e.target.result + '" class="ip-character-img">';
+          if (file === input.files[0]) preview.innerHTML = '<img src="' + e.target.result + '" alt="角色参考图预览" class="ip-character-img">';
         };
         reader.readAsDataURL(input.files[0]);
       };
@@ -258,138 +267,96 @@
 
   }
 
-  async function saveCharacter(card) {
-    const projectId = getProjectId();
-    if (!projectId) {
-      showToast("请先选择一个项目");
-      return;
-    }
-    const id = card.getAttribute("data-id") || "";
-    const name = (card.querySelector(".ip-char-name") || {}).value;
-    const positionSelect = card.querySelector(".ip-char-position");
-    const position = positionSelect ? positionSelect.value || null : null;
-    const fileInput = card.querySelector(".ip-char-file");
-    const file = fileInput && fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
-
-    if (!name || !name.trim()) {
-      showToast("请填写角色名称");
-      return;
-    }
-
-    const payload = { name: name.trim(), position: position };
-    if (id && !id.startsWith("new_")) payload.id = id;
-
-    const formData = new FormData();
-    formData.append("data", JSON.stringify(payload));
-    if (file) formData.append("file", file);
-
-    try {
-      const res = await API.post("/api/projects/" + projectId + "/ip-characters", formData);
-      if (getProjectId() !== projectId) return;
-      ipManifest = res.data || ipManifest;
-      renderConfig();
-      invalidateImagePrompts();
-      showToast("IP 形象角色已保存");
-    } catch (e) {
-      console.error("[IPCharacter] save failed:", e);
-    }
+  function removeCard(id) {
+    const card = panel().querySelector('.ip-character-card[data-id="' + CSS.escape(id) + '"]');
+    card?.remove();
+    if (!cardCount()) renderCharacterList();
   }
 
-  async function deleteCharacter(id) {
+  async function deleteCharacter(id, session) {
     if (!id || id.startsWith("new_")) {
-      // Local-only card: just remove from DOM
-      const card = document.querySelector('.ip-character-card[data-id="' + id + '"]');
-      if (card) card.remove();
-      if (document.querySelectorAll(".ip-character-card").length === 0) {
-        document.getElementById("ip-character-list").innerHTML =
-          '<div class="ip-character-empty">暂无 IP 形象角色，点击下方"+ 添加角色"按钮创建。</div>';
-      }
+      removeCard(id);
       updateAddButtonState();
       return;
     }
     const projectId = getProjectId();
-    if (!projectId) return;
+    session.busy(true);
     try {
-      const res = await API.delete("/api/projects/" + projectId + "/ip-characters/" + id);
-      if (getProjectId() !== projectId) return;
+      const res = await API.delete("/api/projects/" + projectId + "/ip-characters/" + encodeURIComponent(id));
+      if (!session.current()) return;
       ipManifest = res.data || ipManifest;
-      renderConfig();
+      removeCard(id);
       invalidateImagePrompts();
       showToast("IP 形象角色已删除");
-    } catch (e) {
-      console.error("[IPCharacter] delete failed:", e);
+    } catch {
+      // Shared API error; keep all cards and their draft inputs.
+    } finally {
+      session.busy(false);
+      if (session.current()) updateAddButtonState();
     }
   }
 
-  // 批量保存当前所有已填名称的角色卡片（含新添加/修改的），
-  // 保证用户直接点"保存设置"时角色不会因为重渲染而丢失。
-  async function saveAllPendingCharacters(projectId) {
-    const cards = document.querySelectorAll(".ip-character-card");
-    let savedCount = 0;
-    let skippedEmpty = 0;
-    const failed = [];
-    for (const card of cards) {
-      if (getProjectId() !== projectId) return { savedCount, failed, aborted: true };
-      const nameInput = card.querySelector(".ip-char-name");
-      const name = ((nameInput && nameInput.value) || "").trim();
-      if (!name) {
-        skippedEmpty++;
-        continue;
-      }
-      const id = card.getAttribute("data-id") || "";
-      const positionSelect = card.querySelector(".ip-char-position");
-      const position = positionSelect ? positionSelect.value || null : null;
-      const fileInput = card.querySelector(".ip-char-file");
-      const file = fileInput && fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
-
-      // Stable IDs make re-submission safe even if a response to a new card was lost.
-      const payload = { name, position, id: id.startsWith("new_") ? id.slice(4) : id };
-
-      const formData = new FormData();
-      formData.append("data", JSON.stringify(payload));
-      if (file) formData.append("file", file);
-      try {
-        const res = await API.post("/api/projects/" + projectId + "/ip-characters", formData);
-        if (getProjectId() !== projectId) return { savedCount, failed, aborted: true };
-        ipManifest = res.data || ipManifest;
-        card.setAttribute("data-id", payload.id);
-        const deleteButton = card.querySelector(".ip-character-btn-delete");
-        if (deleteButton) deleteButton.setAttribute("data-id", payload.id);
-        if (fileInput) fileInput.value = "";
-        savedCount++;
-      } catch (e) {
-        failed.push(name);
-      }
-    }
-    if (skippedEmpty > 0) {
-      showToast("有 " + skippedEmpty + " 个角色未填写名称，已跳过保存");
-    }
-    return { savedCount, failed, aborted: false };
-  }
-
-  async function saveConfig() {
+  // Saving one character must not redraw its siblings or discard global edits.
+  async function saveConfig(singleCard = null) {
+    const session = editableEarlyDialog(panel());
+    if (!session) return;
     const projectId = getProjectId();
-    if (!projectId) {
-      showToast("请先选择一个项目");
-      return;
-    }
-    if (ipConfigSaving) return;
-    ipConfigSaving = true;
-    try {
-      const result = await saveAllPendingCharacters(projectId);
-      if (result.aborted || getProjectId() !== projectId) return;
-      if (result.savedCount) invalidateImagePrompts();
-      if (result.failed.length) {
-        showToast(`以下角色未保存：${result.failed.join('、')}。全局设置未修改，可修正后重试。`);
+    const cards = singleCard ? [singleCard] : [...panel().querySelectorAll(".ip-character-card")];
+    const empty = cards.map(card => card.querySelector(".ip-char-name")).find(input => !input.value.trim());
+    if (empty) return showFieldError(empty, "请填写角色名称，或删除这个空白角色。");
+    if (!singleCard && panel().querySelector("#ip-character-enabled").checked) {
+      if (!cards.length) {
+        showToast("请先添加一个角色，或关闭 IP 形象融入。");
+        panel().querySelector("#ip-character-btn-add").focus();
         return;
       }
-      await saveGlobalIpConfig(projectId);
+      if (panel().querySelector("#ip-character-page-scope").value === "selected"
+          && !panel().querySelector(".ip-character-slide-check:checked")) {
+        showToast("请选择至少一个使用 IP 形象的页面。");
+        panel().querySelector(".ip-character-slide-check")?.focus();
+        return;
+      }
+    }
+    const failed = [];
+    session.busy(true);
+    try {
+      for (const card of cards) {
+        if (!session.current()) return;
+        const name = card.querySelector(".ip-char-name").value.trim();
+        // A stable ID prevents duplicate characters on a retry.
+        const id = card.dataset.id.replace(/^new_/, "");
+        const position = card.querySelector(".ip-char-position").value || null;
+        const fileInput = card.querySelector(".ip-char-file");
+        const formData = new FormData();
+        formData.append("data", JSON.stringify({ name, position, id }));
+        if (fileInput.files[0]) formData.append("file", fileInput.files[0]);
+        try {
+          const res = await API.post("/api/projects/" + projectId + "/ip-characters", formData);
+          if (!session.current()) return;
+          ipManifest = res.data || ipManifest;
+          card.dataset.id = id;
+          card.querySelector(".ip-character-card-header strong").textContent = name;
+          card.querySelectorAll("[data-id]").forEach(button => { button.dataset.id = id; });
+          fileInput.value = "";
+        } catch {
+          failed.push(name);
+        }
+      }
+      if (!session.current()) return;
+      if (cards.length > failed.length) invalidateImagePrompts();
+      if (failed.length) {
+        showToast(`以下角色未保存：${failed.join('、')}。全局设置未修改，可修正后重试。`);
+        return;
+      }
+      if (singleCard) showToast("IP 形象角色已保存");
+      else await saveGlobalIpConfig(projectId, session);
     } finally {
-      ipConfigSaving = false;
+      session.busy(false);
+      if (session.current()) updateAddButtonState();
     }
   }
 
-  async function saveGlobalIpConfig(projectId) {
+  async function saveGlobalIpConfig(projectId, session) {
     const enabledCheckbox = document.getElementById("ip-character-enabled");
     const scopeSelect = document.getElementById("ip-character-page-scope");
     const enabled = enabledCheckbox ? enabledCheckbox.checked : false;
@@ -407,7 +374,7 @@
         selected_slide_ids: selected_slide_ids,
         prompt_template: prompt_template,
       });
-      if (getProjectId() !== projectId) return;
+      if (!session.current()) return;
       ipManifest = res.data || ipManifest;
       renderConfig();
       invalidateImagePrompts();
@@ -420,19 +387,19 @@
   function addNewCharacter() {
     const container = document.getElementById("ip-character-list");
     if (!container) return;
-    const characters = (ipManifest && ipManifest.characters) || [];
-    if (characters.length >= MAX_CHARACTERS) {
+    if (cardCount() >= MAX_CHARACTERS) {
       showToast("最多支持 " + MAX_CHARACTERS + " 个 IP 形象角色");
       return;
     }
     const empty = container.querySelector(".ip-character-empty");
     if (empty) empty.remove();
 
-    const tempId = "new_" + Date.now();
+    const tempId = "new_" + Array.from(crypto.getRandomValues(new Uint32Array(3))).join("_");
     const blankChar = { id: tempId, name: "", description: "", position: null, image_url: null };
     container.insertAdjacentHTML("beforeend", renderCharacterCard(blankChar));
     bindCardEvents();
     updateAddButtonState();
+    container.lastElementChild.querySelector(".ip-char-name").focus();
   }
 
   function resetPromptTemplate() {
@@ -452,7 +419,10 @@
       if (!selectedRow) return;
       if (scopeSelect.value === "selected") {
         selectedRow.style.display = "";
-        renderSlideChecklist((ipManifest && ipManifest.selected_slide_ids) || []);
+        // Preserve draft selections when the scope changes back and forth.
+        if (!selectedRow.querySelector(".ip-character-slide-check")) {
+          renderSlideChecklist((ipManifest && ipManifest.selected_slide_ids) || []);
+        }
       } else {
         selectedRow.style.display = "none";
       }
@@ -468,7 +438,7 @@
 
     if (btnOpen) btnOpen.addEventListener("click", openModal);
     if (btnCancel) btnCancel.addEventListener("click", closeModal);
-    if (btnSaveConfig) btnSaveConfig.addEventListener("click", saveConfig);
+    if (btnSaveConfig) btnSaveConfig.addEventListener("click", () => saveConfig());
     if (btnAdd) btnAdd.addEventListener("click", addNewCharacter);
     if (btnResetTemplate) btnResetTemplate.addEventListener("click", resetPromptTemplate);
 

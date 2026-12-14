@@ -692,16 +692,6 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-auto-actions
   /* Do not alter any other step's shell or its legacy breakpoints. */
   html:has(> body.workspace-open #step-panel-10[style*="display: block"]),
   html body.workspace-open:has(#step-panel-10[style*="display: block"]) { min-width: 0; }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar {
-    flex-basis: 172px !important;
-    width: 172px !important;
-    min-width: 172px !important;
-    padding: 10px !important;
-  }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-state-legend {
-    gap: 5px !important;
-    margin-bottom: 8px !important;
-  }
   html body.workspace-open #workspace-main #step-panel-10 .annotation-columns {
     grid-template-columns: minmax(0, 1fr) !important;
   }
@@ -748,50 +738,6 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-auto-actions
 @media (max-width: 620px) {
   html body.workspace-open:has(#step-panel-10[style*="display: block"]) > header.app-header { padding-inline: 10px !important; gap: 6px !important; }
   html body.workspace-open:has(#step-panel-10[style*="display: block"]) > header.app-header #project-info-header { max-width: min(36vw, 240px); }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace { flex-direction: column; }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar {
-    display: grid !important;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 4px;
-    flex: 0 0 auto !important;
-    width: 100% !important;
-    height: auto !important;
-    min-width: 0 !important;
-    padding: 4px 8px !important;
-    border-right: 0 !important;
-    border-bottom: 1px solid var(--sb-line, #e8e7e0) !important;
-  }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-state-legend { display: none !important; }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .stepper {
-    display: flex !important;
-    flex-flow: row nowrap !important;
-    gap: 2px !important;
-    min-width: 0;
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    scrollbar-width: thin;
-  }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-item {
-    display: flex !important;
-    align-items: center !important;
-    flex: 0 0 30px;
-    min-width: 30px;
-    height: 34px !important;
-    min-height: 34px !important;
-    padding: 0 !important;
-    justify-content: center !important;
-    gap: 0 !important;
-  }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-num {
-    position: static !important;
-    margin: 0 !important;
-  }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-item :is(.step-label,.step-complete),
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-item::after { display: none !important; }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .one-click-sidebar-entry { padding: 0 !important; }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #btn-one-click-generate { height: 32px !important; min-height: 32px !important; padding-inline: 8px !important; font-size: 11px !important; white-space: nowrap; }
-  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #project-activity-status:empty { display: none !important; }
   html body.workspace-open #workspace-main > #step-panel-10 .annotation-header.workflow-header { display: block !important; padding: 7px 8px !important; }
   html body.workspace-open #workspace-main #step-panel-10 .annotation-header .annotation-header-actions {
     justify-content: flex-start !important;
@@ -824,4 +770,17 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-auto-actions
 
 @media (prefers-reduced-motion: reduce) {
   #step-panel-10 :is(button, summary, .annotation-switch-slider, .annotation-switch-slider::before) { transition: none !important; }
+}
+
+@media (min-width: 621px) and (max-width: 940px) {
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar {
+    flex-basis: 172px !important;
+    width: 172px !important;
+    min-width: 172px !important;
+    padding: 10px !important;
+  }
+  html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar .step-state-legend {
+    gap: 5px !important;
+    margin-bottom: 8px !important;
+  }
 }

@@ -5,6 +5,7 @@ let _accounts = [];
 let _editingAccountId = null;
 let _deletingAccount = false;
 let accountListRevision = 0;
+let accountLoadFailed = false;
 let agentDialogRevision = 0;
 let agentIssuing = false;
 
@@ -32,8 +33,17 @@ function renderAccountPicker() {
 
   const currentId = select.value || _accounts[0]?.id;
   const current = _accounts.find(account => account.id === currentId) || _accounts[0];
-  const currentName = accountDisplayName(current);
-  if (name) name.textContent = currentName;
+  const currentName = accountLoadFailed ? '加载失败，重试' : accountDisplayName(current);
+  if (name) {
+    name.textContent = currentName;
+    name.title = currentName;
+  }
+  trigger.toggleAttribute('data-load-failed', accountLoadFailed);
+  trigger.setAttribute('aria-label', accountLoadFailed ? '重新加载创作账号' : '切换创作账号，当前为' + currentName);
+  const edit = document.getElementById('btn-edit-current-account');
+  if (edit) edit.disabled = !current;
+  const agent = document.getElementById('btn-open-agent');
+  if (agent) agent.disabled = !current;
 
   menu.replaceChildren();
   _accounts.forEach(account => {
@@ -62,6 +72,7 @@ function renderAccountPicker() {
     optionName.title = displayName;
     option.addEventListener('click', async () => {
       closeAccountPicker();
+      trigger.focus({ preventScroll: true });
       if (account.id !== select.value) await selectAccount(account.id);
     });
     const remove = document.createElement('button');
@@ -82,6 +93,7 @@ function renderAccountPicker() {
   createRow.innerHTML = '<span class="sb-icon-fallback">＋</span><span class="sb-icon" aria-hidden="true">person_add</span><span>新建账号</span>';
   createRow.addEventListener('click', () => {
     closeAccountPicker();
+    trigger.focus({ preventScroll: true });
     document.getElementById('btn-create-account')?.click();
   });
   menu.appendChild(createRow);
@@ -129,6 +141,10 @@ function toggleAccountPicker() {
   const menu = document.getElementById('account-picker-menu');
   const trigger = document.getElementById('account-picker-trigger');
   if (!menu || !trigger) return;
+  if (accountLoadFailed) {
+    loadAccounts();
+    return;
+  }
   const willOpen = menu.hidden;
   if (willOpen) {
     menu.hidden = false;
@@ -171,6 +187,7 @@ function ensureAccountDialog() {
   const close = () => {
     if (dialog.querySelector('[data-account-submit]').disabled) return;
     dialog.style.display = 'none';
+    window.clearFieldError(document.getElementById('account-create-name'));
     _editingAccountId = null;
   };
   dialog.querySelector('[data-account-close]')?.addEventListener('click', close);
@@ -182,8 +199,7 @@ function ensureAccountDialog() {
     const input = document.getElementById('account-create-name');
     const name = String(input?.value || '').trim();
     if (!name) {
-      input?.focus();
-      if (typeof window.showToast === 'function') window.showToast('请输入账号名称');
+      window.showFieldError(input, '请输入账号名称');
       return;
     }
     const submit = dialog.querySelector('[data-account-submit]');
@@ -236,12 +252,14 @@ function ensureAgentTokenDialog() {
         <div><h3 id="agent-token-title" class="highlight-title">生成 Agent Token</h3></div>
         <button type="button" class="icon-button" data-agent-close aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
-      <p id="agent-token-hint" class="home-agent-token-hint">Token 让外部 Agent 只读访问当前创作账号的项目。只交给可信工具；生成后请立即复制并妥善保存，不要发到群聊或公开页面。</p>
-      <label class="form-field"><span>Token 名称</span><input id="agent-token-name" type="text" maxlength="200" value="PPT Studio Agent"></label>
-      <div id="agent-token-result" class="agent-token-result" hidden>
-        <label class="form-field"><span>新 Token</span><textarea id="agent-token-value" rows="3" readonly spellcheck="false"></textarea></label>
-        <button type="button" class="secondary" data-agent-copy>复制 Token</button>
-        <p class="home-agent-copy-status" role="status"></p>
+      <div class="home-agent-token-body">
+        <p id="agent-token-hint" class="home-agent-token-hint">Token 让外部 Agent 只读访问当前创作账号<span id="agent-token-account"></span>的项目。只交给可信工具；生成后请立即复制并妥善保存，不要发到群聊或公开页面。</p>
+        <label class="form-field"><span>Token 名称</span><input id="agent-token-name" type="text" maxlength="200" value="PPT Studio Agent"></label>
+        <div id="agent-token-result" class="agent-token-result" hidden>
+          <label class="form-field"><span>新 Token（关闭后不再显示）</span><textarea id="agent-token-value" rows="3" readonly spellcheck="false"></textarea></label>
+          <button type="button" class="secondary" data-agent-copy>复制 Token</button>
+          <p class="home-agent-copy-status" role="status"></p>
+        </div>
       </div>
       <div class="modal-actions"><button type="button" class="secondary" data-agent-cancel>取消</button><button type="button" class="success" data-agent-submit>生成 Token</button></div>
     </div>`;
@@ -276,7 +294,11 @@ function ensureAgentTokenDialog() {
     if (agentIssuing) return;
     const revision = agentDialogRevision;
     const isCurrent = () => revision === agentDialogRevision;
-    const name = document.getElementById('agent-token-name')?.value.trim() || 'PPT Studio Agent';
+    const nameField = dialog.querySelector('#agent-token-name');
+    const name = nameField.value.trim() || 'PPT Studio Agent';
+    const selectedId = dialog.dataset.accountId;
+    nameField.value = name;
+    nameField.readOnly = true;
     agentIssuing = true;
     submit.disabled = true;
     submit.textContent = '生成中…';
@@ -286,6 +308,10 @@ function ensureAgentTokenDialog() {
       if (!isCurrent()) return;
       const accountId = current?.account?.id;
       if (!accountId) throw new Error('未找到当前创作账号');
+      if (selectedId && selectedId !== accountId) {
+        await loadAccounts();
+        throw new Error('当前账号已变更，请关闭后重新确认账号。');
+      }
       const response = await API.post(`/api/accounts/${encodeURIComponent(accountId)}/agent-tokens`, { name });
       if (!isCurrent()) return;
       const token = response?.token?.token || response?.token;
@@ -296,6 +322,8 @@ function ensureAgentTokenDialog() {
       if (result) result.hidden = false;
       generated = true;
       submit.textContent = '已生成';
+      dialog.querySelector('[data-agent-cancel]').textContent = '关闭';
+      dialog.querySelector('[data-agent-copy]').focus();
       if (typeof window.showToast === 'function') window.showToast('Token 已生成，请立即复制并妥善保存');
     } catch (error) {
       if (isCurrent() && typeof window.showToast === 'function') window.showToast(`Token 生成失败：${error.message || error}`);
@@ -303,6 +331,7 @@ function ensureAgentTokenDialog() {
       agentIssuing = false;
       submit.disabled = generated && isCurrent();
       if (!submit.disabled) submit.textContent = '生成 Token';
+      nameField.readOnly = submit.disabled;
     }
   });
   return dialog;
@@ -311,7 +340,15 @@ function ensureAgentTokenDialog() {
 function openAgentTokenDialog() {
   agentDialogRevision += 1;
   const dialog = ensureAgentTokenDialog();
+  dialog.returnFocus = document.activeElement;
+  const select = document.getElementById('current-account-select');
+  dialog.dataset.accountId = select?.value || '';
+  const label = select?.selectedOptions[0]?.textContent;
+  dialog.querySelector('#agent-token-account').textContent = label ? '“' + label + '”' : '';
+  dialog.querySelector('[data-agent-cancel]').textContent = '取消';
+  dialog.querySelector('#agent-token-name').readOnly = agentIssuing;
   dialog.style.display = 'flex';
+  dialog.querySelector('.home-agent-token-body').scrollTop = 0;
   document.getElementById('agent-token-result')?.setAttribute('hidden', '');
   const value = document.getElementById('agent-token-value');
   if (value) value.value = '';
@@ -325,7 +362,7 @@ function openAgentTokenDialog() {
   document.getElementById('agent-token-name')?.focus();
 }
 
-async function loadAccounts() {
+async function loadAccounts({ resetConfigs = false } = {}) {
   const revision = ++accountListRevision;
   const select = document.getElementById('current-account-select');
   if (!select) return;
@@ -336,6 +373,7 @@ async function loadAccounts() {
     ]);
     if (revision !== accountListRevision) return;
     _accounts = Array.isArray(data?.accounts) ? data.accounts : [];
+    accountLoadFailed = false;
     const currentId = current?.account?.id || 'default';
     select.replaceChildren();
     _accounts.forEach(account => {
@@ -346,14 +384,19 @@ async function loadAccounts() {
       select.appendChild(option);
     });
     renderAccountPicker();
-    window.resetCreationConfigForAccount?.(currentId);
+    window.resetCreationConfigForAccount?.(currentId, { force: resetConfigs });
+    return true;
   } catch (_) {
     if (revision !== accountListRevision) return;
+    _accounts = [];
+    accountLoadFailed = true;
+    closeAccountPicker();
     select.replaceChildren();
     const option = document.createElement('option');
     option.textContent = '账号加载失败';
     select.appendChild(option);
     renderAccountPicker();
+    return false;
   }
 }
 
@@ -454,15 +497,37 @@ function initAccountManagement() {
   });
   const picker = document.getElementById('account-picker-menu');
   const trigger = document.getElementById('account-picker-trigger');
-  const dismissPicker = event => {
-    if (picker?.hidden || event.key !== 'Escape') return;
+  const navigatePicker = event => {
+    if (!picker || !trigger || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === 'Escape' && !picker.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAccountPicker();
+      trigger.focus();
+      return;
+    }
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    event.stopPropagation();
-    closeAccountPicker();
-    trigger?.focus();
+    if (picker.hidden) toggleAccountPicker();
+    if (picker.hidden) return;
+    const options = [...picker.querySelectorAll('.account-picker-option')];
+    if (!options.length) return;
+    // Traverse account choices, never a destructive action. Tab still reaches
+    // the adjacent delete button and the permanent create-account entry.
+    const row = event.target.closest('.account-picker-row');
+    const current = options.indexOf(row?.querySelector('.account-picker-option'));
+    let next = options.findIndex(option => option.getAttribute('aria-selected') === 'true');
+    if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = options.length - 1;
+    else if (current >= 0) next = (current + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+    const option = options[Math.max(0, next)];
+    option.focus({ preventScroll: true });
+    // Scroll the padded row, not only the inner button. Otherwise the
+    // nearest-edge keyboard focus ring and adjacent delete icon are clipped.
+    option.closest('.account-picker-row').scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
-  trigger?.addEventListener('keydown', dismissPicker);
-  picker?.addEventListener('keydown', dismissPicker);
+  trigger?.addEventListener('keydown', navigatePicker);
+  picker?.addEventListener('keydown', navigatePicker);
   trigger?.closest('.account-switcher')?.addEventListener('focusout', event => {
     if (!picker?.hidden && event.relatedTarget && event.relatedTarget !== trigger &&
         !picker.contains(event.relatedTarget)) closeAccountPicker();

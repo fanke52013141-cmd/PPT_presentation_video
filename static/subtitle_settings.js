@@ -131,9 +131,24 @@ function updateSubtitlePreview() {
 
 async function openSubtitleSettingsModal() {
   if (!state.currentProject?.id) return;
-  const res = await API.get(`/api/projects/${state.currentProject.id}/subtitle-settings`);
+  const modal = document.getElementById('modal-subtitle-settings');
+  const session = beginEarlyDialog(modal, '.subtitle-settings-layout',
+    '#btn-subtitle-settings-reset, #btn-subtitle-settings-save', openSubtitleSettingsModal);
+  let res;
+  try {
+    res = await API.get(`/api/projects/${state.currentProject.id}/subtitle-settings`);
+  } catch {
+    return session.failed();
+  }
+  if (!session.current()) return;
+  if (res.success === false) return session.failed();
   state.subtitleSettings = res.subtitle_style || { ...DEFAULT_SUBTITLE_SETTINGS };
-  state.subtitleFonts = res.fonts || [];
+  state.subtitleFonts = [...(res.fonts || [])];
+  const target = state.subtitleSettings.font_key || DEFAULT_SUBTITLE_SETTINGS.font_key;
+  if (!state.subtitleFonts.some(font => font.key === target)) {
+    const family = state.subtitleSettings.font_family || DEFAULT_SUBTITLE_SETTINGS.font_family;
+    state.subtitleFonts.unshift({ key: target, label: family, family });
+  }
   const fontSelect = document.getElementById('subtitle-font-key');
   fontSelect.innerHTML = state.subtitleFonts.map(font =>
     `<option value="${escHtml(font.key)}">${escHtml(font.label)}</option>`
@@ -142,7 +157,8 @@ async function openSubtitleSettingsModal() {
   preview.src = res.preview_url || '';
   preview.style.display = res.preview_url ? 'block' : 'none';
   populateSubtitleSettingsForm(state.subtitleSettings);
-  document.getElementById('modal-subtitle-settings').style.display = 'flex';
+  session.ready();
+  modal.querySelector('.subtitle-settings-controls').scrollTop = 0;
   requestAnimationFrame(updateSubtitlePreview);
 }
 
@@ -156,6 +172,8 @@ function resetSubtitleSettings() {
 }
 
 async function saveSubtitleSettings() {
+  const session = editableEarlyDialog(document.getElementById('modal-subtitle-settings'));
+  if (!session) return;
   const subtitle_style = readSubtitleSettingsForm();
   // 后端只在字幕可见性真正翻转时执行 subtitle_visibility_changed：删除全部页面的
   // reveal 切层素材与 provenance 并把项目退回第 3 步。纯样式修改不会触发，因此
@@ -171,12 +189,21 @@ async function saveSubtitleSettings() {
         () => resolve(false),
       );
     });
-    if (!confirmed) return;
+    if (!confirmed || !session.current()) return;
   }
-  const res = await API.put(
-    `/api/projects/${state.currentProject.id}/subtitle-settings`,
-    { subtitle_style },
-  );
+  session.busy(true);
+  let res;
+  try {
+    res = await API.put(
+      `/api/projects/${state.currentProject.id}/subtitle-settings`,
+      { subtitle_style },
+    );
+  } catch {
+    return; // API client has surfaced the error. Leave the draft in place.
+  } finally {
+    session.busy(false);
+  }
+  if (!session.current()) return;
   state.subtitleSettings = res.subtitle_style;
   populateSubtitleSettingsForm(state.subtitleSettings);
   closeSubtitleSettingsModal();

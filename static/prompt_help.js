@@ -31,8 +31,8 @@ const PROMPT_IO_HELP = {
     inputSummary: '每页只发送一次主标题和 Step 2B 已确认的正文视觉元素；文章、完整旁白、核心信息和内部 ID 不重复发送。',
     inputFields: ['slide_id（仅任务识别）', 'main_title', 'body_elements[].type', 'body_elements[].content', '当前图片风格与参考图'],
     inputExample: '{\n  "slide_id": "slide_003",\n  "main_title": "为什么要拆分 Token？",\n  "body_elements": [\n    {"type": "picture", "content": "左侧展示一句中文被切分成彩色 Token 积木"},\n    {"type": "text", "content": "模型按 Token 计算，而不是直接读取文字"}\n  ]\n}',
-    outputSummary: '一张完整的 1920×1080、16:9 PPT 位图。',
-    outputExample: 'PNG/JPEG 位图：纯白外围画布；上方一个主标题；正文元素边界清楚；y=930..1080 完全留空。',
+    outputSummary: '一张完整的 PPT 位图，尺寸和比例跟随项目画布。',
+    outputExample: 'PNG/JPEG 位图：上方一个主标题，正文元素边界清楚，字幕安全区完全留空。横版为 1920×1080，竖版为 1080×1920。',
   },
   'step3-style': {
     title: '图片风格设置',
@@ -87,7 +87,7 @@ function ensurePromptIOHelpModal() {
     <div class="modal-content prompt-io-help-modal" role="dialog" aria-modal="true" aria-labelledby="prompt-io-help-title">
       <header class="prompt-io-help-header">
         <div><h3 id="prompt-io-help-title">Prompt 输入输出</h3></div>
-        <button id="btn-prompt-io-help-close" class="secondary" type="button">关闭</button>
+        <button id="btn-prompt-io-help-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
       </header>
       <div class="prompt-io-help-grid">
         <section><h4>输入是什么</h4><p id="prompt-io-input-summary"></p><ul id="prompt-io-input-fields"></ul><pre id="prompt-io-input-example"></pre></section>

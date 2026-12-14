@@ -31,14 +31,14 @@ async function openStoryboardRulesModal(mode = 'script') {
   renderStep2PromptEditor(promptRes);
   renderStep2PromptTemplateOptions('');
   renderStep2PromptTemplateCreation();
-  selectStep2PromptTab(modal.querySelector('#step2-tab-system'));
+  selectPromptTab(modal.querySelector('#step2-tab-system'));
   modal.querySelector('#btn-step2-prompts-save').disabled = false;
   modal.style.display = 'flex';
   modal.querySelector('.config-editor-scroll').scrollTop = 0;
   modal.querySelectorAll('textarea').forEach(field => { field.scrollTop = 0; });
 }
 
-function selectStep2PromptTab(tab) {
+function selectPromptTab(tab) {
   for (const button of tab.parentElement.querySelectorAll('[role="tab"]')) {
     const selected = button === tab;
     button.setAttribute('aria-selected', String(selected));
@@ -51,9 +51,15 @@ function bindStep2PromptEditor(modal) {
   if (modal.dataset.promptEditorBound) return;
   modal.dataset.promptEditorBound = 'true';
   modal.querySelector('#btn-storyboard-rules-close').addEventListener('click', closeStoryboardRulesModal);
+  bindPromptTabs(modal);
+}
+
+function bindPromptTabs(modal) {
+  if (modal.dataset.promptTabsBound) return;
+  modal.dataset.promptTabsBound = 'true';
   const tabs = [...modal.querySelectorAll('.prompt-editor-tabs [role="tab"]')];
   tabs.forEach((tab, index) => {
-    tab.addEventListener('click', () => selectStep2PromptTab(tab));
+    tab.addEventListener('click', () => selectPromptTab(tab));
     tab.addEventListener('keydown', event => {
       const next = {
         ArrowLeft: (index + tabs.length - 1) % tabs.length,
@@ -63,7 +69,7 @@ function bindStep2PromptEditor(modal) {
       }[event.key];
       if (!Number.isInteger(next)) return;
       event.preventDefault();
-      selectStep2PromptTab(tabs[next]);
+      selectPromptTab(tabs[next]);
       tabs[next].focus();
     });
   });

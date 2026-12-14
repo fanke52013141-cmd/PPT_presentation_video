@@ -37,13 +37,15 @@ function ensureStep8OutputFeedback() {
   ensureStatus('step8-srt-feedback', 'midlate-context-status',
     panel.querySelector('[aria-labelledby="step8-srt-title"] .step8-section-heading > div'));
   const pptx = panel.querySelector('#step8-pptx-result-box');
+  ensureStatus('step8-pptx-feedback', 'midlate-context-status',
+    pptx?.querySelector('.step8-section-heading > div'));
   ensureStatus('step8-pptx-error', 'step8-pptx-error', pptx?.querySelector('.step8-section-heading'), 'after');
   const loading = panel.querySelector('#step8-pptx-loading');
   const list = panel.querySelector('#step8-pptx-list');
   if (pptx && loading && list && loading.parentElement !== pptx) pptx.insertBefore(loading, list);
   panel.querySelector('#step8-btn-render')?.setAttribute('aria-describedby', 'step8-render-gate');
   panel.querySelector('#step8-btn-download-srt')?.setAttribute('aria-describedby', 'step8-srt-feedback');
-  panel.querySelector('#step8-btn-pptx')?.setAttribute('aria-describedby', 'step8-pptx-error');
+  panel.querySelector('#step8-btn-pptx')?.setAttribute('aria-describedby', 'step8-pptx-feedback step8-pptx-error');
 }
 
 function setStep8Feedback(id, text) {
@@ -82,6 +84,7 @@ function updateStep8LoadingText(stageLabel, elapsedSec, queueAhead, details = {}
   if (queued) {
     const ahead = Number(queueAhead);
     text.innerText = Number.isFinite(ahead) && ahead > 0 ? `排队中，前面还有 ${ahead} 个渲染任务` : '排队中，等待渲染';
+    text.title = text.innerText;
     return;
   }
   const stage = stageLabel ? stageLabel : '视频渲染中';
@@ -185,7 +188,7 @@ function startStep8RenderPolling(
 
       if (res.status === 'queued') {
         // 跨项目全局并发已满，任务停留在持久 queued 队列中。
-        updateStep8LoadingText(null, 0, res.queue_ahead);
+        updateStep8LoadingText(null, 0, res.queue_ahead ?? 0);
         return;
       }
 
@@ -264,6 +267,24 @@ async function loadStep8Data() {
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
   ensureStep8OutputFeedback();
+  // Never show another project's history or leave export actions active during a readiness check.
+  const panel = document.getElementById('step-panel-8');
+  if (panel && panel.dataset.outputProject !== projectId) {
+    panel.dataset.outputProject = projectId;
+    document.getElementById('step8-video-list')?.replaceChildren();
+    document.getElementById('step8-result-box').style.display = 'none';
+    showStep8PptxResults([]);
+  }
+  if (!_step8RenderTaskId) document.getElementById('step8-loading').style.display = 'none';
+  if (!_step8PptxJobId) document.getElementById('step8-pptx-loading').style.display = 'none';
+  const presenter = document.getElementById('step8-digital-human-message');
+  if (presenter) presenter.textContent = '正在读取数字人状态…';
+  const pptx = document.getElementById('step8-btn-pptx');
+  const srt = document.getElementById('step8-btn-download-srt');
+  if (pptx) { pptx.disabled = true; pptx.title = '正在检查导出条件…'; }
+  if (srt) { srt.disabled = true; srt.title = '正在检查字幕…'; }
+  setStep8Feedback('step8-pptx-feedback', '');
+  setStep8Feedback('step8-srt-feedback', '');
   const annotationNote = document.getElementById('step8-annotation-note');
   if (annotationNote) annotationNote.hidden = true;
   const oldError = document.getElementById('step8-error-box');
@@ -271,19 +292,30 @@ async function loadStep8Data() {
   setStep8Feedback('step8-pptx-error', '');
   setStep8RenderGate('正在检查视频输出所需的分镜和音频…');
   step8PageLabels = new Map();
-  const contract = await API.getOptional(`/api/projects/${projectId}/steps/2/result`);
+  const contract = await API.getOptional(`/api/projects/${projectId}/steps/2/result`).catch(() => null);
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-  if (!contract.success || !contract.contract?.slides?.length) {
+  if (!contract?.success || !contract.contract?.slides?.length) {
     const pptxLabel = document.getElementById('step8-pptx-readiness');
     if (pptxLabel) { pptxLabel.textContent = ''; pptxLabel.hidden = true; }
     step8RenderReadiness = { hasContract: false, audioComplete: false, audioConfirmed: false };
-    setStep8RenderGate('请先完成分镜规划并准备图片，再生成 MP4。');
-    const srt = document.getElementById('step8-btn-download-srt');
-    if (srt) srt.disabled = true;
-    setStep8Feedback('step8-srt-feedback', '请先准备分镜和逐页字幕。');
-    document.getElementById('step8-result-box').style.display = 'none';
-    const digitalHumanMessage = document.getElementById('step8-digital-human-message');
-    if (digitalHumanMessage) digitalHumanMessage.textContent = '尚未生成可用于输出的分镜。';
+    const loadError = !contract ? '未能读取分镜，请重新打开作品输出后再试。' : '';
+    setStep8RenderGate(loadError || '请先完成分镜规划并准备图片，再生成 MP4。');
+    const pptxReason = loadError || '请先完成分镜规划，并在第 3 步确认图片。';
+    const srtReason = loadError || '请先准备分镜和逐页字幕。';
+    if (pptx) pptx.title = pptxReason;
+    if (srt) srt.title = srtReason;
+    setStep8Feedback('step8-pptx-feedback', pptxReason);
+    setStep8Feedback('step8-srt-feedback', srtReason);
+    if (presenter) presenter.textContent = loadError || '尚未生成可用于输出的分镜。';
+    // No storyboard blocks a new export, not downloads of previously published files.
+    const [, history] = await Promise.all([
+      loadStep8PptxData(projectId, sessionVersion, false),
+      API.get(`/api/projects/${projectId}/videos`, { silent: true }).catch(() => null),
+    ]);
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+    if (history?.videos?.length) showStep8VideoResult(history.videos);
+    else if (history) document.getElementById('step8-result-box').style.display = 'none';
+    else setStep8OutputError('无法读取视频记录', '请重新打开作品输出后再试。');
     return;
   }
   step8PageLabels = new Map(contract.contract.slides.map((slide, index) => [slide.slide_id, index + 1]));
@@ -301,6 +333,7 @@ async function loadStep8Data() {
     audioComplete: audioReadiness?.complete === true,
     audioConfirmed: audioReadiness?.audio_confirmed === true,
   };
+  let inputsReady = false;
   if (!audioReadiness) {
     setStep8RenderGate('未能读取音频状态，请重新打开作品输出后再试。');
   } else if (!step8RenderReadiness.audioComplete) {
@@ -313,7 +346,8 @@ async function loadStep8Data() {
   } else if (presenterReadiness?.enabled && !presenterReadiness.canRender) {
     setStep8RenderGate(presenterReadiness.message);
   } else {
-    setStep8RenderGate('');
+    inputsReady = true;
+    setStep8RenderGate('正在检查视频任务状态…');
     const presenterMessage = document.getElementById('step8-digital-human-message');
     if (presenterMessage && presenterReadiness?.whenOutputReadyMessage) {
       presenterMessage.textContent = presenterReadiness.whenOutputReadyMessage;
@@ -321,12 +355,18 @@ async function loadStep8Data() {
   }
   try {
     // 先检查是否有进行中的渲染任务（页面刷新后恢复轮询）
-    const statusRes = await API.get(`/api/projects/${projectId}/steps/8/render-status`);
+    const statusRes = await API.get(`/api/projects/${projectId}/steps/8/render-status`, { silent: true }).catch(() => null);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-    if (statusRes.success && statusRes.kind !== 'preview' && (statusRes.status === 'rendering' || statusRes.status === 'queued')) {
+    // A failed status check must not hide existing files or allow duplicate submissions.
+    if (!statusRes?.success) {
+      if (inputsReady) setStep8RenderGate('无法读取视频任务状态，请重新打开作品输出后再试，避免重复生成。');
+    } else if (inputsReady) {
+      setStep8RenderGate('');
+    }
+    if (statusRes?.success && statusRes.kind !== 'preview' && (statusRes.status === 'rendering' || statusRes.status === 'queued')) {
       document.getElementById('step8-loading').style.display = 'inline-flex';
       if (statusRes.status === 'queued') {
-        updateStep8LoadingText(null, 0, statusRes.queue_ahead);
+        updateStep8LoadingText(null, 0, statusRes.queue_ahead ?? 0);
       } else {
         updateStep8LoadingText(statusRes.stage_label, statusRes.elapsed_sec, undefined, statusRes);
       }
@@ -339,7 +379,7 @@ async function loadStep8Data() {
       }
       return;
     }
-    if (statusRes.success && statusRes.kind !== 'preview' && (statusRes.status === 'interrupted' || statusRes.status === 'error')) {
+    if (statusRes?.success && statusRes.kind !== 'preview' && (statusRes.status === 'interrupted' || statusRes.status === 'error')) {
       setStep8OutputError(
         statusRes.status === 'interrupted' ? '视频任务已中断' : '上次视频生成失败',
         renderFailureText(statusRes.error), { showLog: statusRes.status === 'error' },
@@ -355,8 +395,8 @@ async function loadStep8Data() {
       document.getElementById('step8-btn-render').style.display = 'inline-flex';
     }
   } catch (e) {
-    document.getElementById('step8-result-box').style.display = 'none';
-    document.getElementById('step8-btn-render').style.display = 'inline-flex';
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+    setStep8OutputError('无法读取视频记录', '请重新打开作品输出后再试。');
   }
 }
 
@@ -568,8 +608,9 @@ function updateStep8PptxLoading(job) {
   if (text) {
     // 排队中的导出任务：显示全局队列位次（queue_ahead 为前面的同类任务数）。
     const ahead = Number(job?.queue_ahead);
-    if (job?.status === 'queued' && Number.isFinite(ahead) && ahead > 0) {
-      text.innerText = `PPTX · 排队中，前面还有 ${ahead} 个生成任务…`;
+    if (job?.status === 'queued') {
+      text.innerText = Number.isFinite(ahead) && ahead > 0
+        ? `PPTX · 排队中，前面还有 ${ahead} 个生成任务…` : 'PPTX · 排队中，等待生成…';
       return;
     }
     const progress = Number(job?.progress || 0);
@@ -636,6 +677,7 @@ function startStep8PptxPolling(
 async function refreshStep8PptxReadiness(
   projectId = state.currentProject?.id,
   sessionVersion = workspaceNavigationVersion,
+  updateButton = true,
 ) {
   const button = document.getElementById('step8-btn-pptx');
   const label = document.getElementById('step8-pptx-readiness');
@@ -646,49 +688,50 @@ async function refreshStep8PptxReadiness(
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return null;
   label.classList.toggle('ready', readiness.ready === true);
   label.classList.toggle('blocked', readiness.ready !== true);
-  // 就绪与否由「生成 PPTX」按钮的禁用态表达；缺因细节保留在悬浮 title（2026-10-06 用户裁决）。
+  // Keep the title bar free of status badges. Blockers belong beside the export action.
   label.textContent = '';
   label.hidden = true;
-  label.title = readiness.ready ? '可以生成图片型 PPTX'
-    : (Array.isArray(readiness.issues) ? readiness.issues.map(item => item.message).filter(Boolean).join('\n') : 'PPTX 尚未就绪');
-  button.disabled = readiness.ready !== true || Boolean(_step8PptxJobId);
+  const issues = Array.isArray(readiness.issues)
+    ? readiness.issues.map(item => item.message).filter(Boolean) : [];
+  const reason = issues.join('；') || readiness.message || '请在第 3 步确认全部页面图片。';
+  button.title = readiness.ready ? '生成图片型 PPTX' : reason;
+  setStep8Feedback('step8-pptx-feedback', readiness.ready ? '' : reason);
+  if (updateButton) button.disabled = readiness.ready !== true || Boolean(_step8PptxJobId);
   return readiness;
 }
 
 async function loadStep8PptxData(
   projectId = state.currentProject?.id,
   sessionVersion = workspaceNavigationVersion,
+  hasSlides = true,
 ) {
   if (!projectId || !isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-  try {
-    const [readiness, exportsResult, jobsResult] = await Promise.all([
-      refreshStep8PptxReadiness(projectId, sessionVersion),
-      API.get(`/api/projects/${projectId}/exports`),
-      API.get(`/api/projects/${projectId}/jobs?job_type=pptx_export`),
-    ]);
-    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-    showStep8PptxResults(exportsResult.artifacts || []);
-    const active = (jobsResult.jobs || []).find(job => (
-      job.status === 'queued' || job.status === 'running'
-    ));
-    if (active) {
-      updateStep8PptxLoading(active);
-      startStep8PptxPolling(active.id, projectId, sessionVersion);
-    } else {
-      stopStep8PptxPolling();
-      const loading = document.getElementById('step8-pptx-loading');
-      if (loading) loading.style.display = 'none';
-      const button = document.getElementById('step8-btn-pptx');
-      if (button) button.disabled = !readiness?.ready;
-    }
-  } catch (error) {
-    console.error('Load PPTX exports failed:', error);
-    const label = document.getElementById('step8-pptx-readiness');
-    if (label) {
-      label.className = 'step8-readiness blocked';
-      label.hidden = false;
-      label.innerText = 'PPTX 状态读取失败';
-    }
+  const [readiness, exportsResult, jobsResult] = await Promise.allSettled([
+    hasSlides ? refreshStep8PptxReadiness(projectId, sessionVersion, false) : null,
+    API.get(`/api/projects/${projectId}/exports`, { silent: true }),
+    API.get(`/api/projects/${projectId}/jobs?job_type=pptx_export`, { silent: true }),
+  ]);
+  if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  const button = document.getElementById('step8-btn-pptx');
+  if (exportsResult.status === 'fulfilled') showStep8PptxResults(exportsResult.value.artifacts || []);
+  else showStep8PptxError('无法读取 PPTX 记录', '请重新打开作品输出后再试。');
+
+  const active = jobsResult.value?.jobs?.find(job => (
+    job.status === 'queued' || job.status === 'running'
+  ));
+  if (active) {
+    updateStep8PptxLoading(active);
+    startStep8PptxPolling(active.id, projectId, sessionVersion);
+  } else if (jobsResult.status === 'fulfilled') {
+    stopStep8PptxPolling();
+    const loading = document.getElementById('step8-pptx-loading');
+    if (loading) loading.style.display = 'none';
+    if (button) button.disabled = !readiness.value?.ready;
+  }
+  if (readiness.status === 'rejected' || jobsResult.status === 'rejected') {
+    const message = 'PPTX 状态读取失败，请重新打开作品输出后再试。';
+    if (button) { button.disabled = true; button.title = message; }
+    setStep8Feedback('step8-pptx-feedback', message);
   }
 }
 
@@ -707,6 +750,7 @@ async function runStep8PptxExport() {
     showToast(res.reused ? '已有 PPTX 任务正在进行。' : 'PPTX 生成任务已启动。');
     startStep8PptxPolling(res.job.id, projectId, sessionVersion);
   } catch (error) {
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     document.getElementById('step8-pptx-loading').style.display = 'none';
     showStep8PptxError('PPTX 无法生成', error.message);
     if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
@@ -727,11 +771,13 @@ function showStep8PptxResults(artifacts) {
   }
   list.innerHTML = items.map((item, index) => {
     const created = item.created_at ? new Date(item.created_at).toLocaleString() : '';
-    const stateBadge = item.artifact_state === 'current'
+    const stateBadge = item.exists === false
+      ? '<span class="step8-legacy-badge">文件已缺失</span>'
+      : item.artifact_state === 'current'
       ? '<span class="step8-current-badge">当前内容</span>'
       : item.artifact_state === 'stale'
         ? '<span class="step8-legacy-badge">输入已变化</span>'
-        : '<span class="step8-legacy-badge">文件已缺失</span>';
+        : '<span class="step8-legacy-badge">历史版本 · 状态未知</span>';
     return `
       <article class="step8-pptx-card">
         <div class="step8-pptx-icon" aria-hidden="true">
@@ -756,25 +802,28 @@ function showStep8PptxResults(artifacts) {
             </a>
           ` : ''}
           <button class="danger compact-action-btn step8-pptx-delete" type="button" data-artifact-id="${escHtml(item.id || '')}">
-            删除
+            ${item.exists === false ? '删除记录' : '删除'}
           </button>
         </div>
       </article>
     `;
   }).join('');
-  list.querySelectorAll('.step8-pptx-delete').forEach(button => {
-    button.addEventListener('click', () => deleteStep8Pptx(button.dataset.artifactId || ''));
+  list.querySelectorAll('.step8-pptx-delete').forEach((button, index) => {
+    button.addEventListener('click', () => deleteStep8Pptx(button.dataset.artifactId || '', items[index]));
   });
   list.hidden = false;
 }
 
-function deleteStep8Pptx(artifactId) {
+function deleteStep8Pptx(artifactId, item = {}) {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!artifactId || !isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  const title = item.exists === false ? '删除 PPTX 记录' : '删除 PPTX';
+  const message = item.exists === false
+    ? `文件已缺失。确定删除「${item.filename || '该 PPTX'}」的历史记录吗？`
+    : `确定删除本地文件「${item.filename || '该 PPTX'}」吗？删除后无法恢复。`;
   return showCustomConfirm(
-    '删除 PPTX',
-    '确定删除这个本地 PPTX 文件吗？删除后无法恢复。',
+    title, message,
     async () => {
       if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
       try {
@@ -791,7 +840,7 @@ function deleteStep8Pptx(artifactId) {
           showToast(`删除 PPTX 失败：${error.message}`, 7000);
         }
       }
-    }, null, { danger: true, confirm: '删除 PPTX' },
+    }, null, { danger: true, confirm: title },
   );
 }
 
@@ -872,9 +921,15 @@ function showStep8VideoResult(videos, requestedUrl = null) {
     // Hydrate rebuilt cards before measuring the player's available height.
     window.refreshPptSelectMenus?.();
     list.querySelectorAll('.step8-speed-generate').forEach(button => {
+      const select = button.closest('.step8-video-card')?.querySelector('.step8-speed-select');
+      const syncRate = () => {
+        const original = Number(select?.value || 1) === 1;
+        button.disabled = original || button.getAttribute('aria-busy') === 'true';
+        button.title = original ? '1× 为原速，可直接下载。请选择其他语速后再生成。' : '';
+      };
+      select?.addEventListener('change', syncRate);
+      syncRate();
       button.addEventListener('click', () => {
-        const card = button.closest('.step8-video-card');
-        const select = card?.querySelector('.step8-speed-select');
         generateStep8SpeedVideo(button.dataset.filename || '', Number(select?.value || 1), button);
       });
     });
@@ -898,6 +953,7 @@ async function generateStep8SpeedVideo(filename, speed, button) {
   const originalText = button?.textContent || '生成调速 MP4';
   if (button) {
     button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
     button.innerHTML = '<span class="button-spinner"></span> 正在生成调速版...';
   }
   try {
@@ -916,7 +972,9 @@ async function generateStep8SpeedVideo(filename, speed, button) {
     }
   } finally {
     if (button?.isConnected) {
-      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      const select = button.closest('.step8-video-card')?.querySelector('.step8-speed-select');
+      button.disabled = Number(select?.value || speed) === 1;
       button.textContent = originalText;
     }
   }

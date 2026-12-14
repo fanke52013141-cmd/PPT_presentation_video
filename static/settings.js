@@ -248,19 +248,41 @@ function downloadConfigBlob(blob) {
   URL.revokeObjectURL(url);
 }
 
+// Keep the visible controls synchronized until the archive has been written
+// or imported. Do not remove the persistent security tooltip on the button.
+async function withConfigTransfer(buttonId, pending, perform) {
+  const button = document.getElementById(buttonId);
+  const label = button?.firstChild;
+  const text = label?.textContent;
+  const controls = [...document.querySelectorAll('#btn-config-import, #btn-config-export, #btn-settings-import, #btn-settings-export')];
+  if (controls.some(control => control.getAttribute('aria-busy') === 'true')) return;
+  const enabled = controls.filter(control => !control.disabled);
+  enabled.forEach(control => { control.disabled = true; });
+  button?.setAttribute('aria-busy', 'true');
+  if (label) label.textContent = pending;
+  try {
+    await perform();
+  } finally {
+    if (label) label.textContent = text;
+    button?.removeAttribute('aria-busy');
+    enabled.forEach(control => { control.disabled = false; });
+    if (document.activeElement === document.body) button?.focus({ preventScroll: true });
+  }
+}
+
 async function exportGlobalSettings() {
   // Do not send the server's confirmation token until a person has explicitly
   // confirmed export. The existing archive format and payload are unchanged.
   await showCustomConfirm(
     '导出含密钥的迁移包？',
     'ZIP 包含创作账号、模型、API 与语音服务密钥、创作配置及参考图。请只在可信设备迁移，不要发送到群聊或上传到公开位置。',
-    async () => {
+    () => withConfigTransfer('btn-config-export', '导出中…', async () => {
       const blob = await API.postBinary('/api/config/export-with-secrets-zip', {
         confirmation: 'EXPORT_SECRETS',
       });
       downloadConfigBlob(blob);
       showToast('含密钥的完整迁移包已导出，请妥善保管。', 7000);
-    },
+    }),
     null,
     { confirm: '导出含密钥的 ZIP' },
   );
@@ -272,16 +294,25 @@ async function importGlobalSettings(file) {
   showCustomConfirm(
     '导入整体配置？',
     `所选文件：${file.name || '未命名文件'}\n\n将恢复账号、模型、API 与语音服务密钥、创作配置、提示词模板和参考图；项目内容不会被修改。`,
-    async () => {
+    () => withConfigTransfer('btn-config-import', '导入中…', async () => {
       try {
         const bytes = await file.arrayBuffer();
         await API.post('/api/config/import-zip', bytes);
-        await loadSettings();
-        showToast('配置已导入并重新加载。', 5000);
       } catch (error) {
         showToast(`导入失败：${error.message}`, 6000);
+        return;
       }
-    },
+      // Import can replace account-scoped models and packages even if the
+      // current ID didn't change. Invalidate old drafts before reloading lists.
+      try {
+        const reloaded = await window.loadAccounts?.({ resetConfigs: true });
+        await Promise.all([loadSettings(), window.loadProjects?.()]);
+        if (reloaded === false) throw new Error('账号列表未更新');
+        showToast('配置已导入并重新加载。', 5000);
+      } catch (_) {
+        showToast('配置已导入，但刷新失败。请重新加载页面，无需再次导入。', 6000);
+      }
+    }),
     null,
     { confirm: '导入配置' },
   );

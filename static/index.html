@@ -18,14 +18,14 @@
   <link rel="stylesheet" href="workspace_content.css?v=20261213.54">
   <link rel="stylesheet" href="sunny_butter.css?v=20261213.54">
   <link rel="stylesheet" href="ui_polish_home.css?v=20261213.54">
-  <link rel="stylesheet" href="ui_polish_workspace.css?v=20261213.56">
-  <link rel="stylesheet" href="annotation_timeline.css?v=20261213.58">
-  <link rel="stylesheet" href="ui_home_repair.css?v=20261213.55">
-  <link rel="stylesheet" href="ui_early_repair.css?v=20261214.1">
-  <link rel="stylesheet" href="ui_midlate_repair.css?v=20261213.56">
-  <link rel="stylesheet" href="ui_component_contract.css?v=20261213.54">
-  <link rel="stylesheet" href="image_review.css?v=20261213.1">
-  <link rel="stylesheet" href="annotation_review.css?v=20261213.2">
+  <link rel="stylesheet" href="ui_polish_workspace.css?v=20261214.81">
+  <link rel="stylesheet" href="annotation_timeline.css?v=20261214.81">
+  <link rel="stylesheet" href="ui_home_repair.css?v=20261214.81">
+  <link rel="stylesheet" href="ui_early_repair.css?v=20261214.81">
+  <link rel="stylesheet" href="ui_midlate_repair.css?v=20261214.81">
+  <link rel="stylesheet" href="ui_component_contract.css?v=20261214.81">
+  <link rel="stylesheet" href="image_review.css?v=20261214.81">
+  <link rel="stylesheet" href="annotation_review.css?v=20261214.81">
 </head>
 <body>
 
@@ -526,6 +526,7 @@
               <h3>暂不能编辑这一页的批注</h3>
               <div id="annotation-missing-reason" role="status"></div>
               <div class="annotation-missing-actions">
+                <button id="annotation-btn-check-page" class="secondary" type="button" hidden>重新检查</button>
                 <button id="annotation-btn-goto-images" class="secondary" type="button">去生成图片</button>
                 <button id="annotation-btn-goto-narration" class="secondary" type="button">前往旁白与音频</button>
               </div>
@@ -707,6 +708,10 @@
                 <span>启用数字人讲解</span>
               </label>
             </div>
+            <div id="dh-config-error" role="alert" hidden>
+              设置读取失败，暂时不能编辑数字人。请重试，或进入作品输出核对状态。
+              <button id="dh-config-retry" type="button" class="secondary compact-action-btn">重试读取</button>
+            </div>
             <div id="dh-panel-body" class="dh-panel-body" style="display: none;">
               <div class="dh-settings-title">参数设置</div>
               <div class="dh-grid">
@@ -720,7 +725,7 @@
                   <div id="dh-mode-panel-comfyui">
                     <label class="secondary dh-file-button">
                       上传真人实拍底片
-                      <input type="file" id="dh-comfyui-avatar-file" accept=".mp4,.mov,video/mp4,video/quicktime" hidden>
+                      <input type="file" id="dh-comfyui-avatar-file" accept=".mp4,.mov,video/mp4,video/quicktime" aria-describedby="dh-comfyui-avatar-status">
                     </label>
                     <span id="dh-comfyui-avatar-status" class="dh-drag-hint" role="status">未上传底片</span>
                     <label for="dh-sync-mode" class="dh-field-label">口型质量</label>
@@ -729,15 +734,18 @@
                       <option value="accurate">高清（20 步）</option>
                       <option value="detailed">细致（30 步，生成较慢）</option>
                     </select>
-                    <button id="dh-btn-generate-all" class="success" style="width:100%; margin-top:0.8rem;">生成整段讲师视频</button>
+                    <button id="dh-btn-generate-all" class="success" aria-describedby="dh-comfyui-avatar-status dh-slide-status" style="width:100%; margin-top:0.8rem;">生成整段讲师视频</button>
+                    <div class="dh-submit-feedback">
+                      <div id="dh-generate-status" class="dh-slide-status" hidden></div>
+                    </div>
                   </div>
                   <!-- 导入视频模式面板 -->
                   <div id="dh-mode-panel-upload" style="display:none;">
                     <label class="btn secondary dh-upload-btn" style="width:100%;">
                       上传数字人视频
-                      <input type="file" id="dh-upload-video-file" accept="video/*" style="display:none;">
+                      <input type="file" id="dh-upload-video-file" accept="video/*" aria-describedby="dh-upload-video-status">
                     </label>
-                    <span id="dh-upload-video-status" class="dh-drag-hint" style="display:block; margin-top:0.3rem;">未上传</span>
+                    <span id="dh-upload-video-status" role="status" class="dh-drag-hint" style="display:block; margin-top:0.3rem;">未上传</span>
                     <label for="dh-upload-start" class="dh-field-label" style="margin-top:0.6rem;">从第几秒开始使用</label>
                     <input id="dh-upload-start" type="number" min="0" step="0.1" value="0" style="width:100%;">
                     <label for="dh-upload-short-policy" class="dh-field-label" style="margin-top:0.6rem;">视频短于课程时</label>
@@ -780,38 +788,37 @@
                   </div>
                   <div class="dh-slider-group">
                     <div class="dh-slider-row">
-                      <span class="dh-slider-label">框位置 X</span>
+                      <label class="dh-slider-label" for="dh-slider-cx">框位置 X</label>
                       <input type="range" id="dh-slider-cx" min="0" max="1" step="0.01" value="0.92">
                       <input class="dh-slider-value" id="dh-val-cx" type="number" aria-label="框位置 X" value="0.92">
                     </div>
                     <div class="dh-slider-row">
-                      <span class="dh-slider-label">框位置 Y</span>
+                      <label class="dh-slider-label" for="dh-slider-cy">框位置 Y</label>
                       <input type="range" id="dh-slider-cy" min="0" max="1" step="0.01" value="0.92">
                       <input class="dh-slider-value" id="dh-val-cy" type="number" aria-label="框位置 Y" value="0.92">
                     </div>
                     <div class="dh-slider-row">
-                      <span class="dh-slider-label">框大小</span>
+                      <label class="dh-slider-label" for="dh-slider-r">框大小</label>
                       <input type="range" id="dh-slider-r" min="0.06" max="0.6" step="0.01" value="0.10">
                       <input class="dh-slider-value" id="dh-val-r" type="number" aria-label="框大小" value="0.10">
                     </div>
                     <div class="dh-slider-row">
-                      <span class="dh-slider-label">视频缩放</span>
+                      <label class="dh-slider-label" for="dh-slider-zoom">视频缩放 (%)</label>
                       <input type="range" id="dh-slider-zoom" min="1" max="4" step="0.05" value="1">
                       <input class="dh-slider-value" id="dh-val-zoom" type="number" aria-label="视频缩放百分比" value="100">
                     </div>
                     <div class="dh-slider-row">
-                      <span class="dh-slider-label">视频偏移 X</span>
+                      <label class="dh-slider-label" for="dh-slider-ox">视频偏移 X</label>
                       <input type="range" id="dh-slider-ox" min="0" max="1" step="0.01" value="0.65">
                       <input class="dh-slider-value" id="dh-val-ox" type="number" aria-label="视频偏移 X" value="0.65">
                     </div>
                     <div class="dh-slider-row">
-                      <span class="dh-slider-label">视频偏移 Y</span>
+                      <label class="dh-slider-label" for="dh-slider-oy">视频偏移 Y</label>
                       <input type="range" id="dh-slider-oy" min="0" max="1" step="0.01" value="0.75">
                       <input class="dh-slider-value" id="dh-val-oy" type="number" aria-label="视频偏移 Y" value="0.75">
                     </div>
                   </div>
                   <button id="dh-btn-save" class="secondary" style="width:100%; margin-top:0.8rem;">保存设置</button>
-                  <div id="dh-generate-status" class="dh-slide-status"></div>
                   <div class="dh-audio-export">
                     <div class="dh-field-label">整段语音导出</div>
                     <button id="dh-btn-export-audio" class="secondary" style="width:100%;">导出整段语音（拼接全课程）</button>
@@ -1339,7 +1346,7 @@
                       <label>字重<input data-creation-config-subtitle="font_weight" type="number" min="300" max="800" step="100" value="400"></label>
                       <label>距底部<input data-creation-config-subtitle="bottom" type="number" min="0" max="220" value="0"></label>
                       <label>左右留白<input data-creation-config-subtitle="horizontal_margin" type="number" min="40" max="420" value="110"></label>
-                      <label title="相邻两句字幕的间隔小于该窗口时合并为同一页显示，避免字幕频繁闪切">分页MS（ms）<input data-creation-config-subtitle="paging_window_ms" type="number" min="600" max="2500" step="100" value="1300"></label>
+                      <label title="相邻两句字幕的间隔小于该窗口时合并为同一页显示，避免字幕频繁闪切">分页窗口（毫秒）<input data-creation-config-subtitle="paging_window_ms" type="number" min="600" max="2500" step="100" value="1300"></label>
                       <label>最大行数<input data-creation-config-subtitle="max_lines" type="number" min="1" max="3" value="1"></label>
                       <label>行高<input data-creation-config-subtitle="line_height" type="number" min="1" max="2" step="0.1" value="1.4"></label>
                       <label>文字颜色<input data-creation-config-subtitle="color" type="color" value="#000000"></label>
@@ -1778,10 +1785,15 @@
       <header class="modal-header-row step2-batch-import-header">
         <div>
           <h3 id="step2-batch-import-title" class="highlight-title">批量导入分镜</h3>
-          <p class="config-editor-note">下载模板包含填写说明和标准格式示例，可连同文章或演讲稿发给 Agent / AI。将 AI 输出保存为 UTF-8 的 TXT 后上传；导入文件只包含标准 JSON 数组，不含说明或代码围栏。narration 是整页完整演讲稿；segments 从中摘取片段，分别对应标题和正文画面。标题用 role: title；正文支持 text 文字和 picture 画面元素。</p>
         </div>
         <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
       </header>
+      <div class="step2-import-body">
+        <p class="config-editor-note">下载模板后，按示例填写或交给 AI 生成。请上传 UTF-8 编码的 TXT 文件，只保留标准 JSON 数组。</p>
+        <details class="step2-import-guide">
+          <summary>查看填写规则</summary>
+          <p>不要附加说明或代码围栏。narration 是整页完整演讲稿；segments 从中摘取片段，分别对应标题和正文画面。标题用 role: title；正文支持 text 文字和 picture 画面元素。</p>
+        </details>
       <div class="step2-batch-import-actions">
         <button id="step2-batch-import-download" class="secondary" type="button">
           <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"></path></svg>
@@ -1794,6 +1806,7 @@
         </label>
       </div>
       <div id="step2-batch-import-preview" class="step2-batch-import-preview" style="display: none;"></div>
+      </div>
       <div class="config-editor-actions">
         <button id="btn-step2-batch-import-cancel" class="secondary" type="button">取消</button>
         <button id="btn-step2-batch-import-append" class="success" type="button" disabled>追加导入</button>
@@ -1803,26 +1816,29 @@
   </div>
 
   <div id="modal-step6-ai-prompt" class="modal-overlay" style="display: none;">
-    <div class="modal-content config-editor-modal step6-ai-prompt-modal">
+    <div class="modal-content config-editor-modal prompt-editor-modal step6-ai-prompt-modal" role="dialog" aria-modal="true" aria-labelledby="step6-prompt-title">
+      <header class="prompt-title-row early-prompt-header">
+        <h3 id="step6-prompt-title" class="highlight-title">旁白 AI 标注 Prompt</h3>
+        <button class="prompt-help-button" type="button" data-prompt-help="narration-annotation" aria-label="查看旁白 AI 标注的输入输出示例">?</button>
+        <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
+      </header>
       <div class="config-editor-scroll">
-        <div class="prompt-title-row">
-          <h3 class="highlight-title">旁白 AI 标注 Prompt</h3>
-          <button class="prompt-help-button" type="button" data-prompt-help="narration-annotation" aria-label="查看旁白 AI 标注的输入输出示例">?</button>
-          <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
+        <p class="prompt-editor-note">用于第 5 步的 MiniMax 停顿与语气标记。保存后应用于后续所有旁白 AI 标注。</p>
+        <div class="prompt-editor-tabs" role="tablist" aria-label="旁白提示词内容">
+          <button type="button" role="tab" id="step6-tab-system" aria-controls="step6-panel-system" aria-selected="true">系统提示词</button>
+          <button type="button" role="tab" id="step6-tab-example" aria-controls="step6-panel-example" aria-selected="false" tabindex="-1">输出示例</button>
+          <button type="button" role="tab" id="step6-tab-preview" aria-controls="step6-panel-preview" aria-selected="false" tabindex="-1">完整预览</button>
         </div>
-        <p class="config-editor-note">用于为第 5 步旁白添加 MiniMax 停顿与轻量语气标记。展示结构与分镜规划 Prompt 一致，修改后会应用到后续所有 AI 标注。</p>
-        <label class="storyboard-config-field storyboard-rule-field">
-          <span>AI 标注 · System Content</span>
-          <textarea id="step6-ai-system-prompt" rows="12" spellcheck="false"></textarea>
-        </label>
-        <label class="storyboard-config-field storyboard-rule-field">
-          <span>AI 标注 · Output Example</span>
-          <textarea id="step6-ai-output-example" rows="10" spellcheck="false"></textarea>
-        </label>
-        <label class="storyboard-config-field storyboard-rule-field">
-          <span>AI 标注 · 完整提示词（可直接复制）</span>
-          <textarea id="step6-ai-full-prompt" rows="16" readonly spellcheck="false"></textarea>
-        </label>
+        <div role="tabpanel" id="step6-panel-system" aria-labelledby="step6-tab-system">
+          <textarea id="step6-ai-system-prompt" aria-label="旁白系统提示词" rows="10" spellcheck="false"></textarea>
+        </div>
+        <div role="tabpanel" id="step6-panel-example" aria-labelledby="step6-tab-example" hidden>
+          <textarea id="step6-ai-output-example" aria-label="旁白输出示例" rows="10" spellcheck="false"></textarea>
+        </div>
+        <div role="tabpanel" id="step6-panel-preview" aria-labelledby="step6-tab-preview" hidden>
+          <p class="prompt-editor-note">由系统提示词和输出示例组成，仅供查看和复制。</p>
+          <textarea id="step6-ai-full-prompt" aria-label="完整旁白提示词" rows="10" readonly spellcheck="false"></textarea>
+        </div>
       </div>
       <div class="config-editor-actions">
         <button id="btn-step6-ai-prompt-cancel" class="secondary" type="button">取消</button>
@@ -1940,7 +1956,7 @@
             <input id="subtitle-highlight-color" type="color" value="#1E3A8A">
           </label>
           <label>
-            <span>分页MS：<strong id="subtitle-paging-window-value">1300</strong> ms</span>
+            <span>分页窗口：<strong id="subtitle-paging-window-value">1300</strong> ms</span>
             <input id="subtitle-paging-window" type="range" min="600" max="2500" step="100" value="1300">
           </label>
           <label>
@@ -1951,7 +1967,7 @@
             <input id="subtitle-token-highlight" type="checkbox" checked>
             <span>启用逐字高亮（关闭则整页同色显示）</span>
           </label>
-          <div class="subtitle-font-note">字体列表优先选择 SIL Open Font License 的开源中文字体；霞鹜文楷使用本机字体，未安装时自动回退。分页MS越小越接近逐句切换，越大越倾向合并多句显示。</div>
+          <div class="subtitle-font-note">字体列表优先选择 SIL Open Font License 的开源中文字体；霞鹜文楷使用本机字体，未安装时自动回退。分页窗口越小越接近逐句切换，越大越倾向合并多句显示。</div>
         </div>
       </div>
       <div class="config-editor-actions">
@@ -2002,16 +2018,16 @@
   <!-- 主业务 JavaScript 脚本 -->
   <script src="flow.js?v=20261009.9"></script>
   <script src="workflow_state.js?v=20260928.1"></script>
-  <script src="ui_foundation.js?v=20261213.55"></script>
+  <script src="ui_foundation.js?v=20261214.81"></script>
   <script src="api_client.js?v=20261005.1"></script>
   <script src="artifact_repair.js?v=20261005.1"></script>
-  <script src="prompt_help.js?v=20261006.2"></script>
-  <script src="settings.js?v=20261213.55"></script>
+  <script src="prompt_help.js?v=20261214.81"></script>
+  <script src="settings.js?v=20261214.81"></script>
   <script src="projects.js?v=20260916.1"></script>
-  <script src="model_connection_tests.js?v=20261009.3"></script>
-  <script src="creation_config_management.js?v=20261213.54"></script>
-  <script src="select_menus.js?v=20261213.54"></script>
-  <script src="courses.js?v=20261213.54"></script>
+  <script src="model_connection_tests.js?v=20261214.81"></script>
+  <script src="creation_config_management.js?v=20261214.81"></script>
+  <script src="select_menus.js?v=20261214.81"></script>
+  <script src="courses.js?v=20261214.81"></script>
   <script src="article.js?v=20261214.1"></script>
   <dialog id="storyboard-settings-modal" class="modal-content" aria-labelledby="storyboard-settings-title">
     <form id="storyboard-settings-form">
@@ -2039,35 +2055,36 @@
       </footer>
     </form>
   </dialog>
-  <script src="storyboard.js?v=20261213.40"></script>
-  <script src="storyboard_prompts.js?v=20261213.55"></script>
-  <script src="images.js?v=20261213.60"></script>
-  <script src="image_prompts.js?v=20261213.40"></script>
-  <script src="ip_character_manager.js?v=20261213.40"></script>
+  <script src="storyboard.js?v=20261214.81"></script>
+  <script src="early_dialogs.js?v=20261214.81"></script>
+  <script src="storyboard_prompts.js?v=20261214.81"></script>
+  <script src="images.js?v=20261214.81"></script>
+  <script src="image_prompts.js?v=20261214.81"></script>
+  <script src="ip_character_manager.js?v=20261214.81"></script>
   <script src="mask_reveal.js?v=20260801.1"></script>
   <script src="mask_workspace.js?v=20261213.54"></script>
   <script src="mask_editor.js?v=20261213.54"></script>
-  <script src="subtitle_settings.js?v=20260801.1"></script>
-  <script src="narration_audio.js?v=20261213.54"></script>
+  <script src="subtitle_settings.js?v=20261214.81"></script>
+  <script src="narration_audio.js?v=20261214.81"></script>
   <script src="annotation_playback.js?v=20261019.1"></script>
   <script src="annotations_core.js?v=20261021.1"></script>
-  <script src="annotations_workspace.js?v=20261214.61"></script>
+  <script src="annotations_workspace.js?v=20261214.81"></script>
   <script src="annotation_audio_calibration.js?v=20261213.1"></script>
-  <script src="annotations_editor.js?v=20261213.59"></script>
+  <script src="annotations_editor.js?v=20261214.81"></script>
   <script src="annotation_timeline_editor.js?v=20261213.43"></script>
   <script src="annotation_review.js?v=20261213.3"></script>
-  <script src="annotation_preview.js?v=20261214.61"></script>
-  <script src="video_controls.js?v=20261213.54"></script>
-  <script src="output_render.js?v=20261214.61"></script>
-  <script src="account_management.js?v=20261213.55"></script>
-  <script src="workspace_navigation.js?v=20261214.1"></script>
+  <script src="annotation_preview.js?v=20261214.81"></script>
+  <script src="video_controls.js?v=20261214.81"></script>
+  <script src="output_render.js?v=20261214.81"></script>
+  <script src="account_management.js?v=20261214.81"></script>
+  <script src="workspace_navigation.js?v=20261214.81"></script>
   <script src="generation_controls.js?v=20261005.1"></script>
   <script src="event_bindings.js?v=20261213.54"></script>
-  <script src="project_profile_extension.js?v=20261214.1"></script>
-  <script src="storyboard_background_extension.js?v=20261213.40"></script>
-  <script src="style_reference_manager_extension.js?v=20261213.54"></script>
-  <script data-portable-remove="presenter-script" src="digital_human_panel.js?v=20261213.54"></script>
-  <script src="ai_mask_extension.js?v=20261213.8"></script>
+  <script src="project_profile_extension.js?v=20261214.81"></script>
+  <script src="storyboard_background_extension.js?v=20261214.81"></script>
+  <script src="style_reference_manager_extension.js?v=20261214.81"></script>
+  <script data-portable-remove="presenter-script" src="digital_human_panel.js?v=20261214.81"></script>
+  <script src="ai_mask_extension.js?v=20261214.81"></script>
   <script src="one_click_extension.js?v=20261214.1"></script>
 </body>
 </html>

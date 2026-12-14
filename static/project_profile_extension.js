@@ -365,9 +365,7 @@
     const nameField = document.getElementById('input-project-name');
     const name = nameField.value.trim();
     if (!name) {
-      toast('⚠️ 请输入项目名称');
-      nameField.setAttribute('aria-invalid', 'true');
-      nameField.focus();
+      window.showFieldError(nameField, '请输入项目名称');
       return;
     }
     const article = document.getElementById('input-project-article').value.trim();
@@ -489,7 +487,7 @@
     ['input-project-name', 'input-project-desc', 'input-project-article', 'input-project-target-duration'].forEach(id => {
       document.getElementById(id).value = '';
     });
-    document.getElementById('input-project-name').removeAttribute('aria-invalid');
+    window.clearFieldError(document.getElementById('input-project-name'));
     const notice = document.querySelector('#modal-create .inline-validation-notice');
     if (notice) notice.hidden = true;
     document.querySelector('#modal-create .project-profile-scroll').scrollTop = 0;

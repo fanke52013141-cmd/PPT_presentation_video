@@ -30,7 +30,7 @@ function fallbackStrokeFor(item) {
   const polygons = item.target?.polygons || [];
   const bounds = AnnotationsCore.polygonBounds(polygons);
   if (!bounds) return [];
-  const pad = Number(item.style?.padding || 8);
+  const pad = Number(item.style?.padding ?? 8);
   const stroke = AnnotationsCore.buildRegionTarget(polygons);
   void stroke;
   if (item.style?.type === 'highlighter') {
@@ -103,7 +103,7 @@ function renderAnnotationOverlay() {
     const polygons = item.target?.polygons || [];
     const bounds = AnnotationsCore.polygonBounds(polygons);
     if (!bounds) return;
-    const pad = Number(item.style?.padding || 8);
+    const pad = Number(item.style?.padding ?? 8);
     if (item.annotation_id === ANNOTATIONS_WS.selectedAnnotationId) {
       shapes.push(`<rect class="annotation-select-frame" x="${bounds.left - pad}" y="${bounds.top - pad}" width="${bounds.width + pad * 2}" height="${bounds.height + pad * 2}" fill="none" stroke="#111827" stroke-width="2" stroke-dasharray="10 6" data-owner="${escHtml(item.annotation_id)}" />`);
     }
@@ -504,7 +504,7 @@ function addAnnotationRegion(polygon) {
       color: document.getElementById('annotation-new-style')?.value === 'highlighter' ? '#F6CE46' : defaults.color || '#F46A38',
       opacity: document.getElementById('annotation-new-style')?.value === 'highlighter' ? 0.28 : Number(defaults.opacity ?? 0.85),
       width: Number(defaults.width || 5),
-      padding: Number(defaults.padding || 8),
+      padding: Number(defaults.padding ?? 8),
       seed: Math.floor(Math.random() * 2147483647),
     },
     timing: {
@@ -622,7 +622,7 @@ function buildManualRegionItem(polygon) {
       color: document.getElementById('annotation-new-style')?.value === 'highlighter' ? '#F6CE46' : defaults.color || '#F46A38',
       opacity: document.getElementById('annotation-new-style')?.value === 'highlighter' ? 0.28 : Number(defaults.opacity ?? 0.85),
       width: Number(defaults.width || 5),
-      padding: Number(defaults.padding || 8),
+      padding: Number(defaults.padding ?? 8),
       seed: Math.floor(Math.random() * 2147483647),
     },
     timing: {
@@ -757,7 +757,7 @@ function renderAnnotationItemEditor() {
       <input type="number" id="annotation-edit-style-width" min="1" max="40" value="${Number(style.width || 5)}">
     </label>
     <label class="annotation-field">留白(px)
-      <input type="number" id="annotation-edit-style-padding" min="0" max="80" value="${Number(style.padding || 8)}">
+      <input type="number" id="annotation-edit-style-padding" min="0" max="80" value="${Number(style.padding ?? 8)}">
     </label>
     <div${onTrack ? ' hidden' : ''}>
     <label class="annotation-field">提前/延后(秒)
@@ -966,8 +966,10 @@ function bindAnnotationEditorEvents(annotationId) {
   numberFields.forEach(([selector, key]) => {
     const input = editor.querySelector(selector);
     input?.addEventListener('change', () => {
+      const value = Math.min(Number(input.max), Math.max(Number(input.min), Math.round(Number(input.value))));
+      input.value = String(value);
       scheduleAnnotationStyleCommit(annotationId, item => ({
-        style: { ...item.style, [key]: Math.max(0, Math.round(Number(input.value) || 0)) },
+        style: { ...item.style, [key]: value },
       }));
     });
   });

@@ -28,6 +28,7 @@ or shell command arguments.
 | `PPT_STUDIO_LOGS_DIR` | repository `logs/` | Persistent diagnostic log root (checks substitute their own temporary path). |
 | `PPT_STUDIO_JOURNAL_MODE` | application default | SQLite journal override for diagnosed deployment needs only. |
 | `PPT_STUDIO_FFMPEG_DIR` | auto-detected by launchers | Directory containing `ffmpeg` and `ffprobe`. |
+| `PPT_STUDIO_REMOTION_BROWSER` | bundled Chrome Headless Shell | Absolute path to a compatible local Chrome / Chromium executable. Applies to both per-page and whole-video Remotion renders. |
 | `PPT_STUDIO_ASSETS_DIR` | `D:\PPT_Studio_Assets\InfiniteTalk_TTS` in Windows launchers | Shared local asset root, also used by the digital-human launcher. |
 | `PPT_DIGITAL_HUMAN_ASSETS_ROOT` | inherits `PPT_STUDIO_ASSETS_DIR` | Optional digital-human override; an explicit launcher `-AssetsRoot` takes precedence. |
 | `PPT_STUDIO_RENDER_ACCELERATION` | `auto` | Encoder selection. Use an explicit mode only after validating output on that machine. |
@@ -39,7 +40,7 @@ or shell command arguments.
 | --- | --- |
 | `PPT_STUDIO_TTS_API_KEY`, `PPT_STUDIO_TTS_SECRET_KEY`, `PPT_COMFYUI_URL` | Provider credentials and local ComfyUI endpoint. Prefer the settings UI or the OS secret store where available. |
 | `PPT_AGENT_API_KEY`, `PPT_AGENT_API_URL`, `PPT_APP_TOKEN`, `PPT_MCP_CONTRACT_CHECK`, `PPT_AGENT_TRUST_PROXY_HEADERS` | Agent/CLI/MCP integration. `PPT_APP_TOKEN` is a legacy fallback; prefer `PPT_AGENT_API_KEY`. Enable proxy-header trust only behind a known proxy. |
-| `PPT_DIGITAL_HUMAN_*` | Optional digital-human service, assets, backend, workflow, Python interpreter, and port settings. This feature is optional and must not block video export. |
+| `PPT_DIGITAL_HUMAN_*` | Optional digital-human service, assets, backend, workflow, Python interpreter, and port settings. Disabled presenters never block exports. When explicitly enabled, a matching presenter asset is required for MP4. |
 
 ## Limits
 

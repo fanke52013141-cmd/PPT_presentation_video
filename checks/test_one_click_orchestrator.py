@@ -189,6 +189,7 @@ def test_pause_at_preflight_boundary_stops_downstream_stages(monkeypatch, tmp_pa
         def close(self):
             return None
 
+    monkeypatch.setattr("one_click_preflight.remotion_runtime_errors", lambda _: [])
     dependencies = one_click.OneClickDependencies(
         session_factory=Db,
         project_model=SimpleNamespace(id="id"),
@@ -315,6 +316,7 @@ def test_ai_mask_stage_runs_when_enabled_and_rebuilds_reveal_assets(monkeypatch,
         },
         build_mask_assets=lambda manifest: calls.append(("build", manifest)) or {"success": True},
     )
+    monkeypatch.setattr("one_click_preflight.remotion_runtime_errors", lambda _: [])
     dependencies = one_click.OneClickDependencies(
         session_factory=Db,
         project_model=SimpleNamespace(id="id"),
@@ -375,6 +377,7 @@ def test_ai_mask_stage_records_full_frame_skip_when_disabled(monkeypatch, tmp_pa
     services = SimpleNamespace(
         annotate_ai_mask=lambda _payload: calls.append("annotate") or {"success": True},
     )
+    monkeypatch.setattr("one_click_preflight.remotion_runtime_errors", lambda _: [])
     dependencies = one_click.OneClickDependencies(
         session_factory=Db,
         project_model=SimpleNamespace(id="id"),
@@ -1195,6 +1198,7 @@ def test_parallel_av_overlaps_images_and_tts_and_logs_savings(monkeypatch, tmp_p
         render_video=lambda: {"job_id": "r1", "status": "completed", "video": {"url": "/v.mp4"}},
         render_status=lambda _jid: {"status": "completed", "video": {"url": "/v.mp4"}},
     )
+    monkeypatch.setattr("one_click_preflight.remotion_runtime_errors", lambda _: [])
     dependencies = one_click.OneClickDependencies(
         session_factory=Db,
         project_model=SimpleNamespace(id="id"),
@@ -1274,6 +1278,7 @@ def test_parallel_av_reports_tts_failure_while_preserving_completed_images(monke
         render_video=lambda: {"job_id": "r1", "status": "completed", "video": {"url": "/v.mp4"}},
         render_status=lambda _jid: {"status": "completed", "video": {"url": "/v.mp4"}},
     )
+    monkeypatch.setattr("one_click_preflight.remotion_runtime_errors", lambda _: [])
     dependencies = one_click.OneClickDependencies(
         session_factory=Db,
         project_model=SimpleNamespace(id="id"),

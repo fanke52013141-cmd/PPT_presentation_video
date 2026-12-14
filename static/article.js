@@ -45,11 +45,13 @@ function showStep1ArticleDraft(draft) {
   autoResizeTextarea(source);
 }
 
+function hasUnsavedStep1Draft() {
+  const draft = step1ProjectDrafts.get(state.currentProject?.id);
+  return !!draft && draft.text !== draft.savedText;
+}
+
 async function guardStep1DraftBeforeLeaving() {
-  if (state.currentStep !== 1) return true;
-  const projectId = state.currentProject?.id;
-  const draft = step1ProjectDrafts.get(projectId);
-  if (!draft || draft.text === draft.savedText) return true;
+  if (state.currentStep !== 1 || !hasUnsavedStep1Draft()) return true;
   return confirmAction('文章尚未保存', '可以保留当前窗口的草稿后离开；返回本项目可继续编辑。正式保存请使用“进入分镜规划”。', {
     confirm: '保留草稿并离开', cancel: '继续编辑',
   });
@@ -174,11 +176,18 @@ function updateStep1TopicArticleMeta(markdown = document.getElementById('step1-a
   if (count) count.textContent = content ? `已有文章 · ${content.length} 字符` : '待生成';
   if (copyButton) copyButton.disabled = !content;
   const submit = document.getElementById('step1-btn-submit');
+  const generate = document.getElementById('step1-btn-generate-video');
   const hint = document.getElementById('step1-empty-hint');
   const saving = step1ImportInProgress();
+  const launching = generate?.dataset.busy === 'true';
   if (submit) {
-    submit.disabled = !content || saving;
+    submit.disabled = !content || saving || launching;
     submit.setAttribute('aria-busy', String(saving));
+  }
+  if (generate) {
+    generate.disabled = !content || saving || launching || generate.dataset.blocked === 'true'
+      || step1GenerationOwners.has(state.currentProject?.id);
+    generate.setAttribute('aria-busy', String(saving || launching));
   }
   if (hint) {
     hint.hidden = !!content && !saving;
@@ -223,6 +232,7 @@ function renderStep1GenerateButton() {
   const pending = step1GenerationOwners.has(state.currentProject?.id);
   button.disabled = pending;
   button.innerHTML = pending ? '生成中…' : step1GenerateButtonMarkup;
+  updateStep1TopicArticleMeta();
 }
 
 async function loadStep1Data() {
@@ -470,7 +480,7 @@ async function generateStep1Article() {
   }
 }
 
-async function submitStep1() {
+async function submitStep1({ stayOnArticle = false } = {}) {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
@@ -498,11 +508,15 @@ async function submitStep1() {
       `/api/projects/${projectId}/steps/1/import`,
       formData,
     );
-    if (!result.success) return;
+    if (!result.success) {
+      if (isCurrentWorkspaceProject(projectId, sessionVersion)) showToast('未能确认文章保存结果，已保留草稿，请重试。');
+      return;
+    }
     draft.savedText = result.brief.content || content;
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     if (draft.revision !== revision && draft.text.trim() !== content) {
       document.getElementById('step1-status-hint').innerText = '已保存提交时的版本，之后的修改仍在草稿中';
+      if (stayOnArticle) showToast('文章已修改，请先核对最新草稿再生成视频。');
       return;
     }
     setStep1DraftText(draft, draft.savedText);
@@ -513,6 +527,8 @@ async function submitStep1() {
     state.currentProject.current_step = Math.max(state.currentProject.current_step, 2);
     state.currentProject.step_status['1'] = 'completed';
     updateStepperUI(1, state.currentProject.step_status);
+    // Only an acknowledged, still-current save can authorize the next request.
+    if (stayOnArticle) return true;
     showToast('文章已保存，进入分镜规划');
     release();
     await navigateToStep(2);

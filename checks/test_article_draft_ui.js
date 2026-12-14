@@ -5,7 +5,7 @@ const vm = require('node:vm');
 function setup() {
   const state={currentProject:{id:'A'},currentStep:1};
   const nodes={};
-  const ctx={state,window:{},document:{getElementById:id=>nodes[id]??={style:{},value:'',innerHTML:''}},API:{},
+  const ctx={state,window:{},document:{getElementById:id=>nodes[id]??={style:{},dataset:{},setAttribute(){},value:'',innerHTML:''}},API:{},
     workspaceNavigationVersion:1,isCurrentWorkspaceProject:(p,v)=>p===state.currentProject.id&&v===ctx.workspaceNavigationVersion,
     confirmAction:async()=>false, autoResizeTextarea(){}, renderPageTaskState(){},showToast(){}};
   vm.createContext(ctx);
@@ -26,12 +26,14 @@ async function run() {
     await ctx.loadStep1Data();
     assert.equal(ctx.step1DraftFor('A').text,'local text typed during GET');
     assert.equal(ctx.step1DraftFor('A').savedText,'disk');
+    assert.equal(ctx.hasUnsavedStep1Draft(),true);
     assert.equal(await ctx.guardStep1DraftBeforeLeaving(),false);
     ctx.state.currentProject={id:'B'};
     ctx.workspaceNavigationVersion++;
     ctx.API.get=async()=>({success:false});
     await ctx.loadStep1Data();
     assert.equal(ctx.step1DraftFor('B').text,'');
+    assert.equal(ctx.hasUnsavedStep1Draft(),false);
     ctx.state.currentProject={id:'A'};
     ctx.workspaceNavigationVersion++;
     await ctx.loadStep1Data();
@@ -45,6 +47,7 @@ async function run() {
     let calls=0;
     ctx.API.post=async()=>{
       calls++;
+      assert.equal(nodes['step1-btn-generate-video'].disabled,true);
       ctx.syncStep1MarkdownToSource=()=> 'changed while generating';
       ctx.recordStep1ArticleInput();
       return {success:true,content:'generated'};

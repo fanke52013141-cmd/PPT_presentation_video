@@ -23,7 +23,6 @@ from agent_contract.operations import (
     operation_from_one_click,
     pipeline_progress,
     unwrap_one_click_status,
-    normalize_status,
 )
 from agent_api.errors import (
     AgentAPIError,
@@ -43,6 +42,19 @@ from agent_api.domain_routes.common import (
 )
 
 router = APIRouter()
+
+
+def _pipeline_start_response(result: dict[str, Any], project_id: str) -> dict[str, Any]:
+    # A retry may discover the original render has now finished, failed or
+    # reached a requested pause. Match operation.get and pipeline.status.
+    operation = operation_from_one_click(result, project_id)
+    return PipelineRunResult(
+        operation_id=operation.operation_id,
+        project_id=project_id,
+        status=operation.status.value,
+        current_stage=operation.stage,
+        message=operation.message or next(iter(operation.blocking_errors), ""),
+    ).model_dump()
 
 
 @router.post("/projects/{project_id}/runs")
@@ -81,15 +93,7 @@ def agent_start_pipeline(
         from one_click_orchestrator import start_one_click
 
         result = start_one_click(project, one_click_payload, db=db)
-        status = unwrap_one_click_status(result)
-
-        response = PipelineRunResult(
-            operation_id="pipeline:" + status["run_id"],
-            project_id=project_id,
-            status=normalize_status(str(status.get("status", "unknown"))).value,
-            current_stage=str(status.get("current_stage", "preflight")),
-            message=str(status.get("message", "")),
-        ).model_dump()
+        response = _pipeline_start_response(result, project_id)
         idempotency.finalize(claim.record_pk, True, response)
         return response
     except (ManualModeOneClickError, ReviewConflictError) as e:
@@ -348,15 +352,7 @@ def agent_resume_pipeline(
             one_click_payload["stop_at"] = payload.stop_at
 
         result = start_one_click(project, one_click_payload, db=db)
-        status = unwrap_one_click_status(result)
-
-        response = PipelineRunResult(
-            operation_id="pipeline:" + status["run_id"],
-            project_id=project_id,
-            status=normalize_status(str(status.get("status", "unknown"))).value,
-            current_stage=str(status.get("current_stage", "")),
-            message=str(status.get("message", "")),
-        ).model_dump()
+        response = _pipeline_start_response(result, project_id)
         idempotency.finalize(claim.record_pk, True, response)
         return response
     except (ManualModeOneClickError, ReviewConflictError) as e:

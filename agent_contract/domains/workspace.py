@@ -233,15 +233,15 @@ CAPABILITIES = [
     ),
     # ---- 一键控制补充 ----
     _cap(
-        id="pipeline.pause", version="1.1", behavior_version="3",
-        description="Request the active pipeline to pause; each branch stops before its next stage, and paused means the safe boundaries have joined.",
+        id="pipeline.pause", version="1.1", behavior_version="4",
+        description="Request the active pipeline to pause; each branch stops at its safe boundary. When render tracking has been handed off, pause still respects the same render task and does not bypass review.",
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/runs/latest/pause",
         cli_command="run pause",
         service_ref="one_click_routes.pause_one_click_route",
     ),
     _cap(
         id="pipeline.statuses.list",
-        behavior_version="2",
+        behavior_version="3",
         description="List project pipeline statuses using the same exact-render recovery rules as pipeline.status.",
         agent_api_method="GET", agent_api_path="/api/agent/v1/one-click-statuses",
         cli_command="run statuses",

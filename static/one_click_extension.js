@@ -11,9 +11,6 @@
     lastRefreshAt: 0,
     hiddenSkip: 0,
     connAlertShown: false,
-    // [全自动直启 20260908] 会话内已自动触发过续跑的项目集合与进行中标记：
-    // 每个项目每次页面会话只自动触发一次，避免固定失败被反复重跑。
-    autoTriggered: new Set(),
     pauseRequestInFlight: false,
     pauseRequested: false,
     lastStatus: null,
@@ -165,6 +162,10 @@
     STATE.pauseRequested = false;
     panelRefreshOwner = null;
     previousPanelStage = '';
+    if (oneClickContentStage === 'ai_mask') renderPageTaskState(document.getElementById('step-panel-5'), 'mask', null, '');
+    if (oneClickContentStage === 'render') renderPageTaskState(document.getElementById('step-panel-8'), 'one-click-output', null, '');
+    oneClickContentStage = '';
+    document.getElementById('one-click-preflight-notice')?.remove();
     renderStatus({ status: 'idle' });
     closeModal();
     stopPolling();
@@ -179,7 +180,10 @@
       const scope = { projectId, controller: new AbortController(), nextRequest: 0, appliedRequest: 0 };
       STATE.scope = scope;
       ensureEntryButton();
-      void enterStatusAndMaybeAutoStart(scope);
+      void enterStatusAndMaybeAutoStart(scope, event.detail.generateVideo === true);
+    });
+    document.getElementById('step1-btn-generate-video')?.addEventListener('click', () => {
+      startOneClick('resume', true).catch(error => toast(`启动失败：${error.message}`, 6000));
     });
   }
 
@@ -200,7 +204,7 @@
         <div id="one-click-stages" class="one-click-stage-list"></div>
         </div>
         <div class="one-click-toolbar modal-actions">
-          <button id="btn-one-click-start" class="success" type="button">智能继续</button>
+          <button id="btn-one-click-start" class="success" type="button">生成视频</button>
           <button id="btn-one-click-restart" class="secondary" type="button">从头重跑</button>
           <button id="btn-one-click-pause" class="secondary" type="button" hidden>暂停生成</button>
           <button id="btn-one-click-refresh" class="secondary" type="button">刷新状态</button>
@@ -219,7 +223,15 @@
           if (window.PPTStudio?.runtime?.state?.currentStep !== 1) window.navigateToStep?.(1);
           else requestAnimationFrame(() => document.getElementById('step1-markdown-editor')?.focus());
         }
-        if (action === 'manual') window.setProjectAiMode?.('manual');
+        if (action === 'manual' || action === 'auto') {
+          const scope = STATE.scope;
+          // Changing mode is never itself permission to launch a paid job.
+          Promise.resolve(window.setProjectAiMode?.(action)).then(() => {
+            if (!ownsScope(scope)) return;
+            renderStatus(STATE.lastStatus || {});
+            if (action === 'auto' && isAutomatic()) return openModal();
+          }).catch(error => toast(`切换模式失败：${error.message}`, 6000));
+        }
       }
     });
     document.getElementById('btn-one-click-close')?.addEventListener('click', closeModal);
@@ -284,6 +296,72 @@
     }
   }
 
+  function isAutomatic() {
+    return document.body.classList.contains('mode-auto')
+      && window.PPTStudio?.runtime?.state?.currentProject?.ai_mode !== 'manual';
+  }
+
+  function failedPreflight(status) {
+    return ['failed', 'paused'].includes(status?.status)
+      && status.stages?.find(item => item.id === 'preflight' && item.status === 'failed');
+  }
+
+  function launchLabel(status) {
+    if (failedPreflight(status)) return '重新检查并生成';
+    return !status?.status || status.status === 'idle' ? '生成视频' : '智能继续';
+  }
+
+  // Shared step panels outlive projects. Own the notice explicitly instead of
+  // leaving a generic validation message behind when the user switches projects.
+  function renderPreflightNotice(status) {
+    let notice = document.getElementById('one-click-preflight-notice');
+    if (!ownsScope(STATE.scope) || !failedPreflight(status) || !isAutomatic()) {
+      notice?.remove();
+      return;
+    }
+    const panel = document.getElementById(`step-panel-${window.PPTStudio.runtime.state.currentStep}`);
+    if (!panel) return;
+    if (!notice) {
+      notice = document.createElement('div');
+      notice.id = 'one-click-preflight-notice';
+      notice.setAttribute('role', 'status');
+      notice.innerHTML = '<span>上次预检查未通过，生成已暂停。</span><button type="button" class="secondary compact-action-btn">查看并处理</button>';
+      notice.querySelector('button').addEventListener('click', () => openModal().catch(error => toast(`打开失败：${error.message}`)));
+    }
+    if (notice.parentElement !== panel) {
+      const header = panel.querySelector('.workflow-header');
+      if (header) header.after(notice);
+      else panel.prepend(notice);
+    }
+  }
+
+  function renderLaunchControls(status) {
+    const state = status?.status || 'idle';
+    const busy = !!(STATE.scope?.preparing || STATE.scope?.starting);
+    const start = document.getElementById('btn-one-click-start');
+    const restart = document.getElementById('btn-one-click-restart');
+    const refresh = document.getElementById('btn-one-click-refresh');
+    const blocked = !isAutomatic() || state === 'running';
+    if (start) {
+      start.textContent = STATE.scope?.starting ? '启动中…' : launchLabel(status);
+      start.disabled = blocked || busy || state === 'waiting_for_review';
+      start.hidden = blocked;
+    }
+    if (restart) {
+      restart.hidden = blocked || state === 'idle' || !!failedPreflight(status);
+      restart.disabled = restart.hidden || busy || (state === 'waiting_for_review' && status?.review_decision !== 'rejected');
+    }
+    if (refresh) refresh.disabled = busy;
+    const generate = document.getElementById('step1-btn-generate-video');
+    if (generate) {
+      generate.dataset.busy = String(busy);
+      generate.dataset.blocked = String(state === 'running' || state === 'waiting_for_review');
+      generate.textContent = busy ? '准备中…' : state === 'running' ? '生成中…'
+        : state === 'waiting_for_review' ? '等待审批' : launchLabel(status);
+      window.updateStep1TopicArticleMeta?.();
+    }
+  }
+
   function renderStatus(status) {
     const summary = document.getElementById('one-click-status');
     const stages = document.getElementById('one-click-stages');
@@ -294,8 +372,7 @@
     if (state !== 'running') STATE.pauseRequested = false;
     const startButton = document.getElementById('btn-one-click-start');
     const restartButton = document.getElementById('btn-one-click-restart');
-    if (startButton) startButton.disabled = state === 'waiting_for_review' || STATE.scope?.starting === true;
-    if (restartButton) restartButton.disabled = (state === 'waiting_for_review' && status?.review_decision !== 'rejected') || STATE.scope?.starting === true;
+    renderLaunchControls(status);
     const pauseButton = document.getElementById('btn-one-click-pause');
     if (pauseButton) {
       pauseButton.hidden = state !== 'running';
@@ -341,16 +418,21 @@
     const list = Array.isArray(status?.stages) ? status.stages : [];
     const project = window.PPTStudio?.runtime?.state?.currentProject;
     const missingArticle = project && !articleIsReady(project);
-    const preflight = list.find(item => item.id === 'preflight' && item.status === 'failed');
+    const unsaved = window.hasUnsavedStep1Draft?.();
+    const preflight = failedPreflight(status);
     const needsConfig = preflight && /未配置|密钥|API\s*Key|模型|OCR|创作包|创作配置|凭据/i.test(
       [...(preflight.blocking_errors || []), preflight.message || ''].join(' '));
-    if (missingArticle && ['idle', 'failed', 'paused'].includes(state)) {
+    if (project && !isAutomatic() && state !== 'running') {
+      summary.insertAdjacentHTML('beforeend', '<p>手动模式不会自动生成视频。切换后仍需确认生成。</p><button type="button" class="secondary compact-action-btn" data-resolve="auto">切换为自动模式</button>');
+    } else if ((missingArticle || unsaved) && !['running', 'waiting_for_review'].includes(state)) {
       if (startButton) startButton.disabled = true;
       if (restartButton) restartButton.disabled = true;
-      summary.insertAdjacentHTML('beforeend', '<p>项目已保存为草稿。请先填写或导入文章并保存。</p><button type="button" class="secondary compact-action-btn" data-resolve="article">去导入文章</button>');
+      summary.insertAdjacentHTML('beforeend', `
+        <p>${unsaved ? '文章还有未保存的修改。' : '项目已保存为草稿。'}请先在第 1 步确认文章，再点「${launchLabel(status)}」。</p>
+        <button type="button" class="secondary compact-action-btn" data-resolve="article">${unsaved ? '查看草稿' : '去导入文章'}</button>`);
     } else if (['failed', 'paused'].includes(state) && needsConfig) {
       summary.insertAdjacentHTML('beforeend', `
-        <p>补齐所需服务后再点「智能继续」。也可手动编写分镜、上传图片，配音仍需配置语音服务。</p>
+        <p>补齐所需服务后点「重新检查并生成」。也可手动编写分镜、上传图片，配音仍需配置语音服务。</p>
         <button type="button" class="secondary compact-action-btn" data-resolve="models">模型设置</button>
         <button type="button" class="secondary compact-action-btn" data-resolve="config">创作配置</button>
         <button type="button" class="secondary compact-action-btn" data-resolve="manual">改为手动制作</button>`);
@@ -374,7 +456,7 @@
       const message = errors.length ? `错误：${errors.join(' / ')}` : cardStatus === 'done' ? '' : cardStatus === 'paused' ? '' : active?.message || '';
       copiedErrors[index] = message;
       return `<article class="one-click-stage"><strong>${esc(title)}<span class="one-click-pill ${esc(cardStatus)}">${esc(statusLabel(cardStatus))}</span></strong>
-        ${errors.length ? `<button type="button" class="one-click-stage-message" data-copy-error="${index}" aria-label="复制完整错误">${esc(message)}</button>` : `<small class="one-click-stage-message">${esc(message)}</small>`}</article>`;
+        ${errors.length ? `<button type="button" class="one-click-stage-message" data-copy-error="${index}" title="点击复制完整错误" aria-label="复制完整错误：${esc(message)}">${esc(message)}</button>` : `<small class="one-click-stage-message">${esc(message)}</small>`}</article>`;
     }).join('');
     stages.querySelectorAll('[data-copy-error]').forEach(button => {
       button.addEventListener('click', async () => {
@@ -400,6 +482,7 @@
     }
     // [一键进度出口 20260904] 面板内注入当前阶段进度横幅
     renderStageProgressInPanel(status);
+    renderPreflightNotice(status);
     void syncLivePanel(status);
   }
 
@@ -412,18 +495,13 @@
     STATE.lastRefreshAt = Date.now();
     renderStatus(result.status || {});
     if (result.status?.status === 'running') startPolling();
-    else {
-      if (STATE.polling && ['failed', 'paused'].includes(result.status?.status)
-        && result.status.stages?.some(item => item.id === 'preflight' && item.status === 'failed')) {
-        toast('预检查未通过。打开「一键生成视频」可查看原因并处理。', 6000);
-      }
-      stopPolling();
-    }
+    else stopPolling();
     return result.status;
   }
 
   async function refreshStatus(scope = STATE.scope) {
     if (!ownsScope(scope)) return null;
+    if (scope.starting) return STATE.lastStatus;
     const request = ++scope.nextRequest;
     let result;
     try {
@@ -482,45 +560,33 @@
     return !project?.step_status || project.step_status['1'] === 'completed';
   }
 
-  // 缺配置等预检错误需要用户先处理。重新打开项目不重复启动同一失败任务。
-  const AUTO_TRIGGER_STATUSES = new Set(['idle', 'failed']);
-
-  // [全自动直启 20260908] 进入项目时读取一键状态并在满足条件时自动续跑：
-  // 条件为全自动模式（body.mode-auto 由 applyProjectAiMode 维护）且状态
-  // 属于 AUTO_TRIGGER_STATUSES 且本会话未触发过。任何失败都只提示一次，
-  // 不打断进入项目的正常流程。
-  async function enterStatusAndMaybeAutoStart(scope) {
-    let status;
+  // An auto-mode preference is not a standing order. Only the explicit create
+  // action carries a one-shot intent, and only after a successful article import.
+  async function enterStatusAndMaybeAutoStart(scope, generateVideo) {
+    scope.preparing = generateVideo;
+    renderLaunchControls(STATE.lastStatus);
     try {
-      status = await refreshStatus(scope);
+      const status = await refreshStatus(scope);
+      if (!ownsScope(scope) || !generateVideo || !isAutomatic() || status?.status !== 'idle') return;
+      if (!articleIsReady(window.PPTStudio.runtime.state.currentProject) || window.hasUnsavedStep1Draft?.()) {
+        toast('文章尚未确认，请先在第 1 步检查草稿。');
+        return;
+      }
+      await submitOneClick(scope, 'resume');
     } catch (error) {
       if (!ownsScope(scope)) return;
-      STATE.failCount += 1;
-      renderConnectionAlert();
-      return;
-    }
-    if (!ownsScope(scope) || !document.body.classList.contains('mode-auto')) return;
-    if (['failed', 'paused'].includes(status?.status) && status.stages?.some(item => item.id === 'preflight' && item.status === 'failed')) {
-      toast('上次预检查未通过。请在「一键生成视频」中查看需要补齐的内容。', 6000);
-      return;
-    }
-    if (!AUTO_TRIGGER_STATUSES.has(status?.status)) return;
-    if (!articleIsReady(window.PPTStudio?.runtime?.state?.currentProject)) {
-      toast('已保存为草稿。请先填写或导入文章，再进入分镜规划。');
-      return;
-    }
-    if (scope.starting || STATE.autoTriggered.has(scope.projectId)) return;
-    STATE.autoTriggered.add(scope.projectId);
-    try {
-      await submitOneClick(scope, 'resume', true);
-    } catch (error) {
-      if (ownsScope(scope)) toast(`自动继续失败：${error.message}，可点击左侧"一键生成"重试。`, 6000);
+      if (generateVideo) toast(`未能确认生成状态：${error.message}。请打开「一键生成视频」核对进度。`, 6000);
+      else toast('未能读取生成状态，请打开「一键生成视频」刷新状态。');
+    } finally {
+      scope.preparing = false;
+      if (ownsScope(scope) && generateVideo) renderStatus(STATE.lastStatus || {});
     }
   }
 
-  async function submitOneClick(scope, mode, automatic = false) {
-    if (!ownsScope(scope) || scope.starting) return;
+  async function submitOneClick(scope, mode) {
+    if (!ownsScope(scope) || !isAutomatic() || scope.starting) return;
     scope.starting = true;
+    renderLaunchControls(STATE.lastStatus);
     const request = ++scope.nextRequest;
     try {
       const result = await apiPost(`/api/projects/${encodeURIComponent(scope.projectId)}/one-click-generate`, { mode });
@@ -529,30 +595,54 @@
       // Reload the actual mode from the server instead of guessing that all
       // projects use full-frame presentation.
       Promise.resolve(window.refreshCurrentProjectStatus?.()).catch(error => console.debug('Project mode refresh failed', error));
-      toast(result.already_running ? '一键生成正在运行。'
-        : automatic ? '全自动模式：已自动继续生成流程。' : '自动生成已启动。', 4000);
+      if (result.already_running) toast('一键生成正在运行。', 4000);
     } catch (error) {
       if (ownsScope(scope)) throw error;
     } finally {
       scope.starting = false;
-      if (ownsScope(scope)) renderStatus(STATE.lastStatus || {});
     }
   }
 
-  async function startOneClick(mode = 'resume') {
+  async function startOneClick(mode = 'resume', fromArticle = false) {
     const scope = STATE.scope;
     if (!ownsScope(scope)) return toast('当前没有可识别的项目，请先进入项目工作区。', 5000);
-    const status = await refreshStatus(scope);
-    if (!ownsScope(scope) || (status?.status === 'waiting_for_review'
-        && (mode !== 'restart' || status?.review_decision !== 'rejected'))) return;
-    if (!articleIsReady(window.PPTStudio?.runtime?.state?.currentProject)) {
-      return toast('请先填写或导入文章并保存。');
+    if (!isAutomatic() || scope.preparing || scope.starting) return;
+    const runtime = window.PPTStudio.runtime.state;
+    // The editor normalizes whitespace for display. Reading it back on an
+    // unchanged project must not turn a resume into a new article import.
+    const draft = fromArticle ? window.step1DraftFor() : null;
+    const revision = draft?.revision;
+    if (fromArticle && (!draft?.text.trim() || runtime.currentStep !== 1 || window.step1ImportInProgress())) return;
+    scope.preparing = true;
+    renderLaunchControls(STATE.lastStatus);
+    try {
+      const status = await refreshStatus(scope);
+      if (!ownsScope(scope) || !status?.status || !isAutomatic() || status.status === 'running'
+          || (status.status === 'waiting_for_review' && (mode !== 'restart' || status.review_decision !== 'rejected'))) return;
+      const saveArticle = !articleIsReady(runtime.currentProject) || window.hasUnsavedStep1Draft?.();
+      if (!fromArticle && saveArticle) return;
+      const label = mode === 'restart' ? '从头重跑' : launchLabel(status);
+      const plan = mode === 'restart'
+        ? '从头重跑，分镜、图片和音频可能重新生成。已锁定的 Mask 和人工旁白仍会保护。'
+        : status.status === 'idle'
+          ? '按创作配置生成分镜、图片、配音和视频，遇到设定的暂停点会等待你确认。'
+          : '检查已完成的步骤，复用有效成果，从需要更新的步骤继续。';
+      const confirmed = await window.confirmAction(label,
+        `${saveArticle ? '先保存当前文章，再' : ''}${plan}调用模型可能产生费用。`,
+        { confirm: label, cancel: '取消', danger: mode === 'restart' });
+      if (!confirmed || !ownsScope(scope) || !isAutomatic()) return;
+      if (fromArticle) {
+        if (runtime.currentStep !== 1 || draft.revision !== revision) {
+          return toast('文章已修改，请先核对最新草稿再生成视频。');
+        }
+        if (saveArticle && !(await window.submitStep1({ stayOnArticle: true }))) return;
+      }
+      if (!ownsScope(scope) || window.hasUnsavedStep1Draft?.()) return;
+      await submitOneClick(scope, mode);
+    } finally {
+      scope.preparing = false;
+      if (ownsScope(scope)) renderStatus(STATE.lastStatus || {});
     }
-    const confirmed = await window.confirmAction('启动自动生成', mode === 'restart'
-      ? '将从预检查开始重跑自动流程。已锁定的 Mask 和人工旁白仍会保护，但分镜、图片和音频可能重新生成。继续？'
-      : '将重新检查上游产物，自动从最早失效阶段继续，并保护人工 Mask、旁白和未过期产物。继续？');
-    if (!confirmed || !ownsScope(scope)) return;
-    await submitOneClick(scope, mode);
   }
 
   async function pauseOneClick() {
@@ -582,7 +672,8 @@
     ensureModal();
     const modal = document.getElementById('modal-one-click-generate');
     if (modal) modal.style.display = 'flex';
-    await refreshStatus();
+    // Do not make a newer read supersede the status check for an in-flight launch.
+    if (!STATE.scope?.preparing) await refreshStatus();
   }
 
   function closeModal() {

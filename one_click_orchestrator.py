@@ -49,10 +49,11 @@ from one_click_run_store import run_path as _run_status_path, read_run as _read_
 from tts_provider_service import normalize_tts_provider
 from video_render_service import RENDER_STAGE_PROGRESS
 from one_click_annotation_stage import _run_auto_annotation_stage
-from project_config_runtime import get_config_value, load_project_config
+from project_config_runtime import get_config_value
 from project_execution_guard import project_execution_guard
-from project_storage import safe_child, safe_identifier
+from project_storage import UnsafeProjectPath, safe_child, safe_identifier, video_file
 from artifact_fingerprint import sha256_file, sha256_json
+from sqlalchemy import inspect as inspect_orm
 from sqlalchemy.exc import InvalidRequestError
 from account_context import get_current_account_id, reset_current_account_id, set_current_account_id
 from agent_idempotency_service import AgentIdempotencyService, IdempotencyConflictError
@@ -461,7 +462,10 @@ def _pause_at_stage_boundary(
     terminal point. This function runs before a stage starts and after each
     one finishes, retaining the completed stage and its progress for resume.
     """
-    if project_id not in _PAUSE_REQUESTS:
+    if project_id not in _PAUSE_REQUESTS and not (
+        status.get("current_stage") == "render" and status.get("render_task_id")
+        and status.get("pause_after_render_task_id") == status["render_task_id"]
+    ):
         return False
     if defer:
         # Each branch must see the same stop request. Only the coordinator
@@ -469,6 +473,9 @@ def _pause_at_stage_boundary(
         return True
     with _STATUS_IO_LOCK:
         current_stage = str(status.get("current_stage") or "")
+        status.pop("pause_after_render_task_id", None)
+        if current_stage == "render" and status.get("pending_video"):
+            status["paused_render_stamp"] = _paused_render_stamp(project)
         status.update(
             {
                 "status": "paused",
@@ -553,6 +560,45 @@ _MANUAL_PAUSE_BEFORE_STAGE: dict[str, str] = {
 }
 
 
+def _manual_pause_module(project: Any, status: dict[str, Any], stage_id: str) -> str | None:
+    """Shared by the launch preflight and the actual pause boundary."""
+    import json as _json
+
+    raw = getattr(project, "manual_pause_steps", "[]") or "[]"
+    try:
+        pause_modules = _json.loads(raw)
+    except (ValueError, TypeError):
+        pause_modules = []
+    if not isinstance(pause_modules, list) or not pause_modules:
+        return None
+
+    target = _MANUAL_PAUSE_BEFORE_STAGE.get(stage_id, stage_id)
+    confirmed = set(status.get("manual_pause_resumed") or [])
+    return next(
+        (
+            normalized
+            for raw_name in pause_modules if isinstance(raw_name, str)
+            # 存量创作包的 "mask" 归一为 "ai_mask"(旧值从未匹配过任何阶段)
+            for normalized in ("ai_mask" if raw_name == "mask" else raw_name,)
+            if _MANUAL_PAUSE_BEFORE_STAGE.get(normalized, normalized) == target
+            and normalized not in confirmed
+        ),
+        None,
+    )
+
+
+def _planned_stages(project: Any, status: dict[str, Any], start_index: int) -> set[str]:
+    """Only check downstream media tools for work before the next actual pause."""
+    planned = set()
+    for stage_id, _ in STAGES[start_index:]:
+        if stage_id in _MANUAL_PAUSE_BEFORE_STAGE and _manual_pause_module(project, status, stage_id):
+            break
+        planned.add(stage_id)
+        if status.get("stop_at") and _REVIEW_CHECKPOINT_AFTER_STAGE.get(stage_id) == status["stop_at"]:
+            break
+    return planned
+
+
 def _pause_for_manual_step(
     project: Any,
     status: dict[str, Any],
@@ -567,29 +613,7 @@ def _pause_for_manual_step(
     only fires when the stage is about to run; already-completed stages that
     will be skipped keep the flow moving toward the first pending stage.
     """
-    import json as _json
-
-    raw = getattr(project, "manual_pause_steps", "[]") or "[]"
-    try:
-        pause_modules = _json.loads(raw)
-    except (ValueError, TypeError):
-        pause_modules = []
-    if not isinstance(pause_modules, list) or not pause_modules:
-        return False
-
-    target = _MANUAL_PAUSE_BEFORE_STAGE.get(stage_id, stage_id)
-    confirmed = set(status.get("manual_pause_resumed") or [])
-    module_name = next(
-        (
-            normalized
-            for raw_name in pause_modules
-            # 存量创作包的 "mask" 归一为 "ai_mask"(旧值从未匹配过任何阶段)
-            for normalized in ("ai_mask" if raw_name == "mask" else raw_name,)
-            if _MANUAL_PAUSE_BEFORE_STAGE.get(normalized, normalized) == target
-            and normalized not in confirmed
-        ),
-        None,
-    )
+    module_name = _manual_pause_module(project, status, stage_id)
     if not module_name:
         return False
     if should_run_fn is not None and not should_run_fn(stage_id):
@@ -774,8 +798,9 @@ def _require_quality_gate(
 # [render 终态轮询 20260904] start_render 只是异步提交后台渲染任务并立即返回，
 # 一键生成 render 阶段的完成语义必须以"视频文件真正产出"为基准。
 _RENDER_POLL_INTERVAL_SEC = 5.0
-_RENDER_POLL_TIMEOUT_SEC = 60 * 30  # Remotion 渲染 + 数字人合成可能超过 20 分钟。
-_RENDER_TERMINAL_STATES = {"error", "failed", "interrupted", "cancelled"}
+# Limit the orchestrator thread's wait, not the renderer's queue or run time.
+_RENDER_POLL_TIMEOUT_SEC = 60 * 30
+_RENDER_ACTIVE_STATES = {"queued", "rendering"}
 
 
 def _render_stage_progress(stage: Any, reported: Any = None) -> float | None:
@@ -808,9 +833,13 @@ def _exact_rendered_video(payload: Any, task_id: str) -> dict[str, Any] | None:
     if not task_id or not isinstance(payload, dict) or not _matches_render_task(payload, task_id):
         return None
     video = payload.get("video")
-    if payload.get("status") != "success" or not isinstance(video, dict) or not str(video.get("url") or ""):
+    if payload.get("status") != "success" or not isinstance(video, dict) or not str(video.get("url") or "").strip():
         return None
-    if video.get("preview_slide_id") or video.get("kind") in {"preview", "speed"}:
+    if (video.get("preview_slide_id") or video.get("kind") not in {None, "full"}
+            or video.get("is_speed_variant") or video.get("artifact_state") in {"invalid", "stale"}):
+        return None
+    if (payload.get("result_artifact_id") and video.get("artifact_id")
+            and video["artifact_id"] != payload["result_artifact_id"]):
         return None
     result = dict(video)
     if payload.get("result_artifact_id"):
@@ -826,8 +855,83 @@ def _approved_render_video(services: Any, status: dict[str, Any]) -> dict[str, A
     video = _exact_rendered_video(services.render_video_status(task_id), task_id)
     if (not video or video.get("url") != pending_video.get("url")
             or video.get("artifact_id") != pending_video.get("artifact_id")):
+        if status.get("paused_render_stamp"):
+            raise ReviewConflictError("暂停时的成片已不可用，请核对后重新生成")
         raise ReviewConflictError("待审成片已不可用，请驳回后重新渲染")
     return video
+
+
+def _paused_render_stamp(project: Any) -> str:
+    return sha256_json({
+        "revision": int(getattr(project, "revision", 0) or 0),
+        "policy": getattr(project, "review_policy", None),
+        "inputs": _review_input_stamp(project, "video_review"),
+    })
+
+
+def _resume_paused_render(project: Any, status: dict[str, Any], db: Any, stop_at: str) -> None:
+    """A user paused *after* the render. Resume delivery, not production."""
+    dependencies = get_one_click_dependencies()
+    status_db = db if db is not None else dependencies.session_factory()
+    try:
+        with project_artifact_lock(project.run_dir):
+            _refresh_project(db, project)
+            steps = project.get_step_status() if hasattr(project, "get_step_status") else {}
+            if steps.get("8") == "pending_reconfirmation" or status["paused_render_stamp"] != _paused_render_stamp(project):
+                raise ReviewConflictError("暂停后项目内容已变化，请核对修改并重新生成")
+            services = dependencies.pipeline_service_factory(status_db, str(project.id))
+            video = _approved_render_video(services, status)
+            status.pop("paused_render_stamp")
+            status.pop("message", None)
+            status["run_finished_at"] = ""
+            if stop_at:
+                status["stop_at"] = stop_at
+            if not _pause_for_requested_review(project, status, "render"):
+                status.pop("pending_video", None)
+                _complete(project, status, db, video=video)
+    finally:
+        if db is None:
+            status_db.close()
+
+
+def _needs_render_tracking(status: dict[str, Any]) -> bool:
+    """Only follow the active run's exact render, never a user pause or real failure."""
+    task_id = status.get("render_task_id")
+    if not task_id or status.get("current_stage") != "render":
+        return False
+    if status.get("status") == "running":
+        return True
+    # Earlier releases sent the local polling deadline through the failure
+    # gate. Recover only that exact legacy diagnostic for this same task.
+    if status.get("status") not in {"paused", "failed"} or status.get("interrupted"):
+        return False
+    item = _stage(status, "render")
+    return item.get("status") == "failed" and item.get("blocking_errors") == [
+        f"Step 8 render failed: 视频渲染等待超过 30 分钟仍未完成（任务 {task_id}）"
+    ]
+
+
+def _record_render_progress(project: Any, status: dict[str, Any], payload: dict[str, Any]) -> None:
+    """Use the same progress and labels before and after the polling handoff."""
+    item = _stage(status, "render")
+    if payload["status"] == "queued":
+        # Queued jobs carry the *next* worker stage ("validating") even
+        # before the worker is allocated. Do not show fictitious progress.
+        ahead = _safe_int(payload.get("queue_ahead"))
+        label = "渲染排队中" + (f" · 前方还有 {ahead} 个任务" if ahead > 0 else "")
+        progress = 0.0
+    else:
+        label = _render_status_label(payload, "视频渲染中")
+        progress = _render_stage_progress(payload.get("stage"), payload.get("progress"))
+    if progress is None:
+        progress = item.get("progress", 0)
+    if (status.get("status"), item.get("status"), item.get("progress"), item.get("message")) == (
+        "running", "running", progress, label,
+    ):
+        return
+    status.update({"status": "running", "current_stage": "render", "completed_at": "", "interrupted": False})
+    item.update({"status": "running", "finished_at": "", "progress": progress, "message": label, "blocking_errors": []})
+    _save_status(project, status)
 
 
 def _wait_for_render_terminal(
@@ -836,12 +940,12 @@ def _wait_for_render_terminal(
     services: Any,
     submission: dict[str, Any],
 ) -> dict[str, Any]:
-    """轮询视频渲染任务直到终态，返回 {"video": ...}。
+    """轮询完整视频任务至终态，或把原任务交给持久化状态跟踪。
 
     - success 且有可下载视频：返回 {"video": video_payload}。
-    - error/failed/interrupted/cancelled 或超时：抛 RuntimeError，
+    - error/failed/interrupted/cancelled：抛 RuntimeError，
       由 _require_quality_gate 的 pause_on_render_failure 门统一处理。
-    - 渲染仍在进行：把渲染子阶段进度映射到 render stage 并在变化时落盘。
+    - 本地等待到限时仍在排队/渲染：保留 running，不重提、不冒充终态。
     """
     task_id = str(submission.get("task_id") or "") if isinstance(submission, dict) else ""
     if not task_id or not _matches_render_task(submission, task_id):
@@ -849,9 +953,14 @@ def _wait_for_render_terminal(
     status["render_task_id"] = task_id
     _save_status(project, status)
     deadline = time.monotonic() + _RENDER_POLL_TIMEOUT_SEC
-    last_stage_key = ""
     while True:
-        payload = services.render_video_status(task_id)
+        try:
+            payload = services.render_video_status(task_id)
+        except Exception:
+            # The render was accepted. A read failure cannot establish its
+            # outcome; the next status read uses a fresh database session.
+            logger.warning("Deferring render tracking after a status read error", exc_info=True)
+            return {"tracking_deferred": True}
         if not isinstance(payload, dict):
             payload = {}
         state = str(payload.get("status") or "idle")
@@ -862,26 +971,13 @@ def _wait_for_render_terminal(
             if video:
                 return {"video": video}
             raise RuntimeError("本次视频渲染已结束，但没有本任务可下载的视频文件")
-        if state in _RENDER_TERMINAL_STATES:
+        if state not in _RENDER_ACTIVE_STATES:
             raise RuntimeError(
                 str(payload.get("error") or f"视频渲染任务已终止（{state}）")
             )
-        stage_name = str(payload.get("stage") or "")
-        stage_label = _render_status_label(payload, stage_name or "渲染排队中")
-        stage_key = f"{stage_name}|{stage_label}|{payload.get('progress')}"
-        if stage_key != last_stage_key:
-            last_stage_key = stage_key
-            item = _stage(status, "render")
-            progress = _render_stage_progress(stage_name, payload.get("progress"))
-            if progress is not None:
-                item["progress"] = progress
-            item["message"] = stage_label
-            _save_status(project, status)
+        _record_render_progress(project, status, payload)
         if time.monotonic() >= deadline:
-            raise RuntimeError(
-                f"视频渲染等待超过 {_RENDER_POLL_TIMEOUT_SEC // 60} 分钟仍未完成"
-                + (f"（任务 {task_id}）" if task_id else "")
-            )
+            return {"tracking_deferred": True}
         time.sleep(_RENDER_POLL_INTERVAL_SEC)
 
 
@@ -976,6 +1072,10 @@ def _resume_status(
     resumable_states = {"paused", "running", "failed", "completed"}
     if mode == "resume" and previous.get("status") in resumable_states:
         failed_stage = str(previous.get("current_stage") or ("render" if previous.get("status") == "completed" else "preflight"))
+        if failed_stage == "preflight" and previous.get("effective_start_stage"):
+            # A blocked preflight is not a request to discard a previous repair
+            # plan (including older render-only retries). Revalidate its inputs.
+            failed_stage = str(previous["effective_start_stage"])
         plan = build_resume_plan(project, failed_stage)
         start_index = _stage_index(str(plan["effective_start_stage"]))
         status = previous
@@ -1006,42 +1106,48 @@ def _resume_status(
     return status, 0
 
 
-def _preflight_errors(dependencies: OneClickDependencies, project: Any) -> list[str]:
-    errors: list[str] = []
-    # 注意：此调用有副作用——负责遗留 brief 文章的迁移（不可删除，
-    # 返回值虽被丢弃，但迁移发生在读取路径中）。审查 L-11 曾误判为死代码。
-    try:
-        dependencies.read_project_article_source(project, required=False)
-    except Exception:
-        pass
-    if not _has_article(project):
-        errors.append("请先导入文章内容，或在创建项目时填写文章内容。")
-    # A project snapshot is authoritative for the stages it binds.  The old
-    # global settings are checked only for legacy projects or for an
-    # unbound stage, preventing a valid account-specific package from being
-    # rejected by an unrelated default account key.
-    from one_click_preflight import project_provider_errors
+def _preflight_errors(
+    dependencies: OneClickDependencies, project: Any, *,
+    planned: set[str] | None = None, restart: bool = False,
+) -> list[str]:
+    from one_click_preflight import project_provider_errors, project_render_errors, required_model_roles
 
-    errors.extend(project_provider_errors(project, dependencies.get_setting))
-    snapshot = load_project_config(project)
-    text_bindings = get_config_value(project, "model_bindings", {}) or {}
-    image_bound = isinstance(text_bindings, dict) and bool(text_bindings.get("image_generation"))
-    text_bound = isinstance(text_bindings, dict) and any(
-        text_bindings.get(name) for name in (
-            "article_generation", "storyboard", "visualization", "narration_annotation"
-        )
-    )
-    if snapshot is None or not text_bound:
+    if planned is None:
+        planned = {stage for stage, _ in STAGES}
+    errors: list[str] = []
+    if planned.intersection({"preflight", "storyboard"}):
+        # Reading also migrates articles from legacy briefs before validation.
+        try:
+            dependencies.read_project_article_source(project, required=False)
+        except Exception:
+            pass
+        if not _has_article(project):
+            errors.append("请先导入文章内容，或在创建项目时填写文章内容。")
+    required = required_model_roles(project, planned, restart=restart)
+    if "render" in planned:
+        errors.extend(project_render_errors(project, dependencies.repo_root, planned=planned, required=required))
+    if planned.intersection({"tts", "render"}):
+        for tool_name in ("ffmpeg", "ffprobe"):
+            if not dependencies.resolve_media_tool(tool_name):
+                errors.append(f"未找到 {tool_name}")
+
+    if not required:
+        return errors
+    errors.extend(project_provider_errors(project, dependencies.get_setting, required=required))
+    bindings = get_config_value(project, "model_bindings", {}) or {}
+    if not isinstance(bindings, dict):
+        return errors  # project_provider_errors already reported the damaged snapshot
+    # Resolve only the roles this run uses. A bound article-writing connection
+    # cannot substitute for a missing storyboard or narration connection.
+    text_roles = required.intersection({"storyboard", "visualization", "narration_annotation"})
+    if any(bindings.get(role) is None for role in text_roles):
         if not str(dependencies.get_setting("llm_api_key") or "").strip():
             errors.append("未配置 LLM API Key")
-    if snapshot is None or not image_bound:
+    if "image_generation" in required and bindings.get("image_generation") is None:
         if not str(dependencies.get_setting("image_api_key") or "").strip():
             errors.append("未配置 图片生成 API Key")
-
-    tts_bound = bool(
-        get_config_value(project, "tts.connection", None)
-        or get_config_value(project, "model_bindings.tts", None)
-    )
+    if "tts" not in required or get_config_value(project, "tts.connection", None) or bindings.get("tts"):
+        return errors
     # ComfyUI/IndexTTS is a local provider and intentionally has no cloud
     # credential. Keep its preflight independent from the legacy TTS key
     # requirement, while still catching a missing workflow before the worker
@@ -1051,7 +1157,7 @@ def _preflight_errors(dependencies: OneClickDependencies, project: Any) -> list[
     except TypeError:
         configured_provider = dependencies.get_setting("tts_provider")
     provider = normalize_tts_provider(configured_provider)
-    if not tts_bound and provider == "comfyui_tts":
+    if provider == "comfyui_tts":
         try:
             endpoint = str(dependencies.get_setting("tts_endpoint", "") or "").strip()
         except TypeError:
@@ -1086,16 +1192,8 @@ def _preflight_errors(dependencies: OneClickDependencies, project: Any) -> list[
                             + reason
                             + "。请启动包含 IndexTTS 2.5 节点的 ComfyUI，并确认 http://127.0.0.1:8188/ 可打开。"
                         )
-    else:
-        if not tts_bound and not str(dependencies.get_setting("tts_api_key") or "").strip():
-            errors.append("未配置 TTS API Key")
-    for tool_name in ("ffmpeg", "ffprobe"):
-        available = bool(dependencies.resolve_media_tool(tool_name))
-        if not available:
-            errors.append(f"未找到 {tool_name}")
-    remotion_dir = dependencies.repo_root / "scripts" / "remotion"
-    if not (remotion_dir / "package.json").exists():
-        errors.append("Remotion package.json 不存在")
+    elif not str(dependencies.get_setting("tts_api_key") or "").strip():
+        errors.append("未配置 TTS API Key")
     return errors
 
 
@@ -1321,6 +1419,36 @@ def _execution_plan(
     return status, start_index
 
 
+def _run_preflight_stage(
+    dependencies: OneClickDependencies, project: Any, project_id: str,
+    status: dict[str, Any], start_index: int, *, restart: bool,
+) -> bool:
+    """Check active requirements and report whether a boundary pause was requested."""
+    planned = _planned_stages(project, status, start_index)
+    if not planned:
+        return False
+    message = "检查本次生成所需的配置和素材"
+    if "render" in planned:
+        message += "、视频渲染环境及数字人设置"
+    _start_stage(project, status, "preflight", message)
+    errors = _preflight_errors(dependencies, project, planned=planned, restart=restart)
+    if errors:
+        raise RuntimeError("预检查失败：" + "；".join(errors))
+    _finish_stage(project, status, "preflight", "预检查通过")
+    return _pause_at_stage_boundary(project, status, project_id)
+
+
+def _handoff_render_tracking(project: Any, status: dict[str, Any], project_id: str) -> None:
+    """Release worker ownership without losing a concurrently requested pause."""
+    with _RUNNING_LOCK, _STATUS_IO_LOCK:
+        if project_id in _PAUSE_REQUESTS:
+            status["pause_after_render_task_id"] = status["render_task_id"]
+            _save_status(project, status)
+        if _RUNNING.get(project_id) is threading.current_thread():
+            _RUNNING.pop(project_id)
+            _PAUSE_REQUESTS.discard(project_id)
+
+
 def _run_pipeline(
     dependencies: OneClickDependencies,
     project_id: str,
@@ -1372,14 +1500,8 @@ def _run_pipeline(
         if _pause_at_stage_boundary(project, status, project_id):
             return
 
-        if should_run("preflight") or mode == "resume" or (should_run("tts") and _should_annotate_handdrawn_markup(project)):
-            _start_stage(project, status, "preflight", "检查文章、凭据、媒体工具、项目目录及 ComfyUI/IndexTTS")
-            preflight_errors = _preflight_errors(dependencies, project)
-            if preflight_errors:
-                raise RuntimeError("预检查失败：" + "；".join(preflight_errors))
-            _finish_stage(project, status, "preflight", "预检查通过")
-            if _pause_at_stage_boundary(project, status, project_id):
-                return
+        if _run_preflight_stage(dependencies, project, project_id, status, start_index, restart=mode == "restart"):
+            return
 
         # Preflight can wait on local services. Do not begin paid work or
         # confirm inputs if they changed after the human's approval.
@@ -2035,6 +2157,9 @@ def _run_pipeline(
                 gates,
                 "pause_on_render_failure",
             )
+            if result.get("tracking_deferred"):
+                _handoff_render_tracking(project, status, project_id)
+                return
             # The renderer commits Step 8 in a different DB session. Do not
             # sign a checkpoint against the orchestration session's stale row.
             _refresh_project(db, project)
@@ -2230,6 +2355,18 @@ def start_one_click(
             if review is not None:
                 raise ReviewConflictError("上一阶段仍在收尾，请稍候用同一审批请求重试")
             return {"success": True, "already_running": True, "status": previous}
+        if _needs_render_tracking(previous):
+            # A retry can be the first read after the worker yielded. Even if
+            # that read finds a terminal result, return it instead of launching
+            # (and potentially billing) an entirely new pipeline in this call.
+            tracked = _reconcile_render_status(project, project_id, previous)
+            return {"success": True, "started": False, "already_running": tracked["status"] == "running",
+                    "status": tracked}
+        if (mode == "resume" and not start_from and stop_at in {"", "video_review"}
+                and previous.get("status") == "paused" and previous.get("current_stage") == "render"
+                and previous.get("paused_render_stamp") and _stage(previous, "render")["status"] == "done"):
+            _resume_paused_render(project, previous, db, stop_at)
+            return {"success": True, "started": False, "status": previous}
         if previous.get("status") == "waiting_for_review" and review is None:
             if mode != "restart" or previous.get("review_decision") != "rejected":
                 raise ReviewConflictError(f"项目正在等待审查点 {previous.get('review_checkpoint')} 的审批")
@@ -2244,6 +2381,7 @@ def start_one_click(
         )
         if status.get("current_stage") == "":
             status["current_stage"] = status["effective_start_stage"]
+        status.pop("paused_render_stamp", None)
         status.update({"interrupted": False, "run_finished_at": ""})
         if not review:
             status.update({"run_started_at": _now(), "run_elapsed_seconds": 0})
@@ -2313,16 +2451,22 @@ def _registered_worker(project_id: str) -> threading.Thread | None:
 def active_one_click_operation_id(project: Any) -> str | None:
     """Return the exact operation currently occupying this local project."""
     project_id = str(project.id)
-    with _RUNNING_LOCK:
+    with project_execution_guard(project_id), _RUNNING_LOCK:
+        status = _status_for_project(project, project_id)
         if _registered_worker(project_id) is None:
-            return None
-        run_id = _status_for_project(project, project_id).get("run_id")
+            if not _needs_render_tracking(status):
+                return None
+            status = _reconcile_render_status(project, project_id, status)
+            if status.get("status") != "running":
+                return None
+        run_id = status.get("run_id")
         return f"pipeline:{run_id}" if run_id else "pipeline:active"
 
 
 def _mark_recovery_paused(
     project: Any, status: dict[str, Any], message: str, *, interrupted: bool,
 ) -> dict[str, Any]:
+    status.pop("pause_after_render_task_id", None)
     status.update({
         "status": "paused", "interrupted": interrupted,
         "completed_at": status.get("completed_at") or _now(), "message": message,
@@ -2340,6 +2484,12 @@ def _reconcile_render_status(project: Any, project_id: str, status: dict[str, An
     task_id = str(status.get("render_task_id") or "")
     if not task_id:
         return _mark_recovery_paused(project, status, "历史记录未关联本次渲染任务，无法核实成片", interrupted=True)
+    if status.get("status") in {"paused", "failed"}:
+        if not _needs_render_tracking(status):
+            return status
+        status.update({"status": "running", "completed_at": "", "run_finished_at": ""})
+        _stage(status, "render").update({"status": "running", "finished_at": "", "blocking_errors": []})
+        _save_status(project, status)
     try:
         dependencies = get_one_click_dependencies()
         db = dependencies.session_factory()
@@ -2354,35 +2504,54 @@ def _reconcile_render_status(project: Any, project_id: str, status: dict[str, An
     if not isinstance(payload, dict) or not _matches_render_task(payload, task_id):
         return _mark_recovery_paused(project, status, "未找到本次渲染任务，请重新提交", interrupted=True)
     state = str(payload.get("status") or "idle")
-    if state == "rendering":
-        item = _stage(status, "render")
-        progress = _render_stage_progress(payload.get("stage"), payload.get("progress")) or 0.52
-        label = _render_status_label(payload, "渲染视频（已恢复跟踪）")
-        if (status.get("status"), item.get("progress"), item.get("message")) != ("running", progress, label):
-            status.update({"status": "running", "current_stage": "render", "completed_at": "", "interrupted": False})
-            item.update({"status": "running", "finished_at": "", "progress": progress, "message": label, "blocking_errors": []})
-            _save_status(project, status)
+    if state in _RENDER_ACTIVE_STATES:
+        _record_render_progress(project, status, payload)
         return status
     if state == "success":
         video = _exact_rendered_video(payload, task_id)
         if not video:
             return _mark_recovery_paused(project, status, "本次渲染未产出可下载文件", interrupted=False)
+        # Fetching this request's Project can race the renderer's commit.
+        # Use the now-published project's revision and step state for the
+        # pause/review stamp, just like the inline worker completion path.
+        orm_state = inspect_orm(project, raiseerr=False)
+        _refresh_project(getattr(orm_state, "session", None), project)
+        status["pending_video"] = video
         _finish_stage(project, status, "render", "视频渲染完成（已恢复跟踪）")
-        if status.get("stop_at") == "video_review":
-            status["pending_video"] = video
-            _pause_for_requested_review(project, status, "render")
-        else:
-            # The render worker owns Step 8 in the database; recovery repairs
-            # only the orchestration record, not the historical step statuses.
-            status.update({"status": "completed", "current_stage": "", "completed_at": _now(), "video": video, "interrupted": False})
-            _save_status(project, status)
+        if _pause_at_stage_boundary(project, status, project_id) or _pause_for_requested_review(project, status, "render"):
+            return status
+        # The render worker owns Step 8 in the database; recovery repairs
+        # only the orchestration record, not the historical step statuses.
+        status.pop("pending_video", None)
+        status.update({"status": "completed", "current_stage": "", "completed_at": _now(), "video": video, "interrupted": False})
+        _save_status(project, status)
         return status
-    if state in _RENDER_TERMINAL_STATES or state == "idle":
+    if state in {"idle", "interrupted"}:
         return _mark_recovery_paused(
             project, status, str(payload.get("error") or f"本次渲染未完成：{state}"),
-            interrupted=state in {"idle", "interrupted"},
+            interrupted=True,
         )
+    status.pop("pause_after_render_task_id", None)
+    _fail_stage(project, status, "render", str(payload.get("error") or f"本次渲染未完成：{state}"),
+                pause=bool(_quality_gates(project).get("pause_on_render_failure", True)))
     return status
+
+
+def _check_current_video_link(project: Any, status: dict[str, Any], video: dict[str, Any]) -> None:
+    """Hide a missing local download in this view without rewriting successful history."""
+    filename = video.get("filename")
+    if (not status.get("render_task_id") or not video.get("artifact_id") or not filename
+            or video.get("url") != f"/api/projects/{project.id}/videos/{filename}"):
+        return
+    try:
+        video_file(project.run_dir, filename).stat()
+    except FileNotFoundError:
+        message = "本次成片文件已移走或删除，请恢复原文件或重新生成"
+        status.update({"status": "paused", "current_stage": "render", "video": None, "message": message})
+        _stage(status, "render").update({"status": "failed", "blocking_errors": [message], "message": message})
+    except (OSError, UnsafeProjectPath):
+        # A temporary I/O error is not proof of deletion.
+        return
 
 
 def get_one_click_status(project: Any) -> dict[str, Any]:
@@ -2391,15 +2560,16 @@ def get_one_click_status(project: Any) -> dict[str, Any]:
         status = _status_for_project(project, project_id)
         if _registered_worker(project_id) is not None:
             return {"success": True, "status": status}
-        if status.get("status") == "running":
-            if status.get("current_stage") == "render" and status.get("render_task_id"):
-                status = _reconcile_render_status(project, project_id, status)
-            else:
-                status = _mark_recovery_paused(project, status, "本次后台任务已中断，可以智能继续", interrupted=True)
+        if _needs_render_tracking(status):
+            status = _reconcile_render_status(project, project_id, status)
+        elif status.get("status") == "running":
+            status = _mark_recovery_paused(project, status, "本次后台任务已中断，可以智能继续", interrupted=True)
         elif status.get("status") == "completed":
             video = status.get("video")
             if not isinstance(video, dict) or not video.get("url"):
                 status = _reconcile_render_status(project, project_id, status)
+            else:
+                _check_current_video_link(project, status, video)
         return {"success": True, "status": status}
 
 
@@ -2450,9 +2620,15 @@ def pause_one_click(project: Any) -> dict[str, Any]:
     with project_execution_guard(project_id), _RUNNING_LOCK, _STATUS_IO_LOCK:
         thread = _registered_worker(project_id)
         status = _status_for_project(project, project_id)
-        if thread is None or status.get("status") != "running":
+        if status.get("status") != "running":
             return {"success": True, "status": status}
-        _PAUSE_REQUESTS.add(project_id)
+        if thread is not None:
+            _PAUSE_REQUESTS.add(project_id)
+        elif _needs_render_tracking(status):
+            status["pause_after_render_task_id"] = status["render_task_id"]
+            _save_status(project, status)
+        else:
+            return {"success": True, "status": status}
         return {"success": True, "status": status, "pause_requested": True}
 
 

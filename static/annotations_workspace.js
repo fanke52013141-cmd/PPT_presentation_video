@@ -266,6 +266,9 @@ async function saveAnnotationBatch() {
   // ---- 当前上下文:成功路径(状态更新与渲染分离,R4-002) ----
   if (error === null) {
     ANNOTATIONS_WS.page.revision = res.revision;
+    // Rejected proposals are tied to the previous revision, not to saved ink.
+    if (res.revision > expectedRevision && ANNOTATIONS_WS.page.aiSnapshot)
+      delete ANNOTATIONS_WS.page.aiSnapshot.review_issues;
     remapAnnotationLocalOps(operations, res.items || [], existingIds);
     ANNOTATIONS_WS.page.items = mergeAnnotationServerItems(res.items || []);
     ANNOTATIONS_WS.saveInFlight = false;
@@ -324,6 +327,7 @@ async function saveAnnotationBatch() {
         appliedOnServer = deduped.applied.length > 0;
         // 服务端真值始终落账:重试以最新 revision 发起,避免必败的 409 循环(B3)
         ANNOTATIONS_WS.page.revision = page.revision || ANNOTATIONS_WS.page.revision;
+        ANNOTATIONS_WS.page.aiSnapshot = page.ai_suggestion_snapshot || null;
         remapAnnotationLocalOps(deduped.applied, page.items || [], existingIds);
         ANNOTATIONS_WS.page.items = AnnotationsCore.replayPendingOperations(
           mergeAnnotationServerItems(page.items || []), remaining,
@@ -378,6 +382,7 @@ async function resolveAnnotationConflict() {
     return;
   }
   ANNOTATIONS_WS.page.revision = page.revision || 0;
+  ANNOTATIONS_WS.page.aiSnapshot = page.ai_suggestion_snapshot || null;
   ANNOTATIONS_WS.conflict = null;
   ANNOTATIONS_WS.pendingOps = [...(conflict.operations || []), ...ANNOTATIONS_WS.pendingOps];
   ANNOTATIONS_WS.page.items = mergeAnnotationServerItems(page.items || []);
@@ -459,7 +464,8 @@ async function loadStep10Data() {
     ANNOTATIONS_WS.runtimeBlocked = false;
     await reloadAnnotationsSummary();
     if (ANNOTATIONS_WS.slideIds.length) {
-      const firstBlocked = ANNOTATIONS_WS.summary?.readiness?.blocking?.[0]?.slide_id;
+      const firstBlocked = ANNOTATIONS_WS.summary?.readiness?.blocking?.[0]?.slide_id
+        || ANNOTATIONS_WS.summary?.slides?.find(row => row.plan_review_issues?.length)?.slide_id;
       await selectAnnotationPage(Math.max(0, ANNOTATIONS_WS.slideIds.indexOf(firstBlocked)));
     } else renderAnnotationMissingState();
   } catch (error) {
@@ -603,9 +609,18 @@ function annotationApplyNotice(message) {
   showToast(message);
 }
 
-function confirmAnnotationReview(count) {
-  return showCustomConfirm('确认含复核项的标注',
-    `有 ${count} 条标注带几何复核提示(如整行降级识别)。确认后将按当前形态带入视频。`);
+function confirmAnnotationReview(entries, serverCheck = false) {
+  const pageItems = ANNOTATIONS_WS.page.items || [];
+  const numbers = entries.map(entry => pageItems.findIndex(item => item.annotation_id === entry.annotation_id) + 1)
+    .filter(Boolean);
+  const scope = numbers.length ? `（第 ${numbers.slice(0, 5).join('、')}${numbers.length > 5 ? ' 等' : ''} 条）` : '';
+  const stale = entries.some(item => item.review_issues?.some(issue => issue.code === 'stale_plan'));
+  const why = stale ? '原建议的讲稿或提示词已变化，或无法核实版本。'
+    : serverCheck ? '检测到新的复核项，请检查讲稿、AI 提示词版本及画面位置。'
+    : '请核对数字、画面位置和起笔时间。';
+  return showCustomConfirm('确认待核对的批注',
+    `有 ${entries.length} 条批注需核对${scope}。${why}确认后，这些批注会按当前效果进入视频。`,
+    null, null, {confirm: '已核对并应用', cancel: '返回检查'});
 }
 
 async function submitAnnotationConfirm(apply, acceptedReviewIds) {
@@ -624,6 +639,7 @@ async function submitAnnotationConfirm(apply, acceptedReviewIds) {
           && ANNOTATION_PREVIEW.prepared?.slideId === slideId
           && ANNOTATION_PREVIEW.prepared?.pageGeneration === ANNOTATIONS_WS.pageGeneration
           && ANNOTATION_PREVIEW.prepared?.revision === page.revision
+          && !ANNOTATION_PREVIEW.prepared.result?.skipped_ai_drafts
           ? ANNOTATION_PREVIEW.prepared.result.build_id : undefined },
       { silent: true }
     );
@@ -643,7 +659,7 @@ async function submitAnnotationConfirm(apply, acceptedReviewIds) {
     }
     if (error?.status === 422 && detail?.code === 'review_required'
       && Array.isArray(detail.items) && detail.items.length && !acceptedReviewIds.length) {
-      const allow = await confirmAnnotationReview(detail.items.length);
+      const allow = await confirmAnnotationReview(detail.items, true);
       if (allow && current() && unedited())
         await submitAnnotationConfirm(apply, detail.items.map(entry => entry.annotation_id));
       return;
@@ -736,9 +752,10 @@ async function confirmAnnotationPage() {
         null, null, {confirm:'启用并应用本页', cancel:'保留草稿'});
       if (!allow || !current() || !unedited()) return;
     }
-    const reviewBlocked = active.filter(item => item.status?.spatial === 'needs_review' || item.review_issues?.length);
+    const reviewBlocked = active.filter(item => item.status?.content !== 'confirmed'
+      && (item.status?.spatial === 'needs_review' || item.review_issues?.length));
     if (reviewBlocked.length) {
-      const allow = await confirmAnnotationReview(reviewBlocked.length);
+      const allow = await confirmAnnotationReview(reviewBlocked);
       if (!allow || !current() || !unedited()) return;
     }
     await submitAnnotationConfirm(apply, reviewBlocked.map(item => item.annotation_id));
@@ -843,6 +860,7 @@ async function loadAnnotationPage(index, request) {
     audio_start_sec: Number.isFinite(page.audio_start_sec) ? page.audio_start_sec : 0,
     imageHash: page.image?.hash || null,
     aiSnapshot: page.ai_suggestion_snapshot || null,
+    aiSnapshotRevision: page.revision || 0,
   };
   cacheAnnotationPageSummary(projectId, slideId, ANNOTATIONS_WS.page.revision, ANNOTATIONS_WS.page.items);
   if (!ANNOTATIONS_WS.histories[slideId]) {
@@ -963,7 +981,11 @@ function updateAnnotationPageCounts() {
     const slideId = button.dataset.slideId;
     const current = slideId === ANNOTATIONS_WS.page.slide_id;
     const active = current ? (ANNOTATIONS_WS.page.items || []).filter(item => item.status?.content !== 'disabled') : [];
-    const counts = annotationSavedPageCounts(slideId, totals.get(slideId));
+    const server = totals.get(slideId);
+    const counts = annotationSavedPageCounts(slideId, server);
+    const newerLocal = (ANNOTATIONS_WS.savedPageCounts.get(slideId)?.revision ?? -1) > (server?.revision ?? -1);
+    const rejected = current ? ANNOTATIONS_WS.page.aiSnapshot?.review_issues?.length
+      : !newerLocal && server?.plan_review_issues?.length;
     const total = current ? active.length : (counts?.total || 0) - (counts?.disabled || 0);
     const needs = current
       ? active.filter(item => countAnnotationNeedsReview(item, true)).length
@@ -972,9 +994,10 @@ function updateAnnotationPageCounts() {
     if (!badge) return;
     const blocked = ANNOTATIONS_WS.summary?.readiness?.blocking?.find(row => row.slide_id === slideId);
     const pending = blocked?.reason === 'auto_pending' ? '处理中' : '待处理';
-    badge.textContent = total > 0 ? `${total}笔${needs > 0 ? ` · ${needs}待核` : ''}` : blocked ? pending : '';
-    badge.hidden = total <= 0 && !blocked;
-    button.setAttribute('aria-label', `切换到第 ${index + 1} 页${total > 0 ? `，${total} 笔` : ''}${needs > 0 ? `，${needs} 笔需核对` : ''}`);
+    const review = needs > 0 ? `${needs}待核` : rejected ? '建议待核' : '';
+    badge.textContent = total > 0 ? `${total}笔${review ? ` · ${review}` : ''}` : review || (blocked ? pending : '');
+    badge.hidden = !badge.textContent;
+    button.setAttribute('aria-label', `切换到第 ${index + 1} 页${total > 0 ? `，${total} 笔` : ''}${needs > 0 ? `，${needs} 笔需核对` : ''}${rejected ? '，有未落笔的 AI 建议需核对' : ''}`);
   });
 }
 
@@ -1170,8 +1193,29 @@ function renderAnnotationFlow(task) {
   const blocked = readiness?.blocking?.find(row => row.slide_id === slideId);
   const scope = readiness?.auto_scope?.find(row => row.slide_id === slideId);
   const pending = blocked?.reason === 'auto_pending';
+  const summarySlide = ANNOTATIONS_WS.summary?.slides?.find(row => row.slide_id === slideId);
+  const revision = ANNOTATIONS_WS.page.revision;
+  const sameRevision = !summarySlide || summarySlide.revision === revision;
+  const skipped = sameRevision ? readiness?.skipped_by_slide?.[slideId] || 0 : 0;
+  // Rejected suggestions have no ink. They are distinct from editable draft marks.
+  const reasons = (ANNOTATIONS_WS.page.aiSnapshotRevision === revision
+    && ANNOTATIONS_WS.page.aiSnapshot?.review_issues)
+    || (sameRevision && summarySlide?.plan_review_issues);
+  const labels = {
+    quote_mismatch: '讲稿引文不匹配', unknown_beat: '未找到对应讲稿', unknown_token: '未找到画面文字',
+    ambiguous_anchor: '讲稿有重复内容，无法定位起笔时间', ambiguous_target: '画面有重复内容，无法确定位置',
+    invalid_occurrence: '重复词序号无效', target_text_not_found: '未匹配到画面文字',
+    stale_plan: '上次建议已失效，请重新生成', page_item_limit: '本页批注数已达上限',
+    discontinuous_target: '目标文字不连续', cross_mask_group_target: '目标跨越多个区域',
+    title_target_for_body_beat: '正文误选了标题', future_mask_group_target: '目标尚未出现',
+    limit_exceeded: '超出重点密度上限',
+  };
+  const explanation = Array.isArray(reasons) && reasons.length
+    ? [...new Set(reasons.map(code => Object.hasOwn(labels, code) ? labels[code] : '建议未通过校验'))].slice(0, 2).join('、')
+    : '';
   const noMarks = scope?.state === 'empty' && !blocked;
-  const emptyText = pending ? 'AI 处理中' : blocked ? '本页待处理' : noMarks ? '本页无需勾画' : '尚未添加';
+  const emptyText = pending ? 'AI 处理中' : blocked ? '本页待处理'
+    : explanation ? 'AI 建议待核对' : noMarks ? '本页无需勾画' : '尚未添加';
   const count = document.getElementById('annotation-result-count');
   if (count) count.textContent = items.length ? `${items.length} 处勾画 · ${confirmed}/${items.length} 已确认` : emptyText;
   const hint = document.getElementById('annotation-next-action');
@@ -1188,8 +1232,10 @@ function renderAnnotationFlow(task) {
     const enabled = ANNOTATIONS_WS.summary?.settings?.enabled === true;
     const status = invalid.length ? `有 ${invalid.length} 笔需重新核对，不能沿用旧批注。`
       : !items.length ? '有批注后再应用本页。' : confirmed === items.length
-        ? (enabled ? '本页批注已应用。' : '本页已确认。') : '草稿不会自动加入视频。';
-    confirmHint.textContent = status + (enabled ? '' : '视频中尚未启用批注。');
+        ? (enabled ? '本页批注已应用。' : '本页已确认。')
+        : skipped ? `预览和导出仅采用已确认批注，跳过 ${skipped} 条 AI 草稿。` : '草稿不会自动加入视频。';
+    const omission = explanation && !busy && !pending ? `有 AI 建议未采用（${explanation}），请核对并按需补画。` : '';
+    confirmHint.textContent = omission + (omission && !items.length ? '' : status) + (enabled ? '' : '视频中尚未启用批注。');
   }
   ['annotation-btn-ai-plan', 'annotation-btn-ai-all'].forEach(id => {
     const button = document.getElementById(id);
@@ -1201,7 +1247,10 @@ function renderAnnotationFlow(task) {
     generate.textContent = items.length ? 'AI 补画本页' : 'AI 勾画本页';
   }
   const preview = document.getElementById('annotation-btn-preview');
-  if (preview) preview.classList.toggle('annotation-recommended-action', !busy && items.length > 0 && confirmed < items.length);
+  if (preview) {
+    preview.textContent = !skipped && confirmed < items.length ? '核对草稿' : '同步预览';
+    preview.classList.toggle('annotation-recommended-action', !busy && items.length > 0 && confirmed < items.length);
+  }
   const confirm = document.getElementById('annotation-btn-confirm-page');
   if (confirm) confirm.disabled = busy || !!ANNOTATIONS_WS.applying || !items.length;
   const feedback = document.getElementById('annotation-stage-feedback');
@@ -1589,6 +1638,7 @@ async function refreshPlannedAnnotations(projectId, current) {
     page.items = result.items;
     page.revision = result.revision;
     page.aiSnapshot = result.ai_suggestion_snapshot || null;
+    page.aiSnapshotRevision = result.revision;
     page.audio_locator = result.audio_locator || {};
     renderAnnotationItems();
     renderAnnotationOverlay();
@@ -1610,7 +1660,9 @@ async function refreshAutomaticAnnotationPage(status) {
   if (!current()) return;
   const server = ws.summary?.slides?.find(row => row.slide_id === page.slide_id);
   let notice = '';
-  if (server && server.revision > page.revision) {
+  const reviewChanged = server?.revision === page.revision
+    && JSON.stringify(server?.plan_review_issues || []) !== JSON.stringify(page.aiSnapshot?.review_issues || []);
+  if (server && (server.revision > page.revision || reviewChanged)) {
     notice = await refreshPlannedAnnotations(projectId, current);
     if (!current()) return;
     if (!notice) {
@@ -1665,7 +1717,9 @@ function pollAnnotationJob(jobId, operation, projectId, slideId, locatorTarget =
     if (batch && job.status !== 'cancelled') recordAnnotationBatch(batch, request, job);
     if (operation === 'plan') {
       // Even cancellation can leave already published pages in the store.
-      const visibleChanged = scope.includes(visible) && (row?.added > 0 || job.status === 'cancelled');
+      const visibleChanged = scope.includes(visible) && (row?.added > 0 || row?.needs_review
+        || ANNOTATIONS_WS.page.aiSnapshot?.review_issues?.length
+        || job.review_slide_ids?.includes(visible) || job.status === 'cancelled');
       [, notice] = await Promise.all([reloadAnnotationsSummary(true).catch(() => {}),
         visibleChanged ? refreshPlannedAnnotations(projectId, current) : '']);
     } else if (job.status === 'succeeded' && operation === 'detect_text') {
@@ -1912,11 +1966,13 @@ window.loadAnnotationCandidates = loadAnnotationCandidates;
 function recordAnnotationBatch(batch, request, job) {
   const results = new Map((Array.isArray(job.result?.slides) ? job.result.slides : []).map(r => [r?.slide_id, r]));
   const reviews = new Set(Array.isArray(job.review_slide_ids) ? job.review_slide_ids : []);
+  const blocked = new Set(Array.isArray(job.blocked_slide_ids) ? job.blocked_slide_ids : []);
   const details = job.error_detail?.items;
   const errors = new Map((Array.isArray(details) ? details : []).map(r => [r?.slide_id, r?.reason]));
   for (const row of batch.pages) {
     if (!request.slideIds.includes(row.id)) continue;
     const result = results.get(row.id);
+    row.blocked = blocked.has(row.id) || Boolean(result?.missing?.length);
     const status = job.status === 'succeeded' ? result?.status : null;
     if (row.next === 'detect_text' && ['detected', 'cached'].includes(status)) {
       row.next = 'plan';
@@ -1924,6 +1980,8 @@ function recordAnnotationBatch(batch, request, job) {
       row.added = result.added;
       if (reviews.has(row.id) || result.needs_review || result.review_issues?.length) {
         const reasons = {quote_mismatch: '引用文字与讲稿不符', unknown_beat: '找不到对应语句',
+          ambiguous_target: '画面上有多处相同文字，请确认位置', invalid_occurrence: '指定的文字序号不存在，请确认位置',
+          ambiguous_anchor: '讲稿中有多处相同文字，请确认起笔时间',
           unknown_token: '找不到画面文字', page_item_limit: '已达到本页批注上限'};
         row.review = reasons[result.review_issues?.[0]] || (row.added
           ? '部分建议需要核对，请在本页确认' : '没有可直接应用的建议，请手动核对');
@@ -1943,7 +2001,8 @@ function recordAnnotationBatch(batch, request, job) {
 }
 
 function annotationBatchLine(row) {
-  const result = row.error ? `${ANNOTATION_JOB_LABELS[row.next]}失败：${row.error}`
+  const result = row.blocked ? `需补充素材：${row.error}`
+    : row.error ? `${ANNOTATION_JOB_LABELS[row.next]}失败：${row.error}`
     : row.next ? `等待${ANNOTATION_JOB_LABELS[row.next]}` : row.review ? `待核对：${row.review}` : row.added ? `新增 ${row.added} 处，已定位` : '无新增，保留已有编辑';
   return `第 ${row.number} 页 · ${result}`;
 }
@@ -1959,11 +2018,11 @@ function renderAnnotationBatchDetails(batch, finished = false) {
   }
   if (list) list.textContent = batch ? batch.pages.map(annotationBatchLine).join('\n') : '';
   if (retry) {
-    retry.hidden = !finished || !hasFailures;
+    retry.hidden = !finished || !batch?.pages.some(row => row.error && !row.blocked);
     retry.onclick = retry.hidden ? null : () => {
       if (ANNOTATIONS_WS.activeJob || batch !== ANNOTATIONS_WS.batch || batch.projectId !== ANNOTATIONS_WS.projectId) return;
       for (const row of batch.pages) {
-        if (!row.error) continue;
+        if (!row.error || row.blocked) continue;
         if (row.repeatOcr) row.next = 'detect_text';
         row.error = '';
         row.repeatOcr = false;

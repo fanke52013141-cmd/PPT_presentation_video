@@ -55,7 +55,7 @@ def _run_auto_annotation_stage(
     current_rev = int(settings_info.get("revision", 0) or 0)
 
     from annotation_auto_state import (
-        begin_attempt, current_empty, explicitly_off, finish_attempt, read_scope,
+        begin_attempt, current_empty, current_rejection, explicitly_off, finish_attempt, read_scope,
     )
     from fastapi import HTTPException
 
@@ -94,6 +94,7 @@ def _run_auto_annotation_stage(
 
     rows = {sid: {"state": "confirmed"} for sid in confirmed}
     need_plan = []
+    errors = []
     for sid, page in pages.items():
         if active_items(page):
             continue
@@ -102,6 +103,9 @@ def _run_auto_annotation_stage(
             rows[sid] = {"state": "manual_skip"}
         elif current_empty(run_dir, sid, previous.get(sid, {})):
             rows[sid] = previous[sid]
+        elif current_rejection(run_dir, sid):
+            rows[sid] = {"state": "review", "reason": "review_required"}
+            errors.append(f"{sid} 上次建议未通过，请手动勾画或调整讲稿、提示词后继续")
         else:
             need_plan.append(sid)
     guard = begin_attempt(run_dir, current_rev, pages, rows) if run_dir else None
@@ -113,8 +117,6 @@ def _run_auto_annotation_stage(
         }, **internal)
         job = _poll_annotation_job_until_terminal(ann_service, db, project_id, str(submitted["job_id"]))
         return {row["slide_id"]: row for row in (job.get("result") or {}).get("slides", [])}
-
-    errors = []
 
     def problem(sid, reason, message):
         rows[sid] = {"state": "review" if reason in {"review_required", "manual_draft"} else "failed",
@@ -154,11 +156,10 @@ def _run_auto_annotation_stage(
                 # Some candidates were rejected. A subsequent resume must not
                 # silently reinterpret the surviving subset as fully validated.
                 problem(sid, "review_required", "有候选未通过，请核对保留的勾画后确认")
-                rows[sid]["partial_plan"] = True
             elif not active_items(page):
                 if outcome.get("review_issues"):
                     problem(sid, "review_required",
-                            f"批注建议未通过（{'、'.join(outcome['review_issues'])}）")
+                            f"批注建议未通过（{'、'.join(outcome['review_issues'])}），请手动勾画或调整讲稿、提示词后继续")
                 elif outcome.get("added") == 0:
                     rows[sid] = {"state": "empty", "inputs": outcome.get("inputs")}
                 else:
@@ -167,9 +168,9 @@ def _run_auto_annotation_stage(
     for sid, page in pages.items():
         if sid in rows:
             continue
-        if previous.get(sid, {}).get("partial_plan"):
+        if (previous.get(sid, {}).get("partial_plan")  # legacy incomplete attempts
+                or (page.get("ai_suggestion_snapshot") or {}).get("review_issues")):
             problem(sid, "review_required", "有候选未通过，请核对保留的勾画后确认")
-            rows[sid]["partial_plan"] = True
             continue
         if any(user_owned(item) for item in active_items(page)):
             problem(sid, "manual_draft", "有手工调整，请确认后再继续")

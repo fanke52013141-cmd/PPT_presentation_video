@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "5.3.1",
+  "agent_api_version": "5.3.2",
   "capabilities": [
     {
       "behavior_version": "8",
@@ -208,7 +208,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "operation_id": "path",
         "project_id": "path"
@@ -218,8 +218,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "696d9804a0e78201dd3dc266",
-      "description": "Read an exact durable job or pipeline run. For annotation batches inspect outcome and page_outcomes; render_progress reports actual video milestones. Exact pipeline lookups reconcile the active run against its original durable render task.",
+      "contract_revision": "4b703d5f48a484b15d157681",
+      "description": "Read an exact durable job or pipeline run. For annotation batches inspect outcome, page_outcomes and review_slide_ids, including retained review state; render_progress reports actual video milestones. Exact pipeline lookups reconcile the active run against its original durable render task.",
       "destructive": false,
       "domain": "operation",
       "id": "operation.get",
@@ -3377,7 +3377,7 @@
       "version": "2.1"
     },
     {
-      "behavior_version": "15",
+      "behavior_version": "16",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path"
@@ -3387,8 +3387,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "27480a8fc0823927fce84740",
-      "description": "Reject pending annotations before enqueue, then start a full rendering job pinned to current inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
+      "contract_revision": "3ad0bcde1bbab78b2cf4c845",
+      "description": "Render only validated confirmed ink. Eligible untouched AI drafts may be omitted; stale, manual and unresolved automatic workflows still gate rendering. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
       "destructive": false,
       "domain": "video",
       "id": "video.render",
@@ -14196,7 +14196,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "project_id": "path"
       },
@@ -14205,8 +14205,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "5a801feccd61e9630076a2c7",
-      "description": "Read project annotation settings, per-slide revision and draft, confirmed, ignored and review-needed counts.",
+      "contract_revision": "7d63f5d1d803764ed0ef9089",
+      "description": "Read project annotation settings and per-slide counters, including slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.summary.get",
@@ -14333,7 +14333,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
         "project_id": "path",
         "slide_id": "path"
@@ -14343,8 +14343,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "0ea99e0e2024e18c2c5c7f09",
-      "description": "Read one slide's annotation state, revision, available durations and verified audio-relative narration cues.",
+      "contract_revision": "432da520b76d06edf78dfdbb",
+      "description": "Read revision, verified narration cues and unresolved planning issues in ai_suggestion_snapshot.review_issues. Drafts may require review because of numeric, targeting, or stale input checks. Newly fitted AI marks may include geometry_mode.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.get",
@@ -14821,7 +14821,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "10",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14832,8 +14832,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c5327e08e3d0d176e2f56574",
-      "description": "Prepare one slide without modifying confirmed audio. Stale image and OCR targets return structured reasons; explicit intervals are not compressed or deferred.",
+      "contract_revision": "3b1ddd7edd5314338536deb8",
+      "description": "Prepare one slide without modifying confirmed audio. Eligible mixed pages preview the confirmed subset by default; include_ai_drafts requests editor proofing. Stale targets return structured reasons.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.prepare",
@@ -14885,7 +14885,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "10",
+      "behavior_version": "11",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -14896,8 +14896,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "3a16a7a3504bd87bdbf5bc7e",
-      "description": "Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.",
+      "contract_revision": "d2406abaf47a44f3e094b941",
+      "description": "Confirm annotations against current revision, image and preview inputs. Missing, ambiguous or stale AI drafts cannot be automatically accepted; manual review remains explicit.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.slide.confirm",
@@ -14949,7 +14949,7 @@
       "version": "1.4"
     },
     {
-      "behavior_version": "12",
+      "behavior_version": "13",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14959,8 +14959,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6e886df047cb7c852ab52eb8",
-      "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection.",
+      "contract_revision": "4a370dbc12ff3ba037f56d5a",
+      "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.jobs.submit",
@@ -15093,7 +15093,7 @@
       "version": "1.4"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -15103,8 +15103,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "10d98a94efa985f5cfca1908",
-      "description": "Read one scoped job. Check outcome, page_outcomes and retry_slide_ids rather than status alone.",
+      "contract_revision": "aef29b7b9b016e440a976b35",
+      "description": "Read one scoped job. Check outcome and page_outcomes; retry_slide_ids and review_slide_ids distinguish failed work from unresolved suggestions that need review.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.jobs.get",
@@ -15294,7 +15294,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "10",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -15305,8 +15305,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "89c70f945843bebaf810b4a4",
-      "description": "Export a slide annotation preview using the validated timeline; returns a token for download.",
+      "contract_revision": "9595dd476bcdc8a9f2bcd06c",
+      "description": "Export a slide annotation preview using confirmed, validated ink only; returns a download token and a count of eligible AI drafts omitted if nonzero.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.preview.export",
@@ -20419,5 +20419,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "aba732371333a9fe"
+  "contract_hash": "02edd90eba84654c"
 }

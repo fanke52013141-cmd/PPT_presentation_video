@@ -17,12 +17,15 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from PIL import Image
 
+from annotation_precision import cuts_measurement, label_matches, occurrences
+
 
 __all__ = [
     "enrich_candidates_with_mask_groups",
     "snap_polygons_to_ink",
     "compact_line_candidates",
     "expand_target_lines",
+    "selection_review_issue",
     "check_spatial_target_continuity",
 ]
 
@@ -512,6 +515,8 @@ def compact_line_candidates(candidates: Sequence[Dict[str, Any]]) -> List[Dict[s
 def expand_target_lines(
     target_lines: Any,
     candidates: Sequence[Dict[str, Any]],
+    *,
+    spoken_prefix: str = "",
 ) -> Tuple[Optional[List[str]], Optional[Tuple[str, str]]]:
     """Deterministically expand LLM `target_lines` into exact real OCR `token_id`s.
 
@@ -536,15 +541,8 @@ def expand_target_lines(
         if not toks:
             return None, ("unknown_token", f"文字行 {lid} 不存在")
 
-        # Line-granularity OCR (no char tokens): select the single line token honestly
-        if len(toks) == 1 and toks[0].get("granularity") == "line":
-            line_text = str(toks[0].get("text") or "")
-            if sub.strip() not in line_text and line_text.strip() != sub.strip():
-                return None, ("target_text_not_found", f"文字行 {lid} 中未找到 '{sub}'")
-            expanded.append(str(toks[0]["token_id"]))
-            continue
-
-        # Char-granularity OCR: map exact contiguous character span to real token_ids
+        # A line-only OCR box cannot localize a substring. Do not put a
+        # whole-row circle around an ostensibly precise single value.
         char_spans: List[Tuple[int, int, str]] = []
         cursor = 0
         pieces: List[str] = []
@@ -555,26 +553,26 @@ def expand_target_lines(
             cursor += len(t)
         full_line = "".join(pieces)
 
-        needle = sub
-        pos = full_line.find(needle)
-        if pos < 0:
-            needle = sub.strip()
-            pos = full_line.find(needle)
-        if pos < 0:
-            # Tolerate trivial surrounding full/half-width whitespace mismatch inside line
+        needle = sub.strip()
+        positions = occurrences(full_line, needle)
+        if not positions:
             return None, ("target_text_not_found", f"文字行 {lid} 中未找到 '{sub}'")
+        if "occurrence" in entry:
+            occ = entry["occurrence"]
+            if isinstance(occ, bool) or not isinstance(occ, int) or not 1 <= occ <= len(positions):
+                return None, ("invalid_occurrence", f"文字行 {lid} 的重复词序号无效，未自动标注")
+            pos, end_pos = positions[occ - 1]
+        elif len(positions) == 1:
+            pos, end_pos = positions[0]
+        else:
+            matches = [(p, q) for p, q in positions if label_matches(spoken_prefix, full_line[:p])]
+            if len(matches) != 1:
+                return None, ("ambiguous_target", f"文字行 {lid} 存在重复内容，请核对标注位置")
+            pos, end_pos = matches[0]
+        if (len(toks) == 1 and toks[0].get("granularity") == "line"
+                and (full_line[:pos].strip() or full_line[end_pos:].strip())):
+            return None, ("line_target_inexact", f"文字行 {lid} 只能整行定位，请核对标注范围")
 
-        occ = entry.get("occurrence")
-        if isinstance(occ, int) and not isinstance(occ, bool) and occ >= 2:
-            cur = pos
-            for _ in range(occ - 1):
-                nxt = full_line.find(needle, cur + 1)
-                if nxt < 0:
-                    break
-                cur = nxt
-            pos = cur
-
-        end_pos = pos + len(needle)
         matched_ids = [
             tid for (s, e, tid) in char_spans
             if e > pos and s < end_pos
@@ -584,6 +582,75 @@ def expand_target_lines(
         expanded.extend(matched_ids)
 
     return expanded, None
+
+
+def selection_review_issue(
+    candidates: Sequence[Dict[str, Any]],
+    token_ids: Sequence[str],
+    *,
+    spoken: str,
+    start: int,
+    end: int,
+    beat_group: str,
+    explicit_ordinal: bool,
+) -> Optional[Dict[str, str]]:
+    """Check both line and direct token-ID responses against the full context.
+
+    A model-supplied line ID alone is not evidence that a repeated value is
+    the intended one. Preserve a provisional target but gate confirmation.
+    """
+    partial = {"code": "partial_numeric_value", "message": "数字、符号或单位未选完整，请核对讲稿与画面"}
+    if cuts_measurement(spoken, start, end):
+        return partial
+    selected = set(token_ids)
+    by_line: Dict[str, List[Dict[str, Any]]] = {}
+    for token in candidates:
+        by_line.setdefault(str(token.get("line_id") or ""), []).append(token)
+    lines = {lid: "".join(str(t.get("text") or "") for t in row) for lid, row in by_line.items()}
+    spans = {}
+    for lid, row in by_line.items():
+        cursor = 0
+        for token in row:
+            right = cursor + len(str(token.get("text") or ""))
+            if str(token.get("token_id")) in selected:
+                spans[lid] = (spans.get(lid, (cursor,))[0], right)
+            cursor = right
+    if any(cuts_measurement(lines[lid], a, b) for lid, (a, b) in spans.items()):
+        return partial
+    if len(spans) != 1:
+        return None  # The full multi-line quote already includes adjacent context.
+    target_line, (left, right) = next(iter(spans.items()))
+    needle = lines[target_line][left:right]
+    hits = [(lid, pos) for lid, text in lines.items() for pos, _ in occurrences(text, needle)]
+    if len(hits) <= 1:
+        return None
+    # If the heading and the value are separate OCR rows, trust only a
+    # preceding heading in the same geometry-derived text block.
+    headings: Dict[str, str] = {}
+    if len({lid for lid, _ in hits}) > 1 and any(not lines[lid][:pos].strip() for lid, pos in hits):
+        previous: Dict[str, str] = {}
+        for line in compact_line_candidates(candidates):
+            block = line.get("block_id")
+            if block:
+                headings[line["line_id"]] = previous.get(block, "")
+                previous[block] = line["text"]
+    matched = []
+    for lid, pos in hits:
+        prefix = lines[lid][:pos].strip() or headings.get(lid, "")
+        if label_matches(spoken[:start], prefix):
+            matched.append((lid, pos))
+    grouped = []
+    if beat_group:
+        grouped = [(lid, pos) for lid, pos in hits
+                   if all(t.get("group_id") == beat_group for t in by_line[lid])]
+    choices = matched or hits
+    if grouped:
+        choices = [hit for hit in choices if hit in grouped]
+    chosen = (target_line, left)
+    if chosen in choices and (len(choices) == 1 or
+                              (explicit_ordinal and all(lid == target_line for lid, _ in choices))):
+        return None
+    return {"code": "ambiguous_target", "message": "画面有重复内容，请对照讲稿核对卡片或行标题"}
 
 
 def check_spatial_target_continuity(

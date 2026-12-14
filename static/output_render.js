@@ -243,11 +243,29 @@ function startStep8RenderPolling(
   _step8RenderPollTimer = setInterval(poll, 3000);
 }
 
+async function refreshStep8AnnotationNote(projectId, sessionVersion) {
+  const note = document.getElementById('step8-annotation-note');
+  if (!note) return;
+  note.hidden = true;
+  const summary = await API.get(`/api/projects/${projectId}/annotations`, {silent: true}).catch(() => null);
+  if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+  if (!summary?.readiness?.can_render || summary.settings?.enabled !== true) return;
+  const count = summary.readiness.skipped_ai_drafts;
+  const omitted = summary.slides?.filter(row => row.plan_review_issues?.length).length;
+  if (!count && !omitted) return;
+  const drafts = count ? `将跳过 ${count} 条 AI 草稿。` : '';
+  const rejected = omitted ? `有 ${omitted} 页的 AI 建议未通过检查，已排除。` : '';
+  note.textContent = `MP4 只包含已确认批注。${drafts}${rejected}可返回第 6 步核对并补画或应用。`;
+  note.hidden = false;
+}
+
 async function loadStep8Data() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
   if (!projectId) return;
   ensureStep8OutputFeedback();
+  const annotationNote = document.getElementById('step8-annotation-note');
+  if (annotationNote) annotationNote.hidden = true;
   const oldError = document.getElementById('step8-error-box');
   if (oldError) oldError.style.display = 'none';
   setStep8Feedback('step8-pptx-error', '');
@@ -273,6 +291,7 @@ async function loadStep8Data() {
     loadStep8PptxData(projectId, sessionVersion),
     refreshStep8SubtitleExport(projectId, sessionVersion),
     refreshStep8DigitalHumanStatus(projectId, sessionVersion),
+    refreshStep8AnnotationNote(projectId, sessionVersion),
   ]);
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
   const audioReadiness = await API.get(`/api/projects/${projectId}/steps/7/audio-status`, { silent: true }).catch(() => null);

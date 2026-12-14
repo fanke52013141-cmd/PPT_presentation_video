@@ -67,9 +67,9 @@ class AnnotationSummaryResult(BaseModel):
 
 CAPABILITIES = [
     AgentCapability(
-        id="annotation.summary.get", version="1.1", behavior_version="5",
+        id="annotation.summary.get", version="1.1", behavior_version="6",
         status=CapabilityStatus.stable,
-        description="Read project annotation settings, per-slide revision and draft, confirmed, ignored and review-needed counts.",
+        description="Read project annotation settings and per-slide counters, including slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.",
         request_model=BaseModel, response_model=AnnotationSummaryResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/annotations",
         mcp_tool_name="ppt_annotation_summary_get", cli_command="annotation summary",
@@ -85,9 +85,9 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.update_settings",
     ),
     AgentCapability(
-        id="annotation.slide.get", version="1.2", behavior_version="5",
+        id="annotation.slide.get", version="1.2", behavior_version="6",
         status=CapabilityStatus.stable,
-        description="Read one slide's annotation state, revision, available durations and verified audio-relative narration cues.",
+        description="Read revision, verified narration cues and unresolved planning issues in ai_suggestion_snapshot.review_issues. Drafts may require review because of numeric, targeting, or stale input checks. Newly fitted AI marks may include geometry_mode.",
         request_model=BaseModel, response_model=AnnotationSlideResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}",
         mcp_tool_name="ppt_annotation_slide_get", cli_command="annotation slide",
@@ -143,30 +143,30 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.put_prompts",
     ),
     AgentCapability(
-        id="annotation.slide.prepare", version="1.3", behavior_version="9",
+        id="annotation.slide.prepare", version="1.3", behavior_version="10",
         status=CapabilityStatus.stable,
-        description="Prepare one slide without modifying confirmed audio. Stale image and OCR targets return structured reasons; explicit intervals are not compressed or deferred.",
+        description="Prepare one slide without modifying confirmed audio. Eligible mixed pages preview the confirmed subset by default; include_ai_drafts requests editor proofing. Stale targets return structured reasons.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/prepare",
         mcp_tool_name="ppt_annotation_slide_prepare", cli_command="annotation prepare",
         service_ref="annotation_service.AnnotationService.prepare_slide",
     ),
     AgentCapability(
-        id="annotation.slide.confirm", version="1.4", behavior_version="10",
+        id="annotation.slide.confirm", version="1.4", behavior_version="11",
         status=CapabilityStatus.stable,
-        description="Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.",
+        description="Confirm annotations against current revision, image and preview inputs. Missing, ambiguous or stale AI drafts cannot be automatically accepted; manual review remains explicit.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/confirm",
         mcp_tool_name="ppt_annotation_slide_confirm", cli_command="annotation confirm",
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.4", behavior_version="12",
+        id="annotation.jobs.submit", version="1.4", behavior_version="13",
         status=CapabilityStatus.stable,
         description=(
             "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; "
             "explicit scopes must be nonempty and unique. Replaying request_key requires the same body; "
-            "a changed body returns 409. Submit only failed pages with a new key after inspection."
+            "a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing."
         ),
         request_model=FreeFormRequest, response_model=AnnotationJobResult,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/jobs",
@@ -175,9 +175,9 @@ CAPABILITIES = [
         long_running=True,
     ),
     AgentCapability(
-        id="annotation.jobs.get", version="1.1", behavior_version="6",
+        id="annotation.jobs.get", version="1.1", behavior_version="7",
         status=CapabilityStatus.stable,
-        description="Read one scoped job. Check outcome, page_outcomes and retry_slide_ids rather than status alone.",
+        description="Read one scoped job. Check outcome and page_outcomes; retry_slide_ids and review_slide_ids distinguish failed work from unresolved suggestions that need review.",
         request_model=BaseModel, response_model=AnnotationJobResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/jobs/{job_id}",
         mcp_tool_name="ppt_annotation_jobs_get", cli_command="annotation job",
@@ -193,9 +193,9 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.cancel_job",
     ),
     AgentCapability(
-        id="annotation.preview.export", version="1.3", behavior_version="9",
+        id="annotation.preview.export", version="1.3", behavior_version="10",
         status=CapabilityStatus.stable,
-        description="Export a slide annotation preview using the validated timeline; returns a token for download.",
+        description="Export a slide annotation preview using confirmed, validated ink only; returns a download token and a count of eligible AI drafts omitted if nonzero.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/export-preview",
         mcp_tool_name="ppt_annotation_preview_export", cli_command="annotation export-preview",

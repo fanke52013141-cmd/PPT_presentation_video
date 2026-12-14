@@ -96,7 +96,8 @@ async function run() {
     assert.ok(await generate.isDisabled());
     await editor.fill('正文');
     await generate.click();
-    assert.match(await el('#confirm-message').textContent(), /保存当前文章.*费用/);
+    // The dialog opens only after the fresh one-click status response.
+    await page.locator('#confirm-message').filter({ hasText: /保存当前文章.*费用/ }).waitFor();
     await el('#btn-confirm-no').click();
     assert.equal(writes.filter(url => url.includes('/draft/steps/1/import')).length, 0, 'cancel must not persist');
     assert.equal(launches().length, 1);

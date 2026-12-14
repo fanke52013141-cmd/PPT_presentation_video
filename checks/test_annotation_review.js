@@ -184,6 +184,57 @@ async function run() {
     });
     assert.equal(await pins.count(), 0);
     assert.equal(await get('review').isVisible(), false);
+    // A draft can be proofed explicitly but never downloaded as the final preview.
+    // Mock only the preview worker and player boundary, click the shipped controls.
+    await p.evaluate(() => {
+      const mark = (id, content, x) => ({
+        annotation_id:id, status:{content, spatial:'valid', temporal:'manual'},
+        target:{kind:'region', polygons:[[[x,100],[x+120,100],[x+120,170],[x,170]]]},
+        timing:{trigger_mode:'manual', manual_start_sec:1, manual_end_sec:1.6,
+          hold_mode:'slide_end', time_reference:'audio'},
+        style:{type:'ellipse', color:'#d9480f', width:5},
+      });
+      ANNOTATIONS_WS.summary = {settings:{enabled:true},readiness:{can_render:true,
+        skipped_ai_drafts:1, skipped_by_slide:{s1:1}}};
+      ANNOTATIONS_WS.page = {...ANNOTATIONS_WS.page, slide_id:'s1', revision:2,
+        items:[mark('pending','draft',100),mark('approved','confirmed',700)]};
+      ANNOTATIONS_WS.selectedAnnotationId = 'pending';
+      window.AnnotationPlayer = {
+        mount(_root, props) { window.previewIds = props.slides[0].annotation_timeline.events.map(e => e.annotation_id); },
+        frame() { return 0; }, pause() {}, stop() {},
+      };
+      const read = API.get.bind(API), send = API.post.bind(API);
+      API.post = async (url, payload, options) => url.endsWith('/annotations/jobs')
+        ? {job_id:payload.include_ai_drafts ? 'review' : 'output'} : send(url, payload, options);
+      API.get = async (url, options) => {
+        if (!url.includes('/annotations/jobs/')) return read(url, options);
+        const review = url.endsWith('/review');
+        return {status:'succeeded',result:{
+          revision:2, skipped_ai_drafts:review ? 0 : 1,
+          scene:{layers:[],canvas:{}},audio_url:'/audio',audio_timeline:{},animation_timeline:{},
+          timeline:{canvas:[1920,1080],fps:30,slide_duration_sec:6,
+            events:(review ? ['pending','approved'] : ['approved']).map(annotation_id => ({annotation_id,strokes:[]}))},
+        }};
+      };
+      renderAnnotationWorkspace();
+    });
+    await p.waitForFunction(() => AnnotationTimeline.ready());
+    await get('btn-preview').click();
+    await get('sync-preview').waitFor({state:'visible'});
+    assert.deepEqual(await p.evaluate(() => window.previewIds), ['approved']);
+    assert.match(await get('sync-preview').innerText(), /跳过 1 条 AI 草稿/);
+    assert.equal(await get('video-item').locator('option').count(), 1);
+    assert.match(await get('video-item').locator('option').innerText(), /第 2 条/);
+    assert.equal(await get('video-download').isEnabled(), true);
+    await get('video-review').click();
+    await p.waitForFunction(() => window.previewIds.length === 2);
+    assert.equal(await get('video-download').isEnabled(), false);
+    assert.match(await get('sync-preview').innerText(), /1 条未确认/);
+    await get('video-review').click();
+    await p.waitForFunction(() => window.previewIds.length === 1);
+    assert.equal(await get('video-download').isEnabled(), true);
+    await get('video-close').click();
+    assert.deepEqual(writes, [], 'switching between review and output neither confirms nor saves drafts');
     assert.deepEqual(errors, []);
     console.log('Step 6 annotation review checks passed.');
   } finally { await browser.close(); }

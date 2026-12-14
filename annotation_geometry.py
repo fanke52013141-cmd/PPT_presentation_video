@@ -203,6 +203,48 @@ def _deform_ellipse(template: List[Tuple[float, float]], bbox: Tuple[float, floa
     return _resample_uniform(deformed, closed=True, step=SAMPLE_STEP_PX)
 
 
+def _fitted_ai_oval(bbox, seed, pad, width):
+    """A circumscribed superellipse with bounded margins.
+
+    Choose the roundest exponent that still encloses the four ink-box corners
+    plus the pressure envelope. Vary the clearance (not the whole radius) for
+    a handwritten look without reintroducing length-dependent overshoot.
+    """
+    left, top, right, bottom = bbox
+    half_x, half_y = (right - left) / 2, (bottom - top) / 2
+    clearance = .6 * width + 2  # the pressure profile peaks at 1.2x
+    # A little more shoulder room where possible; compact mode (padding 2)
+    # must still fit a narrow gutter. Neither margin grows unbounded.
+    margin = max(2.0, pad)
+    rx = half_x + clearance + margin + min(max(0, margin - 2) * 3, .1 * half_x)
+    ry = half_y + clearance + margin + min(max(0, margin - 2), .1 * half_y)
+    exponent = 2
+    while exponent < 64 and (
+        ((half_x + clearance) / rx) ** exponent + ((half_y + clearance) / ry) ** exponent > .99
+    ):
+        exponent += 1
+    phase = _seeded(seed)() * math.tau
+    points = []
+    for i in range(257):
+        angle = math.tau * i / 256
+        u, v = math.cos(angle), math.sin(angle)
+        scale = (abs(u) ** exponent + abs(v) ** exponent) ** (-1 / exponent)
+        wobble = .6 * math.sin(3 * angle + phase) + .3 * math.sin(5 * angle + 2 * phase)
+        points.append((left + half_x + (rx + wobble) * u * scale,
+                       top + half_y + (ry + wobble) * v * scale))
+    return _resample_uniform(points, closed=True, step=3.0)
+
+
+def _fitted_ai_underline(bbox, seed, pad, width):
+    """Keep the stroke under the word even on a very long line."""
+    left, _, right, bottom = bbox
+    inset = min((right - left) / 4, width)
+    baseline = bottom + pad + .6 * width + 2
+    arc = .4 + .6 * _seeded(seed)()
+    return [(left + inset + (right - left - 2 * inset) * i / 32,
+             baseline + arc * math.sin(i * math.pi / 32)) for i in range(33)]
+
+
 def _underline_centerline(bbox: Tuple[float, float, float, float], pad: float, seed: int, pad_left: Optional[float] = None, pad_right: Optional[float] = None) -> List[Tuple[float, float]]:
     """横线:沿基线,低频弧度 + 收笔上扬(非周期波浪)。
 
@@ -313,6 +355,7 @@ class FragmentInput:
     seed: int
     pad_left: Optional[float] = None
     pad_right: Optional[float] = None
+    fit_ai_text: bool = False
 
 
 @dataclass(frozen=True)
@@ -348,7 +391,8 @@ def build_strokes_v2(geometry: GeometryInputV2) -> Tuple[Dict[str, Any], ...]:
         seed = fragment.seed + frag_index * 733
         if fragment.style_type == "ellipse":
             template, _ = _pick_template(seed)
-            points = _deform_ellipse(template, bbox, seed, pad, fragment.pad_left, fragment.pad_right)
+            points = (_fitted_ai_oval(bbox, seed, pad, fragment.width) if fragment.fit_ai_text
+                      else _deform_ellipse(template, bbox, seed, pad, fragment.pad_left, fragment.pad_right))
             gap = STROKE_GAP_SEC if frag_index else 0.0
             strokes.append(
                 {
@@ -364,7 +408,8 @@ def build_strokes_v2(geometry: GeometryInputV2) -> Tuple[Dict[str, Any], ...]:
         elif fragment.style_type == "underline":
             pl = pad if fragment.pad_left is None else max(1.0, fragment.pad_left)
             pr = pad if fragment.pad_right is None else max(1.0, fragment.pad_right)
-            points = _underline_centerline(bbox, pad + fragment.width / 2, seed, pl, pr)
+            points = (_fitted_ai_underline(bbox, seed, pad, fragment.width) if fragment.fit_ai_text
+                      else _underline_centerline(bbox, pad + fragment.width / 2, seed, pl, pr))
             strokes.append(
                 {
                     "kind": "path",

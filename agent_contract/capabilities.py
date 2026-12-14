@@ -103,8 +103,8 @@ CAPABILITIES: list[AgentCapability] = [
         mcp_tool_name="ppt_project_state", cli_command="project state", service_ref="agent_workflow_service.inspect_project_state",
     ),
     AgentCapability(
-        id="operation.get", version="1.1", behavior_version="4", status=CapabilityStatus.stable,
-        description="Read an exact durable job or pipeline run. For annotation batches inspect outcome and page_outcomes; render_progress reports actual video milestones. Exact pipeline lookups reconcile the active run against its original durable render task.",
+        id="operation.get", version="1.1", behavior_version="5", status=CapabilityStatus.stable,
+        description="Read an exact durable job or pipeline run. For annotation batches inspect outcome, page_outcomes and review_slide_ids, including retained review state; render_progress reports actual video milestones. Exact pipeline lookups reconcile the active run against its original durable render task.",
         request_model=BaseModel, response_model=OperationResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/operations/{operation_id}",
         mcp_tool_name="ppt_operation_get", cli_command="operation get", service_ref="agent_operation_service.AgentOperationService.get",
@@ -351,9 +351,9 @@ CAPABILITIES: list[AgentCapability] = [
     ),
     AgentCapability(
         id="video.render",
-        version="2.3", behavior_version="15",
+        version="2.3", behavior_version="16",
         status=CapabilityStatus.stable,
-        description="Reject pending annotations before enqueue, then start a full rendering job pinned to current inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
+        description="Render only validated confirmed ink. Eligible untouched AI drafts may be omitted; stale, manual and unresolved automatic workflows still gate rendering. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
         request_model=VideoRenderRequest,
         response_model=VideoRenderResult,
         agent_api_method="POST",

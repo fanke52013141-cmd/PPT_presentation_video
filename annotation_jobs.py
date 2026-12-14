@@ -9,7 +9,10 @@
 """
 from __future__ import annotations
 from annotation_contracts import EMPHASIS_LEVELS, LIMITS, Issue
-from annotation_auto_state import current_attempt, planning_inputs
+from annotation_auto_state import (
+    current_attempt, draft_version, draft_versions, planning_inputs, planning_prompt_hash,
+    record_plan_review, review_item_ids,
+)
 
 import hashlib
 import logging
@@ -513,6 +516,9 @@ class AnnotationJobManager:
         account_id = get_current_account_id()
         total = len(slide_ids)
 
+        # The entire batch uses a single effective prompt, including package fallback.
+        prompt_hash = planning_prompt_hash(run_dir)
+
         def _plan_one(slide_id: str) -> Dict[str, Any]:
             tok = set_current_account_id(account_id)
             try:
@@ -529,7 +535,8 @@ class AnnotationJobManager:
                     return configured if configured in EMPHASIS_LEVELS else "moderate"
 
                 with self._deps.lock_for(project):
-                    if not current_attempt(run_dir, auto_guard, slide_id):
+                    if (not current_attempt(run_dir, auto_guard, slide_id)
+                            or planning_prompt_hash(run_dir) != prompt_hash):
                         return {"slide_id": slide_id, "status": "stale_input"}
                     settings = annotation_store.read_settings(run_dir)
                     page = annotation_store.read_page(run_dir, slide_id, canvas=canvas)
@@ -597,6 +604,8 @@ class AnnotationJobManager:
                         latest_layout = None
                     if (
                         not current_attempt(run_dir, auto_guard, slide_id)
+                        or planning_prompt_hash(run_dir) != prompt_hash
+                        or (snapshot or {}).get("prompt_hash", prompt_hash) != prompt_hash
                         or annotation_store.read_settings(run_dir) != settings
                         or current_revision != page_revision
                         or (auto_guard and planning_inputs(run_dir, slide_id) != input_digest)
@@ -623,14 +632,28 @@ class AnnotationJobManager:
                             continue
                         assigned.append(validated)
                         merged.append(validated)
+                    updated_page = current_page
                     if assigned:
+                        previous = draft_versions(current_page)
+                        versions = {i.annotation_id: previous[i.annotation_id] for i in merged
+                                    if i.protection.source == "ai" and i.annotation_id in previous}
+                        version = draft_version(run_dir, slide_id, prompt_hash=prompt_hash)
+                        versions.update({i.annotation_id: version for i in assigned})
                         updated_page = _page_with(
                             revision=page_revision + 1,
                             slide_id=slide_id,
                             items=merged,
-                            snapshot=snapshot,
+                            snapshot={**(snapshot or {}), "draft_versions": versions},
                             now=self._deps.now_iso(),
                         )
+                    # Compute before writing: a failed review must never look like
+                    # a failed publication after the new page has already landed.
+                    needs_review = bool(review_item_ids(run_dir, updated_page, image_hash))
+                    # Persist any rejection before publishing a usable subset.
+                    # A failed write must never permit auto-approval of that subset.
+                    if issues or not assigned:
+                        record_plan_review(run_dir, slide_id, page_revision + int(bool(assigned)), issues)
+                    if assigned:
                         annotation_store.write_page(run_dir, slide_id, updated_page, canvas=canvas)
                 return {
                     "slide_id": slide_id,
@@ -638,9 +661,13 @@ class AnnotationJobManager:
                     "added": len(assigned),
                     "page_revision": page_revision + int(bool(assigned)),
                     **({"inputs": input_digest} if auto_guard else {}),
-                    "needs_review": any(i.review_issues or i.status.spatial == "needs_review" for i in assigned),
+                    "needs_review": needs_review or bool(issues),
                     "review_issues": [issue.code for issue in issues],
                 }
+            except Exception as exc:
+                # Isolate corrupt pages and publication failures; retry only failed siblings.
+                logger.warning("Annotation page %s failed: %s", slide_id, type(exc).__name__)
+                return {"slide_id": slide_id, "status": "failed", "error": "本页勾画读取或写入失败，请检查后重试"}
             finally:
                 reset_current_account_id(tok)
 

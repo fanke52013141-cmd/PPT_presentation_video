@@ -41,3 +41,61 @@ assert.match(nodes.get('annotation-next-action').textContent, /补齐本页图�
 context.ANNOTATIONS_WS.summary = {readiness:{blocking:[],auto_scope:[{slide_id:'slide_2',state:'empty'}]}};
 context.renderAnnotationFlow();
 assert.equal(nodes.get('annotation-result-count').textContent,'本页无需勾画');
+
+// Rejected AI suggestions are not the same as pending marks. Explain them
+// even with no ink, and do not carry these warnings into the next revision.
+const ws = context.ANNOTATIONS_WS;
+ws.page.revision = 2;
+ws.summary.settings = {enabled:true};
+ws.summary.slides = [{slide_id:'slide_2', revision:2, plan_review_issues:['discontinuous_target','unsupported_provider_text']}];
+context.renderAnnotationFlow();
+assert.equal(nodes.get('annotation-result-count').textContent, 'AI 建议待核对');
+const hint = nodes.get('annotation-confirm-hint');
+assert.match(hint.textContent, /目标文字不连续.*按需补画/);
+assert.doesNotMatch(hint.textContent, /unsupported_provider_text|草稿/);
+ws.page.items = [{status:{content:'confirmed'}}, {status:{content:'draft'}}];
+ws.summary.readiness.skipped_by_slide = {slide_2:1};
+context.renderAnnotationFlow();
+assert.match(hint.textContent, /有 AI 建议未采用.*跳过 1 条 AI 草稿/);
+ws.page.aiSnapshot = {review_issues:['quote_mismatch']};
+ws.page.aiSnapshotRevision = 3;
+ws.page.revision = 3;
+context.renderAnnotationFlow();
+assert.match(hint.textContent, /讲稿引文不匹配/);
+assert.doesNotMatch(hint.textContent, /目标文字不连续|跳过/);
+ws.page.aiSnapshot.review_issues = ['ambiguous_anchor', 'ambiguous_target'];
+context.renderAnnotationFlow();
+assert.match(hint.textContent, /无法定位起笔时间.*无法确定位置/);
+ws.page.revision++;
+context.renderAnnotationFlow();
+assert.doesNotMatch(hint.textContent, /未采用|跳过/);
+
+(async () => {
+  const output = fs.readFileSync('static/output_render.js', 'utf8');
+  const note = node(0);
+  nodes.set('step8-annotation-note', note);
+  context.API = {get: async () => ws.summary};
+  context.isCurrentWorkspaceProject = id => id === 'current';
+  vm.runInContext(output.slice(output.indexOf('async function refreshStep8AnnotationNote('),
+    output.indexOf('async function loadStep8Data(')), context);
+  const refresh = () => context.refreshStep8AnnotationNote('current', 1);
+  ws.summary.readiness = {can_render:true};
+  await refresh();
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /1 页的 AI 建议未通过检查/);
+  assert.doesNotMatch(note.textContent, /草稿/);
+  ws.summary.readiness.skipped_ai_drafts = 3;
+  await refresh();
+  assert.match(note.textContent, /跳过 3 条 AI 草稿.*1 页的 AI 建议/);
+  ws.summary.settings.enabled = false;
+  await refresh();
+  assert.equal(note.hidden, true);
+  ws.summary.settings.enabled = true;
+  ws.summary.readiness.can_render = false;
+  await refresh();
+  assert.equal(note.hidden, true);
+  ws.summary.readiness.can_render = true;
+  await context.refreshStep8AnnotationNote('previous', 1);
+  assert.equal(note.hidden, true);
+  console.log('annotation omission hints and project scope checks passed');
+})().catch(error => { console.error(error); process.exitCode = 1; });

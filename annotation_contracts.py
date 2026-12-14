@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 __all__ = [
     "ANNOTATION_SCHEMA_VERSION",
+    "AI_FIT_GEOMETRY",
     "ANNOTATION_SETTINGS_FILE",
     "ANNOTATION_PAGE_FILE",
     "DEFAULT_CANVAS",
@@ -46,6 +47,7 @@ __all__ = [
 ]
 
 ANNOTATION_SCHEMA_VERSION = 1
+AI_FIT_GEOMETRY = "ai_fit_v1"
 ANNOTATION_SETTINGS_FILE = "annotation_settings.json"
 ANNOTATION_PAGE_FILE = "annotations.json"
 
@@ -722,6 +724,7 @@ class AnnotationItem:
     review_issues: Tuple[Dict[str, Any], ...] = ()
     confirmed_inputs: Optional[Dict[str, Any]] = None
     recommendation: Optional[Dict[str, Any]] = None
+    geometry_mode: Optional[str] = None  # Omitted for manual and previously saved AI marks.
 
     def to_dict(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
@@ -740,6 +743,8 @@ class AnnotationItem:
         }
         if self.recommendation:
             payload["recommendation"] = dict(self.recommendation)
+        if self.geometry_mode is not None:
+            payload["geometry_mode"] = self.geometry_mode
         return payload
 
     @staticmethod
@@ -791,6 +796,10 @@ class AnnotationItem:
                     review_tuple += (dict(review_entry),)
         else:
             issues.append(Issue(f"{path}.review_issues", "not_list", "review_issues 必须是数组"))
+        geometry_mode = data.get("geometry_mode")
+        if geometry_mode is not None and geometry_mode != AI_FIT_GEOMETRY:
+            issues.append(Issue(f"{path}.geometry_mode", "bad_enum", "无法识别的笔迹生成方式"))
+            geometry_mode = None
         recommendation = data.get("recommendation")
         if recommendation is not None:
             if not isinstance(recommendation, dict):
@@ -824,6 +833,7 @@ class AnnotationItem:
             review_issues=review_tuple,
             confirmed_inputs=confirmed_inputs,
             recommendation=recommendation,
+            geometry_mode=geometry_mode,
         )
 
 

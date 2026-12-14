@@ -14,7 +14,8 @@ from __future__ import annotations
 from annotation_contracts import EMPHASIS_LIMITS
 
 import logging
-import re
+from annotation_precision import normalize_compare_text as _normalize_compare_text
+from artifact_fingerprint import sha256_json
 from runtime_support import is_timeout_exception
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -42,11 +43,6 @@ def effective_max_suggestions(emphasis: str, beat_count: int) -> int:
     if beat_count >= DENSE_BEAT_THRESHOLD:
         return DENSE_EMPHASIS_LIMITS.get(emphasis, DENSE_EMPHASIS_LIMITS["moderate"])
     return MAX_SUGGESTIONS.get(emphasis, MAX_SUGGESTIONS["moderate"])
-_MISMATCH_PUNCT_RE = re.compile(r"[\s，。、；：！？,.!?:;（）()\[\]【】「」『』“”\"'·—\-~～/\\|]+")
-
-
-def _normalize_compare_text(text: str) -> str:
-    return _MISMATCH_PUNCT_RE.sub("", str(text or "")).lower()
 
 
 @dataclass(frozen=True)
@@ -122,6 +118,7 @@ class AnnotationPlanner:
             "version": 1,
             "schema_version": "annotation_plan_v2",
             "prompt_source": source,
+            "prompt_hash": sha256_json([system_prompt, source]),
             "emphasis": emphasis,
             "created_at": now_iso,
             "suggestions": raw.get("suggestions") if isinstance(raw, dict) else None,
@@ -142,20 +139,16 @@ class AnnotationPlanner:
         )
         suggestions = [replace(item, inputs=replace(item.inputs, image_hash=image_hash, narration_hash=narration_hash)) for item in suggestions]
         from annotation_spatial import snap_polygons_to_ink
-        from annotation_visual_quality import readable_ai_style
+        from annotation_visual_quality import fit_ai_annotation
         from project_storage import slide_file
         image_path = slide_file(run_dir, slide_id, "visual_draft.png")
         snapped_suggestions: List[AnnotationItem] = []
         for item in suggestions:
             tight_polys = snap_polygons_to_ink(image_path, item.target.polygons)
             tight_target = replace(item.target, polygons=tight_polys)
-            snapped_suggestions.append(
-                replace(
-                    item,
-                    target=tight_target,
-                    style=readable_ai_style(image_path, tight_polys, item.style),
-                )
-            )
+            snapped_suggestions.append(fit_ai_annotation(
+                image_path, replace(item, target=tight_target), candidates,
+            ))
         suggestions = snapped_suggestions
         snapshot.update(image_hash=image_hash, narration_hash=narration_hash)
         return suggestions, snapshot, issues
@@ -300,31 +293,29 @@ class AnnotationPlanner:
             if not range_valid:
                 # LLMs frequently miscount Unicode codepoint offsets by 1-2 chars
                 # even when `quote` is an exact verbatim substring of `spoken`.
-                # Snap deterministically to the nearest exact occurrence; reject
-                # whenever `quote` is not literally present in `spoken`.
-                matches_pos: List[int] = []
-                search_from = 0
-                while True:
-                    pos = spoken.find(quote, search_from)
-                    if pos < 0:
-                        break
-                    matches_pos.append(pos)
-                    search_from = pos + 1
-                if not matches_pos:
+                # Only a unique quote permits offset repair. Even a nearby
+                # repeated phrase may be spoken at a very different time.
+                pos = spoken.find(quote)
+                if pos < 0:
                     issues.append(Issue(f"{path}.quote", "quote_mismatch", "quote 与讲稿码点切片不一致"))
                     continue
-                best_pos = min(matches_pos, key=lambda p: abs(p - start))
-                start, end = best_pos, best_pos + len(quote)
+                if spoken.find(quote, pos + 1) >= 0:
+                    issues.append(Issue(f"{path}.range", "ambiguous_anchor", "讲稿中存在重复内容，无法确定本次讲解时间"))
+                    continue
+                start, end = pos, pos + len(quote)
 
-            from annotation_spatial import check_spatial_target_continuity, expand_target_lines
+            from annotation_spatial import check_spatial_target_continuity, expand_target_lines, selection_review_issue
 
+            explicit_ordinal = False
             if "target_lines" in suggestion and suggestion.get("target_lines") is not None:
-                expanded_ids, expand_err = expand_target_lines(suggestion.get("target_lines"), candidates)
+                entries = suggestion["target_lines"]
+                expanded_ids, expand_err = expand_target_lines(entries, candidates, spoken_prefix=spoken[:start])
                 if expand_err is not None or not expanded_ids:
                     err_code, err_msg = expand_err or ("required", "必须给出画面候选")
                     issues.append(Issue(f"{path}.target_lines", err_code, err_msg))
                     continue
                 token_ids = sorted(set(expanded_ids), key=lambda token_id: token_order[token_id])
+                explicit_ordinal = len(entries) == 1 and "occurrence" in entries[0]
                 target_field_path = f"{path}.target_lines"
             else:
                 token_ids_raw = suggestion.get("target_candidate_ids")
@@ -436,7 +427,18 @@ class AnnotationPlanner:
             if uncertain_ocr:
                 review_issues.append({"code": "ocr_text_uncertain", "message": "画面文字含未识别字符，请先核对 OCR 文字"})
             if mismatched_text:
-                review_issues.append({"code": "screen_narration_mismatch", "message": "画面文字与讲稿用词不同，请核对对应关系"})
+                numeric = any(c.isdigit() for c in quote + screen_quote)
+                review_issues.append({
+                    "code": "screen_narration_mismatch",
+                    "message": "画面与讲稿不一致，请核对数字、符号和单位" if numeric else "画面文字与讲稿用词不同，请核对对应关系",
+                })
+            else:
+                issue = selection_review_issue(
+                    candidates, token_ids, spoken=spoken, start=start, end=end,
+                    beat_group=str(beat_info.get("group_id") or ""), explicit_ordinal=explicit_ordinal,
+                )
+                if issue:
+                    review_issues.append(issue)
             quote_key = (str(beat_id), quote)
             target_key = (str(beat_id), tuple(token_ids))
             if quote_key in seen_quotes or target_key in seen_targets:

@@ -31,7 +31,8 @@ function fixture(count = 3) {
       },
       async getOptional() {
         return {slides: Array.from(pages.values(), p => ({slide_id: p.slide_id,
-          revision: p.revision, counts: {total: p.items.length}}))};
+          revision: p.revision, counts: {total: p.items.length},
+          plan_review_issues: p.ai_suggestion_snapshot?.review_issues}))};
       },
       async get(url) {
         const key = url.split('/').pop();
@@ -151,6 +152,55 @@ async function pendingReviewIsNotSuccessOrAutomaticallyReplanned() {
   assert.match(notice, /尚未执行/);
 }
 
+async function onlyFailedPagesRetryAfterNoopReviewAndBlocked() {
+  const f = fixture();
+  await f.start();
+  await f.tick(); // OCR complete, now simulating a zero-add replay of a review draft.
+  f.pages.get('s1').items.push({annotation_id: 'old-ai', review_issues: [{code: 'stale_plan'}]});
+  f.result = () => ({status: 'succeeded', review_slide_ids: ['s1'], blocked_slide_ids: ['s2'],
+    retry_slide_ids: ['s3'], result: {slides: [
+      {slide_id: 's1', status: 'planned', added: 0, needs_review: true},
+      {slide_id: 's2', status: 'skipped', reason: 'missing_inputs', missing: ['narration_beats']},
+      {slide_id: 's3', status: 'failed', error: '模型繁忙'},
+    ]}});
+  await f.finish();
+  assert.equal(f.ws.page.items.at(-1).review_issues[0].code, 'stale_plan');
+  assert.equal(f.retry.hidden, false);
+  f.result = null;
+  await f.retry.onclick();
+  await f.finish();
+  assert.deepEqual(f.posts.slice(2), [['plan', ['s3']], ['align', ['s3']]]);
+  assert.match(f.status.textContent, /1\/3.*第 2 页.*补充素材.*第 1 页.*待核对/);
+  assert.equal(f.retry.hidden, true, 'missing inputs and review cannot be solved by retry');
+}
+
+async function rejectedPlanBadgeAppearsAndClearsAtSameRevision() {
+  const f = fixture(2);
+  for (const page of f.pages.values()) {
+    page.items = [];
+    page.revision = 0;
+    page.ai_suggestion_snapshot = {review_issues: ['ambiguous_target']};
+  }
+  f.go(0);
+  const tabs = f.ids.map(slideId => ({dataset: {slideId}, badge: {},
+    querySelector() { return this.badge; },
+    setAttribute(name, value) { this[name] = value; },
+  }));
+  f.node('annotation-thumb-strip').querySelectorAll = () => tabs;
+  await f.box.window.refreshAutomaticAnnotationPage({project_id:'p'});
+  assert.equal(f.ws.page.revision, 0);
+  assert.equal(f.ws.page.items.length, 0);
+  for (const tab of tabs) {
+    assert.equal(tab.badge.textContent, '建议待核');
+    assert.equal(tab.badge.hidden, false);
+    assert.match(tab['aria-label'], /未落笔/);
+  }
+  for (const page of f.pages.values()) delete page.ai_suggestion_snapshot;
+  await f.box.window.refreshAutomaticAnnotationPage({project_id:'p'});
+  assert.equal(f.ws.page.aiSnapshot, null);
+  for (const tab of tabs) assert.equal(tab.badge.hidden, true);
+}
+
 async function mixedStages() {
   const f = fixture(6);
   f.inject = (op, id) => ({
@@ -228,7 +278,7 @@ async function boundedRequests() {
 }
 
 (async () => {
-  for (const test of [navigate, partialFailure, pendingReviewIsNotSuccessOrAutomaticallyReplanned, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
+  for (const test of [navigate, partialFailure, pendingReviewIsNotSuccessOrAutomaticallyReplanned, onlyFailedPagesRetryAfterNoopReviewAndBlocked, rejectedPlanBadgeAppearsAndClearsAtSameRevision, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
     try { await test(); console.log(test.name, 'passed'); }
     catch (error) { console.error(test.name, error); process.exitCode = 1; }
   }

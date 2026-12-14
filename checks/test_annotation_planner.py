@@ -624,15 +624,18 @@ def test_snap_polygons_to_ink_trims_loose_ocr_whitespace(tmp_path):
     assert min(ys) >= 33 and max(ys) <= 68
 
 
-def test_v2_2_builtin_prompt_auto_migrates_to_v2_3_and_preserves_custom():
-    from annotation_prompt_templates import _V2_2_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
+@pytest.mark.parametrize("version", ["2_2", "2_3"])
+def test_builtin_prompt_migrates_to_v2_4_and_preserves_custom(version):
+    import annotation_prompt_templates as templates
 
     store, _io = _store()
-    store.save_override("run", _V2_2_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT, expected_revision=None, now_iso="t0")
+    prior = getattr(templates, f"_V{version}_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT")
+    store.save_override("run", prior, expected_revision=None, now_iso="t0")
     prompt, source = store.effective_system_prompt("run")
     assert source == "project"
     assert prompt == BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
-    assert "PromptVersion: annotation_plan_v2.3" in prompt
+    assert "PromptVersion: annotation_plan_v2.4" in prompt
+    assert "occurrence" in prompt and "−12" in prompt
 
     store.save_override("run", "用户自定义规则：只勾画核心数字", expected_revision=1, now_iso="t1")
     assert store.effective_system_prompt("run") == ("用户自定义规则：只勾画核心数字", "project")

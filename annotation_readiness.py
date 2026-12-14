@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from annotation_auto_state import current_empty, explicitly_off, read_scope
 from annotation_build import (
-    AnnotationBuildError, file_hash, stale_anchor_issues, stale_spatial_issues, validate_timeline,
+    AnnotationBuildError, confirmed_output_page, file_hash, stale_anchor_issues, stale_spatial_issues, validate_timeline,
 )
 from annotation_store import AnnotationStore, AnnotationStoreDependencies
 from pipeline_lifecycle import write_json_atomic
@@ -23,7 +23,7 @@ def annotation_readiness(store, settings, run_dir, slide_ids, canvas):
     if not enabled and not scope:
         return ready
     scope_rows = scope.get("pages", {})
-    blocking, targets = [], []
+    blocking, targets, skipped = [], [], {}
     for sid in slide_ids:
         page = store.read_page(run_dir, sid, canvas=canvas)
         active = [i for i in page.items if i.status.content != "disabled"] if page else []
@@ -45,14 +45,17 @@ def annotation_readiness(store, settings, run_dir, slide_ids, canvas):
             continue
         stale = stale_anchor_issues(directory, active)
         blocking.extend({"slide_id": sid, **issue} for issue in stale)
-        drafts = [i for i in active if i.status.content != "confirmed"]
+        output_page, count = confirmed_output_page(directory, page, scope=scope) if not stale else (page, 0)
+        drafts = [i for i in output_page.items if i.status.content == "draft"]
         if drafts:
             mismatched = {issue["annotation_id"] for issue in stale}
             blocking.extend({"slide_id": sid, "annotation_id": i.annotation_id, "reason": "unconfirmed"}
                             for i in drafts if i.annotation_id not in mismatched)
         elif not stale:
             try:
-                validate_timeline(directory, page, canvas=canvas)
+                validate_timeline(directory, output_page, canvas=canvas)
+                if count:
+                    skipped[sid] = count
             except AnnotationBuildError as exc:
                 blocking.extend({"slide_id": sid, **issue} for issue in exc.issues)
     empty_success = (scope.get("phase") == "applied" and all(
@@ -63,6 +66,7 @@ def annotation_readiness(store, settings, run_dir, slide_ids, canvas):
     reason = "unconfirmed_items" if any(i["reason"] == "unconfirmed" for i in blocking) else (
         "annotation_not_ready" if blocking else "")
     return {"can_render": not blocking, "reason": reason, "blocking": blocking,
+            **({"skipped_ai_drafts": sum(skipped.values()), "skipped_by_slide": skipped} if skipped else {}),
             **({"auto_scope": targets} if targets else {})}
 
 

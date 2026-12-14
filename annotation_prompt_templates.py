@@ -102,7 +102,7 @@ _V2_2_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
     )
 )
 
-BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = """PromptVersion: annotation_plan_v2.3
+_V2_3_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = """PromptVersion: annotation_plan_v2.3
 你是课件视频的重点识别与勾画标注建议助手。目标是帮助观众跟上本页讲解,只推荐讲稿与画面文字明确对应、值得引导视线的内容；不要把所有数字或标题都当重点。
 
 非目标:不生成路径、时间、坐标、颜色、编号;不输出 Markdown;不解释规则。
@@ -146,10 +146,22 @@ BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = """PromptVersion: annotation_plan_v2.3
 - 不跨卡片/跨视觉组拼接,正文语块不勾画 group_role=title。
 - 每条建议必须且仅包含 beat_id、range、quote、target_lines、category、priority、style、reason、ambiguous 这 9 个字段；顶层只允许 schema_version 和 suggestions；不输出注释。"""
 
+BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
+    _V2_3_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
+    .replace("PromptVersion: annotation_plan_v2.3", "PromptVersion: annotation_plan_v2.4", 1)
+    .replace(
+        "- 对同一画面目标的建议不得重复;",
+        "- 数值必须完整保留正负号、小数点、百分号和单位；7.5 与 75、−12 与 12、82% 与 82 不等价，不能截掉不同部分来匹配。\n"
+        "- 重复值先核对卡片、行标题与讲稿上下文（如目标与实际）；优先选含标签的唯一短语。同一行内同一 text 多次出现时，须在该项 target_lines 中提供 occurrence（从 1 起的整数）。讲稿也有重复词时 range 必须指到本次讲解位置；无法确定则放弃该建议。\n"
+        "- 对同一画面目标的建议不得重复;",
+    )
+)
+
 _KNOWN_PREVIOUS_BUILTIN_PROMPTS = {
     _PREVIOUS_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
     _V2_1_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
     _V2_2_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
+    _V2_3_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
 }
 
 

@@ -1,13 +1,13 @@
 # 当前 Agent 契约接入
 
-本页描述已实现的 API 5.3.1 接入方式，URL 命名空间仍为 `/api/agent/v1`。能力清单与测试覆盖见 `capability-matrix.md`、`feature-coverage.md`。升级后请重新读取能力详情及其 `contract_revision`，不要用旧指纹盲目重放写操作。
+本页描述已实现的 API 5.3.2 接入方式，URL 命名空间仍为 `/api/agent/v1`。能力清单与测试覆盖见 `capability-matrix.md`、`feature-coverage.md`。升级后请重新读取能力详情及其 `contract_revision`，不要用旧指纹盲目重放写操作。
 
 ## 批注、自动制作与导出（自 5.3 起）
 
-- **分开判断“任务结束”和“页面可用”。** `annotation.jobs.get` 与 `operation.get`（`operation_id=job:{job_id}`）保留原 `status`；结束后另查 `outcome`（`completed`、`partial`、`blocked`、`failed`、`cancelled`、`interrupted`）和 `page_outcomes`。跳过缺语块页、未执行页或超时页不能算成功。缺少业务结果时不要推断全部完成。
+- **分开判断“任务结束”和“页面可用”。** `annotation.jobs.get` 与 `operation.get`（`operation_id=job:{job_id}`）保留原 `status`；结束后另查 `outcome`（`completed`、`partial`、`blocked`、`failed`、`cancelled`、`interrupted`）和 `page_outcomes`。跳过缺语块页、未执行页或超时页不能算成功。重跑后仍需核对的草稿或无法定位的候选继续出现在 `review_slide_ids`；不要把没有生成笔迹当成没有问题。缺少业务结果时不要推断全部完成。
 - **只补问题页。** `blocked_slide_ids` 先补素材，`review_slide_ids` 先核对候选，`retry_slide_ids` 只重试其中未成功的页。重试时把范围和新请求键放在 `annotation.jobs.submit` 的 `arguments.payload` 内，例如 `{"operation":"plan","slide_ids":["slide_002"],"request_key":"plan-2-v2"}`。省略范围代表当前项目全页，空数组不是全选。相同账号、项目、请求键及等效请求返回原任务；同键改变范围或参数返回 409 `IDEMPOTENCY_CONFLICT`。网络超时先查原任务，不要直接换键重跑。
 - **不替用户改决定。** 老项目无需迁移。用户明确关闭勾画时，一键制作不会因创作包开启勾画而覆盖该决定；手改、禁用和已确认内容受保护。自动制作只把本次成功的新结果纳入自动确认，不把人工草稿当作自动结果。检查 `annotation.summary.get` 的 `readiness.can_render`、`blocking` 和可选 `auto_scope`；批任务成功不能替代最终视频验收。
-- **分出口判断。** `video.render` 发现勾画未确认、过时或自动流程未收尾时会在入队前拒绝请求。按阻塞页修复后再提交，不要自动关闭勾画。PPTX 和字幕不依赖勾画确认，各自检查 `pptx.readiness`、`subtitles.readiness`，不要把视频阻塞当作所有导出失败。
+- **分出口判断。** `video.render` 仅使用已确认且与当前输入一致的时间轴。混合页面仅在现有确认结果有效时可跳过未手改的新鲜 AI 草稿；查看 `readiness.skipped_ai_drafts` 和 `readiness.skipped_by_slide`，不要把跳过理解为验收通过。手工草稿、过期结果和未完成的自动流程仍阻塞。编辑器可用 `include_ai_drafts: true` 核对草稿，导出不使用它们。PPTX 和字幕不依赖勾画确认，各自检查 `pptx.readiness`、`subtitles.readiness`，不要把视频阻塞当作所有导出失败。
 - **不要用百分比判断成功。** 流程事件流进度为 0–1，统一操作进度为 0–100，均计入正在运行节点的进度。视频任务可返回 `render_progress`（阶段、已完成页数、总页数、复用页数和回退标记）；旧任务没有这些字段仍可读取，最终交付以操作状态及产物为准。
 
 ## 认证与账号

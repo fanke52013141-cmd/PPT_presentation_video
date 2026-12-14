@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 5.3.1
-- **Contract Hash**: `aba732371333a9fe`
+- **Agent API Version**: 5.3.2
+- **Contract Hash**: `02edd90eba84654c`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -304,7 +304,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 The registry contributes **233** stable capability tools, plus the fixed search/describe/invoke discovery tools:
 
 - `ppt_project_state` — Observe eight visible steps, annotation coverage, separate subtitle/PPTX checks, presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion before a local job exists and while its original render is still tracked after a polling deadline; this read is not a locking operation.
-- `ppt_operation_get` — Read an exact durable job or pipeline run. For annotation batches inspect outcome and page_outcomes; render_progress reports actual video milestones. Exact pipeline lookups reconcile the active run against its original durable render task.
+- `ppt_operation_get` — Read an exact durable job or pipeline run. For annotation batches inspect outcome, page_outcomes and review_slide_ids, including retained review state; render_progress reports actual video milestones. Exact pipeline lookups reconcile the active run against its original durable render task.
 - `ppt_operation_list` — List project operations across durable jobs and pipeline history, with pagination. The latest pipeline run uses exact-render recovery; historical operation IDs remain unchanged.
 - `ppt_operation_cancel` — Request exact TTS/video cancellation at a safe boundary. accepted does not imply cancelled; poll operation.get. Other producers explicitly report unsupported.
 - `ppt_generation_status` — Read the active cooperative generation control for a project stage. Controls are process-local; durable TTS/video results remain in their job APIs.
@@ -323,7 +323,7 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_image_regenerate` — Regenerate a single slide image with optional modification instruction.
 - `ppt_narration_update` — Update one slide’s spoken beat text and preserve the existing beat IDs. Multi-beat input requires one line per beat.
 - `ppt_tts_synthesize` — Submit durable TTS for an entire project or exactly one selected slide. Require valid scene timelines before enqueue, initialize narration on untouched projects and reuse current audio unless force=true. SCENE_TIMELINE_UNAVAILABLE returns repair_actions. Overlap is rejected without a phantom operation; returns operation_id.
-- `ppt_video_render` — Reject pending annotations before enqueue, then start a full rendering job pinned to current inputs. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.
+- `ppt_video_render` — Render only validated confirmed ink. Eligible untouched AI drafts may be omitted; stale, manual and unresolved automatic workflows still gate rendering. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.
 - `ppt_artifacts_list` — List registered project artifacts with exact per-artifact resource URIs, never substituting the latest output. Hashes are computed by artifact.get.
 - `ppt_artifact_get` — Get exact artifact metadata, controlled download path and current SHA-256. Hash is null when its file is unavailable; no arbitrary file paths are accepted.
 - `ppt_diagnostics` — Get system diagnostics including API version, capabilities, and health checks.
@@ -448,20 +448,20 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_mask_result_update` — Save the final Step 5 manifest against its exact revision; build_assets=true rebuilds Reveal assets before rendering.
 - `ppt_mask_preview_build` — Build the exact single-slide mask preview and its report.
 - `ppt_mask_smart_selection` — Generate an exact single-object mask from positive/negative points, optional bbox, and/or concept text prompt via SAM 3.1 / SAM 2 backend; returns 503 when no segmentation backend is available.
-- `ppt_annotation_summary_get` — Read project annotation settings, per-slide revision and draft, confirmed, ignored and review-needed counts.
+- `ppt_annotation_summary_get` — Read project annotation settings and per-slide counters, including slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.
 - `ppt_annotation_settings_update` — Update annotation settings with expected_revision. Explicit opt-out wins over package automation, preserving drafts.
-- `ppt_annotation_slide_get` — Read one slide's annotation state, revision, available durations and verified audio-relative narration cues.
+- `ppt_annotation_slide_get` — Read revision, verified narration cues and unresolved planning issues in ai_suggestion_snapshot.review_issues. Drafts may require review because of numeric, targeting, or stale input checks. Newly fitted AI marks may include geometry_mode.
 - `ppt_annotation_slide_patch` — Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Repositioning after an image change requires current expected_image_hash on the update operation.
 - `ppt_annotation_text_layout_get` — Read one slide's OCR text layout used for annotation anchoring.
 - `ppt_annotation_text_layout_patch` — Patch one slide's text layout; index units follow annotations_core conventions.
 - `ppt_annotation_prompts_get` — Read annotation prompts with an optional slide filter.
 - `ppt_annotation_prompts_update` — Update annotation prompts.
-- `ppt_annotation_slide_prepare` — Prepare one slide without modifying confirmed audio. Stale image and OCR targets return structured reasons; explicit intervals are not compressed or deferred.
-- `ppt_annotation_slide_confirm` — Confirm one slide's annotations against the current revision and image; stale geometry and invalid explicit audio ranges block confirmation.
-- `ppt_annotation_jobs_submit` — Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection.
-- `ppt_annotation_jobs_get` — Read one scoped job. Check outcome, page_outcomes and retry_slide_ids rather than status alone.
+- `ppt_annotation_slide_prepare` — Prepare one slide without modifying confirmed audio. Eligible mixed pages preview the confirmed subset by default; include_ai_drafts requests editor proofing. Stale targets return structured reasons.
+- `ppt_annotation_slide_confirm` — Confirm annotations against current revision, image and preview inputs. Missing, ambiguous or stale AI drafts cannot be automatically accepted; manual review remains explicit.
+- `ppt_annotation_jobs_submit` — Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing.
+- `ppt_annotation_jobs_get` — Read one scoped job. Check outcome and page_outcomes; retry_slide_ids and review_slide_ids distinguish failed work from unresolved suggestions that need review.
 - `ppt_annotation_jobs_cancel` — Request cancellation of one annotation job at a safe boundary.
-- `ppt_annotation_preview_export` — Export a slide annotation preview using the validated timeline; returns a token for download.
+- `ppt_annotation_preview_export` — Export a slide annotation preview using confirmed, validated ink only; returns a download token and a count of eligible AI drafts omitted if nonzero.
 - `ppt_digital_human_slide_generate` — Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.
 - `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal. done requires a published media file; awaiting_retry allows explicit same-key retry. stale marks a result built from changed footage, quality or audio inputs.
 - `ppt_digital_human_slide_compose` — Compose the slide video with the digital-human presenter overlay.

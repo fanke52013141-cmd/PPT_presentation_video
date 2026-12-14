@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from annotation_alignment import beat_times_from_alignment, calibration_audio_delay, resolve_anchor_times
 from annotation_geometry import FragmentInput, GeometryInputV2, build_manual_path_stroke, build_strokes_v2
 from annotation_ink import INK_VERSION, InkRequest, cached_ink_metadata, frames_needed, render_and_write
+from annotation_visual_quality import fitted_ai_text, fitted_ai_polygons
 from annotation_target_resolver import TargetResolutionError, compute_side_pads, resolve_phrase_target
 from annotation_timeline import RESOLVER_VERSION, build_annotation_timeline
 
@@ -88,7 +89,7 @@ def file_hash(path):
 
 def content_hash(items):
     payload = [{key: value for key, value in item.to_dict().items()
-                if key in ("annotation_id", "target", "anchor", "style", "timing")}
+                if key in ("annotation_id", "target", "anchor", "style", "timing", "geometry_mode")}
                for item in items if item.status.content != "disabled"]
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
@@ -127,7 +128,11 @@ def input_snapshot(slide_dir, items, canvas, fps=30):
            if any(item.status.content != "disabled" and item.timing.trigger_mode != "manual" for item in items) else {}),
         "layout_hash": selected_layout_hash(slide_dir, items),
         "content_hash": content_hash(items), "canvas": list(canvas), "fps": int(fps), "ink_version": INK_VERSION,
-        "geometry_revision": "annotation_precision_v2.2",
+        # Only newly planned AI marks opt in. Older confirmed pages retain their
+        # exact geometry revision, hashes and generated ink without a migration.
+        "geometry_revision": ("annotation_fitted_ai_v1" if any(
+            i.status.content != "disabled" and fitted_ai_text(i) for i in items
+        ) else "annotation_precision_v2.2"),
     }
 
 
@@ -168,6 +173,8 @@ def item_strokes(item, layout, *, resolved_target=None):
         resolved = resolved_target or resolve_phrase_target(layout=layout, token_ids=list(item.target.token_ids),
                                         expected_layout_revision=item.target.layout_revision)
         polygons = [fragment["polygons"] for fragment in resolved["fragments"]]
+        if fitted_ai_text(item):
+            polygons = fitted_ai_polygons(item.target, resolved["fragments"])
         pads = [compute_side_pads(layout=layout, fragment=fragment, selected_token_ids=list(item.target.token_ids))
                 for fragment in resolved["fragments"]]
     else:
@@ -176,7 +183,7 @@ def item_strokes(item, layout, *, resolved_target=None):
     fragments = tuple(FragmentInput(
         polygons=tuple(tuple(map(tuple, polygon)) for polygon in group),
         style_type=item.style.type, width=item.style.width, padding=item.style.padding, seed=item.style.seed,
-        pad_left=pad_left, pad_right=pad_right,
+        pad_left=pad_left, pad_right=pad_right, fit_ai_text=fitted_ai_text(item),
     ) for group, (pad_left, pad_right) in zip(polygons, pads))
     return list(build_strokes_v2(GeometryInputV2(fragments=fragments)))
 
@@ -350,7 +357,43 @@ def timeline_build_id(payload):
     return hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()[:24]
 
 
+def confirmed_output_page(slide_dir, page, *, scope=None):
+    """Project eligible AI suggestions out of *output*, never out of the editor.
+
+    This only selects candidates. A matching, fully validated published
+    timeline is still mandatory. Never turn "no confirmed ink" into success.
+    """
+    from dataclasses import replace
+
+    if not page or not any(i.status.content == "confirmed" for i in page.items):
+        return page, 0
+    drafts = [i for i in page.items if i.status.content == "draft"]
+    if not drafts or any(
+        i.protection.source != "ai" or i.protection.locked or i.protection.modified_fields
+        or i.status.spatial == "stale" or i.status.temporal in {"stale", "failed"}
+        or i.timing.calibration_stale or i.confirmed_inputs or not i.inputs.image_hash
+        or not i.inputs.narration_hash
+        for i in drafts
+    ):
+        return page, 0
+    from annotation_auto_state import read_scope, stale_plan_ids
+
+    directory = Path(slide_dir)
+    run_dir = directory.parent.parent
+    if scope is None:
+        scope = read_scope(run_dir)
+    row = scope.get("pages", {}).get(page.slide_id)
+    if row is not None and (scope.get("phase") != "applied"
+                            or row.get("state") != "confirmed" or row.get("partial_plan")):
+        return page, 0
+    if (stale_spatial_issues(drafts, file_hash(directory / "visual_draft.png"))
+            or stale_anchor_issues(directory, drafts) or stale_plan_ids(run_dir, page)):
+        return page, 0
+    return replace(page, items=tuple(i for i in page.items if i.status.content != "draft")), len(drafts)
+
+
 def validate_timeline(slide_dir, page, *, canvas, fps=30, timeline=None):
+    page, _ = confirmed_output_page(slide_dir, page)
     active = [item for item in page.items if item.status.content != "disabled"] if page else []
     if not active:
         return None

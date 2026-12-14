@@ -127,17 +127,3 @@ html body.workspace-open #page-workspace #workspace-main #step-panel-3 .step3-fi
   html body dialog.step3-review .step3-review-note:empty { display: none; }
   html body dialog.step3-review .step3-review-decisions { max-height: 18dvh; overflow: auto; }
 }
-
-html body dialog.step3-review > :is(header, footer) {
-  min-height: 53px;
-  box-sizing: border-box;
-  padding: 8px 24px;
-}
-html body dialog.step3-review > header [data-review-close] {
-  height: 36px;
-  min-height: 36px;
-  border: 1px solid var(--sb-line);
-  border-radius: var(--sb-radius-control);
-  color: var(--sb-ink-2);
-  background: white;
-}

@@ -118,6 +118,12 @@ class StubImageProvider:
 def orchestrator(monkeypatch: pytest.MonkeyPatch):
     """构建可复用的编排器测试骨架，返回 (project, provider, run_fn)。"""
     monkeypatch.setattr("one_click_preflight.remotion_runtime_errors", lambda _: [])
+    # This fixture tests orchestration, not provider setup or style anchoring.
+    # Do not depend on another test having initialized the production server.
+    monkeypatch.setattr(
+        "image_workflow_service.step3_image_batch_plan",
+        lambda _project, _ids, *, workers: (workers, None),
+    )
     created: dict[str, object] = {}
 
     def build(project: SimpleNamespace, behavior: dict[str, str]):

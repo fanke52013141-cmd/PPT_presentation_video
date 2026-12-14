@@ -850,11 +850,8 @@ ${example}`;
 function openStep2BatchImportModal() {
   if (step2BatchImportOperation) return showToast('分镜正在导入，请稍后再试。');
   const modal = document.getElementById('modal-step2-batch-import');
-  const guide = modal.querySelector?.('.step2-import-guide');
-  if (guide) {
-    guide.open = false;
-    guide.parentElement.scrollTop = 0;
-  }
+  const body = modal.querySelector?.('.step2-import-body');
+  if (body) body.scrollTop = 0;
   document.getElementById('step2-batch-import-preview').style.display = 'none';
   document.getElementById('step2-batch-import-preview').innerHTML = '';
   document.getElementById('step2-batch-import-file').value = '';
@@ -1176,26 +1173,7 @@ function saveStep2ScriptBrief(key, value) {
 
 function openStep2GenerationModal() {
   const modal = document.getElementById('modal-step2-generate');
-  const title = modal?.querySelector('h3');
-  const confirm = document.getElementById('btn-step2-generation-confirm');
   const requirement = document.getElementById('step2-generation-requirement');
-  if (title) {
-    title.textContent = '生成演讲稿';
-    title.id = 'step2-generation-heading';
-    if (!title.parentElement.classList.contains('early-generation-header')) {
-      const dialog = title.parentElement;
-      const close = dialog.querySelector('.modal-corner-close');
-      const header = document.createElement('header');
-      header.className = 'early-generation-header';
-      dialog.prepend(header);
-      header.append(title);
-      if (close) header.append(close);
-      dialog.setAttribute('role', 'dialog');
-      dialog.setAttribute('aria-modal', 'true');
-      dialog.setAttribute('aria-labelledby', title.id);
-    }
-  }
-  if (confirm) confirm.textContent = '生成演讲稿';
   if (requirement) {
     const key = step2ScriptBriefKey();
     requirement.value = readStep2ScriptBrief(key);
@@ -1256,15 +1234,11 @@ function renderStep2Workspace() {
   // 自动模式明确分开文章到演讲稿与演讲稿到可视化两个阶段。
   const scriptGenerateBtn = document.getElementById('step2-btn-generate-script');
   const visualGenerateBtn = document.getElementById('step2-btn-generate-visual');
-  const scriptPromptBtn = document.getElementById('step2-btn-script-prompt');
-  const visualPromptBtn = document.getElementById('step2-btn-visual-prompt');
   const addSlideBtn = document.getElementById('step2-btn-add-slide');
   const batchImportBtn = document.getElementById('step2-btn-batch-import');
   if (manual) {
     if (scriptGenerateBtn) scriptGenerateBtn.style.display = 'none';
     if (visualGenerateBtn) visualGenerateBtn.style.display = 'none';
-    if (scriptPromptBtn) scriptPromptBtn.style.display = 'none';
-    if (visualPromptBtn) visualPromptBtn.style.display = 'none';
     if (addSlideBtn) addSlideBtn.style.display = 'inline-flex';
     if (batchImportBtn) batchImportBtn.style.display = 'inline-flex';
   } else {
@@ -1282,8 +1256,6 @@ function renderStep2Workspace() {
       setStep2ButtonLabel(visualGenerateBtn, state.step2VisualStale ? '重新生成可视化' : '内容可视化');
       visualGenerateBtn.removeAttribute('title');
     }
-    if (scriptPromptBtn) scriptPromptBtn.style.display = 'inline-flex';
-    if (visualPromptBtn) visualPromptBtn.style.display = 'inline-flex';
     if (addSlideBtn) addSlideBtn.style.display = 'inline-flex';
     if (batchImportBtn) batchImportBtn.style.display = 'none';
   }

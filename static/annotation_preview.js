@@ -302,11 +302,12 @@ async function showAnnotationSyncPreview(refreshDialog = null, includeDrafts = f
       dialog.id = 'annotation-sync-preview';
       dialog.className = 'annotation-sync-preview';
       dialog.setAttribute('aria-labelledby', 'annotation-video-title');
-      dialog.innerHTML = `<header class="annotation-video-header">
+      dialog.innerHTML = `<header class="annotation-video-header" data-dialog-header>
           <h2 id="annotation-video-title">标注预览</h2>
-          <div class="annotation-preview-header-actions"><button type="button" id="annotation-video-review" class="secondary" hidden>核对草稿</button><button type="button" id="annotation-video-download" class="secondary">下载预览 MP4</button><button id="annotation-video-close" type="button" class="secondary">关闭预览</button></div>
+          <div class="annotation-preview-header-actions"><button type="button" id="annotation-video-review" class="secondary" hidden>核对草稿</button><button type="button" id="annotation-video-download" class="secondary">下载预览 MP4</button></div>
+          <button id="annotation-video-close" type="button" class="icon-button" aria-label="关闭预览">×</button>
         </header>
-        <div class="annotation-video-layout">
+        <div class="annotation-video-layout" data-dialog-body="split">
           <section class="annotation-video-stage" aria-label="同步视频">
             <div class="annotation-video-stage-heading"><span>视频预览</span></div>
             <div class="annotation-video-screen"><div id="annotation-player-root"></div></div>
@@ -326,7 +327,7 @@ async function showAnnotationSyncPreview(refreshDialog = null, includeDrafts = f
             </section>
           </aside>
         </div>
-        <footer class="annotation-video-footer">
+        <footer class="annotation-video-footer" data-dialog-footer>
           <div class="annotation-video-transport" role="group" aria-label="逐帧预览">
             <div class="annotation-video-frame-actions">
               <button type="button" id="annotation-video-prev" class="secondary">前一帧</button>

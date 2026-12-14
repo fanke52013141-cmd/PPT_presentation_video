@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "5.3.2",
+  "agent_api_version": "5.3.3",
   "capabilities": [
     {
       "behavior_version": "8",
@@ -2422,7 +2422,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "12",
+      "behavior_version": "13",
       "bindings": {
         "idempotency_key": "body",
         "mode": "body",
@@ -2435,8 +2435,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "711811a8a71fc6ce87b54246",
-      "description": "Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout.",
+      "contract_revision": "bb9177984cc045240cc4f5eb",
+      "description": "Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout. The image and AI Mask candidate-matching stages honor the effective project prompts.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.run",
@@ -2695,7 +2695,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "11",
+      "behavior_version": "12",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path",
@@ -2706,8 +2706,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "ebd7fd9f0f453112ac0a15c0",
-      "description": "Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render.",
+      "contract_revision": "214fae10958754920b722d1d",
+      "description": "Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render. New image work and AI Mask candidate matching honor the effective project prompts.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.resume",
@@ -9848,7 +9848,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path",
         "request_id": "body",
@@ -9859,8 +9859,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a998196d38e0b84a251dfbac",
-      "description": "Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result.",
+      "contract_revision": "c296886b458b15e63b638a8e",
+      "description": "Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result. Uses the effective project image prompt; queued jobs reject changed prompt inputs.",
       "destructive": false,
       "domain": "image",
       "id": "image.batch.submit",
@@ -10000,7 +10000,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -10009,8 +10009,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "78bb8dea89f75b01665f9c83",
-      "description": "Read project Step 3 image-generation prompt settings.",
+      "contract_revision": "b7f21523cc7cad7c22c86bbb",
+      "description": "Read project Step 3 image-generation prompt settings. The default follows the bound creation package; an existing project override takes precedence.",
       "destructive": false,
       "domain": "image",
       "id": "image.prompt_settings.get",
@@ -10050,7 +10050,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -10060,8 +10060,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "fd8015c76ae6334641ffc0cf",
-      "description": "Update project Step 3 image-generation prompt settings.",
+      "contract_revision": "d632f682a73de226b539273a",
+      "description": "Update project Step 3 image-generation prompt settings. Restoring the effective package default clears the local override.",
       "destructive": false,
       "domain": "image",
       "id": "image.prompt_settings.update",
@@ -10107,7 +10107,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -10116,8 +10116,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e89724ea98104db43db9f401",
-      "description": "Read the composed per-slide image-generation prompts.",
+      "contract_revision": "1c3b39ffb8a5b7001ca9838e",
+      "description": "Read the composed per-slide image-generation prompts. Composes the effective creation-package prompt or existing project override.",
       "destructive": false,
       "domain": "image",
       "id": "image.prompts.get",
@@ -10157,7 +10157,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "10",
       "bindings": {
         "disposition": "body",
         "expected_version": "body",
@@ -10172,8 +10172,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "83934e96fe3b5ae0273fa6b7",
-      "description": "Generate one slide image synchronously through the generation governor; keeps source provenance, registers downstream invalidation, and does not automatically resubmit an unknown provider outcome.",
+      "contract_revision": "bc68ab70e024d6bb8e6c1c2d",
+      "description": "Generate one slide image synchronously through the generation governor; keeps source provenance, registers downstream invalidation, and does not automatically resubmit an unknown provider outcome. When no explicit prompt is supplied, use the effective creation-package prompt or existing project override.",
       "destructive": false,
       "domain": "image",
       "id": "image.generate",
@@ -13559,7 +13559,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "expected_manifest_sha256": "body",
         "project_id": "path",
@@ -13571,8 +13571,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "04bb597618a6a912cc033706",
-      "description": "Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. Use the project’s selected AI Mask vision connection, or legacy global settings when unbound. Reject broken bindings and stale supplied manifest revisions before model work.",
+      "contract_revision": "5159d4c266f5bf15288a11da",
+      "description": "Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. Use the project’s selected AI Mask vision connection, or legacy global settings when unbound. Reject broken bindings and stale supplied manifest revisions before model work. The creation-package prompt configures candidate matching only; the grounding protocol stays fixed.",
       "destructive": false,
       "domain": "mask",
       "id": "mask.annotate",
@@ -20419,5 +20419,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "02edd90eba84654c"
+  "contract_hash": "23e8d12791f97828"
 }

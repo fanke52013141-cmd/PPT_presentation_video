@@ -85,11 +85,11 @@ function ensurePromptIOHelpModal() {
   modal.style.display = 'none';
   modal.innerHTML = `
     <div class="modal-content prompt-io-help-modal" role="dialog" aria-modal="true" aria-labelledby="prompt-io-help-title">
-      <header class="prompt-io-help-header">
+      <header class="prompt-io-help-header" data-dialog-header>
         <div><h3 id="prompt-io-help-title">Prompt 输入输出</h3></div>
         <button id="btn-prompt-io-help-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
       </header>
-      <div class="prompt-io-help-grid">
+      <div class="prompt-io-help-grid" data-dialog-body>
         <section><h4>输入是什么</h4><p id="prompt-io-input-summary"></p><ul id="prompt-io-input-fields"></ul><pre id="prompt-io-input-example"></pre></section>
         <section><h4>输出是什么</h4><p id="prompt-io-output-summary"></p><pre id="prompt-io-output-example"></pre></section>
       </div>

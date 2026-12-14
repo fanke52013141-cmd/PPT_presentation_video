@@ -15,11 +15,10 @@
     dialog.className = 'modal-overlay';
     dialog.style.display = 'none';
     dialog.innerHTML = '<div class="modal-content model-test-panel" role="dialog" aria-modal="true" aria-labelledby="model-test-title">'
-      + '<div class="modal-header-row"><h3 id="model-test-title">模型返回测试</h3>'
+      + '<div class="modal-header-row" data-dialog-header><h3 id="model-test-title">模型返回测试</h3>'
       + '<button id="model-test-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button></div>'
-      + '<div class="model-test-body"><p class="model-test-name"></p>'
-      + '<p class="model-test-input"></p><div class="model-test-output" aria-live="polite"></div>'
-      + '<p class="config-editor-note">测试会调用已配置的模型。查看本次结果不会重复请求。</p></div></div>';
+      + '<div class="model-test-body" data-dialog-body><p class="model-test-name"></p>'
+      + '<p class="model-test-input"></p><div class="model-test-output" aria-live="polite"></div></div></div>';
     const close = () => {
       dialog.querySelector('audio')?.pause();
       dialog.style.display = 'none';
@@ -43,7 +42,7 @@
     const status = document.createElement('p');
     const result = results.get(key);
     if (running.has(key)) {
-      status.textContent = '正在等待模型返回… 图片和语音生成可能需要几分钟，可以关闭弹窗，稍后查看结果。';
+      status.textContent = '模型测试中，可关闭后再查看。';
       output.append(status);
       return;
     }

@@ -6257,8 +6257,6 @@ body.step5-fullscreen-mode #step-panel-5 .workspace-left{align-items:center;just
 body.mode-manual #step2-btn-generate,
 body.mode-manual #step2-btn-generate-script,
 body.mode-manual #step2-btn-generate-visual,
-body.mode-manual #step2-btn-script-prompt,
-body.mode-manual #step2-btn-visual-prompt,
 body.mode-manual #step2-loading,
 body.mode-manual #step2-generation-status,
 body.mode-manual #step2-autosave-status{display:none !important}
@@ -11067,7 +11065,6 @@ body:not(.workspace-open) .account-picker::before {
   box-shadow: none !important;
 }
 #step6-btn-ai-annotate:hover { background: #4338ca !important; }
-#step6-btn-ai-prompt,
 #step6-btn-init {
   border-radius: 999px !important;
 }
@@ -11172,8 +11169,7 @@ body:not(.workspace-open) #btn-open-creation-config-management {
   right: 0;
 }
 
-/* --- Step 3: prompt/style/IP/background entries are ghost text buttons --- */
-#step3-btn-prompt-settings,
+/* --- Step 3: style/IP/background entries are ghost text buttons --- */
 #step3-btn-style,
 #step3-btn-ip-character,
 #step3-btn-background-settings {
@@ -11182,7 +11178,6 @@ body:not(.workspace-open) #btn-open-creation-config-management {
   box-shadow: none !important;
   color: #777771 !important;
 }
-#step3-btn-prompt-settings:hover,
 #step3-btn-style:hover,
 #step3-btn-ip-character:hover,
 #step3-btn-background-settings:hover {

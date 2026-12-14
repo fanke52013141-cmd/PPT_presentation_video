@@ -405,67 +405,6 @@ html body #modal-prompt-io-help .prompt-io-help-grid pre {
   }
 }
 
-/* Step 3 shares the editor dialog header, scroll body and action geometry. */
-html body .modal-overlay > :is(.step3-ai-modal, .step3-prompt-settings-modal, .ip-character-modal, .style-ref-modal),
-html body :is(#modal-style-reference-generation-prompt, #modal-style-reverse-prompt) > .config-editor-modal {
-  display: flex;
-  flex-direction: column;
-  max-block-size: min(84dvh, 860px) !important;
-  padding: 0 !important;
-  overflow: hidden !important;
-}
-html body :is(#modal-step3-ai, #modal-step3-prompt-settings, #modal-ip-character,
-  #modal-style-reference-manager, #modal-style-reference-generation-prompt, #modal-style-reverse-prompt) > .modal-content > :is(.prompt-title-row, .step3-ai-header) {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start !important;
-  flex: 0 0 auto;
-  gap: 8px;
-  height: auto !important;
-  margin: 0 !important;
-  padding: 8px 24px !important;
-  border-bottom: 1px solid var(--sb-line) !important;
-}
-html body :is(#modal-step3-ai, #modal-step3-prompt-settings, #modal-ip-character, #modal-style-reference-manager,
-  #modal-style-reference-generation-prompt, #modal-style-reverse-prompt) > .modal-content > :is(.prompt-title-row, .step3-ai-header) h3 {
-  margin: 0 !important;
-  min-width: 0;
-  color: var(--sb-ink);
-  font-size: 20px !important;
-  line-height: 1.35;
-}
-html body :is(#modal-step3-ai, #modal-step3-prompt-settings, #modal-ip-character, #modal-style-reference-manager,
-  #modal-style-reference-generation-prompt, #modal-style-reverse-prompt) > .modal-content > :is(.prompt-title-row, .step3-ai-header) > .icon-button {
-  position: static !important;
-  flex: 0 0 36px;
-  width: 36px !important;
-  height: 36px !important;
-  min-height: 36px !important;
-  margin: 0 0 0 auto !important;
-  padding: 0 !important;
-  border: 1px solid var(--sb-line) !important;
-  border-radius: var(--sb-radius-control) !important;
-  background: white !important;
-  color: var(--sb-ink-2) !important;
-  font-size: 20px !important;
-}
-html body :is(#modal-step3-ai, #modal-step3-prompt-settings, #modal-ip-character, #modal-style-reference-manager,
-  #modal-style-reference-generation-prompt, #modal-style-reverse-prompt) > .modal-content > :is(.config-editor-scroll, .step3-ai-layout, .style-ref-workbench) {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto !important;
-  padding: 16px 24px !important;
-  overflow-y: auto !important;
-  overscroll-behavior: contain;
-}
-html body :is(#modal-step3-prompt-settings, #modal-ip-character, #modal-style-reference-manager,
-  #modal-style-reference-generation-prompt, #modal-style-reverse-prompt) > .modal-content > :is(.config-editor-actions, .style-ref-footer) {
-  flex: 0 0 auto;
-  margin: 0 !important;
-  padding: 8px 24px !important;
-  border-top: 1px solid var(--sb-line) !important;
-  box-shadow: none !important;
-}
 html body #modal-style-reference-manager .style-ref-tabs.style-ref-tabs {
   margin: 12px 24px 0 !important;
   padding: 4px !important;

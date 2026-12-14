@@ -90,7 +90,8 @@ from project_style_reference_service import (
     project_generate_prompt_for_slide,
     project_reference_paths,
 )
-from storyboard_prompt_templates import normalized_prompt_hash, read_prompt_template
+from storyboard_prompt_templates import read_prompt_template
+from scripts.step3_prompt_policy import STEP3_IMAGE_PROMPTS_FILE, custom_image_prompt
 from ip_character_service import (
     refresh_managed_ip_prompt,
     ip_character_reference_paths,
@@ -407,7 +408,6 @@ def _same_effective_slide_image(current_path: Path, candidate_path: Path) -> boo
     if current_raw is None:
         return True
     return sha256_file(current_raw) == sha256_file(candidate_raw)
-STEP3_IMAGE_PROMPTS_FILE = "step3_image_prompts.json"
 MAX_IMAGE_UPLOAD_BYTES = int(
     os.environ.get(
         "PPT_STUDIO_MAX_IMAGE_UPLOAD_BYTES",
@@ -732,46 +732,37 @@ def step3_image_prompts_path(project: Project) -> str:
     return os.path.join(project.run_dir, "planning", STEP3_IMAGE_PROMPTS_FILE)
 
 
-LEGACY_STEP3_IMAGE_SYSTEM_HASHES = {
-    # step3_image_v3_editable_creative_direction (superseded by step3_image_v4_visual_clarity)
-    "9df0416f4b02772acc2ad686b101c5dcac392c95056ce39dd72211f87a25826b",
-    # step3_image_v4_visual_clarity (superseded by step3_image_v5_atomic_elements)
-    "6c533038c175312c7ad0983cfed0f6e1acb245e7a10fe5240953e8cc2c26c339",
-    # step3_image_v5_atomic_elements (superseded by step3_image_v6_structured_atomic_elements)
-    "d85b912d682361bee4f818d4033dbb247c2cf12b999f3000789c5eaa5b87e269",
-    # step3_image_v6_structured_atomic_elements (superseded by step3_image_v7_blueprint_no_overlap)
-    "7e125d54c023d22d7de8ae52ffbb164586d23616bd638daf95d02f42b7af2179",
-    # step3_image_v7_blueprint_no_overlap (superseded by step3_image_v8_decoupled_layout_and_style)
-    "c04126ce5f12a540854b9bb0e045060648e83250c5444d4b94dc525762436f71",
-}
-
-
 def default_step3_image_system_content() -> str:
     return read_prompt_template(STEP3_IMAGE_PROMPT_TEMPLATE_PATH)
 
 
+def inherited_step3_image_system_content(project: Project) -> str:
+    """Use the live package (or archived snapshot), upgrading only known old defaults."""
+    default = default_step3_image_system_content()
+    configured = get_config_value(project, "prompts.image_generation.system_content")
+    return custom_image_prompt(configured, default) or default
+
+
 def read_step3_image_system_content(project: Project) -> str:
-    default_value = default_step3_image_system_content()
-    stored = read_json_file(step3_image_prompts_path(project), {})
-    if isinstance(stored, str):
-        value = stored.strip()
-    elif isinstance(stored, dict):
-        value = str(stored.get("system_content") or "").strip()
-    else:
-        value = ""
-    if value and normalized_prompt_hash(value) in LEGACY_STEP3_IMAGE_SYSTEM_HASHES:
-        return default_value
-    return value or default_value
+    # Existing project edits predate configuration packages. Editing or importing
+    # a package must not silently discard a genuinely custom project instruction.
+    stored = read_json_artifact(step3_image_prompts_path(project))
+    override = custom_image_prompt(stored, default_step3_image_system_content())
+    return override or inherited_step3_image_system_content(project)
 
 
 def write_step3_image_system_content(project: Project, system_content: str) -> None:
-    if read_step3_image_system_content(project) == system_content:
+    inherited = inherited_step3_image_system_content(project)
+    # "恢复默认" follows future package edits rather than pinning today's text.
+    value = "" if system_content.strip() == inherited else system_content.strip()
+    path = step3_image_prompts_path(project)
+    if custom_image_prompt(read_json_artifact(path), default_step3_image_system_content()) == value:
         return
     write_json_atomic(
-        step3_image_prompts_path(project),
+        path,
         {
             "version": "step3_image_prompt_settings_v1",
-            "system_content": system_content,
+            "system_content": value,
         },
     )
 
@@ -1531,7 +1522,7 @@ def step3_prompt_settings_response(project: Project) -> Dict[str, Any]:
         "success": True,
         "prompts": {
             "system_content": system_content,
-            "default_system_content": default_step3_image_system_content(),
+            "default_system_content": inherited_step3_image_system_content(project),
             "current_input": step3_slide_input_payload(first_slide)
             if first_slide
             else step3_image_input_example(),
@@ -1579,6 +1570,7 @@ def update_step3_prompt_settings(
 
 def step3_generation_input_version(
     project: Any, slide_id: str, *, slide_contract_hash: str | None = None,
+    effective_prompt: str | None = None,
 ) -> str:
     """Pin the queued page. Intentionally exclude the batch's evolving first-image style anchor."""
     from project_config_runtime import PROJECT_VISUAL_SETTINGS_FILENAME
@@ -1590,6 +1582,8 @@ def step3_generation_input_version(
         "config": sha256_file(root / "planning/project_config.json"),
         "visual_settings": sha256_file(root / PROJECT_VISUAL_SETTINGS_FILENAME),
         "prompt_settings": sha256_file(step3_image_prompts_path(project)),
+        # The active package may change without rewriting the project snapshot.
+        "effective_prompt": effective_prompt if effective_prompt is not None else read_step3_image_system_content(project),
         "ip": sha256_file(root / "planning/ip_characters.json"),
     })
 
@@ -1627,7 +1621,7 @@ def _read_slide_prompts(project: Any, *, include_input_versions: bool = False):
         if ip_segment and not ip_global:
             ip_by_slide[slide_id] = ip_segment
         generated_prompt = project_generate_prompt_for_slide(
-            project, slide, topic_name, ip_prompt_segment=ip_segment,
+            project, slide, topic_name, ip_prompt_segment=ip_segment, system_content=system_content,
         )
         slide_prompts.append(
             {
@@ -1637,7 +1631,7 @@ def _read_slide_prompts(project: Any, *, include_input_versions: bool = False):
                 "slide_prompt": build_step3_slide_specific_prompt(slide, project),
                 "ip_prompt_segment": ip_segment,
                 **({"input_version": step3_generation_input_version(
-                    project, slide_id, slide_contract_hash=versions.get(slide_id),
+                    project, slide_id, slide_contract_hash=versions.get(slide_id), effective_prompt=system_content,
                 )} if include_input_versions else {}),
             }
         )

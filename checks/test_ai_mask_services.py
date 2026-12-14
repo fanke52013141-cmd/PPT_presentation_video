@@ -49,7 +49,7 @@ def test_config_service_reads_migrates_and_saves(monkeypatch) -> None:
     assert updates[ai_mask_engine.PROMPT_OUTPUT_KEY] == "custom output"
 
 
-def test_task_service_uses_narrow_dependencies(monkeypatch) -> None:
+def test_task_service_uses_narrow_dependencies(monkeypatch, tmp_path: Path) -> None:
     captured = {}
     logs = []
     dependencies = ai_mask_service.AiMaskDependencies(
@@ -120,6 +120,21 @@ def test_task_service_uses_narrow_dependencies(monkeypatch) -> None:
     assert not hasattr(captured["capabilities"], "app")
     assert not hasattr(captured["capabilities"], "Project")
     assert logs[0][1] == "ai_mask_annotation"
+
+    # Package matching instructions are separated from its output contract.
+    from pipeline_lifecycle import write_json_atomic
+    project.run_dir = str(tmp_path)
+    for text, expected in (
+        ("custom match", ("custom match", "output")),
+        ("custom match\n\n--- OUTPUT STRUCTURE / 输出结构 ---\n\ncustom schema", ("custom match", "custom schema")),
+        ("  ", ("methodology", "output")),
+    ):
+        write_json_atomic(tmp_path / "planning/project_config.json", {
+            "payload": {"schema_version": "creation_config_v1", "prompts": {"ai_mask": {"system_content": text}}}
+        })
+        ai_mask_service.AiMaskTaskService(dependencies).annotate_project(project, {}, ["slide_002"])
+        assert (captured["methodology"], captured["output_structure"]) == expected
+
 
 
 def test_runtime_registration_module_is_gone() -> None:

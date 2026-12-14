@@ -223,9 +223,9 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.run",
         version="1.3",
-        behavior_version="12",
+        behavior_version="13",
         status=CapabilityStatus.stable,
-        description="Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout.",
+        description="Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout. The image and AI Mask candidate-matching stages honor the effective project prompts.",
         request_model=PipelineRunRequest,
         response_model=PipelineRunResult,
         agent_api_method="POST",
@@ -252,9 +252,9 @@ CAPABILITIES: list[AgentCapability] = [
     AgentCapability(
         id="pipeline.resume",
         version="1.2",
-        behavior_version="11",
+        behavior_version="12",
         status=CapabilityStatus.stable,
-        description="Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render.",
+        description="Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render. New image work and AI Mask candidate matching honor the effective project prompts.",
         request_model=PipelineResumeRequest,
         response_model=PipelineRunResult,
         agent_api_method="POST",

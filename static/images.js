@@ -75,7 +75,6 @@ function normalizeStep3ToolbarOrder() {
   const toolbar = document.querySelector('#step-panel-3 .workflow-toolbar');
   if (!toolbar) return;
   const order = [
-    'step3-btn-prompt-settings',
     'step3-btn-style',
     'step3-btn-image-style-panel',
     'step3-btn-ip-character',
@@ -88,12 +87,10 @@ function normalizeStep3ToolbarOrder() {
     'step3-btn-delete-all-images',
     'step3-btn-confirm',
   ];
-  const divider = toolbar.querySelector('.workflow-titlebar-divider');
   order.forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
     toolbar.appendChild(el);
-    if (id === 'step3-btn-prompt-settings' && divider) toolbar.appendChild(divider);
   });
 }
 
@@ -591,18 +588,13 @@ function prepareStep3ImageEditor() {
   additions.id = 'step3-prompt-additions';
   additions.rows = 4;
   additions.placeholder = '例如：增大标题字号，保留插图和颜色。';
-  additions.setAttribute('aria-describedby', 'step3-prompt-additions-help');
-  const hint = document.createElement('p');
-  hint.id = 'step3-prompt-additions-help';
-  hint.className = 'step3-help-copy';
-  hint.textContent = '系统会保留本页提示词，并附加这次的修改要求。';
   const details = document.createElement('details');
   details.id = 'step3-prompt-details';
   details.className = 'early-prompt-section';
   details.innerHTML = '<summary>查看或编辑完整提示词</summary>';
   heading.querySelector('label').htmlFor = additions.id;
   heading.querySelector('label').textContent = '本次修改要求（可选）';
-  original.before(additions, hint, details);
+  original.before(additions, details);
   original.setAttribute('aria-label', '完整生图提示词');
   details.append(original);
 
@@ -623,8 +615,8 @@ function refreshStep3RepairControls() {
   wrapper.hidden = !active;
   wrapper.querySelector('#step3-repair-clear').hidden = !step3RepairRegion;
   wrapper.querySelector('#step3-repair-hint').textContent = step3RepairRegion
-    ? '已框选。可以拖动重画，或清除选区。框外保留原图。'
-    : '在候选图片上拖动，框出要替换的区域。框外保留原图。';
+    ? '已框选，框外保留原图。'
+    : '拖动框选替换范围';
   apply.disabled = Boolean(step3ImageWrite) || !step3CandidateReady || !img?.complete || !img.naturalWidth || (active && !step3RepairRegion);
 }
 
@@ -888,9 +880,7 @@ async function reviewStep3ExistingImage(slideId, operation) {
       API.getBinary(step3ImageFileUrl(operation, slideId, 'working')),
     ]);
     if (!step3OperationIsCurrent(operation) || !preview.version) return;
-    const {dialog, body, result, submit, note} = createStep3Review(
-      '核对后沿用此图', '请核对图中的标题、日期、数字及关键信息。只确认图片，不会替换原件或自动确认标注。', '确认沿用此图'
-    );
+    const {dialog, body, result, submit, note} = createStep3Review('核对后沿用此图', '确认沿用此图');
     dialog.id = 'step3-reconfirm';
     const url = URL.createObjectURL(blob);
     try {
@@ -923,9 +913,7 @@ async function openStep3ImageHistory(slideId, operation) {
   await runStep3ImageWrite(operation, '查看原图', async () => {
     const data = await API.get(`/api/projects/${operation.projectId}/steps/3/images/${encodeURIComponent(slideId)}/recovery`);
     if (!step3OperationIsCurrent(operation)) return;
-    const { dialog, body, result } = createStep3Review(
-      '原图与历史', '预览为排版后的工作图。原图保留上传或生成时的文件；重新适配将使用当前字幕设置。'
-    );
+    const { dialog, body, result } = createStep3Review('原图与历史');
     dialog.id = 'step3-image-history';
     const entries = data.current_image_sha256 ? [{ original: data.original }, ...data.items] : data.items;
     let selected = null;
@@ -1017,23 +1005,22 @@ function step3UploadSummary(rows, slots) {
   return { pending, targets, replace, duplicates, missing };
 }
 
-function createStep3Review(title, caption, action) {
+function createStep3Review(title, action) {
   const dialog = document.createElement('dialog');
   dialog.className = 'step3-review';
   dialog.setAttribute('aria-labelledby', 'step3-review-title');
   dialog.innerHTML = `
-    <header>
-      <div><h3 id="step3-review-title"></h3><p></p></div>
+    <header data-dialog-header>
+      <h3 id="step3-review-title"></h3>
       <button type="button" class="icon-button" data-review-close aria-label="关闭">×</button>
     </header>
-    <div class="step3-review-body"></div>
-    <footer>
+    <div class="step3-review-body" data-dialog-body></div>
+    <footer data-dialog-footer>
       <div class="step3-review-note" role="status" aria-live="polite"></div>
       <button type="button" class="secondary" data-dismiss>${action ? '取消' : '关闭'}</button>
       ${action ? '<button type="button" class="success" data-confirm></button>' : ''}
     </footer>`;
   dialog.querySelector('h3').textContent = title;
-  dialog.querySelector('p').textContent = caption;
   const submit = dialog.querySelector('[data-confirm]');
   if (submit) submit.textContent = action;
   dialog.querySelector('[data-review-close]').onclick = () => dialog.close();
@@ -1050,9 +1037,7 @@ function createStep3Review(title, caption, action) {
 
 async function reviewStep3BatchUpload(files, slots) {
   const rows = planStep3Upload(files, slots);
-  const { dialog, result, body, note, submit } = createStep3Review(
-    '核对图片与页码', '按文件名识别页码，可修改目标页。图片若占用字幕区，会等比缩小，原件单独保留。', '确认上传'
-  );
+  const { dialog, result, body, note, submit } = createStep3Review('核对图片与页码', '确认上传');
   dialog.id = 'step3-upload-review';
   const urls = [];
   const options = slots.map((slot, i) => {

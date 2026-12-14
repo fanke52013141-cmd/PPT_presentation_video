@@ -145,11 +145,11 @@
     content.setAttribute('aria-modal', 'true');
     content.setAttribute('aria-labelledby', 'project-profile-title');
     content.innerHTML = `
-      <header class="modal-header-row">
+      <header class="modal-header-row" data-dialog-header>
         <h3 id="project-profile-title" class="highlight-title">新建视频项目</h3>
         <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
       </header>
-      <div class="project-profile-scroll">
+      <div class="project-profile-scroll" data-dialog-body>
         <div id="create-running-hint" class="project-profile-running-hint" hidden></div>
         <p id="create-project-destination" class="project-profile-destination" role="status" tabindex="-1"></p>
         <section class="project-profile-section">
@@ -157,9 +157,9 @@
           <label for="input-project-name">项目名称</label>
           <input type="text" id="input-project-name" placeholder="例如：AI 大模型原理解析">
           <label for="input-project-desc">项目描述</label>
-          <textarea id="input-project-desc" rows="1" placeholder="可选：说明项目用途、受众或备注。"></textarea>
+          <textarea id="input-project-desc" rows="1" placeholder="选填"></textarea>
           <label for="input-project-article">可选文章内容</label>
-          <textarea id="input-project-article" rows="4" placeholder="粘贴文章，或留空后在项目里补充。"></textarea>
+          <textarea id="input-project-article" rows="4" placeholder="粘贴文章"></textarea>
         </section>
         <section class="project-profile-section" id="create-creation-config-section">
           <h4>2. 创作配置包</h4>
@@ -199,7 +199,7 @@
           </div>
         </section>
       </div>
-      <div class="config-editor-actions">
+      <div class="config-editor-actions" data-dialog-footer>
         <span id="create-action-hint" role="status"></span>
         <button id="btn-create-cancel" class="secondary" type="button">取消</button>
         <button id="btn-create-submit" class="success" type="button" aria-describedby="create-action-hint">创建项目</button>
@@ -318,7 +318,7 @@
     const hint = document.getElementById('create-action-hint');
     hint.textContent = loading || syncing || pending?.unknown ? ''
       : generateVideo ? '将按配置调用模型，可能产生费用。'
-        : hasArticle ? '仅导入文章，不启动生成。' : '先建草稿，补充文章后再生成。';
+        : hasArticle ? '仅导入文章' : '';
     submit.disabled = creating || loading || syncing || Boolean(pending?.unknown);
     submit.textContent = creating ? '正在保存…' : loading || syncing ? '读取配置中…'
       : pending?.unknown ? '结果待核对' : generateVideo ? pending ? '重试保存并生成视频' : '创建并生成视频'
@@ -458,7 +458,7 @@
       if (running.length > 0) {
         const names = running.map(item => item.project_name).filter(Boolean).slice(0, 3);
         const suffix = running.length > names.length ? ' 等' : '';
-        hint.textContent = `⏳ 当前有 ${running.length} 个全自动任务进行中（${names.join('、')}${suffix}）。新项目提交后会在生成与输出阶段自动排队，无需等待。`;
+        hint.textContent = `运行中：${running.length} 个项目（${names.join('、')}${suffix}），新任务将排队。`;
         hint.hidden = false;
       } else {
         hint.textContent = '';

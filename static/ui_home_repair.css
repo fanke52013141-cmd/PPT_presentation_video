@@ -429,3 +429,60 @@ html body #modal-creation-config-management #creation-config-management-body .cc
     white-space: normal;
   }
 }
+
+/* Legacy project-only or global prompt fallbacks live under 创作配置 only. */
+html body.workspace-open header.app-header .app-header-actions > #btn-open-creation-config-management.header-config-action {
+  display: inline-flex !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  flex: 0 0 auto;
+}
+#creation-config-legacy-prompts { margin-block-end: 12px; }
+#creation-config-legacy-prompts > summary { cursor: pointer; font-weight: 600; }
+#creation-config-legacy-prompts > div { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
+#modal-creation-config-management #creation-config-legacy-prompts[hidden],
+#modal-creation-config-management #creation-config-legacy-prompts button[hidden],
+html body #modal-ai-mask-settings .ai-mask-modal-scroll > [hidden],
+html body #modal-ai-mask-settings .prompt-title-row > [hidden] { display: none !important; }
+
+/* Keep the 36px app bar single-line. Project labels shrink before actions. */
+html body.workspace-open > header.app-header > .app-header-actions {
+  flex: 0 0 auto !important;
+  flex-wrap: nowrap !important;
+  width: auto !important;
+  margin-inline-start: auto !important;
+}
+@media (max-width: 680px) {
+  html body.workspace-open:has(#page-workspace .step-item.active) > header.app-header.app-header {
+    gap: 6px !important;
+    padding-inline: 8px !important;
+    flex-wrap: nowrap !important;
+  }
+  html body.workspace-open > header.app-header > #project-info-header {
+    order: 0 !important;
+    flex: 0 1 auto !important;
+    max-width: min(28vw, 180px) !important;
+  }
+  html body.workspace-open > header.app-header > .logo > span,
+  html body.workspace-open > header.app-header > .header-divider,
+  html body.workspace-open > header.app-header #btn-open-creation-config-management .sb-icon {
+    display: none !important;
+  }
+  html body.workspace-open > header.app-header > .app-header-actions {
+    gap: 4px !important;
+  }
+  html body.workspace-open > header.app-header :is(#btn-open-creation-config-management, #btn-back-home) {
+    margin-inline: 0 !important;
+    padding-inline: 6px !important;
+    white-space: nowrap;
+  }
+  html body.workspace-open > header.app-header #ai-mode-segment .ai-mode-segment-btn {
+    padding-inline: 5px !important;
+    font-size: 12px !important;
+  }
+}
+@media (max-width: 359px) {
+  html body.workspace-open:has(#page-workspace .step-item.active[data-step="2"]) > header.app-header > #project-info-header {
+    display: none !important;
+  }
+}

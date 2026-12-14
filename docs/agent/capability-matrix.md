@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 5.3.2
-- **Contract Hash**: `02edd90eba84654c`
+- **Agent API Version**: 5.3.3
+- **Contract Hash**: `23e8d12791f97828`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -315,9 +315,9 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_project_get` — Get project details including article/contract status, slide IDs, and mask mode.
 - `ppt_project_update` — Update project name, description, AI mode, production mode, or presentation mode.
 - `ppt_source_set` — Set project source content — either direct article text or a topic for AI generation.
-- `ppt_pipeline_run` — Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout.
+- `ppt_pipeline_run` — Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout. The image and AI Mask candidate-matching stages honor the effective project prompts.
 - `ppt_pipeline_status` — Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task. A render that outlives the one-click polling window is reconciled against the original render task before returning its latest state.
-- `ppt_pipeline_resume` — Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render.
+- `ppt_pipeline_resume` — Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render. New image work and AI Mask candidate matching honor the effective project prompts.
 - `ppt_checkpoint_approve` — Approve or reject the current checkpoint using its exact operation_id and review_revision from pipeline.status. Stale requests are rejected. If the reviewed inputs change before the worker starts the next stage, the same run returns to review without running that stage. Final video approval publishes only the reviewed result.
 - `ppt_stage_get` — Get detailed data for a specific pipeline stage (storyboard, narration, etc.).
 - `ppt_image_regenerate` — Regenerate a single slide image with optional modification instruction.
@@ -389,11 +389,11 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_subtitles_readiness` — Read merged SRT subtitle export readiness for the current slides.
 - `ppt_image_batch_stop` — Stop dispatching pages for the specified batch while allowing in-flight pages to complete.
 - `ppt_image_batch_get` — Observe the latest image batch and its per-slide results after reconnecting.
-- `ppt_image_batch_submit` — Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result.
-- `ppt_image_prompt_settings_get` — Read project Step 3 image-generation prompt settings.
-- `ppt_image_prompt_settings_update` — Update project Step 3 image-generation prompt settings.
-- `ppt_image_prompts_get` — Read the composed per-slide image-generation prompts.
-- `ppt_image_generate` — Generate one slide image synchronously through the generation governor; keeps source provenance, registers downstream invalidation, and does not automatically resubmit an unknown provider outcome.
+- `ppt_image_batch_submit` — Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result. Uses the effective project image prompt; queued jobs reject changed prompt inputs.
+- `ppt_image_prompt_settings_get` — Read project Step 3 image-generation prompt settings. The default follows the bound creation package; an existing project override takes precedence.
+- `ppt_image_prompt_settings_update` — Update project Step 3 image-generation prompt settings. Restoring the effective package default clears the local override.
+- `ppt_image_prompts_get` — Read the composed per-slide image-generation prompts. Composes the effective creation-package prompt or existing project override.
+- `ppt_image_generate` — Generate one slide image synchronously through the generation governor; keeps source provenance, registers downstream invalidation, and does not automatically resubmit an unknown provider outcome. When no explicit prompt is supplied, use the effective creation-package prompt or existing project override.
 - `ppt_image_change_preview_get` — Preview downstream impact, review_title and review_text. The version binds slide assets and the current storyboard.
 - `ppt_image_recovery_list` — List history with archive_id. Current and archived original metadata (width, height, extension) is null when no verified source exists; never assume a processed PNG is the original.
 - `ppt_image_geometry_reuse` — Reuse saved element geometry from an archived image for one slide.
@@ -440,7 +440,7 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_ip_delete` — Delete one project IP character. Destructive.
 - `ppt_mask_settings_get` — Read the global AI Mask settings and migrated prompts.
 - `ppt_mask_settings_update` — Update the global AI Mask settings; recognized legacy defaults migrate, genuine custom prompts are preserved.
-- `ppt_mask_annotate` — Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. Use the project’s selected AI Mask vision connection, or legacy global settings when unbound. Reject broken bindings and stale supplied manifest revisions before model work.
+- `ppt_mask_annotate` — Run automatic AI Mask annotation for the project (detection, semantic matching, exact RLE masks), preserving human selections and locked groups. Use the project’s selected AI Mask vision connection, or legacy global settings when unbound. Reject broken bindings and stale supplied manifest revisions before model work. The creation-package prompt configures candidate matching only; the grounding protocol stays fixed.
 - `ppt_mask_semantic_blocks` — Read or normalize the Step 5 semantic blocks derived from the Reveal Manifest.
 - `ppt_mask_result_get` — Read the stored Step 5 reveal manifest and its manifest_sha256 revision.
 - `ppt_mask_result_repair` — Explicitly repair the stored Step 5 manifest (stale groups, missing groups) instead of mutating on read.

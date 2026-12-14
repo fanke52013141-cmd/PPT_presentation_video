@@ -63,7 +63,8 @@ def test_legacy_checks():
     # 角色卡片已移除「外观描述」和「自定义生图提示词」textarea，改为参考图驱动
     assert "ip-char-prompt" not in manager_js
     assert "ip-char-desc" not in manager_js
-    assert "ip-character-reference-hint" in manager_js
+    assert "上传/更换参考图" in manager_js
+    assert "ip-character-reference-hint" not in manager_js
     # 保存角色时提交 prompt_text
     assert "prompt_text: (promptText || \"\").trim()" not in manager_js
     # 模板编辑与恢复默认

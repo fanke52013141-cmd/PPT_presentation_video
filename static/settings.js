@@ -275,7 +275,7 @@ async function exportGlobalSettings() {
   // confirmed export. The existing archive format and payload are unchanged.
   await showCustomConfirm(
     '导出含密钥的迁移包？',
-    'ZIP 包含创作账号、模型、API 与语音服务密钥、创作配置及参考图。请只在可信设备迁移，不要发送到群聊或上传到公开位置。',
+    'ZIP 含 API 和语音密钥，仅用于可信设备迁移。请勿公开。',
     () => withConfigTransfer('btn-config-export', '导出中…', async () => {
       const blob = await API.postBinary('/api/config/export-with-secrets-zip', {
         confirmation: 'EXPORT_SECRETS',
@@ -293,7 +293,7 @@ async function importGlobalSettings(file) {
   // 配置包都直接上传原始字节，前端不再自行解析 JSON。
   showCustomConfirm(
     '导入整体配置？',
-    `所选文件：${file.name || '未命名文件'}\n\n将恢复账号、模型、API 与语音服务密钥、创作配置、提示词模板和参考图；项目内容不会被修改。`,
+    `所选文件：${file.name || '未命名文件'}\n\n可能覆盖现有模型、密钥和创作配置；不修改项目内容。`,
     () => withConfigTransfer('btn-config-import', '导入中…', async () => {
       try {
         const bytes = await file.arrayBuffer();

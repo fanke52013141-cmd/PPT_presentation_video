@@ -16,6 +16,7 @@ from typing import Any
 
 from ai_provider_service import normalize_image_size
 from canvas_profile_service import canvas_prompt_instructions, get_project_canvas
+from project_config_runtime import ProjectConfigBindingError
 from project_style_context import ProjectStyleDependencies
 from project_style_reference_store import read_reference_json
 
@@ -381,10 +382,12 @@ def _project_generate_prompt_for_slide(
     slide: dict[str, Any],
     topic_name: str,
     ip_prompt_segment: str = "",
+    *, system_content: str | None = None,
 ) -> str:
     style_prompt = _profile_style_prompt(project, dependencies)
     try:
-        system_content = dependencies.read_step3_image_system_content(project)
+        if system_content is None:
+            system_content = dependencies.read_step3_image_system_content(project)
         prompt = dependencies.compose_step3_single_slide_prompt(
             style_prompt,
             slide,
@@ -393,6 +396,8 @@ def _project_generate_prompt_for_slide(
             project,
         )
         return prompt
+    except ProjectConfigBindingError:
+        raise
     except Exception:
         return _legacy_project_generate_prompt_for_slide(
             dependencies,
@@ -475,13 +480,14 @@ def project_generate_prompt_for_slide(
     topic_name: str,
     dependencies: ProjectStyleDependencies | None = None,
     ip_prompt_segment: str = "",
+    *, system_content: str | None = None,
 ) -> str:
     if dependencies is None:
         from project_style_context import get_project_style_context
 
         dependencies = get_project_style_context()
     return _project_generate_prompt_for_slide(
-        dependencies, project, slide, topic_name, ip_prompt_segment
+        dependencies, project, slide, topic_name, ip_prompt_segment, system_content=system_content,
     )
 
 

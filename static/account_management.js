@@ -168,17 +168,17 @@ function ensureAccountDialog() {
   dialog.style.display = 'none';
   dialog.innerHTML = `
     <div class="modal-content account-create-panel" role="dialog" aria-modal="true" aria-labelledby="account-create-title">
-      <div class="modal-header-row">
+      <div class="modal-header-row" data-dialog-header>
         <div>
           <h3 id="account-create-title" class="highlight-title">创建创作账号</h3>
         </div>
         <button type="button" class="icon-button" data-account-close aria-label="关闭">×</button>
       </div>
-      <label class="form-field">
+      <label class="form-field" data-dialog-body>
         <span>账号名称</span>
         <input id="account-create-name" type="text" maxlength="200" autocomplete="off" placeholder="例如：科普账号 / 课程制作组">
       </label>
-      <div class="modal-actions">
+      <div class="modal-actions" data-dialog-footer>
         <button type="button" class="secondary" data-account-cancel>取消</button>
         <button type="button" class="success" data-account-submit>创建并切换</button>
       </div>
@@ -248,12 +248,12 @@ function ensureAgentTokenDialog() {
   dialog.style.display = 'none';
   dialog.innerHTML = `
     <div class="modal-content account-create-panel" role="dialog" aria-modal="true" aria-labelledby="agent-token-title" aria-describedby="agent-token-hint">
-      <div class="modal-header-row">
+      <div class="modal-header-row" data-dialog-header>
         <div><h3 id="agent-token-title" class="highlight-title">生成 Agent Token</h3></div>
         <button type="button" class="icon-button" data-agent-close aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
-      <div class="home-agent-token-body">
-        <p id="agent-token-hint" class="home-agent-token-hint">Token 让外部 Agent 只读访问当前创作账号<span id="agent-token-account"></span>的项目。只交给可信工具；生成后请立即复制并妥善保存，不要发到群聊或公开页面。</p>
+      <div class="home-agent-token-body" data-dialog-body>
+        <p id="agent-token-hint" class="home-agent-token-hint">仅限只读访问当前账号<span id="agent-token-account"></span>的项目。请勿公开 Token。</p>
         <label class="form-field"><span>Token 名称</span><input id="agent-token-name" type="text" maxlength="200" value="PPT Studio Agent"></label>
         <div id="agent-token-result" class="agent-token-result" hidden>
           <label class="form-field"><span>新 Token（关闭后不再显示）</span><textarea id="agent-token-value" rows="3" readonly spellcheck="false"></textarea></label>
@@ -261,7 +261,7 @@ function ensureAgentTokenDialog() {
           <p class="home-agent-copy-status" role="status"></p>
         </div>
       </div>
-      <div class="modal-actions"><button type="button" class="secondary" data-agent-cancel>取消</button><button type="button" class="success" data-agent-submit>生成 Token</button></div>
+      <div class="modal-actions" data-dialog-footer><button type="button" class="secondary" data-agent-cancel>取消</button><button type="button" class="success" data-agent-submit>生成 Token</button></div>
     </div>`;
   document.body.appendChild(dialog);
   const close = () => {

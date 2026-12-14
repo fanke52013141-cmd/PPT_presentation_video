@@ -1,0 +1,214 @@
+/*
+ * Sunny Butter D05. A modal owns its contents and width, not the frame.
+ * Load before the page-specific repair layers so their !important rules
+ * cannot change the common header, close button, gutters or action sizes.
+ * Mark the three regions explicitly in HTML and dynamic templates. A split
+ * body's own panes manage their scrolling; all other bodies scroll here.
+ */
+@layer dialogFrame {
+  :root {
+    --dialog-x: var(--sb-gutter-lg);
+    --dialog-y: var(--sb-gutter-md);
+  }
+  .modal-overlay,
+  dialog:has([data-dialog-header])::backdrop {
+    background: rgba(38, 37, 32, .32) !important;
+    backdrop-filter: none !important;
+  }
+  .modal-overlay { padding: 12px !important; }
+  .modal-overlay > .modal-content:has(> [data-dialog-header]),
+  dialog[open]:has([data-dialog-header]),
+  #storyboard-settings-form {
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 0 !important;
+    min-block-size: 0 !important;
+    max-block-size: min(var(--sb-modal-height, min(84dvh, 880px)), calc(100dvh - 24px)) !important;
+    max-inline-size: calc(100vw - 24px) !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    color: var(--sb-ink) !important;
+    background: var(--sb-surface-lowest) !important;
+    border: 1px solid var(--sb-line) !important;
+    border-radius: 20px !important;
+    box-shadow: none !important;
+  }
+  #storyboard-settings-form { border: none !important; }
+  .annotation-sync-preview { --sb-modal-height: calc(100dvh - 32px); }
+  .text-input-modal { width: 448px !important; }
+  [data-dialog-header], [data-dialog-body], [data-dialog-footer] {
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    padding: var(--dialog-y) var(--dialog-x) !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    background: var(--sb-surface-lowest) !important;
+    box-shadow: none !important;
+  }
+  [data-dialog-header], [data-dialog-footer] {
+    display: flex !important;
+    flex: none !important;
+    align-items: center !important;
+    gap: var(--sb-gutter-sm) !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    border: 0 solid var(--sb-line) !important;
+  }
+  [data-dialog-header] {
+    justify-content: flex-start !important;
+    flex-wrap: nowrap !important;
+    border-bottom-width: 1px !important;
+  }
+  [data-dialog-header] :is(h2, h3) {
+    min-width: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    color: var(--sb-ink) !important;
+    font: 600 20px/28px var(--sb-font-display) !important;
+    text-align: left !important;
+    letter-spacing: normal !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    background: none !important;
+  }
+  [data-dialog-header] :is(h2, h3)::before,
+  [data-dialog-header] :is(h2, h3)::after,
+  [data-dialog-header] button[aria-label^="关闭"]::before,
+  [data-dialog-header] button[aria-label^="关闭"]:has(svg)::after {
+    content: none !important;
+  }
+  [data-dialog-header] button[aria-label^="关闭"] {
+    position: relative !important;
+    inset: auto !important;
+    display: inline-grid !important;
+    place-items: center !important;
+    flex: 0 0 36px !important;
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    padding: 0 !important;
+    margin: 0 0 0 auto !important;
+    box-sizing: border-box !important;
+    border: 1px solid var(--sb-line) !important;
+    border-radius: var(--sb-radius-control) !important;
+    background: var(--sb-surface-lowest) !important;
+    color: var(--sb-ink-2) !important;
+    font-size: 0 !important;
+    transform: none !important;
+    box-shadow: none !important;
+  }
+  [data-dialog-header] button[aria-label^="关闭"] > svg {
+    display: block !important;
+    margin: 0 !important;
+    width: 16px !important;
+    height: 16px !important;
+    fill: none !important;
+    stroke: currentColor !important;
+    stroke-linecap: round !important;
+    stroke-width: 1.5 !important;
+  }
+  [data-dialog-header] button[aria-label^="关闭"]:not(:has(svg))::after {
+    content: "" !important;
+    display: block !important;
+    position: absolute !important;
+    inset: 0 !important;
+    width: 16px !important;
+    height: 16px !important;
+    margin: auto !important;
+    transform: none !important;
+    background: currentColor !important;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 4 8 8m0-8-8 8' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat !important;
+  }
+  [data-dialog-body] {
+    flex: 1 1 auto !important;
+    overscroll-behavior: contain;
+  }
+  [data-dialog-body]:not([data-dialog-body="split"]) {
+    max-height: none !important;
+    overflow: auto !important;
+    scroll-padding-block: var(--dialog-y);
+  }
+  [data-dialog-body="split"].step3-ai-layout { overflow-y: auto !important; }
+  .dialog-form-fields, .dialog-form-fields > div, .text-input-modal label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .dialog-form-fields { gap: 16px; }
+  :is(.dialog-form-fields, .text-input-modal) label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--sb-ink-2);
+  }
+  .text-input-modal .field-error:empty, #create-action-hint:empty { display: none !important; }
+  .modal-content > .inline-validation-notice { margin: var(--dialog-y) var(--dialog-x) 0 !important; }
+  [data-dialog-footer] {
+    justify-content: flex-end !important;
+    flex-wrap: wrap !important;
+    border-top-width: 1px !important;
+  }
+  [data-dialog-footer] :is(.style-ref-footer-left, .style-ref-footer-right) {
+    display: flex;
+    gap: var(--sb-gutter-sm);
+    flex-wrap: wrap;
+  }
+  [data-dialog-footer] button {
+    flex: none !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    padding: 0 16px !important;
+    width: auto !important;
+    min-width: 0 !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    max-height: none !important;
+    border: 1px solid var(--sb-line) !important;
+    border-radius: var(--sb-radius-control) !important;
+    color: var(--sb-ink) !important;
+    background: var(--sb-surface-lowest) !important;
+    font: 600 14px/20px var(--sb-font-display) !important;
+    white-space: nowrap !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+  [data-dialog-footer] button[hidden] { display: none !important; }
+  [data-dialog-footer] > :is(.style-ref-footer-left, .annotation-video-transport, #ip-character-btn-add,
+    #btn-step2-batch-import-overwrite, #create-action-hint, [id$="-reset"], [id$="-restore"]) {
+    margin-inline-end: auto !important;
+  }
+  [data-dialog-header] button[aria-label^="关闭"]:enabled:hover,
+  [data-dialog-footer] button:enabled:hover { background: var(--sb-surface-low) !important; }
+  [data-dialog-footer] button:is(.primary, .success, .style-ref-primary, #btn-confirm-yes):not(.danger) {
+    background: var(--sb-primary-container) !important;
+    border-color: transparent !important;
+    border-radius: 999px !important;
+  }
+  [data-dialog-footer] button:is(.primary, .success, .style-ref-primary, #btn-confirm-yes):not(.danger):enabled:hover {
+    background: var(--sb-accent) !important;
+  }
+  [data-dialog-footer] button.danger {
+    color: #ad2e29 !important;
+    background: #fff7f6 !important;
+    border-color: #f3c8c5 !important;
+  }
+  [data-dialog-footer] button.danger:enabled:hover,
+  [data-dialog-footer] #btn-confirm-yes.danger {
+    color: white !important;
+    background: #b82b27 !important;
+    border-color: #b82b27 !important;
+  }
+  [data-dialog-footer] button:disabled { opacity: .5 !important; cursor: not-allowed !important; }
+  :is([data-dialog-header], [data-dialog-footer]) button:focus-visible {
+    outline: 2px solid var(--sb-primary) !important;
+    outline-offset: 2px !important;
+  }
+  @media (max-width: 600px) {
+    :root { --dialog-x: 16px; --dialog-y: 12px; }
+    [data-dialog-footer] button { padding-inline: 12px !important; }
+    .annotation-preview-header-actions { flex-wrap: wrap; }
+  }
+}

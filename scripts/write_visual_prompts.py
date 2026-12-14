@@ -25,6 +25,11 @@ from typing import Any
 
 import yaml
 
+if __package__:
+    from .step3_prompt_policy import STEP3_IMAGE_PROMPTS_FILE, custom_image_prompt
+else:  # python scripts/write_visual_prompts.py
+    from step3_prompt_policy import STEP3_IMAGE_PROMPTS_FILE, custom_image_prompt
+
 
 class PromptError(RuntimeError):
     pass
@@ -130,14 +135,24 @@ def compact_visual_input(slide: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_step3_system_content(run_dir: Path) -> str:
-    stored = read_optional_json(run_dir / "planning" / "step3_image_prompts.json")
-    value = str(stored.get("system_content") or "").strip() if isinstance(stored, dict) else ""
-    if value:
-        return value
+    # Offline runs have no account context: use the saved effective snapshot.
     try:
-        return DEFAULT_STEP3_SYSTEM_PROMPT.read_text(encoding="utf-8-sig").strip()
+        default = DEFAULT_STEP3_SYSTEM_PROMPT.read_text(encoding="utf-8-sig").strip()
     except FileNotFoundError as exc:
         raise PromptError(f"Missing Step 3 image system prompt: {DEFAULT_STEP3_SYSTEM_PROMPT}") from exc
+    path = run_dir / "planning" / STEP3_IMAGE_PROMPTS_FILE
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else None
+    except json.JSONDecodeError as exc:
+        raise PromptError(f"Invalid JSON file: {path}: {exc}") from exc
+    override = custom_image_prompt(stored, default)
+    if override:
+        return override
+    snapshot = read_optional_json(run_dir / "planning" / "project_config.json")
+    payload = snapshot.get("payload") or {}
+    prompts = payload.get("prompts") if isinstance(payload, dict) else None
+    module = prompts.get("image_generation") if isinstance(prompts, dict) else None
+    return custom_image_prompt(module, default) or default
 
 
 def style_profile_lines(style_tokens: dict[str, Any]) -> list[str]:

@@ -181,8 +181,8 @@ def test_legacy_checks():
         assert 'id="step5-btn-animation-settings"' in html
         assert 'id="modal-animation-settings"' in html
         assert 'id="subtitle-font-weight"' in html
-        assert 'id="step2-btn-script-prompt"' in html
-        assert 'id="step2-btn-visual-prompt"' in html
+        assert 'id="creation-config-legacy-storyboard"' in html
+        assert 'id="creation-config-legacy-visualization"' in html
         assert 'id="step2-script-system-prompt"' in html
         assert 'id="step2-script-output-example"' in html
         assert 'id="step2-visual-system-prompt"' in html

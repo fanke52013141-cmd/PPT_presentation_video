@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 import ai_mask_engine
 from ai_mask_contracts import LAYOUT_STATUS_DISABLED, LAYOUT_STATUS_OK
-from ai_mask_config import get_ai_mask_settings, read_ai_mask_prompts
+from ai_mask_config import get_ai_mask_settings, read_ai_mask_prompts, resolve_ai_mask_prompts
 
 
 @dataclass(frozen=True)
@@ -63,10 +63,12 @@ class AiMaskTaskService:
             settings = ai_mask_engine.normalize_settings(
                 {**settings, **settings_override}
             )
-        methodology, output_structure = read_ai_mask_prompts()
         from project_annotation_models import resolve_vision
         from project_config_runtime import get_config_value, ProjectConfigBindingError
 
+        methodology, output_structure = resolve_ai_mask_prompts(
+            get_config_value(project, "prompts.ai_mask.system_content"), read_ai_mask_prompts(),
+        )
         capabilities = self.engine_dependencies
         if get_config_value(project, "model_bindings.ai_mask") is not None:
             try:

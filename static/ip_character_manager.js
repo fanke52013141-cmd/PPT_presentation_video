@@ -112,10 +112,6 @@
   function openModal() {
     const modal = document.getElementById("modal-ip-character");
     if (!modal) return;
-    if (!modal.dataset.earlyIPLayout) {
-      modal.dataset.earlyIPLayout = 'true';
-      document.getElementById('btn-ip-character-save-config')?.before(document.getElementById('ip-character-btn-add'));
-    }
     loadConfig();
   }
 
@@ -179,7 +175,7 @@
     if (!container) return;
     const characters = (ipManifest && ipManifest.characters) || [];
     if (characters.length === 0) {
-      container.innerHTML = '<div class="ip-character-empty">暂无 IP 形象角色。使用底部的「添加角色」开始设置。</div>';
+      container.innerHTML = '<div class="ip-character-empty">暂无 IP 角色</div>';
       return;
     }
     container.innerHTML = characters.map(renderCharacterCard).join("");
@@ -216,7 +212,6 @@
       '<select class="ip-character-input ip-char-position">' + options + "</select>" +
       "</label>" +
       "</div>" +
-      '<p class="ip-character-reference-hint">该角色的外观、配色、风格将通过下方参考图传给图像模型。</p>' +
       '<div class="ip-character-upload-row">' +
       '<div class="ip-character-preview">' + imgPreview + "</div>" +
       '<label class="btn secondary ip-character-upload-label">' +

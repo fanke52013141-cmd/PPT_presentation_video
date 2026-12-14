@@ -738,8 +738,8 @@ if (!css.includes('body.step5-fullscreen-mode #step-panel-5') || !css.includes('
   throw new Error('Step 5 fullscreen workspace must remain below modal and toast layers');
 }
 for (const requiredStep2Token of [
-  'step2-btn-script-prompt',
-  'step2-btn-visual-prompt',
+  'creation-config-legacy-storyboard',
+  'creation-config-legacy-visualization',
   'step2-script-system-prompt',
   'step2-script-output-example',
   'step2-visual-system-prompt',
@@ -953,11 +953,11 @@ for (const removedToken of [
 if (!styleManager.includes('window.refreshStep3Prompts')) {
   throw new Error('image style changes do not refresh prompts');
 }
-for (const token of ['step1-mode-article', 'step1-mode-topic', 'step1-btn-generate-article', 'step1-btn-system-content']) {
+for (const token of ['step1-mode-article', 'step1-mode-topic', 'step1-btn-generate-article', 'creation-config-legacy-article_generation']) {
   if (!html.includes(token)) throw new Error(`Step 1 dual-mode UI missing: ${token}`);
 }
-for (const label of ['演讲稿 Prompt', '可视化 Prompt']) {
-  if (!html.includes(label)) throw new Error(`Step 2 button label missing: ${label}`);
+for (const label of ['演讲稿 · 项目', '可视化 · 项目']) {
+  if (!html.includes(label)) throw new Error(`Legacy prompt label missing: ${label}`);
 }
 if (!maskWorkspace.includes("rle.encoding === 'row_runs_v1'") || !maskEditor.includes('exactRuns.forEach')) {
   throw new Error('exact RLE Mask preview support missing');
@@ -990,7 +990,7 @@ if (!styleManager.includes('style-panel-template-name') || !styleManager.include
 for (const styleMode of ['data-style-tab="template"', 'data-style-tab="manual"', 'data-style-tab="reverse"']) {
   if (!styleManager.includes(styleMode)) throw new Error(`image-style mode missing: ${styleMode}`);
 }
-if (!css.includes('.style-ref-card') || !css.includes('aspect-ratio:16 / 9') || !styleManager.includes('这 3 张效果预览会作为后续图片生成的实际参考图')) {
+if (!css.includes('.style-ref-card') || !css.includes('aspect-ratio:16 / 9') || !styleManager.includes('效果预览（生图参考）') || styleManager.includes('style-ref-product-note')) {
   throw new Error('image-style System Content / 16:9 reference output contract missing');
 }
 if (styleManager.includes('visual-draft-quality') || oneClick.includes('图片质量检查')) {

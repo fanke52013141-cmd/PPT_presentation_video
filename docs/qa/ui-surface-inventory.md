@@ -22,10 +22,10 @@
 | 跨页 | 通用确认、帮助、单键生成、全局反馈与通知、共享选择器，以及弹层叠放顺序。 |
 
 ## 静态弹窗 / 原生对话框
-- `step5-smart-bar`
+- `step5-smart-bar`（非模态画布选区工具）
 - `modal-create`
 - `modal-edit-project`
-- `modal-settings`
+- `modal-settings`（旧版入口隐藏）
 - `modal-creation-config-management`
 - `modal-creation-config-style`
 - `modal-model-management`
@@ -57,6 +57,7 @@
 - `modal-style-reference-manager — style_reference_manager_extension.js`
 - `modal-style-reverse-prompt — style_reference_manager_extension.js`
 - `modal-style-reference-generation-prompt — style_reference_manager_extension.js`
+- 配置包复制名称：`requestTextInput / .modal-content.text-input-modal — ui_foundation.js`（动态命名弹窗）
 
 ## 静态下拉源控件
 - `current-account-select`

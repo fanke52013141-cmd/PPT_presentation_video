@@ -413,7 +413,7 @@ html body.workspace-open #workspace-main :is(#step-panel-5 .step5-toolbar, #step
 html body.workspace-open .workflow-titlebar-divider { background: var(--sb-line) !important; }
 html body.workspace-open .workflow-header button:not(.success):not(.btn-next-step),
 html body.workspace-open .workflow-header label.btn:not(.success):not(.btn-next-step),
-html body.workspace-open #workspace-main .workflow-header :is(#step1-btn-system-content, #annotation-btn-ai-all),
+html body.workspace-open #workspace-main .workflow-header #annotation-btn-ai-all,
 html body.workspace-open #workspace-main #step-panel-2 .step2-sticky-header button:not(.success):not(.btn-next-step),
 html body.workspace-open #workspace-main #step-panel-1 .step1-card-toolbar button:not(.success):not(.btn-next-step),
 html body.workspace-open #workspace-main #step-panel-3 .step3-toolbar-row button:not(.success):not(.btn-next-step),
@@ -440,7 +440,7 @@ html body.workspace-open #workspace-main #step-panel-8 .step8-header button:not(
 }
 html body.workspace-open .workflow-header button:not(.success):not(.btn-next-step):hover:not(:disabled),
 html body.workspace-open .workflow-header label.btn:not(.success):not(.btn-next-step):hover:not(:disabled),
-html body.workspace-open #workspace-main .workflow-header :is(#step1-btn-system-content, #annotation-btn-ai-all):hover:not(:disabled) {
+html body.workspace-open #workspace-main .workflow-header #annotation-btn-ai-all:hover:not(:disabled) {
   border-color: var(--sb-line) !important;
   background: var(--sb-surface-low) !important;
   color: var(--sb-ink) !important;
@@ -1024,6 +1024,7 @@ html body.workspace-open #workspace-main #step-panel-5 .mask-block-head {
   border-radius: 0 !important;
   background: color-mix(in srgb, var(--mask-color) 22%, white) !important;
 }
+html body.workspace-open #workspace-main #step-panel-5 .mask-block-card.highlight-glow .mask-block-head { background: var(--sb-primary-container) !important; }
 html body.workspace-open #workspace-main #step-panel-5 .mask-block-card.has-visible-mask .mask-block-head { background: var(--sb-success) !important; color: #fff !important; }
 html body.workspace-open #workspace-main #step-panel-5 .mask-block-number { display: none !important; }
 html body.workspace-open #workspace-main #step-panel-5 .mask-block-caption {
@@ -4155,13 +4156,6 @@ html body:has(#modal-creation-config-management) #modal-creation-config-manageme
   line-height: 18px !important;
 }
 
-/* Shared compact dialog chrome. Give wrapped titles room to grow. */
-html body .modal-overlay > .modal-content.modal-content :is(.prompt-title-row, .modal-header-row, .subtitle-settings-header, .step3-ai-header, .confirm-modal-header, .storyboard-bg-header, .modal-actions, .config-editor-actions, .creation-config-package-actions, .model-setup-actions, .confirm-modal-actions, .storyboard-bg-footer) {
-  box-sizing: border-box;
-  min-height: 53px;
-  padding-block: 8px !important;
-}
-html #storyboard-settings-modal :is(header, footer) { min-height: 53px; padding-block: 8px; }
 html :is(#modal-model-management, #modal-one-click-generate) :is(#btn-model-management-close-icon, #btn-one-click-close-icon) {
   display: grid !important;
   place-items: center;

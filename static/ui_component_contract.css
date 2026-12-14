@@ -403,6 +403,27 @@ html body #modal-prompt-io-help .prompt-io-help-grid pre {
     top: auto !important;
     bottom: max(12px, env(safe-area-inset-bottom)) !important;
   }
+  html body #toast-container .toast {
+    /* The desktop slide starts 50px below the card. Keep only the fade
+       here, including the reverse animation set when a notice expires. */
+    transform: none !important;
+    min-width: min(250px, 100%);
+    max-width: 100% !important;
+  }
+  html body #toast-container .toast-content {
+    max-height: min(28dvh, 12rem);
+    overflow-y: auto;
+  }
+}
+
+/* A near-zero duration still paints the first translated or scaled frame.
+   Reduced motion needs the final, clickable geometry from the first paint. */
+@media (prefers-reduced-motion: reduce) {
+  .modal-overlay > .modal-content,
+  #toast-container .toast,
+  #toast-container .toast::before {
+    animation: none !important;
+  }
 }
 
 html body #modal-style-reference-manager .style-ref-tabs.style-ref-tabs {

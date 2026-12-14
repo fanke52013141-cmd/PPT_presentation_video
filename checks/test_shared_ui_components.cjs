@@ -42,15 +42,32 @@ async function main() {
       });
       await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
       if (width === 390) {
-        await page.evaluate(() => showToast('账号切换失败：示例服务暂时不可用，请重试。'));
+        // Read the first layout in the same turn as insertion. Waiting for
+        // visibility alone can miss an off-screen start on a faster runner.
         const toast = page.locator('#toast-container .toast');
-        await toast.waitFor();
-        const notice = await toast.boundingBox();
         const header = await page.locator('header.app-header').boundingBox();
-        assert.ok(notice.y > header.y + header.height, 'global failure notice must not cover narrow header controls');
-        assert.ok(notice.y + notice.height <= height);
-        if (process.env.PPT_UI_AUDIT_SHOTS) await page.screenshot({path:path.join(process.env.PPT_UI_AUDIT_SHOTS, 'toast-390.png')});
-        await toast.evaluate(node => node.remove());
+        for (const motion of ['no-preference', 'reduce']) {
+          await page.emulateMedia({reducedMotion: motion});
+          const initial = await page.evaluate(mode => {
+            showToast('账号切换失败：示例服务暂时不可用，请重试。' + (mode === 'reduce' ? '' : '连接超时。'));
+            const card = document.querySelector('#toast-container .toast');
+            const box = card.getBoundingClientRect();
+            const rail = card.parentElement.getBoundingClientRect();
+            return {top: box.top, bottom: box.bottom, left: box.left, right: box.right,
+              railLeft: rail.left, railRight: rail.right, opacity: getComputedStyle(card).opacity};
+          }, motion);
+          assert.ok(initial.top > header.y + header.height && initial.bottom <= height,
+            'the first error frame must fit below the header: ' + JSON.stringify(initial));
+          assert.ok(initial.left >= initial.railLeft && initial.right <= initial.railRight,
+            'the notice must not be clipped on either side');
+          if (motion === 'reduce') assert.equal(initial.opacity, '1', 'reduced motion shows the error immediately');
+          await toast.waitFor();
+          const notice = await toast.boundingBox();
+          assert.ok(notice.y > header.y + header.height, 'global failure notice must not cover narrow header controls');
+          assert.ok(notice.y + notice.height <= height);
+          if (motion === 'reduce' && process.env.PPT_UI_AUDIT_SHOTS) await page.screenshot({path:path.join(process.env.PPT_UI_AUDIT_SHOTS, 'toast-390.png')});
+          await toast.evaluate(node => node.remove());
+        }
       }
       await page.getByText(project.name, {exact:true}).first().click();
       await page.locator('#step-panel-3').waitFor();

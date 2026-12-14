@@ -24,7 +24,7 @@ const oldEntries = ['step1-btn-system-content','step2-btn-script-prompt','step2-
   'step3-btn-prompt-settings','step6-btn-ai-prompt'];
 const account = {id:'default', name:'本地测试'};
 const packName = '课堂配置';
-const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/O+YAAAAASUVORK5CYII=', 'base64');
+const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
 async function fixture(page, project, writes) {
   const pack = {id:'fixture-pack', name:packName, latest_version:1, versions:[{version:1, payload:{...otherSettings, prompts:promptData}}]};
   const other = {id:'other-pack',name:'非当前配置',latest_version:1};
@@ -369,9 +369,24 @@ async function verify(browser, width, height) {
       inspect: async panel => panel.locator('#step3-prompt-additions').fill('本页加大字号'),
     });
     await sample('step3-image-history','.step3-history-action');
-    await sample('step3-reconfirm','.step3-review-action');
-    await page.locator('#step3-batch-upload').setInputFiles({name:'1.png',mimeType:'image/png',buffer:picture});
-    await sample('step3-upload-review');
+    await sample('step3-reconfirm','.step3-review-action',{
+      ready:'#step3-reconfirm [data-confirm]:enabled',
+    });
+    // Escape hides a native dialog before its close event releases the image
+    // write lock. Direct setInputFiles() bypasses the disabled file control.
+    const uploadLabel = page.locator('#step3-batch-upload-label[aria-disabled="false"]:has(#step3-batch-upload:enabled)');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), uploadLabel.click()]);
+    await chooser.setFiles({name:'1.png',mimeType:'image/png',buffer:picture});
+    await sample('step3-upload-review',null,{inspect:async panel => {
+      const row = panel.locator('.step3-review-row');
+      assert.equal(await row.locator('select').inputValue(), '1');
+      await row.locator('img').first().evaluate(image => image.decode());
+      const submit = panel.locator('[data-confirm]');
+      assert(await submit.isDisabled(), 'Replacing an existing image requires explicit consent.');
+      await panel.locator('#step3-allow-overwrite').check();
+      assert(await submit.isEnabled(), 'Confirm upload must enable after consent.');
+    }});
+    await uploadLabel.waitFor();
     await sample('modal-ip-character','#step3-btn-ip-character',{ready:'#ip-character-btn-add:enabled'});
     await sample('modal-storyboard-background','#step3-btn-background-settings',{ready:'#btn-storyboard-bg-save:enabled'});
     await sample('modal-style-reference-manager','#step3-btn-image-style-panel',{stay:true,ready:'#btn-style-panel-reference-prompt:enabled'});

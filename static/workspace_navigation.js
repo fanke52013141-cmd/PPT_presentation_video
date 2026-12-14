@@ -9,9 +9,9 @@ let workspaceNavigationVersion = 0;
 let workspaceTransitionIntent = 0;
 let workspaceEntryGeneration = 0;
 
-function notifyWorkspaceLifecycle(type, project) {
+function notifyWorkspaceLifecycle(type, project, generateVideo = false) {
   if (project?.id) document.dispatchEvent(new CustomEvent(`ppt:workspace-${type}`, {
-    detail: { projectId: String(project.id) },
+    detail: { projectId: String(project.id), generateVideo },
   }));
 }
 
@@ -127,7 +127,7 @@ async function guardAnnotationNavigation() {
   return true;
 }
 
-async function enterWorkspace(projectId) {
+async function enterWorkspace(projectId, { generateVideo = false } = {}) {
   const intent = ++workspaceTransitionIntent;
   if (!(await guardAnnotationNavigation()) || intent !== workspaceTransitionIntent) return false;
   // Keep the original workspace intact until the new project's metadata is
@@ -203,7 +203,9 @@ async function enterWorkspace(projectId) {
     }
   }
   if (!ownsEntry()) return false;
-  notifyWorkspaceLifecycle('opened', project);
+  // Only the explicit “创建并生成视频” action grants this single entry a launch.
+  // Opening an existing project (including after a refresh) is read-only.
+  notifyWorkspaceLifecycle('opened', project, generateVideo === true);
   return true;
 }
 
@@ -253,6 +255,12 @@ function applyProjectAiMode(aiMode) {
   const mode = (aiMode || 'auto').toLowerCase() === 'manual' ? 'manual' : 'auto';
   document.body.classList.remove('mode-manual', 'mode-auto');
   document.body.classList.add(mode === 'manual' ? 'mode-manual' : 'mode-auto');
+  const generate = document.getElementById('step1-btn-generate-video');
+  if (generate) generate.hidden = mode === 'manual';
+  const plan = document.getElementById('step1-btn-submit');
+  plan?.classList.toggle('ws-primary', mode === 'manual');
+  plan?.classList.toggle('success', mode === 'manual');
+  plan?.classList.toggle('secondary', mode !== 'manual');
   const segment = document.getElementById('ai-mode-segment');
   if (segment) {
     segment.style.display = (document.body.classList.contains('workspace-open') && Number(state.currentStep) === 2) ? 'inline-flex' : 'none';

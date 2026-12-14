@@ -29,6 +29,61 @@ html body.workspace-open #workspace-main #step-panel-1 .step1-topic-input-wrap {
 #step1-empty-hint { color: var(--sb-ink-2); font-size: 12px; white-space: nowrap; }
 #step1-empty-hint[hidden] { display: none !important; }
 
+/* “生成视频” is the one primary action in automatic mode. The separate
+   storyboard path still saves without ever starting a generation job. */
+html #modal-create #create-action-hint {
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--sb-ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-heading-actions {
+  flex-wrap: wrap !important;
+  justify-content: flex-end;
+}
+html body.workspace-open.mode-auto #workspace-main #step-panel-1 .step1-heading-actions #step1-btn-submit:not(:disabled) {
+  background: var(--sb-surface-lowest) !important;
+  border: 1px solid var(--sb-line) !important;
+  color: var(--sb-ink) !important;
+  -webkit-text-fill-color: var(--sb-ink) !important;
+}
+html body.workspace-open.mode-auto #workspace-main #step-panel-1 .step1-heading-actions #step1-btn-submit:hover:not(:disabled) {
+  background: var(--sb-surface-low) !important;
+}
+html body.workspace-open #workspace-main #step-panel-1 .step1-heading-actions #step1-btn-generate-video[hidden],
+html body #modal-one-click-generate .one-click-toolbar.modal-actions button[hidden],
+html body.mode-manual #one-click-preflight-notice { display: none !important; }
+html #one-click-preflight-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sb-gutter-sm);
+  margin-block: var(--sb-gutter-sm);
+  padding: 6px 12px;
+  background: var(--sb-tertiary-container);
+  border-radius: var(--sb-radius-control);
+  color: var(--sb-ink);
+  font-size: 13px;
+}
+html body #one-click-preflight-notice .compact-action-btn {
+  min-height: 28px !important;
+  height: 28px !important;
+  padding: 0 12px !important;
+  font-size: 12px !important;
+}
+/* Provider blockers must all be readable without copying into another app. */
+html body #modal-one-click-generate .one-click-stage button.one-click-stage-message[data-copy-error] {
+  display: block !important;
+  height: auto !important;
+  min-height: 28px !important;
+  padding: 6px 8px !important;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.5;
+}
+
 /* Utility bars should grow across complete rows, never expose a clipped button. */
 html body.workspace-open:not(.step5-fullscreen-mode) #page-workspace #workspace-main
   :is(#step-panel-3, #step-panel-2).step-panel .workflow-header :is(.workflow-toolbar, .workflow-titlebar-actions) {

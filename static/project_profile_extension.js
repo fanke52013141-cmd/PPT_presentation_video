@@ -159,7 +159,7 @@
           <label for="input-project-desc">项目描述</label>
           <textarea id="input-project-desc" rows="1" placeholder="可选：说明项目用途、受众或备注。"></textarea>
           <label for="input-project-article">可选文章内容</label>
-          <textarea id="input-project-article" rows="4" placeholder="可选：创建后自动导入文章；留空则稍后手动导入。"></textarea>
+          <textarea id="input-project-article" rows="4" placeholder="粘贴文章，或留空后在项目里补充。"></textarea>
         </section>
         <section class="project-profile-section" id="create-creation-config-section">
           <h4>2. 创作配置包</h4>
@@ -200,8 +200,9 @@
         </section>
       </div>
       <div class="config-editor-actions">
+        <span id="create-action-hint" role="status"></span>
         <button id="btn-create-cancel" class="secondary" type="button">取消</button>
-        <button id="btn-create-submit" class="success" type="button">创建项目</button>
+        <button id="btn-create-submit" class="success" type="button" aria-describedby="create-action-hint">创建项目</button>
       </div>
     `;
     bindModalEvents();
@@ -232,7 +233,10 @@
       card.addEventListener('change', () => {
         const field = card.getAttribute('data-profile-option');
         activateOption(field, card.dataset.value);
-        if (field === 'ai_mode') PROFILE_STATE.aiModeTouched = true;
+        if (field === 'ai_mode') {
+          PROFILE_STATE.aiModeTouched = true;
+          updateCreateActions();
+        }
       });
     });
 
@@ -300,14 +304,25 @@
     return select?.value ? { id: select.value } : null;
   }
 
+  function shouldGenerateVideo(article) {
+    const profile = PROFILE_STATE.pending?.profile;
+    return Boolean(article) && (profile ? profile.automation_mode === 'auto' : selectedOption('ai_mode', 'auto') === 'auto');
+  }
+
   function updateCreateActions() {
     const { creating, loading, syncing, pending } = PROFILE_STATE;
     const submit = document.getElementById('btn-create-submit');
     const cancel = document.getElementById('btn-create-cancel');
     const hasArticle = Boolean(document.getElementById('input-project-article')?.value.trim());
+    const generateVideo = shouldGenerateVideo(hasArticle);
+    const hint = document.getElementById('create-action-hint');
+    hint.textContent = loading || syncing || pending?.unknown ? ''
+      : generateVideo ? '将按配置调用模型，可能产生费用。'
+        : hasArticle ? '仅导入文章，不启动生成。' : '先建草稿，补充文章后再生成。';
     submit.disabled = creating || loading || syncing || Boolean(pending?.unknown);
     submit.textContent = creating ? '正在保存…' : loading || syncing ? '读取配置中…'
-      : pending?.unknown ? '结果待核对' : !pending ? '创建项目'
+      : pending?.unknown ? '结果待核对' : generateVideo ? pending ? '重试保存并生成视频' : '创建并生成视频'
+        : !pending ? hasArticle ? '创建项目' : '创建草稿'
         : !pending.profileSaved ? '重试保存配置' : hasArticle ? '重试导入文章' : '进入项目';
     cancel.textContent = pending ? '返回项目库' : '取消';
     cancel.disabled = creating;
@@ -356,6 +371,7 @@
       return;
     }
     const article = document.getElementById('input-project-article').value.trim();
+    const generateVideo = shouldGenerateVideo(article);
     const destination = document.getElementById('create-project-destination');
     const fields = document.querySelector('#modal-create .project-profile-scroll');
     state.creating = true;
@@ -393,7 +409,8 @@
       if (article) {
         const form = new FormData();
         form.append('content', article);
-        await apiPost(`${base}/steps/1/import`, form);
+        const imported = await apiPost(`${base}/steps/1/import`, form);
+        if (!imported?.success) throw new Error('未收到文章导入确认');
       }
       projectId = pending.id;
       state.pending = null;
@@ -426,7 +443,7 @@
     const revision = state.revision;
     await refreshLibrary();
     if (state.revision === revision && typeof window.enterWorkspace === 'function') {
-      await window.enterWorkspace(projectId);
+      await window.enterWorkspace(projectId, { generateVideo });
     }
   }
 

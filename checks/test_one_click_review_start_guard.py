@@ -89,7 +89,7 @@ def test_worker_applies_only_the_reviewed_input(
         with project_artifact_lock(tmp_path):
             watched.write_bytes(b"edited after approval")
 
-    def preflight(*_):
+    def preflight(*_, **_scope):
         if edit_time == "during_preflight":
             mutate()
         return []

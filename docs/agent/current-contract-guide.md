@@ -1,6 +1,6 @@
 # 当前 Agent 契约接入
 
-本页描述已实现的 API 5.3.0 接入方式，URL 命名空间仍为 `/api/agent/v1`。能力清单与测试覆盖见 `capability-matrix.md`、`feature-coverage.md`。升级后请重新读取能力详情及其 `contract_revision`，不要用旧指纹盲目重放写操作。
+本页描述已实现的 API 5.3.1 接入方式，URL 命名空间仍为 `/api/agent/v1`。能力清单与测试覆盖见 `capability-matrix.md`、`feature-coverage.md`。升级后请重新读取能力详情及其 `contract_revision`，不要用旧指纹盲目重放写操作。
 
 ## 批注、自动制作与导出（自 5.3 起）
 
@@ -245,7 +245,7 @@ accepted=true 仅表示接受停止请求。运行中的上游请求或渲染阶
 .\.venv\Scripts\python.exe -m cli.pptctl operation cancel --project <project_id> --operation-id job:<job_id> --contract-revision <operation.cancel的当前指纹>
 ```
 
-等待超时只结束本地等待，不会取消服务端任务。一键生产整体暂停、标注/PPTX 等生产者的统一取消、所有同步生成的持久任务化属于后续范围。
+等待超时只结束本地等待，不会取消服务端任务。一键内部等待超过上限也不等于子渲染失败：用原 `pipeline:<run_id>` 查询，仍以它绑定的渲染任务 ID 为准，不要先发起一份新的渲染。一键流程可用 `pipeline.pause` 在安全边界暂停；标注/PPTX 等生产者的统一取消、所有同步生成的持久任务化属于后续范围。
 
 ## MCP
 

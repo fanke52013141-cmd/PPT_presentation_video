@@ -112,7 +112,7 @@ def workflow(monkeypatch):
         write_project_log=lambda *_a, **_kw: None,
     )
     monkeypatch.setattr(run, "_DEPENDENCIES", dependencies)
-    monkeypatch.setattr(run, "_preflight_errors", lambda *_: [])
+    monkeypatch.setattr(run, "_preflight_errors", lambda *_, **_scope: [])
     monkeypatch.setattr(run, "_should_annotate_ai_mask", lambda *_: False)
     monkeypatch.setattr(run, "_should_annotate_narration", lambda *_: False)
     monkeypatch.setattr(run, "_run_auto_annotation_stage", lambda *_a, **_kw: "skipped")

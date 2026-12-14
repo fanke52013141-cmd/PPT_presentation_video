@@ -243,7 +243,7 @@ def test_pipeline_real_worker_pause_resume_and_exact_history(api, monkeypatch):
     entered = threading.Event()
     release = threading.Event()
 
-    def preflight(_dependencies, _project):
+    def preflight(_dependencies, _project, **_scope):
         entered.set()
         assert release.wait(10), "test must release the preflight boundary"
         return []

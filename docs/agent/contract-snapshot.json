@@ -1,8 +1,8 @@
 {
-  "agent_api_version": "5.3.0",
+  "agent_api_version": "5.3.1",
   "capabilities": [
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "project_id": "path"
       },
@@ -11,8 +11,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "fcff20b4d9a07077ab164f00",
-      "description": "Observe eight visible steps, annotation coverage, separate subtitle/PPTX checks, presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.",
+      "contract_revision": "9bd707ac26621223953f0ae6",
+      "description": "Observe eight visible steps, annotation coverage, separate subtitle/PPTX checks, presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion before a local job exists and while its original render is still tracked after a polling deadline; this read is not a locking operation.",
       "destructive": false,
       "domain": "project",
       "id": "project.state",
@@ -208,7 +208,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "operation_id": "path",
         "project_id": "path"
@@ -218,8 +218,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "137fc6d62f97f4812cd056c8",
-      "description": "Read an exact durable job or pipeline run. For annotation batches inspect outcome and page_outcomes; render_progress reports actual video milestones.",
+      "contract_revision": "696d9804a0e78201dd3dc266",
+      "description": "Read an exact durable job or pipeline run. For annotation batches inspect outcome and page_outcomes; render_progress reports actual video milestones. Exact pipeline lookups reconcile the active run against its original durable render task.",
       "destructive": false,
       "domain": "operation",
       "id": "operation.get",
@@ -452,7 +452,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "limit": "query",
         "offset": "query",
@@ -463,8 +463,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "37eae02e8956f48c1db867dd",
-      "description": "List project operations across durable jobs and pipeline history, with pagination.",
+      "contract_revision": "2ecd6adc056d044df7b2380d",
+      "description": "List project operations across durable jobs and pipeline history, with pagination. The latest pipeline run uses exact-render recovery; historical operation IDs remain unchanged.",
       "destructive": false,
       "domain": "operation",
       "id": "operation.list",
@@ -2422,7 +2422,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "11",
+      "behavior_version": "12",
       "bindings": {
         "idempotency_key": "body",
         "mode": "body",
@@ -2435,8 +2435,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "87b472f57862e4b28d7014f8",
-      "description": "Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs.",
+      "contract_revision": "711811a8a71fc6ce87b54246",
+      "description": "Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.run",
@@ -2547,7 +2547,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "project_id": "path"
       },
@@ -2556,8 +2556,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "880b7077b6d72cf8c2f34e8e",
-      "description": "Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task.",
+      "contract_revision": "938bbef09730c39cb05d5193",
+      "description": "Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task. A render that outlives the one-click polling window is reconciled against the original render task before returning its latest state.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.status",
@@ -2695,7 +2695,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "10",
+      "behavior_version": "11",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path",
@@ -2706,8 +2706,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "518888c82287783797b6808b",
-      "description": "Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume.",
+      "contract_revision": "ebd7fd9f0f453112ac0a15c0",
+      "description": "Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.resume",
@@ -2800,7 +2800,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "project_id": "path"
       },
@@ -2809,8 +2809,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "df9649df1d8b5988e7fa0fb9",
-      "description": "Stream fractional stage progress and message changes, pending review revision and candidate; the stream closes on a safe pause, checkpoint or terminal state.",
+      "contract_revision": "0a71cfb53264a9824307fae9",
+      "description": "Stream fractional stage progress and message changes, pending review revision and candidate; the stream closes on a safe pause, checkpoint or terminal state. Expiry of an internal polling window does not by itself make the original render terminal.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.stream",
@@ -17598,7 +17598,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path"
       },
@@ -17607,8 +17607,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2cb98f64c73e2e9ff84dafc0",
-      "description": "Request the active pipeline to pause; each branch stops before its next stage, and paused means the safe boundaries have joined.",
+      "contract_revision": "359319299db65bf3ce635d94",
+      "description": "Request the active pipeline to pause; each branch stops at its safe boundary. When render tracking has been handed off, pause still respects the same render task and does not bypass review.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.pause",
@@ -17648,14 +17648,14 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {},
       "cli_command": "run statuses",
       "concurrency": {
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "a7fc496a9fd5c24a453f66e6",
+      "contract_revision": "6d00d4776f76fbd6c45e299a",
       "description": "List project pipeline statuses using the same exact-render recovery rules as pipeline.status.",
       "destructive": false,
       "domain": "pipeline",
@@ -20419,5 +20419,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "fb2bcb28fa37bd2f"
+  "contract_hash": "aba732371333a9fe"
 }

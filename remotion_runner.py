@@ -25,6 +25,9 @@ from runtime_support import run_subprocess_killable
 from project_config_runtime import get_config_value
 from scripts.build_remotion_props import read_subtitle_style
 from render_frame_plan import RENDER_FPS, frame_index, frame_windows
+from render_runtime import (
+    remotion_browser_args, remotion_runtime_errors, slide_cache_allowed, static_frames_allowed, static_slide_layout,
+)
 from video_acceleration import (
     VideoEncoderSelection,
     encoder_reencode_arguments,
@@ -130,7 +133,6 @@ class RemotionRunner:
             props, public_dir = self._build_remotion_props(
                 project, set_stage, slide_id=slide_id, job=job,
             )
-            self._ensure_remotion_dependencies(project)
             output_path, output_filename = self._render_video(
                 project, props, public_dir, output_dir, set_stage, encoder_selection,
                 slide_id=slide_id,
@@ -548,19 +550,11 @@ class RemotionRunner:
         Falls back to monolithic Remotion render when explicitly disabled, when
         ffmpeg is unavailable, or when a global ducked BGM track spans slides.
         """
-        if os.environ.get("PPT_STUDIO_REMOTION_SLIDE_CACHE", "1").strip() == "0":
-            return False
-        if get_config_value(project, "render.slide_clip_cache", True) is False:
-            return False
-        if not ffmpeg:
-            return False
         slides = props.get("slides")
-        if not isinstance(slides, list) or not slides:
+        if not ffmpeg or not isinstance(slides, list) or not slides:
             return False
         audio_mix = props.get("audio_mix") if isinstance(props.get("audio_mix"), dict) else {}
-        if bool(audio_mix.get("bgm_enabled")):
-            return False
-        return True
+        return slide_cache_allowed(project, bgm_enabled=bool(audio_mix.get("bgm_enabled")))
 
     @staticmethod
     def _hash_public_asset(public_dir: Path, asset_rel: Any) -> str:
@@ -644,31 +638,13 @@ class RemotionRunner:
         public_dir: Path,
     ) -> tuple[Path, Path] | None:
         """Return (bg_png, audio_path) when a slide needs zero dynamic frame overlays."""
-        if os.environ.get("PPT_STUDIO_STATIC_SLIDE_FFMPEG", "1").strip() == "0":
-            return None
         subtitle_style = props.get("subtitle_style") if isinstance(props.get("subtitle_style"), dict) else {}
-        if bool(subtitle_style.get("enabled", True)):
+        if not static_frames_allowed(subtitles=bool(subtitle_style.get("enabled", True))) or not static_slide_layout(slide):
             return None
         scene = slide.get("scene") if isinstance(slide.get("scene"), dict) else {}
         layers = scene.get("layers") if isinstance(scene.get("layers"), list) else []
-        anim_events = (slide.get("animation_timeline") or {}).get("events") or []
-        ann_events = (slide.get("annotation_timeline") or {}).get("events") or []
-        if anim_events or ann_events or slide.get("digital_human"):
-            return None
-        if float((slide.get("audio_timeline") or {}).get("audio_start_sec") or 0) != 0:
-            return None
         canvas = scene.get("canvas") if isinstance(scene.get("canvas"), dict) else {}
-        bg_rel = canvas.get("background_asset")
-        if layers:
-            if len(layers) != 1 or not isinstance(layers[0], dict):
-                return None
-            layer = layers[0]
-            expected_box = {"x": 0, "y": 0, "w": canvas.get("width"), "h": canvas.get("height")}
-            if (layer.get("role") != "full_slide" or layer.get("type") != "png"
-                    or layer.get("box") != expected_box or layer.get("opacity", 1) != 1
-                    or layer.get("cutout_asset")):
-                return None
-            bg_rel = layer.get("asset")
+        bg_rel = layers[0].get("asset") if layers else canvas.get("background_asset")
         audio_rel = slide.get("audio_file")
         if not isinstance(bg_rel, str) or not bg_rel or not isinstance(audio_rel, str) or not audio_rel:
             return None
@@ -879,6 +855,12 @@ class RemotionRunner:
         )
         return res.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0
 
+    @staticmethod
+    def _require_static_fallback(remotion_dir: Path) -> None:
+        # A native render must not unexpectedly trigger an npx/browser download.
+        if errors := remotion_runtime_errors(remotion_dir):
+            raise RuntimeError("FFmpeg 静态合成失败，无法切换至 Remotion：" + "；".join(errors))
+
     def _render_video_with_slide_cache(
         self,
         *,
@@ -896,6 +878,7 @@ class RemotionRunner:
         encoder_selection: VideoEncoderSelection,
         ffmpeg: str,
         set_stage: RenderCallback,
+        native_only: bool = False,
     ) -> Path | None:
         original_slides = props.get("slides") or []
         fps = int(props.get("fps", RENDER_FPS) or RENDER_FPS)
@@ -994,6 +977,8 @@ class RemotionRunner:
                         tmp_clip.unlink(missing_ok=True)
 
                 if not rendered_ok:
+                    if native_only:
+                        self._require_static_fallback(remotion_dir)
                     single_slide = dict(slide)
                     single_slide.update(start_sec=0.0, start_frame=0)
                     single_props = {
@@ -1020,6 +1005,7 @@ class RemotionRunner:
                             "ArticleVideo",
                             str(tmp_clip),
                             f"--props={tmp_props}",
+                            *remotion_browser_args(remotion_dir),
                             *([f"--public-dir={public_dir}"] if serve_entry == "src/index.tsx" else []),
                             "--codec=h264",
                             *format_args,
@@ -1260,14 +1246,16 @@ class RemotionRunner:
         # Every static slide already has a full-size PNG and an audio track. Avoid
         # compiling an unused web app. Keep the source entry and --public-dir
         # available for Remotion if the native pass fails on this machine.
-        if use_cache and all(
+        native_only = use_cache and all(
             self._is_pure_static_slide(props, slide, public_dir) for slide in props["slides"]
-        ):
+        )
+        if native_only:
             serve_entry = "src/index.tsx"
             self.dependencies.write_project_log(
                 project, "step8_bundle_skipped", reason="all_static_slides",
             )
         else:
+            self._ensure_remotion_dependencies(project)
             set_stage("building_bundle")
             serve_entry = self._ensure_remotion_bundle(project, remotion_dir, npx_cmd, public_dir)
         full_fallback = _cpu_fallback(encoder_selection)
@@ -1287,9 +1275,12 @@ class RemotionRunner:
                 encoder_selection=encoder_selection,
                 ffmpeg=str(ffmpeg),
                 set_stage=set_stage,
+                native_only=native_only,
             )
             if cached_out is not None:
                 return cached_out, output_filename
+            if native_only:
+                self._require_static_fallback(remotion_dir)
             full_fallback = "分段合成未通过，已切换整片渲染"
 
         args = [
@@ -1300,6 +1291,7 @@ class RemotionRunner:
             "ArticleVideo",
             str(output_path),
             f"--props={props_path}",
+            *remotion_browser_args(remotion_dir),
             *([f"--public-dir={public_dir}"] if serve_entry == "src/index.tsx" else []),
             "--codec=h264",
             *format_args,

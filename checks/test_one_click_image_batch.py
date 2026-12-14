@@ -117,6 +117,7 @@ class StubImageProvider:
 @pytest.fixture
 def orchestrator(monkeypatch: pytest.MonkeyPatch):
     """构建可复用的编排器测试骨架，返回 (project, provider, run_fn)。"""
+    monkeypatch.setattr("one_click_preflight.remotion_runtime_errors", lambda _: [])
     created: dict[str, object] = {}
 
     def build(project: SimpleNamespace, behavior: dict[str, str]):

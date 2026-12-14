@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 5.3.0
-- **Contract Hash**: `fb2bcb28fa37bd2f`
+- **Agent API Version**: 5.3.1
+- **Contract Hash**: `aba732371333a9fe`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -303,9 +303,9 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 
 The registry contributes **233** stable capability tools, plus the fixed search/describe/invoke discovery tools:
 
-- `ppt_project_state` — Observe eight visible steps, annotation coverage, separate subtitle/PPTX checks, presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion even before a local job exists; this read is not a locking operation.
-- `ppt_operation_get` — Read an exact durable job or pipeline run. For annotation batches inspect outcome and page_outcomes; render_progress reports actual video milestones.
-- `ppt_operation_list` — List project operations across durable jobs and pipeline history, with pagination.
+- `ppt_project_state` — Observe eight visible steps, annotation coverage, separate subtitle/PPTX checks, presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion before a local job exists and while its original render is still tracked after a polling deadline; this read is not a locking operation.
+- `ppt_operation_get` — Read an exact durable job or pipeline run. For annotation batches inspect outcome and page_outcomes; render_progress reports actual video milestones. Exact pipeline lookups reconcile the active run against its original durable render task.
+- `ppt_operation_list` — List project operations across durable jobs and pipeline history, with pagination. The latest pipeline run uses exact-render recovery; historical operation IDs remain unchanged.
 - `ppt_operation_cancel` — Request exact TTS/video cancellation at a safe boundary. accepted does not imply cancelled; poll operation.get. Other producers explicitly report unsupported.
 - `ppt_generation_status` — Read the active cooperative generation control for a project stage. Controls are process-local; durable TTS/video results remain in their job APIs.
 - `ppt_generation_stop` — Request a safe-boundary stop for the exact active operation ID. In-flight provider requests and render stages finish before stopping.
@@ -315,9 +315,9 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_project_get` — Get project details including article/contract status, slide IDs, and mask mode.
 - `ppt_project_update` — Update project name, description, AI mode, production mode, or presentation mode.
 - `ppt_source_set` — Set project source content — either direct article text or a topic for AI generation.
-- `ppt_pipeline_run` — Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs.
-- `ppt_pipeline_status` — Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task.
-- `ppt_pipeline_resume` — Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume.
+- `ppt_pipeline_run` — Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout.
+- `ppt_pipeline_status` — Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task. A render that outlives the one-click polling window is reconciled against the original render task before returning its latest state.
+- `ppt_pipeline_resume` — Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render.
 - `ppt_checkpoint_approve` — Approve or reject the current checkpoint using its exact operation_id and review_revision from pipeline.status. Stale requests are rejected. If the reviewed inputs change before the worker starts the next stage, the same run returns to review without running that stage. Final video approval publishes only the reviewed result.
 - `ppt_stage_get` — Get detailed data for a specific pipeline stage (storyboard, narration, etc.).
 - `ppt_image_regenerate` — Regenerate a single slide image with optional modification instruction.
@@ -493,7 +493,7 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_config_archive` — Archive or restore one creation configuration package.
 - `ppt_config_delete` — Delete one creation configuration package. Destructive.
 - `ppt_config_resolve` — Resolve the effective creation configuration for a project with package overrides.
-- `ppt_pipeline_pause` — Request the active pipeline to pause; each branch stops before its next stage, and paused means the safe boundaries have joined.
+- `ppt_pipeline_pause` — Request the active pipeline to pause; each branch stops at its safe boundary. When render tracking has been handed off, pause still respects the same render task and does not bypass review.
 - `ppt_pipeline_statuses_list` — List project pipeline statuses using the same exact-render recovery rules as pipeline.status.
 - `ppt_media_background_config_get` — Read the storyboard video-background configuration (mode, color, image reference).
 - `ppt_media_background_config_update` — Update the storyboard video-background configuration; prompts, manifest and Reveal assets are synchronized.

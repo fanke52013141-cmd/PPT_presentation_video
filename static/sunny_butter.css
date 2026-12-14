@@ -1025,7 +1025,6 @@ html body.workspace-open #workspace-main #step-panel-5 .mask-block-head {
   background: color-mix(in srgb, var(--mask-color) 22%, white) !important;
 }
 html body.workspace-open #workspace-main #step-panel-5 .mask-block-card.has-visible-mask .mask-block-head { background: var(--sb-success) !important; color: #fff !important; }
-html body.workspace-open #workspace-main #step-panel-5 .mask-block-card.highlight-glow .mask-block-head { background: var(--sb-primary-container) !important; color: var(--sb-ink) !important; }
 html body.workspace-open #workspace-main #step-panel-5 .mask-block-number { display: none !important; }
 html body.workspace-open #workspace-main #step-panel-5 .mask-block-caption {
   color: inherit !important;

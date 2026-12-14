@@ -114,10 +114,6 @@
     if (!modal) return;
     if (!modal.dataset.earlyIPLayout) {
       modal.dataset.earlyIPLayout = 'true';
-      const scroll = modal.querySelector('.config-editor-scroll');
-      const header = scroll.querySelector('.prompt-title-row');
-      header.classList.add('early-prompt-header');
-      scroll.before(header);
       document.getElementById('btn-ip-character-save-config')?.before(document.getElementById('ip-character-btn-add'));
     }
     loadConfig();

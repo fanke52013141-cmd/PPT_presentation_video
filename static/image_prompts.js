@@ -76,9 +76,6 @@ function prepareStep3PromptLayout(modal) {
   const scroll = modal.querySelector('.config-editor-scroll');
   if (!scroll || modal.dataset.earlyPromptLayout) return;
   modal.dataset.earlyPromptLayout = 'true';
-  const header = scroll.querySelector('.prompt-title-row');
-  header.classList.add('early-prompt-header');
-  scroll.before(header);
   scroll.querySelectorAll('label:has(textarea[readonly])').forEach(field => {
     const details = document.createElement('details');
     details.className = 'early-prompt-section';

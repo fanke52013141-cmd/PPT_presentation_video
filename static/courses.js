@@ -846,16 +846,10 @@ const CourseTree = (() => {
     const deleteFromMenu = createProjectActionButton('删除', ICON.trash, 'delete-project', project, () => deleteProjectFromTree(project), false, true);
     menu.append(openFromMenu, editFromMenu, deleteFromMenu);
     bindActionMenu(more, menu);
-    const play = document.createElement('span');
-    play.className = 'stitch-video-play w-10 h-10 rounded-full';
-    // The library card always opens the editor, even after export.
-    play.innerHTML = msr('edit', ICON.edit);
-    play.title = '继续编辑';
-    play.setAttribute('aria-hidden', 'true');
     const pattern = document.createElement('span');
     pattern.className = 'stitch-video-pattern';
     if (bulk.active) preview.append(pattern);
-    else preview.append(pattern, more, menu, play);
+    else preview.append(pattern, more, menu);
     // Use the first generated slide as the cover as soon as it exists.  The
     // library should not keep a generic pattern until every later step ends.
     hydrateCompletedVideoCover(project, preview);

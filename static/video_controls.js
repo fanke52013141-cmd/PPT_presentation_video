@@ -121,6 +121,54 @@
     host.append(tools);
     window.refreshPptSelectMenus?.();
   };
+  function attachOutputPlaybackSettings(host, adapter) {
+    const settings = document.createElement('details');
+    settings.className = 'output-playback-settings';
+    settings.innerHTML = `
+      <summary aria-label="播放设置" title="播放设置">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h16M4 17h16"/>
+          <circle cx="9" cy="7" r="2.5" fill="var(--sb-surface, white)"/>
+          <circle cx="15" cy="17" r="2.5" fill="var(--sb-surface, white)"/>
+        </svg>
+      </summary>
+      <div class="output-playback-options">
+        <label>倍速
+          <select data-select-menu-native="true" aria-label="播放倍速">
+            <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+            <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+          </select>
+        </label>
+        <label>音量增强
+          <select data-select-menu-native="true" aria-label="音量增强">
+            <option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option>
+          </select>
+        </label>
+        <span role="status"></span>
+      </div>`;
+    const [rate, volume] = settings.querySelectorAll('select');
+    const feedback = settings.querySelector('[role="status"]');
+    rate.addEventListener('change', () => adapter.rate(Number(rate.value)));
+    volume.addEventListener('change', async () => {
+      feedback.textContent = '';
+      try {
+        await amplify(adapter.media(), Number(volume.value));
+      } catch {
+        feedback.textContent = '音量增强不可用，请检查浏览器权限。';
+      }
+    });
+    settings.addEventListener('focusout', event => {
+      if (!settings.contains(event.relatedTarget)) settings.open = false;
+    });
+    settings.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && settings.open) {
+        settings.open = false;
+        settings.querySelector('summary').focus();
+      }
+    });
+    host.append(settings);
+  }
+
   const outputObserved = new WeakSet();
   let playerLoading;
   function loadOutputPlayer() {
@@ -140,16 +188,15 @@
     const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : fallbackRatio;
     host.dataset.previewOrientation = ratio < 1 ? 'portrait' : 'landscape';
     host.style.setProperty('--output-aspect-ratio', ratio);
-    const toolsHeight = host.querySelector('.shared-video-tools')?.offsetHeight || 0;
     const actionsHeight = host.closest('.step8-video-card')?.querySelector('.step8-video-actions')?.offsetHeight || 48;
     const firstPreview = host.closest('.step8-video-list')?.querySelector('.video-preview-box') || host;
     const workspace = host.closest("#workspace-main");
     const previewTop = Math.max(140, firstPreview.getBoundingClientRect().top + (workspace?.scrollTop || 0));
     const fullscreen = document.fullscreenElement === host;
     const height = fullscreen
-      ? Math.max(120, window.innerHeight - toolsHeight - 32)
+      ? Math.max(120, window.innerHeight - 32)
       // Keep the card footer and workspace padding inside the viewport as well.
-      : Math.max(120, Math.min(520, window.innerHeight - previewTop - toolsHeight - actionsHeight - 72));
+      : Math.max(120, Math.min(520, window.innerHeight - previewTop - actionsHeight - 72));
     host.style.setProperty('--output-preview-height', `${height}px`);
     host.style.setProperty('--output-preview-width', `${Math.min(host.clientWidth, height * ratio)}px`);
   }
@@ -185,7 +232,7 @@
         metadata.textContent = `${video.videoWidth} × ${video.videoHeight} · ${duration}`;
         metadata.hidden = false;
       };
-      const fallbackTools = () => window.attachVideoTools(host, {
+      const fallbackTools = () => attachOutputPlaybackSettings(host, {
         rate: value => { video.playbackRate = value; },
         media: () => [video],
       });
@@ -201,7 +248,7 @@
           const adapter=window.OutputVideoPlayer.mount(node,video.currentSrc||video.src,video.duration,video.videoWidth||1920,video.videoHeight||1080);
           // Preview controls affect playback only. The output card's separate
           // export selector is used when generating a new speed-variant file.
-          window.attachVideoTools(host, {
+          attachOutputPlaybackSettings(host, {
             rate: value => adapter.rate(value),
             media: () => [...node.querySelectorAll('video, audio')],
           });

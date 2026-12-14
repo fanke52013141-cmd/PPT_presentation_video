@@ -383,7 +383,7 @@ function renderStep6Workspace() {
           <span class="step6-slide-state" hidden></span>
         </div>
         <button class="secondary compact-action-btn step6-generate-slide" type="button" data-slide-id="${escHtml(slide.slide_id)}" title="只重新生成本页的旁白音频" aria-label="单独生成第 ${slideIndex + 1} 页音频" ${slide.beats.length ? '' : 'disabled'}>
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.4 5.7M20 4v7h-7"/></svg>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13M9 9l11-2"></path><ellipse cx="6" cy="18" rx="3" ry="2"></ellipse><ellipse cx="17" cy="16" rx="3" ry="2"></ellipse></svg>
           单独生成
         </button>
       </header>

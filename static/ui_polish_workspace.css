@@ -492,3 +492,70 @@ html body.workspace-open #workspace-main #step-panel-8
     padding-inline: 10px !important;
   }
 }
+
+html body.workspace-open > header.app-header {
+  flex-basis: 36px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding-block: 0 !important;
+}
+html body.workspace-open > header.app-header :is(#project-info-header, #btn-back-home) {
+  height: 28px !important;
+  min-height: 28px !important;
+  padding-block: 0 !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel {
+  padding-block: 8px !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel .dh-panel-header {
+  min-height: 28px;
+}
+html body.workspace-open #workspace-main #step-panel-9 #dh-panel-body {
+  margin-top: 8px !important;
+  padding-top: 8px !important;
+}
+html body:not(.workspace-open) #page-home .stitch-video-card .stitch-video-preview::after {
+  content: none;
+}
+
+.video-preview-box.shared-video-player { position: relative; }
+.video-preview-box .output-playback-settings {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 8px;
+  inset-inline-end: calc(max(0px, (100% - var(--output-preview-width, 100%)) / 2) + 8px);
+  color: var(--sb-ink);
+  font-size: 12px;
+}
+.output-playback-settings > summary {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-inline-start: auto;
+  border: 1px solid var(--sb-line);
+  border-radius: var(--sb-radius-control);
+  background: white;
+  cursor: pointer;
+  list-style: none;
+}
+.output-playback-settings > summary::-webkit-details-marker { display: none; }
+.output-playback-options {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px solid var(--sb-line);
+  border-radius: var(--sb-radius-control);
+  background: white;
+}
+.output-playback-options label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  white-space: nowrap;
+}
+.output-playback-options select { width: 72px; min-height: 28px; padding: 0 4px; font-size: inherit; }
+.output-playback-options [role="status"]:empty { display: none; }

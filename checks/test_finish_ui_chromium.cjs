@@ -117,7 +117,7 @@ async function handle(route) {
   if (endpoint === '/videos') return json({success: true, videos: [{
     filename: '课堂.mp4', artifact_state: 'stale', kind: 'full', url: '/api/projects/fixture/clip.mp4',
   }]});
-  if (endpoint.endsWith('.mp4')) return route.fulfill({status: 204});
+  if (endpoint === '/clip.mp4') return route.fulfill({contentType: 'audio/wav', body: wave});
   return json({success: true, projects: [project], settings: {}, accounts: [], packages: []});
 }
 
@@ -273,6 +273,16 @@ async function run() {
     assert.match(await at('#modal-confirm').innerText(), /文件已缺失/);
     await page.keyboard.press('Escape');
     assert(!writes.some(w => w[0] === 'DELETE'));
+    const player = at('#step8-video-list .shared-video-player');
+    await player.locator('.output-playback-settings summary').click();
+    const playbackRate = player.getByLabel('播放倍速');
+    await playbackRate.selectOption('1.5');
+    await page.waitForFunction(() => [...document.querySelectorAll('#step8-video-list video, #step8-video-list audio')]
+      .some(media => media.playbackRate === 1.5));
+    await player.getByLabel('音量增强').selectOption('1.5');
+    await page.keyboard.press('Escape');
+    assert.equal(await player.locator('.output-playback-settings').getAttribute('open'), null);
+    assert.equal(await player.locator('.shared-video-tools').count(), 0);
     const speed = at('.step8-speed-generate');
     await speed.waitFor();
     assert(await speed.isDisabled());

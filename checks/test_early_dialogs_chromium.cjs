@@ -117,7 +117,35 @@ async function main() {
     }
     const click = selector => page.locator(selector).first().click();
     const close = () => page.keyboard.press('Escape');
+    for (const width of [1366, 1024]) {
+      await page.setViewportSize({width, height: width === 1366 ? 768 : 650});
+      await page.goto(base + '/index.html', {waitUntil: 'domcontentloaded'});
+      await click('#btn-open-model-management');
+      const dialog = page.locator('#modal-model-management [role="dialog"]');
+      const initial = await dialog.evaluate(el => [el.offsetHeight, el.offsetTop]);
+      for (const kind of ['image', 'tts', 'text']) {
+        await click(`[data-model-kind="${kind}"]`);
+        const current = await dialog.evaluate(el => [el.offsetHeight, el.offsetTop]);
+        assert.deepEqual(current, initial);
+        if (kind === 'tts') {
+          const provider = page.locator('label:has(#model-form-tts-provider) .ppt-select-menu-trigger');
+          await provider.click();
+          const lastOption = page.getByRole('option', {name: 'ComfyUI / IndexTTS（本地）', exact: true});
+          await lastOption.hover();
+          await page.mouse.wheel(0, 200);
+          await lastOption.click();
+          await page.locator('#model-form-comfyui').waitFor();
+          assert.deepEqual(await dialog.evaluate(el => [el.offsetHeight, el.offsetTop]), initial);
+          assert.equal(await page.locator('#model-form-comfyui').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+        }
+      }
+      await click('#btn-model-management-close-icon');
+      await page.locator('#modal-model-management').waitFor({state: 'hidden'});
+    }
+    await page.setViewportSize({width: 1366, height: 768});
     await openStep(3);
+    assert.equal(await page.locator('header.app-header').evaluate(el => el.offsetHeight), 36);
+    assert.equal(await page.locator('.stitch-video-play').count(), 0);
     // An old response after closing and reopening must not replace a newer edit.
     const oldRequest = page.waitForRequest(request => request.url().endsWith('/steps/3/prompt-settings'));
     await click('#step3-btn-prompt-settings');
@@ -135,6 +163,22 @@ async function main() {
     assert.equal(await prompt.inputValue(), '用户新编辑');
     await close();
 
+    for (const viewport of [{width: 1366, height: 768}, {width: 1024, height: 650}]) {
+      await page.setViewportSize(viewport);
+      for (const [trigger, overlay, header, closeButton] of [
+        ['#step3-btn-prompt-settings', '#modal-step3-prompt-settings', '.prompt-title-row', '[data-modal-close]'],
+        ['#step3-btn-image-style-panel', '#modal-style-reference-manager', '.style-ref-header', '#btn-style-ref-x'],
+        ['#step3-btn-ip-character', '#modal-ip-character', '.prompt-title-row', '[data-modal-close]'],
+      ]) {
+        await click(trigger);
+        const dialog = page.locator(overlay + ' [role="dialog"]');
+        const closeControl = dialog.locator(header + ' ' + closeButton);
+        assert.equal(await closeControl.evaluate(el => el.offsetHeight), 36);
+        assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+        await closeControl.click();
+        await dialog.waitFor({state: 'hidden'});
+      }
+    }
     await page.setViewportSize({width: 390, height: 844});
     await click('#step3-btn-background-settings');
     const retry = page.locator('#modal-storyboard-background .early-dialog-status button');
@@ -168,6 +212,7 @@ async function main() {
     await close();
 
     await click('#step3-btn-image-style-panel');
+    await page.locator('#btn-style-apply:enabled').waitFor();
     const name = page.locator('[data-template-id="one"] .style-template-name');
     await name.press('Enter');
     assert.equal(await name.getAttribute('aria-pressed'), 'true');
@@ -194,6 +239,15 @@ async function main() {
     await close();
 
     await openStep(5);
+    await click('#step5-btn-new-block');
+    const initialBlock = page.locator('.mask-block-card.highlight-glow .mask-block-head');
+    const firstBlock = initialBlock.locator('xpath=..');
+    const previousIndex = await firstBlock.evaluate(el => [...el.parentElement.children].indexOf(el));
+    const previousColor = await initialBlock.evaluate(el => getComputedStyle(el).backgroundColor);
+    await click('#step5-btn-new-block');
+    const previousBlock = page.locator('#step5-boxes-list > .mask-block-card').nth(previousIndex);
+    assert.equal(await previousBlock.evaluate(el => el.classList.contains('highlight-glow')), false);
+    assert.equal(await previousBlock.locator('.mask-block-head').evaluate(el => getComputedStyle(el).backgroundColor), previousColor);
     await click('#step5-btn-ai-mask-settings');
     const hint = page.locator('#modal-ai-mask-settings .ai-mask-help').first();
     await hint.press('Enter');

@@ -49,6 +49,9 @@ async function main() {
       if (url.pathname === '/api/accounts') return route.fulfill({ json: { accounts: [{ id: 'default', name: '默认账号' }] } });
       if (url.pathname === '/api/accounts/current') return route.fulfill({ json: { account: { id: 'default', default_creation_config: { package_id: 'fixture-package' } } } });
       if (url.pathname === '/api/creation-configs') return route.fulfill({ json: { packages: [{ id: 'fixture-package', name: '默认创作配置' }] } });
+      if (url.pathname.endsWith('/storyboard-background')) {
+        return route.fulfill({ json: { success: true, background: { mode: 'solid', solid_color: '#FFFFFF' } } });
+      }
       if (!url.pathname.startsWith('/api/')) return route.continue();
       const response = { success: true, projects: [], accounts: [], packages: [], configs: [], models: [], settings: {}, active: false };
       await route.fulfill({ json: response });
@@ -428,11 +431,13 @@ async function main() {
     });
     await page.locator('#step3-btn-background-settings').click();
     await page.waitForFunction(() => document.getElementById('modal-storyboard-background')?.dataset.projectId === 'project-A');
+    await page.locator('#btn-storyboard-bg-save:enabled').waitFor();
     await page.evaluate(() => { state.currentProject = { id: 'project-B' }; });
     await page.locator('#btn-storyboard-bg-save').click();
     assert.equal(await page.evaluate(() => window.backgroundWrites.length), 0);
     await page.locator('#step3-btn-background-settings').click();
     await page.waitForFunction(() => document.getElementById('modal-storyboard-background')?.dataset.projectId === 'project-B');
+    await page.locator('#btn-storyboard-bg-save:enabled').waitFor();
     await page.locator('#btn-storyboard-bg-save').click();
     await page.waitForFunction(() => window.backgroundWrites.length === 2);
     assert.equal(await page.evaluate(() => window.backgroundWrites.every(call => call.url.includes('/project-B/'))), true);

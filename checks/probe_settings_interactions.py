@@ -99,6 +99,18 @@ def examine(browser, url, output, width, height):
         expect(loc("#btn-cancel-model-edit")).to_be_hidden()
         passed("AS-CAN")
 
+        loc("#btn-save-model").click()
+        expect(loc("#model-form-name")).to_be_focused()
+        expect(loc("#model-form-name")).to_have_attribute("aria-invalid", "true")
+        loc("[data-model-kind=text]").press("ArrowRight")
+        expect(loc("[data-model-kind=image]")).to_be_focused()
+        expect(model.locator(".field-error")).to_have_count(0)
+        page.keyboard.press("End")
+        expect(loc("#model-form-tts-provider-row")).to_be_visible()
+        page.keyboard.press("Home")
+        expect(loc("[data-model-kind=text]")).to_have_attribute("aria-selected", "true")
+        passed("AS-MODEL-TABS")
+
         menu = open_protocol()
         expect(menu.get_by_text("ToAPIs 图片中转", exact=True)).to_have_count(0)
         page.keyboard.press("Escape")
@@ -164,6 +176,11 @@ def examine(browser, url, output, width, height):
         loc(".creation-config-image-style-card[aria-checked=false]").first.click()
         template = loc("#creation-config-image-style-template").input_value()
         assert json.loads(raw.input_value())["image_style"]["template_id"] == template
+        page.keyboard.press("ArrowRight")
+        expect(loc("#creation-config-image-style-template")).not_to_have_value(template)
+        expect(loc(".creation-config-image-style-card[aria-checked=true]")).to_be_focused()
+        page.keyboard.press("ArrowLeft")
+        expect(loc("#creation-config-image-style-template")).to_have_value(template)
         passed("AS-STYLE")
 
         opener = loc("#btn-creation-config-create-style")
@@ -171,6 +188,9 @@ def examine(browser, url, output, width, height):
         body = loc("#creation-config-style-system-content")
         opener.click()
         expect(nested).to_be_visible()
+        loc("#btn-creation-config-style-submit").click()
+        expect(loc("#creation-config-style-name")).to_be_focused()
+        expect(nested.locator(".field-error")).to_have_count(1)
         body.click()
         page.keyboard.press("Escape")
         expect(nested).to_be_hidden()
@@ -179,6 +199,7 @@ def examine(browser, url, output, width, height):
         passed("AS-FOCUS")
         page.keyboard.press("Enter")
         expect(nested).to_be_visible()
+        expect(nested.locator(".field-error")).to_have_count(0)
         assert config.evaluate("e=>e.inert") and not nested.evaluate("e=>e.inert")
         loc("#creation-config-style-name").fill(label)
         body.click()
@@ -230,6 +251,7 @@ def examine(browser, url, output, width, height):
         assert json.loads(raw.input_value())["render"]["output_formats"] == ["pptx"]
         passed("AS-FMT")
 
+        expect(loc("#btn-prepare-save-creation-config-as")).to_be_hidden()
         name.fill(label)
         submit = loc("#btn-create-creation-config")
         with page.expect_response(

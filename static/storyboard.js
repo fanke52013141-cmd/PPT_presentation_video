@@ -152,9 +152,11 @@ function syncStep2SlideTitleToggle(enabled) {
 
 function bindStoryboardSettings() {
   const dialog = document.getElementById('storyboard-settings-modal');
+  let opening = 0;
   const form = document.getElementById('storyboard-settings-form');
   const save = form.querySelector('[type="submit"]');
   document.getElementById('step2-btn-settings').addEventListener('click', () => {
+    opening++;
     form.elements.mode.value = state.step2LayoutMode || 'classic_ppt';
     form.elements.density.value = state.step2LayoutDensity || 'standard';
     form.elements.titleEnabled.value = state.step2SlideTitleEnabled === false ? 'no' : 'yes';
@@ -168,6 +170,7 @@ function bindStoryboardSettings() {
     const projectId = step2CurrentProjectId();
     if (!projectId || save.disabled) return;
     const session = workspaceNavigationVersion;
+    const submitted = opening;
     const { mode, density, titleEnabled } = Object.fromEntries(new FormData(form));
     save.disabled = true;
     try {
@@ -182,7 +185,7 @@ function bindStoryboardSettings() {
       const blueprint = document.getElementById('step2-slide-diagram-layout');
       if (blueprint && slide) blueprint.value = result.layout.mode === 'open_canvas' ? String(slide.diagram_layout || '') : '';
       if (!isManualMode() && state.step2ScriptPlan?.slides?.length) renderStep2ScriptVisualStage(step2ActivePlanSlide());
-      dialog.close();
+      if (dialog.open && submitted === opening) dialog.close();
       showToast('已保存分镜设置', 'success');
     } catch (error) {
       if (session === workspaceNavigationVersion) showToast(error.message || '保存分镜设置失败', 'error');
@@ -845,6 +848,13 @@ ${example}`;
 }
 
 function openStep2BatchImportModal() {
+  if (step2BatchImportOperation) return showToast('分镜正在导入，请稍后再试。');
+  const modal = document.getElementById('modal-step2-batch-import');
+  const guide = modal.querySelector?.('.step2-import-guide');
+  if (guide) {
+    guide.open = false;
+    guide.parentElement.scrollTop = 0;
+  }
   document.getElementById('step2-batch-import-preview').style.display = 'none';
   document.getElementById('step2-batch-import-preview').innerHTML = '';
   document.getElementById('step2-batch-import-file').value = '';
@@ -1041,11 +1051,21 @@ async function submitStep2BatchImport(mode) {
   if (!state.currentProject || !step2BatchImportPending || state.step2BatchDeleteMode || step2BatchImportOperation) return;
   const projectId = step2CurrentProjectId();
   const sessionVersion = workspaceNavigationVersion;
+  const pending = step2BatchImportPending;
+  if (mode === 'overwrite' && state.slides?.length) {
+    const confirmed = await window.confirmAction('覆盖原有分镜？',
+      `将用文件中的 ${pending.length} 页替换现有 ${state.slides.length} 页，不保留原有分镜。如需保留，请取消后选择「追加导入」。`,
+      { danger: true });
+    if (!confirmed || pending !== step2BatchImportPending || !isCurrentWorkspaceProject(projectId, sessionVersion)
+        || document.getElementById('modal-step2-batch-import').style.display !== 'flex') return;
+  }
   const operation = {};
   step2BatchImportOperation = operation;
   const appendButton = document.getElementById('btn-step2-batch-import-append');
   const overwriteButton = document.getElementById('btn-step2-batch-import-overwrite');
   appendButton.disabled = overwriteButton.disabled = true;
+  const file = document.getElementById('step2-batch-import-file');
+  file.disabled = true;
   const importedSlides = step2BatchImportPending;
   saveCurrentSlideInputToState();
   const existingSlides = mode === 'append' ? state.slides.slice() : [];
@@ -1117,7 +1137,10 @@ async function submitStep2BatchImport(mode) {
       showToast('⚠️ 未确认导入成功：' + (e && e.message ? e.message : String(e)));
     }
   } finally {
-    if (step2BatchImportOperation === operation) step2BatchImportOperation = null;
+    if (step2BatchImportOperation === operation) {
+      step2BatchImportOperation = null;
+      file.disabled = false;
+    }
     if (isCurrentWorkspaceProject(projectId, sessionVersion) && step2BatchImportPending) {
       appendButton.disabled = false;
       overwriteButton.disabled = !state.slides.length;

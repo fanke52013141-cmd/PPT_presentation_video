@@ -60,8 +60,8 @@ html #page-home #project-list :is(.stitch-course-header, .stitch-chapter-header)
 }
 html body:has(#modal-edit-project) #modal-edit-project > .modal-content :is(#btn-edit-cancel, #btn-edit-submit) {
   box-sizing: border-box;
-  min-height: 36px !important;
-  height: 36px !important;
+  min-height: 32px !important;
+  height: 32px !important;
   padding: 0 16px !important;
   margin: 0 !important;
   align-self: center;
@@ -273,4 +273,159 @@ html #modal-model-management .config-editor-scroll {
 /* Footer button layout must not expose the edit-only action on a new model. */
 html #modal-model-management #btn-cancel-model-edit[hidden] {
   display: none !important;
+}
+
+/* Agent Token keeps the same header and action grid as other home dialogs.
+   Only the content area scrolls when the generated value extends the form. */
+html body:has(#agent-token-dialog) #agent-token-dialog .modal-content.account-create-panel {
+  display: flex !important;
+  flex-direction: column;
+  width: min(512px, 100%) !important;
+  min-height: 0;
+  overflow: hidden !important;
+}
+html #agent-token-dialog .home-agent-token-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px 24px;
+  gap: 16px;
+}
+html #agent-token-dialog .home-agent-token-body > * {
+  flex-shrink: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html body:has(#agent-token-dialog) #agent-token-dialog .modal-content.account-create-panel .home-agent-token-body .form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+html #agent-token-dialog .home-agent-token-body .form-field > span {
+  color: var(--sb-ink-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+html #agent-token-dialog #agent-token-result:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+}
+html #agent-token-dialog .home-agent-copy-status {
+  margin: 0;
+}
+html body:has(#agent-token-dialog) #agent-token-dialog .modal-content.account-create-panel #agent-token-result [data-agent-copy] {
+  justify-self: start;
+  min-height: 32px !important;
+  padding-inline: 14px !important;
+  font-size: 13px !important;
+}
+html body:has(#agent-token-dialog) #agent-token-dialog .modal-content.account-create-panel .modal-actions {
+  margin: 0 !important;
+  flex-shrink: 0;
+}
+html #agent-token-dialog #agent-token-value {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  resize: none;
+}
+html header.app-header #account-picker-trigger[data-load-failed]::before {
+  background: var(--sb-error, #9b3029) !important;
+}
+html #account-picker-menu .account-picker-option:focus-visible {
+  outline: 2px solid var(--sb-primary);
+  outline-offset: -2px;
+}
+
+/* A long display name must not make the model-test heading taller than
+   its result, or push the close action outside the viewport. */
+html body:has(#modal-model-output-test) #modal-model-output-test .modal-content.model-test-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+html #modal-model-output-test .model-test-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 24px 20px;
+  overflow-wrap: anywhere;
+  min-height: 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+html #modal-model-output-test .model-test-body p { margin: 0 0 10px; }
+html #modal-model-output-test .model-test-body .config-editor-note:last-child { margin-bottom: 0; }
+html #modal-model-output-test .model-test-body .model-test-input { color: var(--sb-ink-2); }
+html #modal-model-output-test .model-test-body .model-test-output { min-height: 0; }
+html #modal-model-output-test .model-test-body pre { margin: 0 0 10px; overflow-wrap: anywhere; }
+
+html #page-home #project-list .home-library-load-error {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px 16px;
+  color: var(--sb-error);
+}
+html #modal-creation-config-management #btn-prepare-save-creation-config-as[hidden] {
+  display: none !important;
+}
+html #modal-model-management .home-file-input-row .field-error {
+  flex-basis: 100%;
+  order: 1;
+}
+html #modal-creation-config-management .creation-config-image-style-card:focus-visible {
+  outline: 2px solid var(--sb-primary) !important;
+  outline-offset: 2px;
+}
+html body #modal-creation-config-management #creation-config-management-body .cc-main .creation-config-concurrency-grid > label > span {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+html body #modal-creation-config-management #creation-config-management-body .cc-main .creation-config-section .creation-config-concurrency-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)) !important;
+  align-items: end;
+}
+@media (max-width: 940px) {
+  html body #modal-creation-config-management #creation-config-management-body .cc-main .creation-config-section .creation-config-subtitle-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+@media (max-width: 800px) {
+  html #modal-model-management .modal-content .mm-split,
+  html #modal-model-management .modal-content .mm-split > .model-setup-card {
+    flex: 0 0 auto !important;
+  }
+}
+
+/* Name errors belong to the field, not the modal heading. Keep the paired
+   fields aligned at desktop widths and the two action buttons on one line. */
+@media (min-width: 721px) {
+  html #modal-create .project-profile-section:has(> #input-project-name + .field-error) > .field-error {
+    grid-area: 4 / 1 / 5 / 3;
+  }
+  html #modal-create .project-profile-section:has(> #input-project-name + .field-error) > label:nth-of-type(3) {
+    grid-area: 5 / 1 / 6 / 3;
+  }
+  html #modal-create .project-profile-section:has(> #input-project-name + .field-error) > textarea:nth-of-type(2) {
+    grid-area: 6 / 1 / 7 / 3;
+  }
+}
+@media (max-width: 580px) {
+  html body #modal-create .project-profile-modal > .config-editor-actions #create-action-hint {
+    flex-basis: 100%;
+    text-align: left;
+    white-space: normal;
+  }
 }

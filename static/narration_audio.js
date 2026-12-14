@@ -126,19 +126,27 @@ async function openStep6AnnotationPromptModal() {
   const fullInput = document.getElementById('step6-ai-full-prompt');
   if (!modal || !systemInput || !exampleInput || !fullInput) return;
 
-  modal.style.display = 'flex';
-  systemInput.value = '加载中...';
+  bindPromptTabs(modal);
+  selectPromptTab(modal.querySelector('#step6-tab-system'));
+  const session = beginEarlyDialog(modal, '.config-editor-scroll',
+    '#btn-step6-ai-prompt-save', openStep6AnnotationPromptModal);
+  clearFieldError(systemInput);
+  clearFieldError(exampleInput);
+  systemInput.value = '';
   exampleInput.value = '';
   fullInput.value = '';
   try {
     const res = await API.get('/api/settings/narration-annotation');
-    const prompts = res.prompts || {};
+    if (!session.current()) return;
+    if (!res.prompts) return session.failed();
+    const prompts = res.prompts;
     systemInput.value = prompts.system_content || '';
     exampleInput.value = prompts.output_example || '';
     fullInput.value = prompts.full_prompt || '';
     updateStep6AnnotationFullPrompt();
+    session.ready();
   } catch (error) {
-    closeStep6AnnotationPromptModal();
+    session.failed();
   }
 }
 
@@ -148,14 +156,17 @@ function closeStep6AnnotationPromptModal() {
 }
 
 async function saveStep6AnnotationPrompts() {
+  const modal = document.getElementById('modal-step6-ai-prompt');
+  const session = editableEarlyDialog(modal);
+  if (!session) return;
   const systemContent = document.getElementById('step6-ai-system-prompt')?.value.trim() || '';
   const outputExample = document.getElementById('step6-ai-output-example')?.value.trim() || '';
   if (!systemContent || !outputExample) {
-    showToast('System Content 和 Output Example 不能为空');
-    return;
+    selectPromptTab(modal.querySelector(systemContent ? '#step6-tab-example' : '#step6-tab-system'));
+    return showFieldError(modal.querySelector(systemContent ? '#step6-ai-output-example' : '#step6-ai-system-prompt'),
+      systemContent ? '请填写旁白输出示例。' : '请填写旁白系统提示词。');
   }
-  const button = document.getElementById('btn-step6-ai-prompt-save');
-  if (button) button.disabled = true;
+  session.busy(true);
   try {
     await API.put('/api/settings/narration-annotation', {
       prompts: {
@@ -163,10 +174,11 @@ async function saveStep6AnnotationPrompts() {
         output_example: outputExample,
       },
     });
+    if (!session.current()) return;
     showToast('旁白 AI 标注 Prompt 已保存');
     closeStep6AnnotationPromptModal();
   } finally {
-    if (button) button.disabled = false;
+    session.busy(false);
   }
 }
 
@@ -356,7 +368,7 @@ function renderStep6Workspace() {
   container.innerHTML = '';
 
   if (!narrationData?.slides?.length) {
-    container.innerHTML = '<div class="soft-outline step6-empty-state ws-empty">暂无演讲稿，请先同步演讲稿模板。</div>';
+    container.innerHTML = '<div class="soft-outline step6-empty-state ws-empty">暂无旁白。请先在分镜规划中填写演讲稿，再点击「同步旁白」。</div>';
     return;
   }
 
@@ -370,7 +382,7 @@ function renderStep6Workspace() {
           <h3>第 ${slideIndex + 1} 页</h3>
           <span class="step6-slide-state" hidden></span>
         </div>
-        <button class="secondary compact-action-btn step6-generate-slide" type="button" data-slide-id="${escHtml(slide.slide_id)}" title="只重新生成当前 Slide 的旁白音频" ${slide.beats.length ? '' : 'disabled'}>
+        <button class="secondary compact-action-btn step6-generate-slide" type="button" data-slide-id="${escHtml(slide.slide_id)}" title="只重新生成本页的旁白音频" aria-label="单独生成第 ${slideIndex + 1} 页音频" ${slide.beats.length ? '' : 'disabled'}>
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.4 5.7M20 4v7h-7"/></svg>
           单独生成
         </button>
@@ -383,14 +395,14 @@ function renderStep6Workspace() {
     });
     const beatsContainer = slideRow.querySelector('.step6-slide-beats');
     if (!slide.beats.length) {
-      beatsContainer.innerHTML = '<div class="step6-empty-state ws-empty">当前 Slide 暂无旁白。可返回元素动画页建立语块，或重新同步旁白。</div>';
+      beatsContainer.innerHTML = '<div class="step6-empty-state ws-empty">本页暂无旁白。可返回第 4 步 AI Mask 标注建立语块，或同步旁白。</div>';
     }
     slide.beats.forEach((beat, beatIndex) => {
       normalizeStep6Beat(beat, beatIndex);
       const row = document.createElement('div');
       row.className = 'step6-beat-row';
       row.innerHTML = `
-        <textarea class="step6-tts-input" rows="1" data-slide-id="${escHtml(slide.slide_id)}" data-beat-id="${escHtml(beat.id)}" aria-label="${escHtml(slide.slide_id)} 旁白" placeholder="输入旁白文本，可保留停顿和语气标记">${escHtml(beat.tts_text || beat.spoken_text || '')}</textarea>
+        <textarea class="step6-tts-input" rows="1" data-slide-id="${escHtml(slide.slide_id)}" data-beat-id="${escHtml(beat.id)}" aria-label="第 ${slideIndex + 1} 页第 ${beatIndex + 1} 段旁白" placeholder="输入旁白文本，可保留停顿和语气标记">${escHtml(beat.tts_text || beat.spoken_text || '')}</textarea>
       `;
       const textarea = row.querySelector('textarea');
       textarea.addEventListener('input', (event) => {

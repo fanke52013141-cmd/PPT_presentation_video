@@ -91,6 +91,33 @@
     toast(`${message}${detail}`);
   }
 
+  function clearValidation(modal) {
+    modal?.querySelectorAll('[data-error-id]').forEach(field => window.clearFieldError(field));
+    modal?.querySelectorAll('.inline-validation-notice').forEach(notice => { notice.hidden = true; });
+  }
+
+  // Saving a model, a style, or a package can take multiple requests. Lock the
+  // whole editor, not only the clicked button: a sibling action could otherwise
+  // submit the same draft again, or replace its file input before upload.
+  function lockEditor(submit) {
+    const modal = submit.closest('.modal-overlay');
+    const form = modal.querySelector('.creation-config-management-body, .creation-config-style-body, .config-editor-scroll');
+    const actions = [...modal.querySelectorAll('button:enabled')].filter(button => !form.contains(button));
+    const label = submit.textContent;
+    const hadFocus = document.activeElement === submit;
+    modal.setAttribute('aria-busy', 'true');
+    form.inert = true;
+    actions.forEach(button => { button.disabled = true; });
+    submit.textContent = '保存中…';
+    return () => {
+      modal.removeAttribute('aria-busy');
+      form.inert = false;
+      actions.forEach(button => { button.disabled = false; });
+      if (submit.textContent === '保存中…') submit.textContent = label;
+      if (hadFocus && modal.getClientRects().length) submit.focus({ preventScroll: true });
+    };
+  }
+
   function connectionRevision(connection) {
     return connection && typeof connection.revision === 'object'
       ? connection.revision
@@ -393,7 +420,9 @@
     const select = element('creation-config-image-style-template');
     if (!target || !select) return;
     target.replaceChildren();
-    selectableStyleTemplates().forEach(item => {
+    const templates = selectableStyleTemplates();
+    const hasSelection = templates.some(item => item?.id === select.value);
+    templates.forEach(item => {
       if (!item?.id) return;
       const detail = state.styleTemplateDetails.get(String(item.id));
       const imageInfo = detail?.references?.images?.[0];
@@ -406,6 +435,8 @@
       card.classList.toggle('active', active);
       card.setAttribute('role', 'radio');
       card.setAttribute('aria-checked', String(active));
+      card.setAttribute('aria-label', item.name || '未命名风格');
+      card.tabIndex = (active || (!hasSelection && !target.childElementCount)) ? 0 : -1;
       card.title = item.summary || item.name || '图片风格';
       const copy = document.createElement('span');
       copy.className = 'creation-config-image-style-copy';
@@ -430,7 +461,7 @@
         preview.append(image);
         card.append(preview);
       } else {
-        preview.textContent = '加载预览中';
+        preview.textContent = detail ? '暂无参考图' : '预览暂不可用';
         card.append(preview);
       }
       copy.append(name);
@@ -476,6 +507,7 @@
   function createStyleForCreationConfig() {
     const modal = element('modal-creation-config-style');
     if (!modal) return;
+    clearValidation(modal);
     element('creation-config-style-name').value = '';
     element('creation-config-style-summary').value = '';
     element('creation-config-style-system-content').value = '';
@@ -519,13 +551,11 @@
     const systemContent = element('creation-config-style-system-content')?.value.trim() || '';
     const files = Array.from(element('creation-config-style-reference-files')?.files || []);
     if (!name) {
-      toast('请输入风格名称');
-      element('creation-config-style-name')?.focus();
+      window.showFieldError(element('creation-config-style-name'), '请输入风格名称');
       return;
     }
     if (!systemContent) {
-      toast('请输入图片风格提示词');
-      element('creation-config-style-system-content')?.focus();
+      window.showFieldError(element('creation-config-style-system-content'), '请输入图片风格提示词');
       return;
     }
     if (files.length > 3) {
@@ -533,7 +563,8 @@
       return;
     }
     const submit = element('btn-creation-config-style-submit');
-    if (submit) submit.disabled = true;
+    if (submit.disabled) return;
+    const unlock = lockEditor(submit);
     try {
       const form = new FormData();
       form.append('name', name);
@@ -560,7 +591,7 @@
     } catch (error) {
       requestError('新建风格失败', error);
     } finally {
-      if (submit) submit.disabled = false;
+      unlock();
     }
   }
 
@@ -865,6 +896,7 @@
   function resetCreationConfigEditor() {
     state.editingPackageId = null;
     state.editingVersion = null;
+    clearValidation(element('modal-creation-config-management'));
     const name = element('creation-config-package-name');
     state.editorLoadSequence += 1;
     if (name) { name.value = '新建配置包'; name.readOnly = false; }
@@ -877,7 +909,7 @@
     const submit = element('btn-create-creation-config');
     if (submit) submit.textContent = '创建配置包';
     const prepareSaveAs = element('btn-prepare-save-creation-config-as');
-    if (prepareSaveAs) prepareSaveAs.hidden = false;
+    if (prepareSaveAs) prepareSaveAs.hidden = true;
     const cancel = element('btn-cancel-creation-config-edit');
     if (cancel) { cancel.hidden = false; cancel.textContent = '放弃修改'; }
     const status = element('creation-config-editing-status');
@@ -1008,6 +1040,7 @@
   }
 
   function updateModelProviderPanels() {
+    clearValidation(element('modal-model-management'));
     const isTts = state.activeModelKind === 'tts';
     const isComfy = isTts && currentTtsProvider() === 'comfyui_tts';
     const isSeedAudio = isTts && currentTtsProvider() === 'volcengine_seed_audio';
@@ -1028,6 +1061,13 @@
       const active = tab.dataset.modelKind === kind;
       tab.classList.toggle('is-active', active);
       tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.tabIndex = active ? 0 : -1;
+      tab.id = 'model-kind-tab-' + tab.dataset.modelKind;
+      tab.setAttribute('aria-controls', 'model-library-list');
+      if (active) {
+        element('model-library-list')?.setAttribute('role', 'tabpanel');
+        element('model-library-list')?.setAttribute('aria-labelledby', tab.id);
+      }
     });
     const title = element('model-setup-title');
     const action = element('btn-save-model');
@@ -1117,11 +1157,11 @@
 
   // Switching creative accounts does not reload the page. Never reactivate
   // another account's in-memory settings, file inputs, credentials or lists.
-  function resetCreationConfigForAccount(accountId) {
-    if (!accountId || accountId === state.currentAccountId) return;
+  function resetCreationConfigForAccount(accountId, { force = false } = {}) {
+    if (!accountId || (!force && accountId === state.currentAccountId)) return;
     const previous = state.currentAccountId;
     state.currentAccountId = accountId;
-    if (!previous) return;
+    if (!force && !previous) return;
     state.accountRevision += 1;
     state.loading = false;
     state.packages = [];
@@ -1244,6 +1284,7 @@
       if (!current || !version || !objectValue(version.payload)) {
         throw new Error('未找到可编辑的创作配置');
       }
+      clearValidation(element('modal-creation-config-management'));
       state.editingPackageId = current.id;
       state.editingVersion = Number(version.version);
       renderPackages();
@@ -1290,7 +1331,7 @@
   async function createCreationConfig() {
     const name = element('creation-config-package-name')?.value.trim() || '';
     if (!name) {
-      toast('请输入创作配置包名称');
+      window.showFieldError(element('creation-config-package-name'), '请输入创作配置包名称');
       return;
     }
     let payload;
@@ -1302,7 +1343,8 @@
       return;
     }
     const submit = element('btn-create-creation-config');
-    if (submit) submit.disabled = true;
+    if (submit.disabled) return;
+    const unlock = lockEditor(submit);
     const revision = state.accountRevision;
     const savedPackageId = state.editingPackageId;
     try {
@@ -1326,7 +1368,7 @@
     } catch (error) {
       requestError(state.editingPackageId ? '保存当前配置失败' : '创建配置包失败', error);
     } finally {
-      if (submit) submit.disabled = false;
+      unlock();
     }
   }
 
@@ -1342,7 +1384,7 @@
   async function saveCreationConfigAs() {
     const name = element('creation-config-package-name')?.value.trim() || '';
     if (!name) {
-      toast('请输入当前配置包名称');
+      window.showFieldError(element('creation-config-package-name'), '请输入当前配置包名称');
       return;
     }
     let payload;
@@ -1354,7 +1396,8 @@
       return;
     }
     const saveAs = element('btn-prepare-save-creation-config-as');
-    if (saveAs) saveAs.disabled = true;
+    if (saveAs.disabled) return;
+    const unlock = lockEditor(saveAs);
     const revision = state.accountRevision;
     try {
       await window.API.post('/api/creation-configs', { name, payload });
@@ -1368,7 +1411,7 @@
     } catch (error) {
       requestError('另存为新配置失败', error);
     } finally {
-      if (saveAs) saveAs.disabled = false;
+      unlock();
     }
   }
 
@@ -1588,7 +1631,7 @@
     const isEditing = !!editingConnection && editingConnection.kind === kind;
     const name = element('model-form-name')?.value.trim() || '';
     if (!name) {
-      toast('请先填写显示名称');
+      window.showFieldError(element('model-form-name'), '请先填写显示名称');
       return;
     }
     let provider = isEditing
@@ -1605,8 +1648,12 @@
         apiKey = element('model-form-minimax-token')?.value.trim() || '';
         model = element('model-form-minimax-model')?.value.trim() || 'speech-2.8-hd';
         const voiceId = element('model-form-minimax-voice-id')?.value.trim() || '';
-        if ((!apiKey && !(isEditing && editingConnection?.revision?.credential_configured)) || !voiceId) {
-          window.showInlineNotice(isEditing ? 'MiniMax 需要保留已保存的 Token 或填写新的 Token，并填写音色 ID' : 'MiniMax 需要填写 API Token 和音色 ID');
+        if (!apiKey && !(isEditing && editingConnection?.revision?.credential_configured)) {
+          window.showFieldError(element('model-form-minimax-token'), '请填写 MiniMax API Token');
+          return;
+        }
+        if (!voiceId) {
+          window.showFieldError(element('model-form-minimax-voice-id'), '请填写 MiniMax 音色 ID');
           return;
         }
         publicConfig = {
@@ -1621,12 +1668,12 @@
         apiKey = element('model-form-seed-audio-key')?.value.trim() || '';
         model = 'seed-audio-1.0';
         if (!apiKey && !(isEditing && editingConnection?.revision?.credential_configured)) {
-          window.showInlineNotice('豆包音频生成 1.0 需要填写或保留已保存的 API Key');
+          window.showFieldError(element('model-form-seed-audio-key'), '请填写豆包音频 API Key');
           return;
         }
         const referenceAudio = element('model-form-seed-audio-reference')?.files?.[0];
         if (!referenceAudio && !publicConfig.clone_voice_id) {
-          window.showInlineNotice('豆包音频生成 1.0 需要先上传一条参考音频');
+          showFileError('model-form-seed-audio-reference', '请先上传参考音频');
           return;
         }
         publicConfig = {
@@ -1644,7 +1691,7 @@
         model = 'IndexTTS-2.5';
         const referenceAudio = element('model-form-comfyui-reference')?.files?.[0];
         if (!referenceAudio && !publicConfig.clone_voice_id) {
-          window.showInlineNotice('ComfyUI / IndexTTS 需要先上传一条参考音频');
+          showFileError('model-form-comfyui-reference', '请先上传参考音频');
           return;
         }
       }
@@ -1652,8 +1699,16 @@
       endpoint = element('model-form-endpoint')?.value.trim() || '';
       apiKey = element('model-form-api-key')?.value.trim() || '';
       model = element('model-form-model')?.value.trim() || '';
-      if (!endpoint || (!apiKey && !(isEditing && editingConnection?.revision?.credential_configured)) || !model) {
-        toast(isEditing ? '请填写接口地址和模型 ID；密钥已保存时可以留空不改' : '请填写接口地址、API 密钥和模型 ID');
+      if (!endpoint) {
+        window.showFieldError(element('model-form-endpoint'), '请填写接口地址');
+        return;
+      }
+      if (!apiKey && !(isEditing && editingConnection?.revision?.credential_configured)) {
+        window.showFieldError(element('model-form-api-key'), '请填写 API 密钥');
+        return;
+      }
+      if (!model) {
+        window.showFieldError(element('model-form-model'), '请填写模型 ID');
         return;
       }
       publicConfig = {
@@ -1688,7 +1743,7 @@
       }
     }
     const submit = element('btn-save-model');
-    if (submit) submit.disabled = true;
+    const unlock = lockEditor(submit);
     try {
       const revision = state.accountRevision;
       const credentialRef = apiKey ? await saveApiSecret(provider, `${name} API 密钥`, apiKey) : null;
@@ -1717,7 +1772,7 @@
       await refreshCreationConfigManagement();
       updateModelSetupForm();
     } finally {
-      if (submit) submit.disabled = false;
+      unlock();
     }
   }
 
@@ -1778,6 +1833,12 @@
     input.__homeFileStatus.title = files.map(file => file.name).join('\n');
   }
 
+  function showFileError(id, message) {
+    const input = element(id);
+    const button = input?.closest('label')?.querySelector('.home-file-input-row button');
+    window.showFieldError(button || input, message);
+  }
+
   function localizeHomeFileInput(id, text) {
     const input = element(id);
     if (!input || input.__homeFileStatus) return;
@@ -1798,7 +1859,10 @@
     input.tabIndex = -1;
     input.__homeFileStatus = status;
     button.addEventListener('click', () => input.click());
-    input.addEventListener('change', () => refreshHomeFileStatus(input));
+    input.addEventListener('change', () => {
+      refreshHomeFileStatus(input);
+      if (input.files?.length) window.clearFieldError(button);
+    });
     refreshHomeFileStatus(input);
   }
 
@@ -1885,21 +1949,36 @@
     element('btn-create-creation-config')?.addEventListener('click', createCreationConfig);
     element('btn-cancel-creation-config-edit')?.addEventListener('click', discardCreationConfigChanges);
     element('btn-prepare-save-creation-config-as')?.addEventListener('click', saveCreationConfigAs);
-    const configTabs = [...document.querySelectorAll('[data-creation-config-tab]')];
-    configTabs.forEach((button, index) => {
-      button.addEventListener('click', () => selectCreationConfigTab(button.dataset.creationConfigTab));
-      button.addEventListener('keydown', event => {
-        const next = {
-          ArrowRight: (index + 1) % configTabs.length,
-          ArrowLeft: (index + configTabs.length - 1) % configTabs.length,
-          Home: 0,
-          End: configTabs.length - 1,
-        }[event.key];
-        if (next === undefined) return;
-        event.preventDefault();
-        selectCreationConfigTab(configTabs[next].dataset.creationConfigTab);
-        configTabs[next].focus({ preventScroll: true });
+    function bindTabs(selector, activate) {
+      const tabs = [...document.querySelectorAll(selector)];
+      tabs.forEach((button, index) => {
+        button.addEventListener('click', () => activate(button));
+        button.addEventListener('keydown', event => {
+          const next = {
+            ArrowRight: (index + 1) % tabs.length,
+            ArrowLeft: (index + tabs.length - 1) % tabs.length,
+            Home: 0,
+            End: tabs.length - 1,
+          }[event.key];
+          if (next === undefined) return;
+          event.preventDefault();
+          activate(tabs[next]);
+          tabs[next].focus({ preventScroll: true });
+        });
       });
+    }
+    bindTabs('[data-creation-config-tab]', tab => selectCreationConfigTab(tab.dataset.creationConfigTab));
+    bindTabs('[data-model-kind]', tab => selectModelKind(tab.dataset.modelKind));
+    element('creation-config-image-style-cards')?.addEventListener('keydown', event => {
+      const options = [...event.currentTarget.querySelectorAll('[role="radio"]')];
+      const index = options.indexOf(event.target);
+      if (index < 0) return;
+      const next = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (!next) return;
+      event.preventDefault();
+      options[(index + options.length + next) % options.length].click();
+      event.currentTarget.querySelector('[aria-checked="true"]')
+        ?.closest('.creation-config-image-style-item')?.scrollIntoView({ block: 'nearest' });
     });
     document.querySelectorAll('[data-creation-config-output]').forEach(input => {
       input.addEventListener('click', event => {
@@ -1911,9 +1990,6 @@
     });
     selectCreationConfigTab('models');
     element('btn-creation-config-load-json')?.addEventListener('click', loadJsonIntoStructured);
-    document.querySelectorAll('[data-model-kind]').forEach(tab => {
-      tab.addEventListener('click', () => selectModelKind(tab.dataset.modelKind));
-    });
     element('model-form-protocol')?.addEventListener('change', applyOpenAiCompatiblePreset);
     element('model-form-tts-provider')?.addEventListener('change', updateModelProviderPanels);
     element('creation-config-image-style-template')?.addEventListener('change', () => {
@@ -1974,13 +2050,13 @@
       });
     });
     element('modal-creation-config-management')?.addEventListener('click', event => {
-      if (event.target?.id === 'modal-creation-config-management') closeCreationConfigManagement();
+      if (event.target?.id === 'modal-creation-config-management' && !event.target.hasAttribute('aria-busy')) closeCreationConfigManagement();
     });
     element('modal-creation-config-style')?.addEventListener('click', event => {
-      if (event.target?.id === 'modal-creation-config-style') closeCreationConfigStyleDialog();
+      if (event.target?.id === 'modal-creation-config-style' && !event.target.hasAttribute('aria-busy')) closeCreationConfigStyleDialog();
     });
     element('modal-model-management')?.addEventListener('click', event => {
-      if (event.target?.id === 'modal-model-management') closeModelManagement();
+      if (event.target?.id === 'modal-model-management' && !event.target.hasAttribute('aria-busy')) closeModelManagement();
     });
     resetCreationConfigEditor();
   }

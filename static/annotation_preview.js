@@ -312,6 +312,7 @@ async function showAnnotationSyncPreview(refreshDialog = null, includeDrafts = f
             <div class="annotation-video-screen"><div id="annotation-player-root"></div></div>
           </section>
           <aside class="annotation-video-inspector" aria-label="标注修正">
+            <p id="annotation-video-empty" class="annotation-video-hint" role="status" hidden></p>
             <section class="annotation-video-section"><h3>当前标注</h3>
               <label for="annotation-video-item">要校准的批注</label><select id="annotation-video-item"></select>
               <button type="button" id="annotation-video-jump" class="secondary">跳到起笔前</button>
@@ -366,7 +367,11 @@ async function showAnnotationSyncPreview(refreshDialog = null, includeDrafts = f
       try {
         const exported = await API.post(`${base}/export-preview`, {expected_revision: result.revision, subtitle_style: subtitleSettings.subtitle_style}, {timeoutMs: 660000});
         const link = document.createElement('a'); link.href = exported.url; link.download = `${slideId}_annotation_preview.mp4`; link.click();
-      } catch (error) { showToast(`预览导出失败：${annotationPrepareError(error)}`); }
+      } catch (error) {
+        if (ANNOTATION_PREVIEW.prepared === prepared && dialog.open) {
+          dialog.querySelector('#annotation-video-change').textContent = `预览导出失败：${annotationPrepareError(error)}`;
+        }
+      }
       finally {
         if (ANNOTATION_PREVIEW.prepared === prepared && !ANNOTATION_PREVIEW.request) {
           button.disabled = !annotationPreviewSnapshotCurrent(prepared);
@@ -404,6 +409,15 @@ async function showAnnotationSyncPreview(refreshDialog = null, includeDrafts = f
       option.textContent = annotationPreviewItemLabel(item, index); return [option];
     }));
     select.value = [...select.options].some(option => option.value === activeId) ? activeId : (select.options[0]?.value || '');
+    const empty = dialog.querySelector('#annotation-video-empty');
+    empty.hidden = Boolean(select.options.length);
+    empty.textContent = skipped ? '此页没有已确认的批注。点击“核对草稿”可查看和校准草稿。'
+      : '本次预览没有可校准的批注，请回到画面添加。';
+    select.disabled = !select.options.length;
+    dialog.querySelectorAll('.annotation-video-inspector .annotation-video-section').forEach(section => {
+      section.hidden = !select.options.length;
+      section.querySelectorAll('button').forEach(button => { button.disabled = !select.options.length; });
+    });
     window.refreshPptSelectMenus?.();
     const validContext = () => dialog.open && prepared.projectId === ANNOTATIONS_WS.projectId
       && prepared.slideId === ANNOTATIONS_WS.page.slide_id && prepared.pageGeneration === ANNOTATIONS_WS.pageGeneration;
@@ -420,7 +434,10 @@ async function showAnnotationSyncPreview(refreshDialog = null, includeDrafts = f
       if (!validContext()) {showToast('页面已切换，请重新打开预览。'); return;}
       window.AnnotationPlayer.pause();
       const audioTime = annotationVideoAudioTime(window.AnnotationPlayer.frame(), timeline.fps, result.audio_timeline, timeline.slide_duration_sec);
-      if (audioTime === null) {showToast('请定位到语音开始之后、结束之前。'); return;}
+      if (audioTime === null) {
+        dialog.querySelector('#annotation-video-change').textContent = '请定位到语音开始之后、结束之前。';
+        return;
+      }
       if (window.setAnnotationVideoStart?.(select.value, audioTime)) {
         dialog.querySelector('#annotation-video-change').textContent = ANNOTATION_PREVIEW_OLD;
         dialog.querySelector('#annotation-video-download').disabled = true;

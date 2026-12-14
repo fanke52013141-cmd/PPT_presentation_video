@@ -476,16 +476,19 @@ html body.workspace-open #workspace-main #step-panel-8
     min-width: 0;
     max-width: min(28vw, 240px) !important;
   }
-  html body.workspace-open:has(#page-workspace .step-item.active:not([data-step="10"])) #page-workspace .sidebar {
-    width: 192px !important;
-    min-width: 192px !important;
-    flex-basis: 192px !important;
-    padding-inline: 10px !important;
-  }
   html body.workspace-open:has(#page-workspace .step-item.active:not([data-step="10"])) #page-workspace .step-state-legend {
     gap: 4px !important;
   }
   html body.workspace-open #page-workspace #workspace-main #step-panel-3 .step3-image-card {
     padding: 12px !important;
+  }
+}
+
+@media (min-width: 621px) and (max-width: 991px) {
+  html body.workspace-open:has(#page-workspace .step-item.active:not([data-step="10"])) #page-workspace .sidebar {
+    width: 192px !important;
+    min-width: 192px !important;
+    flex-basis: 192px !important;
+    padding-inline: 10px !important;
   }
 }

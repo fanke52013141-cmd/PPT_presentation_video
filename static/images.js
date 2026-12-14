@@ -455,12 +455,12 @@ function renderStep3Grid() {
           <span class="step3-card-status ${statusClass} ui-task-state" role="status" aria-live="polite" aria-busy="${statusBusy}" data-task-state="${statusBusy ? isQueued || isUploadQueued ? 'queued' : 'running' : statusDone ? 'done' : 'pending'}"${statusTitle ? ` title="${escHtml(statusTitle)}"` : ''}>${statusLabel}</span>
         </div>
         <div class="step3-card-actions">
-          ${img.exists ? `<button type="button" class="danger step3-card-action step3-delete-action" data-slide-id="${escHtml(img.slide_id)}" ${isBusy ? 'disabled' : ''}>删除</button>` : ''}
+          ${img.exists ? `<button type="button" class="danger step3-card-action step3-delete-action" aria-label="删除第 ${idx + 1} 页图片" data-slide-id="${escHtml(img.slide_id)}" ${isBusy ? 'disabled' : ''}>删除</button>` : ''}
           <label class="btn secondary step3-card-action step3-upload-action ${isBusy ? 'is-disabled' : ''}" aria-disabled="${isBusy}">
             ${isUploading ? '上传中' : '上传'}
-            <input class="step3-upload-input" data-slide-id="${escHtml(img.slide_id)}" type="file" accept="image/*" ${isBusy ? 'disabled' : ''} style="display: none;">
+            <input class="step3-upload-input" aria-label="上传第 ${idx + 1} 页图片" data-slide-id="${escHtml(img.slide_id)}" type="file" accept="image/*" ${isBusy ? 'disabled' : ''} style="display: none;">
           </label>
-          <button class="success step3-card-action step3-ai-action" data-slide-id="${escHtml(img.slide_id)}" ${isBusy ? 'disabled' : ''}>
+          <button class="success step3-card-action step3-ai-action" aria-label="AI 生成第 ${idx + 1} 页图片" data-slide-id="${escHtml(img.slide_id)}" ${isBusy ? 'disabled' : ''}>
             ${isGenerating ? '生成中' : 'AI生成'}
           </button>
         </div>
@@ -474,8 +474,8 @@ function renderStep3Grid() {
         ${previewHtml}
       </div>
       ${img.exists || img.has_history ? `<div class="step3-file-actions">
-        <button type="button" class="secondary step3-history-action" ${isBusy ? 'disabled' : ''}>原图与历史</button>
-        ${canReview ? `<button type="button" class="secondary step3-review-action" ${isBusy ? 'disabled' : ''}>核对沿用</button>` : ''}
+        <button type="button" class="secondary step3-history-action" aria-label="第 ${idx + 1} 页原图与历史" ${isBusy ? 'disabled' : ''}>原图与历史</button>
+        ${canReview ? `<button type="button" class="secondary step3-review-action" aria-label="核对沿用第 ${idx + 1} 页图片" ${isBusy ? 'disabled' : ''}>核对沿用</button>` : ''}
       </div>` : ''}
     `;
     if (previous?.dataset.previewKey === previewKey) {
@@ -1022,7 +1022,10 @@ function createStep3Review(title, caption, action) {
   dialog.className = 'step3-review';
   dialog.setAttribute('aria-labelledby', 'step3-review-title');
   dialog.innerHTML = `
-    <header><h3 id="step3-review-title"></h3><p></p></header>
+    <header>
+      <div><h3 id="step3-review-title"></h3><p></p></div>
+      <button type="button" class="icon-button" data-review-close aria-label="关闭">×</button>
+    </header>
     <div class="step3-review-body"></div>
     <footer>
       <div class="step3-review-note" role="status" aria-live="polite"></div>
@@ -1033,6 +1036,7 @@ function createStep3Review(title, caption, action) {
   dialog.querySelector('p').textContent = caption;
   const submit = dialog.querySelector('[data-confirm]');
   if (submit) submit.textContent = action;
+  dialog.querySelector('[data-review-close]').onclick = () => dialog.close();
   dialog.querySelector('[data-dismiss]').onclick = () => dialog.close();
   const result = new Promise(resolve => dialog.addEventListener('close', () => {
     dialog.remove();

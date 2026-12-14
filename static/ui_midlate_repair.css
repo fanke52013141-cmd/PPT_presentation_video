@@ -150,6 +150,62 @@ html body.workspace-open #workspace-main #step-panel-6 #step6-async-feedback.ste
 }
 
 /* Digital human: the setup is optional and the preview describes real crop. */
+/* Keep native upload inputs keyboard-operable while retaining their visible labels. */
+html body.workspace-open #workspace-main #step-panel-9 :is(.dh-file-button, .dh-upload-btn) {
+  position: relative;
+}
+html body.workspace-open #workspace-main #step-panel-9 :is(.dh-file-button, .dh-upload-btn) input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+html body.workspace-open #workspace-main #step-panel-9 :is(.dh-file-button, .dh-upload-btn):has(input:focus-visible),
+html body.workspace-open #workspace-main #step-panel-9 .dh-slider-row input[type="range"]:focus-visible {
+  outline: 2px solid var(--sb-primary);
+  outline-offset: 2px;
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-slider-row input[type="range"] {
+  height: 24px;
+  background-size: 100% 6px !important;
+  background-repeat: no-repeat !important;
+  background-position: center !important;
+  cursor: pointer;
+}
+html body.workspace-open #workspace-main #step-panel-9 #dh-config-error:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  font: 500 13px/19px var(--sb-font-body);
+  color: var(--sb-danger, #b42318);
+  background: var(--sb-surface-low);
+  border-radius: var(--sb-radius-control);
+}
+html body.workspace-open #workspace-main #step-panel-9 :is(.dh-slide-chip, .dh-service-status) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+html body.workspace-open #workspace-main #step-panel-9 .dh-slide-status-note.dh-video-ready {
+  color: var(--sb-success, #1a7f37) !important;
+}
+html body.workspace-open #workspace-main #step-panel-8 .step8-section-heading .midlate-context-status {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+  html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel .dh-slider-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel :is(.dh-panel-header, .dh-panel-title, .dh-lock-row) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
 html body.workspace-open #workspace-main #step-panel-9 #digital-human-panel {
   isolation: isolate;
 }

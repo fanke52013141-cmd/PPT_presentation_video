@@ -174,7 +174,21 @@ const CourseTree = (() => {
       console.error('CourseTree load error:', e);
       const container = document.getElementById('project-list');
       if (container) {
-        container.innerHTML = '<div style="padding:2rem;color:#A63D3D;">课程树加载失败，请刷新重试。</div>';
+        const panel = document.createElement('div');
+        panel.className = 'home-library-load-error';
+        panel.setAttribute('role', 'status');
+        panel.textContent = '课程与视频加载失败。';
+        const retry = document.createElement('button');
+        retry.className = 'secondary';
+        retry.type = 'button';
+        retry.textContent = '重新加载';
+        retry.addEventListener('click', () => {
+          retry.disabled = true;
+          retry.textContent = '加载中…';
+          load();
+        });
+        panel.append(retry);
+        container.replaceChildren(panel);
       }
     }
   }
@@ -387,12 +401,15 @@ const CourseTree = (() => {
     input.id = 'home-library-search-input';
     input.className = 'home-library-search-input stitch-search-input w-full h-9 pl-9 pr-4 rounded-lg bg-surface-card border border-line-border';
     input.type = 'search';
-    input.placeholder = '搜索视频名称或标签';
+    input.placeholder = '搜索视频、课程或章节';
     input.autocomplete = 'off';
     input.value = librarySearchQuery;
     input.disabled = bulk.busy;
     input.setAttribute('aria-describedby', 'home-library-search-help');
-    input.addEventListener('input', (event) => {
+    const updateSearch = event => {
+      // A render replaces the input. Wait for a Chinese IME to commit the
+      // whole phrase before replacing its composition target.
+      if (event.isComposing || !input.isConnected || input.value === librarySearchQuery) return;
       const nextInput = event.currentTarget;
       const selectionStart = nextInput.selectionStart;
       const selectionEnd = nextInput.selectionEnd;
@@ -408,7 +425,9 @@ const CourseTree = (() => {
           replacement.setSelectionRange(selectionStart, selectionEnd);
         }
       }
-    });
+    };
+    input.addEventListener('input', updateSearch);
+    input.addEventListener('compositionend', updateSearch);
 
     const help = document.createElement('span');
     help.id = 'home-library-search-help';
@@ -1843,6 +1862,7 @@ window.loadProjects = function loadProjectsViaCourseTree() {
 function openEditProjectModal(project) {
   const modal = document.getElementById('modal-edit-project');
   if (!modal) { showToast('修改弹窗未就绪'); return; }
+  window.clearFieldError(document.getElementById('edit-project-name'));
   document.getElementById('edit-project-id').value = project.id;
   document.getElementById('edit-project-name').value = project.name || '';
   document.getElementById('edit-project-desc').value = project.description || '';
@@ -1885,26 +1905,32 @@ async function saveEditProject() {
     notice.setAttribute('role', 'status');
     submit.parentElement.before(notice);
   }
+  notice.textContent = '';
   if (!name) {
-    notice.textContent = '请填写项目名称。';
-    document.getElementById('edit-project-name').focus();
+    window.showFieldError(document.getElementById('edit-project-name'), '请填写项目名称。');
     return;
   }
   const original = submit.textContent;
-  notice.textContent = '';
-  submit.disabled = true;
+  const controls = [...modal.querySelectorAll('button:enabled, input:enabled, textarea:enabled, select:enabled')];
+  const restoreControls = () => {
+    controls.forEach(control => { control.disabled = false; });
+    window.refreshPptSelectMenus?.();
+    submit.textContent = original;
+  };
+  controls.forEach(control => { control.disabled = true; });
+  window.refreshPptSelectMenus?.();
   submit.textContent = '保存中…';
   try {
     const result = await API.put(`/api/projects/${id}`, { name, description, ai_mode: aiMode });
     if (!result?.success) throw new Error('项目修改未保存');
-    modal.style.display = 'none';
-    await CourseTree.load();
   } catch (error) {
     notice.textContent = `保存失败：${error?.message || '请重试'}`;
+    return;
   } finally {
-    submit.disabled = false;
-    submit.textContent = original;
+    restoreControls();
   }
+  modal.style.display = 'none';
+  await CourseTree.load();
 }
 
 window.openEditProjectModal = openEditProjectModal;

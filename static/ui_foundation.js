@@ -261,9 +261,14 @@ function initModalAccessibility() {
     && !node.closest('[inert], [hidden], [aria-hidden="true"]')
     && node.getClientRects().length && getComputedStyle(node).visibility === 'visible';
   const controls = modal => [...modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')]
-    .filter(node => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length && !node.closest('[inert]'));
-  const closeControl = modal => modal.querySelector('#btn-confirm-no') || [...modal.querySelectorAll('button')]
-    .find(button => !button.disabled && (/^(取消|关闭|返回)$/.test(button.textContent.trim()) || /(?:close|cancel)/.test(button.id)));
+    .filter(node => node.tabIndex >= 0 && canRestore(node));
+  function closeControl(modal) {
+    const buttons = [...modal.querySelectorAll('button')].filter(button =>
+      button.closest('.modal-overlay') === modal && canRestore(button));
+    return buttons.find(button => button.matches('#btn-confirm-no, [data-modal-close]'))
+      || buttons.find(button => /^(取消|关闭|返回)$/.test(button.textContent.trim()))
+      || buttons.find(button => /(?:^|[-_])close(?:$|[-_])/.test(button.id));
+  }
   function sync() {
     // Release the old background before measuring a newly opened sibling.
     // Chromium may otherwise lay out its textarea as inert and keep rejecting

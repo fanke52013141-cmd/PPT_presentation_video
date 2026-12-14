@@ -97,8 +97,11 @@ async function openStep3PromptSettingsModal() {
   const inputPreview = document.getElementById('step3-image-input-preview');
   const fullPreview = document.getElementById('step3-image-full-prompt');
   const protectedPreview = document.getElementById('step3-image-protected-rules');
-  modal.style.display = 'flex';
-  systemInput.value = '加载中...';
+  const session = beginEarlyDialog(modal, '.config-editor-scroll',
+    '#btn-step3-prompt-save, #btn-step3-prompt-reset', openStep3PromptSettingsModal);
+  modal.querySelectorAll('details').forEach(section => { section.open = false; });
+  clearFieldError(systemInput);
+  systemInput.value = '';
   inputPreview.value = '';
   fullPreview.value = '';
   if (protectedPreview) protectedPreview.value = '';
@@ -107,11 +110,14 @@ async function openStep3PromptSettingsModal() {
       API.get(`/api/projects/${state.currentProject.id}/steps/3/prompt-settings`),
       refreshStep3Prompts(),
     ]);
-    state.step3PromptSettings = result.prompts || {};
+    if (!session.current()) return;
+    if (!result.prompts) return session.failed();
+    state.step3PromptSettings = result.prompts;
     systemInput.value = state.step3PromptSettings.system_content || '';
     updateStep3PromptFullPreview();
+    session.ready();
   } catch (error) {
-    modal.style.display = 'none';
+    session.failed();
   }
 }
 
@@ -123,27 +129,32 @@ function closeStep3PromptSettingsModal() {
 function resetStep3PromptSettings() {
   const input = document.getElementById('step3-image-system-prompt');
   if (!input) return;
+  clearFieldError(input);
   input.value = state.step3PromptSettings?.default_system_content || '';
   updateStep3PromptFullPreview();
   showToast('已恢复默认内容，保存后生效');
 }
 
 async function saveStep3PromptSettings() {
-  const systemContent = document.getElementById('step3-image-system-prompt')?.value.trim() || '';
-  if (!systemContent) return showToast('图片生成 System Content 不能为空');
-  const button = document.getElementById('btn-step3-prompt-save');
-  button.disabled = true;
+  const session = editableEarlyDialog(document.getElementById('modal-step3-prompt-settings'));
+  if (!session) return;
+  const input = document.getElementById('step3-image-system-prompt');
+  const systemContent = input.value.trim();
+  if (!systemContent) return showFieldError(input, '请填写图片生成提示词。');
+  session.busy(true);
   try {
     const result = await API.put(
       `/api/projects/${state.currentProject.id}/steps/3/prompt-settings`,
       { prompts: { system_content: systemContent } },
     );
+    if (!session.current()) return;
     state.step3PromptSettings = result.prompts || {};
     await refreshStep3Prompts({ updateOpenEditor: true });
+    if (!session.current()) return;
     closeStep3PromptSettingsModal();
     showToast('图片生成 Prompt 已保存');
   } finally {
-    button.disabled = false;
+    session.busy(false);
   }
 }
 

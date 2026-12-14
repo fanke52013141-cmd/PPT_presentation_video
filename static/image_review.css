@@ -25,8 +25,15 @@ html body dialog.step3-review .step3-review-decisions {
   padding: 16px 22px;
   background: #fff;
 }
-html body dialog.step3-review > header { border-bottom: 1px solid #ecebe6; }
-html body dialog.step3-review h3 { margin: 0; font: inherit; font-size: 18px; font-weight: 700; }
+html body dialog.step3-review > header {
+  display: flex; align-items: start; justify-content: space-between; gap: 12px;
+  border-bottom: 1px solid #ecebe6;
+}
+html body dialog.step3-review > header [data-review-close] {
+  position: static; flex: 0 0 36px; width: 36px; padding: 0; font-size: 20px;
+}
+html body dialog.step3-review > footer button { height: 32px; min-width: 76px; }
+html body dialog.step3-review h3 { margin: 0; font: inherit; font-size: 20px; font-weight: 700; }
 html body dialog.step3-review p { margin: 5px 0 0; color: #666459; font-size: 13px; }
 html body dialog.step3-review > footer,
 html body dialog.step3-review .step3-review-decisions {
@@ -112,5 +119,11 @@ html body.workspace-open #page-workspace #workspace-main #step-panel-3 .step3-fi
   }
   html body dialog.step3-review .step3-review-target { grid-row: 2; grid-column: 1; justify-content: start; }
   html body dialog.step3-review .step3-review-target img { display: none; }
-  html body dialog.step3-review .step3-review-row select { grid-row: 2; grid-column: 2; }
+  html body dialog.step3-review .step3-review-row > :is(select, .ppt-select-menu) { grid-row: 2; grid-column: 2; }
+  html body dialog.step3-review > header,
+  html body dialog.step3-review > footer { padding: 12px 16px; }
+  html body dialog.step3-review .step3-review-note:not(:empty) { flex-basis: 100%; }
+  html body dialog.step3-review > footer { justify-content: end; }
+  html body dialog.step3-review .step3-review-note:empty { display: none; }
+  html body dialog.step3-review .step3-review-decisions { max-height: 18dvh; overflow: auto; }
 }

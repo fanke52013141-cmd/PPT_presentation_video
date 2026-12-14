@@ -17,8 +17,9 @@
     dialog.innerHTML = '<div class="modal-content model-test-panel" role="dialog" aria-modal="true" aria-labelledby="model-test-title">'
       + '<div class="modal-header-row"><h3 id="model-test-title">模型返回测试</h3>'
       + '<button id="model-test-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button></div>'
+      + '<div class="model-test-body"><p class="model-test-name"></p>'
       + '<p class="model-test-input"></p><div class="model-test-output" aria-live="polite"></div>'
-      + '<p class="config-editor-note">每次测试都会重新请求模型。结果反映本次请求的状态。</p></div>';
+      + '<p class="config-editor-note">测试会调用已配置的模型。查看本次结果不会重复请求。</p></div></div>';
     const close = () => {
       dialog.querySelector('audio')?.pause();
       dialog.style.display = 'none';
@@ -33,7 +34,8 @@
     const key = keyFor(connection);
     if (activeKey !== key) return;
     ensureDialog();
-    dialog.querySelector('#model-test-title').textContent = `模型返回测试 · ${connection.name}`;
+    dialog.querySelector('.model-test-name').textContent = '测试模型：' + connection.name;
+    dialog.querySelector('.model-test-body').scrollTop = 0;
     dialog.querySelector('.model-test-input').textContent = `测试输入：${inputs[connection.kind]}`;
     const output = dialog.querySelector('.model-test-output');
     output.replaceChildren();

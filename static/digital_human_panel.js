@@ -83,6 +83,10 @@
     dhState = initialState();
     dhConfigReadSequence++;
     dhConfigWriteRevision++;
+    setConfigReadFailure(false);
+    const status = document.getElementById("dh-generate-status");
+    if (status) { status.hidden = true; status.textContent = ""; }
+    renderPageTaskState(status?.parentElement, 'digital-human-submit', null, '');
     const generate = document.getElementById("dh-btn-generate-all");
     if (generate) generate.disabled = false;
     syncAudioExportState();
@@ -96,6 +100,20 @@
   }
 
   // ---------------- 加载与保存配置 ----------------
+
+  function setConfigReadFailure(failed) {
+    const warning = document.getElementById("dh-config-error");
+    const enabled = document.getElementById("dh-enabled");
+    if (warning) warning.hidden = !failed;
+    if (enabled) enabled.disabled = failed;
+    if (failed) {
+      ++dhHealthSequence;
+      const service = document.getElementById("dh-service-status");
+      if (service) setUiTaskState(service, "error", "未能读取配置");
+      const panel = document.getElementById("dh-panel-body");
+      if (panel) panel.style.display = "none";
+    }
+  }
 
   async function loadConfig() {
     const context = projectContext();
@@ -112,6 +130,7 @@
       if (!ownsCurrentConfig()) return;
       var res = await API.get(context.api + "/config", { silent: true });
       if (!ownsCurrentConfig()) return;
+      setConfigReadFailure(false);
       if (res && res.config) {
         dhState.config = res.config;
         if (!dhState.config.circle) dhState.config.circle = { cx: 0.85, cy: 0.76, r: 0.12 };
@@ -144,6 +163,8 @@
         window.__dhMarkEnabled(!!dhState.config.enabled);
       }
     } catch (e) {
+      if (!ownsCurrentConfig()) return;
+      setConfigReadFailure(true);
       console.error("[DH] loadConfig failed:", e);
     }
   }
@@ -157,6 +178,7 @@
     document.querySelectorAll("[data-dh-shape]").forEach(function (btn) {
       var active = btn.getAttribute("data-dh-shape") === (dhState.config.shape || "circle");
       btn.classList.toggle("dh-shape-active", active);
+      btn.setAttribute("aria-pressed", String(active));
     });
     // 模式选项卡
     updateModeTabs();
@@ -206,6 +228,8 @@
     var panelUpload = document.getElementById("dh-mode-panel-upload");
     if (tabComfyui) tabComfyui.classList.toggle("dh-tab-active", mode !== "upload");
     if (tabUpload) tabUpload.classList.toggle("dh-tab-active", mode === "upload");
+    tabComfyui?.setAttribute("aria-pressed", String(mode !== "upload"));
+    tabUpload?.setAttribute("aria-pressed", String(mode === "upload"));
     if (panelComfyui) panelComfyui.style.display = mode !== "upload" ? "" : "none";
     if (panelUpload) panelUpload.style.display = mode === "upload" ? "" : "none";
   }
@@ -664,6 +688,7 @@
     if (btn) {
       btn.textContent = fixed ? "解除固定" : "固定当前布局";
       btn.classList.toggle("dh-locked", !!fixed);
+      btn.setAttribute("aria-pressed", String(!!fixed));
     }
     if (status) {
       status.textContent = fixed ? "已固定（点保存设置应用）" : "未固定";
@@ -729,7 +754,20 @@
 
   // ---------------- 实拍对口型生成 ----------------
 
+  function updateGenerateButton() {
+    const button = document.getElementById("dh-btn-generate-all");
+    if (!button) return;
+    const running = ["submitting", "queued", "processing", "waiting_external",
+      "publishing", "submission_unknown"].includes(dhState.config.slides?.full?.status);
+    const reason = running ? "已有讲师视频任务，请等待结果。"
+      : !dhState.config.avatar_id ? "请先上传真人实拍底片。"
+      : !dhState.audioReadyCount ? "请先完成第 5 步的旁白音频。" : "";
+    button.disabled = !!reason || !!dhState.submitting;
+    button.title = reason;
+  }
+
   function updateAudioStatus() {
+    updateGenerateButton();
     var el = document.getElementById("dh-slide-status");
     if (!el) return;
     var ready = dhState.audioReadyCount || 0;
@@ -749,25 +787,39 @@
       submitting: "正在提交", submission_unknown: "正在确认原任务", publishing: "正在保存结果",
       done: "完成", failed: "失败", awaiting_retry: "未找到原任务，可重试",
       submission_rejected: "提交被拒绝，请检查后重试",
+      stale_source: "素材或旁白已变化，请重新生成", stale_audio: "旁白已变化，请重新生成",
+      missing: "视频文件已缺失，请重新生成",
+      unavailable: "任务不可用，请检查对口型服务",
+      interrupted: "任务已中断，请重新生成", cancelled: "已停止，可重新生成",
     };
 
     // 优先显示整段数字人生成状态
     var fullItem = slides["full"];
     if (fullItem && fullItem.status) {
       var fst = fullItem.status;
-      const failed = ["failed", "awaiting_retry", "submission_rejected"].includes(fst);
+      if (fst === "done" && fullItem.video_stale) fst = "stale_source";
+      else if (fst === "done" && fullItem.video_exists === false) fst = "missing";
+      const failed = ["failed", "awaiting_retry", "submission_rejected", "unavailable",
+        "stale_source", "stale_audio", "missing", "interrupted", "cancelled"].includes(fst) || !labels[fst];
       var fcls = fst === "done" ? "dh-done" : failed ? "dh-failed" : "dh-busy";
+      const label = labels[fst] || "无法确认任务状态，请重新打开本页";
       var chips = '<span class="dh-slide-status-note">整段数字人视频</span>';
       chips += '<div style="margin-top:0.3rem;"><span class="dh-slide-chip ' + fcls + '">' +
-               escHtml(labels[fst] || fst) + '</span></div>';
+               escHtml(label) + '</span></div>';
       if (fst === "done" && fullItem.video_exists) {
-        chips += '<div style="margin-top:0.3rem;"><span class="dh-slide-status-note" style="color:#4CAF50;">整段视频已生成，可在预览中查看</span></div>';
+        chips += '<div style="margin-top:0.3rem;"><span class="dh-slide-status-note dh-video-ready">整段视频已生成，可在预览中查看</span></div>';
       }
       el.innerHTML = chips;
       renderPageTaskState(document.getElementById('dh-generate-status')?.parentElement, 'digital-human-submit', null, '');
-      renderPageTaskState(el, 'digital-human', fst === 'done' ? 'done' : failed ? 'error' : fst === 'queued' ? 'queued' : 'running', fst === 'done' ? '数字人视频已生成' : failed ? (labels[fst] || '数字人生成失败') : fst === 'queued' ? '数字人任务排队中' : '数字人视频生成中', 'video');
+      if (!failed && fst !== 'done') {
+        renderPageTaskState(el, 'digital-human', fst === 'queued' ? 'queued' : 'running',
+          fst === 'queued' ? '数字人任务排队中' : '数字人视频 · ' + label, 'video');
+      } else {
+        el.setAttribute('aria-busy', 'false');
+        el.classList.remove('is-page-task-loading');
+      }
       var chip = el.querySelector('.dh-slide-chip');
-      setUiTaskState(chip, fst === 'done' ? 'done' : failed ? 'error' : fst === 'queued' ? 'queued' : 'running', labels[fst] || fst);
+      setUiTaskState(chip, fst === 'done' ? 'done' : failed ? 'error' : fst === 'queued' ? 'queued' : 'running', label);
       return;
     }
 
@@ -834,6 +886,7 @@
           if (!dhState.config.slides) dhState.config.slides = {};
           if (!dhState.config.slides[slideId]) dhState.config.slides[slideId] = {};
           dhState.config.slides[slideId].video_exists = true;
+          dhState.config.slides[slideId].video_stale = false;
           updateAudioStatus();
           loadPreview();
           if (!silent) showToast(label + " 数字人已生成");
@@ -883,6 +936,7 @@
     }
 
     var btn = document.getElementById("dh-btn-generate-all");
+    dhState.submitting = true;
     if (btn) btn.disabled = true;
 
     const statusEl = document.getElementById("dh-generate-status");
@@ -931,7 +985,12 @@
       showToast("生成失败：" + ((e && (e.detail || e.message)) || "未知错误"));
       updateAudioStatus();
     } finally {
-      if (btn && context.owns()) btn.disabled = false;
+      if (context.owns()) {
+        dhState.submitting = false;
+        updateGenerateButton();
+        renderPageTaskState(statusEl?.parentElement, 'digital-human-submit', null, '');
+        if (statusEl) statusEl.hidden = statusEl.dataset.taskState !== 'error';
+      }
     }
   }
 
@@ -962,6 +1021,14 @@
     var btnSave = document.getElementById("dh-btn-save");
     var btnLock = document.getElementById("dh-btn-lock");
 
+    document.getElementById("dh-config-retry")?.addEventListener("click", async function () {
+      this.disabled = true;
+      this.textContent = "读取中…";
+      await loadConfig();
+      this.disabled = false;
+      this.textContent = "重试读取";
+      if (document.getElementById("dh-config-error")?.hidden) enabledEl?.focus();
+    });
     if (enabledEl) {
       enabledEl.addEventListener("change", function () {
         var body = document.getElementById("dh-panel-body");

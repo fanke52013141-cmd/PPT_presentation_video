@@ -433,7 +433,9 @@
       <div class="ai-mask-param-row">
         <label for="ai-mask-param-${def.key}">${def.label}</label>
         ${inputHtml(def, value).replace('class="ai-mask-setting-input"', `id="ai-mask-param-${def.key}" class="ai-mask-setting-input"`)}
-        <span class="ai-mask-help" data-help="${escapeAttr(rangeLine)}">?</span>
+        <button class="ai-mask-help" type="button" aria-label="查看${def.label}说明" aria-expanded="false"
+          aria-controls="ai-mask-help-${def.key}" data-help="${escapeAttr(rangeLine)}">?</button>
+        <p id="ai-mask-help-${def.key}" class="ai-mask-param-hint" hidden>${escapeAttr(rangeLine)}</p>
       </div>
     `;
   }
@@ -455,22 +457,22 @@
         <div class="ai-mask-modal-scroll">
           <p class="config-editor-note">支持 Top-down VLM 语义定位 + ComfyUI 原生 SAM 3.1 / SAM 2 / 纯 CPU 像素证据吸附自动级联。</p>
           <div id="ai-mask-engine-banner" class="ai-mask-engine-banner"></div>
-          <div class="ai-mask-section-title"><h4 style="margin:0">引擎与 Mask 参数</h4><span class="config-editor-note" style="margin:0">悬停问号查看说明</span></div>
+          <div class="ai-mask-section-title"><h4 style="margin:0">引擎与 Mask 参数</h4><span class="config-editor-note" style="margin:0">点击问号查看说明</span></div>
           <div id="ai-mask-settings-grid" class="ai-mask-compact-grid"></div>
           <div class="config-editor-note" style="margin-top:.75rem">最终手动抠图固定使用“Mask 边界连通近白色剔除”，保留被内容包围的内部白色，并执行抗锯齿白边去污染。以上白底参数用于自动元素检测。</div>
           <div class="ai-mask-prompt-block">
             <h4>匹配规则提示词</h4>
             <p class="config-editor-note">这里控制“画面元素如何匹配到语块和演讲稿”。可以改方法论；不需要调大模型参数。</p>
-            <textarea id="ai-mask-methodology" rows="10" spellcheck="false"></textarea>
+            <textarea aria-label="匹配规则提示词" id="ai-mask-methodology" rows="10" spellcheck="false"></textarea>
           </div>
           <details class="ai-mask-prompt-block">
             <summary style="font-weight:800;cursor:pointer">高级：输出 JSON 结构</summary>
             <p class="config-editor-note">默认不要修改。只有后端解析结构同步调整时才需要改。</p>
-            <textarea id="ai-mask-output-structure" rows="8" spellcheck="false"></textarea>
+            <textarea aria-label="输出 JSON 结构" id="ai-mask-output-structure" rows="8" spellcheck="false"></textarea>
           </details>
           <div class="ai-mask-prompt-block">
             <h4>完整提示词（可直接复制）</h4>
-            <textarea id="ai-mask-full-prompt" rows="16" readonly spellcheck="false"></textarea>
+            <textarea aria-label="完整提示词" id="ai-mask-full-prompt" rows="16" readonly spellcheck="false"></textarea>
           </div>
         </div>
         <div class="config-editor-actions">
@@ -481,6 +483,14 @@
     document.body.appendChild(modal);
     modal.querySelector('#btn-ai-mask-settings-cancel').addEventListener('click', () => modal.style.display = 'none');
     modal.querySelector('#btn-ai-mask-settings-save').addEventListener('click', saveSettings);
+    modal.querySelector('#ai-mask-settings-grid').addEventListener('click', event => {
+      const help = event.target.closest('.ai-mask-help');
+      if (!help) return;
+      const hint = document.getElementById(help.getAttribute('aria-controls'));
+      hint.hidden = !hint.hidden;
+      help.setAttribute('aria-expanded', String(!hint.hidden));
+      if (!hint.hidden) hint.scrollIntoView({ block: 'nearest' });
+    });
     modal.querySelector('#ai-mask-methodology').addEventListener('input', updateFullPromptPreview);
     modal.querySelector('#ai-mask-output-structure').addEventListener('input', updateFullPromptPreview);
     return modal;
@@ -502,12 +512,14 @@
 
   async function openSettings() {
     const modal = ensureModal();
-    modal.style.display = 'flex';
+    const session = beginEarlyDialog(modal, '.ai-mask-modal-scroll', '#btn-ai-mask-settings-save', openSettings);
     const grid = modal.querySelector('#ai-mask-settings-grid');
-    grid.innerHTML = '<div class="card">加载设置中...</div>';
+    modal.querySelector('details').open = false;
     try {
       const data = await apiGet('/api/settings/ai-mask');
-      const settings = data.settings || {};
+      if (!session.current()) return;
+      if (!data.settings || !data.prompts) return session.failed();
+      const settings = data.settings;
       const bannerEl = modal.querySelector('#ai-mask-engine-banner');
       if (bannerEl) {
         const info = formatBackendBanner(data.segmentation_backend);
@@ -519,8 +531,9 @@
       modal.querySelector('#ai-mask-output-structure').value = data.prompts?.output_structure || '';
       modal.querySelector('#ai-mask-full-prompt').value = data.prompts?.full_prompt || '';
       updateFullPromptPreview();
+      session.ready();
     } catch (e) {
-      grid.innerHTML = `<div class="card">加载失败：${escapeAttr(e.message)}</div>`;
+      session.failed();
     }
   }
 
@@ -544,16 +557,25 @@
   }
 
   async function saveSettings() {
-    const btn = document.getElementById('btn-ai-mask-settings-save');
-    btn.disabled = true;
+    const modal = ensureModal();
+    const session = editableEarlyDialog(modal);
+    if (!session) return;
+    const invalid = [...modal.querySelectorAll('input[type="number"]')].find(input => !input.value || !input.validity.valid);
+    if (invalid) {
+      showFieldError(invalid, `请输入 ${invalid.min} 至 ${invalid.max} 范围内的值（步长 ${invalid.step}）。`);
+      invalid.closest('.ai-mask-param-row')?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    session.busy(true);
     try {
       await apiPut('/api/settings/ai-mask', collect());
-      toast('✅ AI Mask 设置已保存');
-      document.getElementById(MODAL_ID).style.display = 'none';
+      if (!session.current()) return;
+      toast('AI Mask 设置已保存');
+      modal.style.display = 'none';
     } catch (e) {
-      toast(`❌ 保存失败：${e.message}`, 6000);
+      if (session.current()) toast(`保存失败：${e.message}`, 6000);
     } finally {
-      btn.disabled = false;
+      session.busy(false);
     }
   }
 

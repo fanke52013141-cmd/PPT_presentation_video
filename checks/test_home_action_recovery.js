@@ -80,9 +80,23 @@ async function main() {
     assert.ok(menuBox.height <= 320 && menuBox.y + menuBox.height < page.viewportSize().height);
     assert.ok(selectedBox.y >= menuBox.y && selectedBox.y + selectedBox.height <= menuBox.y + menuBox.height);
     assert.ok(await accountList.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth));
+    await press('Home');
+    assert.ok(await focused('.account-picker-option'));
+    await press('End');
+    assert.ok(await focused('.account-picker-option[aria-selected="true"]'));
+    const lastRow = await by('.account-picker-row:has([aria-selected="true"])').boundingBox();
+    assert.ok(lastRow.y + lastRow.height <= menuBox.y + menuBox.height);
     await press('Escape');
     assert.equal(await by('#account-picker-menu').isVisible(), false);
     assert.ok(await focused('#account-picker-trigger'));
+
+    await by('#btn-create-account').click();
+    await by('[data-account-submit]').click();
+    assert.ok(await focused('#account-create-name[aria-invalid="true"]'));
+    await press('Escape');
+    await by('#btn-edit-current-account').click();
+    assert.equal(await page.locator('#account-create-dialog .field-error, #account-create-dialog .inline-validation-notice:visible').count(), 0);
+    await press('Escape');
 
     const exportButton = by('#btn-config-export');
     assert.equal((await exportButton.innerText()).trim(), '配置导出');
@@ -110,8 +124,24 @@ async function main() {
     issuance = route => route.fulfill({ json: { token: { token: 'not-a-credential' } } });
     await by('[data-agent-submit]').click();
     await by('#agent-token-result').waitFor();
+    assert.equal(await by('#agent-token-account').textContent(), '“默认账号”');
+    assert.equal(await by('#agent-token-name').isEditable(), false);
     await by('[data-agent-close]').click();
     assert.equal(await by('#agent-token-value').inputValue(), '');
+    assert.ok(await focused('#btn-open-agent'));
+
+    const search = by('#home-library-search-input');
+    await search.focus();
+    await search.evaluate(field => {
+      field.value = 'shi';
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+      if (!field.isConnected) throw new Error('An in-progress Chinese IME target was replaced');
+      field.value = '示';
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    });
+    assert.equal(await search.inputValue(), '示');
+    assert.ok(await focused('#home-library-search-input'));
+    await search.fill('');
 
     const menu = '.tree-overflow-menu.is-open';
     for (const [type, label] of [['course', '新课名'], ['chapter', '新章名']]) {
@@ -143,6 +173,15 @@ async function main() {
     assert.ok(await focused('.stitch-video-more'));
     assert.equal(await by('.stitch-video-menu').isVisible(), false);
 
+    await by('.stitch-video-more').click();
+    await by('.stitch-video-menu [data-action=edit-project]').click();
+    await by('#edit-project-name').fill('');
+    await by('#btn-edit-submit').click();
+    assert.ok(await focused('#edit-project-name[aria-invalid=true]'));
+    await by('#edit-project-name').fill('已更正');
+    assert.equal(await page.locator('#modal-edit-project .field-error').count(), 0);
+    await press('Escape');
+
     // Capture navigation, but let the real create handler prepare and submit
     // every request; the editor itself has an independent integration suite.
     await page.evaluate(() => { window.enterWorkspace = id => { window.lastEntered = id; }; });
@@ -155,7 +194,8 @@ async function main() {
     packages = null;
     await pendingPackages.fulfill({ json: { packages: [] } });
     await submit.click();
-    assert.ok(await focused('#input-project-name'));
+    assert.ok(await focused('#input-project-name[aria-invalid=true]'));
+    assert.notEqual(await by('#modal-create .field-error').textContent(), '');
     assert.equal(writes.length, 0);
     const duration = by('[data-select-menu-for="input-project-target-duration"] .ppt-select-menu-trigger');
     await duration.click();

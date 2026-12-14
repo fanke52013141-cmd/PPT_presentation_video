@@ -124,7 +124,7 @@
         wrapper.replaceWith(...wrapper.childNodes);
       },
       options() {
-        return [...list.querySelectorAll('[role=option]:not(:disabled)')];
+        return [...list.querySelectorAll('button[role=option]:not(:disabled)')];
       },
       visible() {
         return wrapper.isConnected && select.parentNode === wrapper && trigger.parentNode === wrapper
@@ -328,12 +328,23 @@
             if (group.children.length > 1) fragment.append(group);
           } else if (child.localName === 'option') renderOption(child, fragment);
         }
+        if (!fragment.childElementCount) {
+          const empty = document.createElement('div');
+          empty.className = 'ppt-select-menu-empty';
+          empty.setAttribute('role', 'option');
+          empty.setAttribute('aria-disabled', 'true');
+          empty.textContent = '暂无选项';
+          fragment.append(empty);
+        }
         list.replaceChildren(fragment);
         if (active === this) {
           this.position();
+          if (active !== this) return;
           const options = this.options();
-          this.focusOption(options.find(item => item.dataset.optionIndex === focusedIndex)
-            || options.find(item => item.getAttribute('aria-selected') === 'true') || options[0]);
+          const next = options.find(item => item.dataset.optionIndex === focusedIndex)
+            || options.find(item => item.getAttribute('aria-selected') === 'true') || options[0];
+          if (next) this.focusOption(next);
+          else list.focus({ preventScroll: true });
         }
       },
     };
@@ -349,7 +360,7 @@
       menu.open(event.key === 'ArrowUp');
     });
     list.addEventListener('click', event => {
-      const item = event.target.closest('[role=option]');
+      const item = event.target.closest('button[role=option]');
       if (item && !item.disabled) menu.choose(Number(item.dataset.optionIndex));
     });
     list.addEventListener('wheel', event => {

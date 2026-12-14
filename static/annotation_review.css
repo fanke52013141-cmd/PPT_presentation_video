@@ -187,4 +187,46 @@ body:has(#annotation-sync-preview[open]) #annotation-review-pins { display: none
   padding-inline: 4px !important;
   white-space: nowrap;
 }
+/* Scope repair controls to the review pane; don't reflow the stage on a status update. */
+#step-panel-10 .annotation-save-status button { margin-inline-start: 6px; }
+#step-panel-10 .annotation-missing-actions button[hidden],
+#annotation-sync-preview .annotation-video-inspector [hidden],
+.shared-video-tools .player-tool-feedback[hidden] { display: none !important; }
+#step-panel-10 .annotation-missing-actions { flex-wrap: wrap; }
+#step-panel-10 .annotation-page-status { max-width: 100%; }
+#step-panel-10 .annotation-page-status .annotation-save-status {
+  max-width: 100%;
+  white-space: normal;
+}
+html body.workspace-open #workspace-main #step-panel-10 #annotation-thumb-strip {
+  max-height: 74px;
+  overflow-y: auto !important;
+  scroll-padding: 4px;
+}
+#step-panel-10 #annotation-time-ruler { height: 24px; }
+#step-panel-10 #annotation-edit-style-opacity,
+#step-panel-10 .annotation-lock-field { min-height: 24px; }
+#step-panel-10 .annotation-range-selection { container-type: inline-size; }
+@container (min-width: 40px) {
+  html #step-panel-10 .annotation-trim-handle { width: 24px; }
+  html #step-panel-10 .annotation-trim-handle[data-trim="start"] { left: -12px; }
+  html #step-panel-10 .annotation-trim-handle[data-trim="end"] { right: -12px; }
+}
+#annotation-sync-preview .annotation-preview-header-actions { flex-wrap: wrap; }
+.shared-video-tools .player-tool-feedback {
+  flex: 1 0 100%;
+  color: var(--sb-danger, #b42318);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+}
+@media (max-width: 540px) {
+  #annotation-sync-preview .annotation-video-header {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+}
+
 @media print { #annotation-review-pins { display: none !important; } }

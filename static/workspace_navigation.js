@@ -376,6 +376,7 @@ function updateStepperUI(currentStep, stepStatus) {
     item.dataset.state = stateLabel === '已完成' ? 'completed'
       : stateLabel === '进行中' ? 'in-progress' : 'pending';
     item.setAttribute('aria-label', `${stepLabel}，${stateLabel}`);
+    item.title = `${stepLabel}，${stateLabel}`;
     const unavailable = step === 9 && !document.getElementById('step-panel-9');
     item.setAttribute('aria-disabled', String(unavailable));
     item.tabIndex = unavailable ? -1 : 0;
@@ -388,6 +389,17 @@ function updateStepperUI(currentStep, stepStatus) {
     }
   });
   applyStepperRunningMark();
+  // On the compact rail, reveal the current step without moving the page.
+  if (window.matchMedia?.('(max-width: 620px)').matches) {
+    const current = [...stepItems].find(item => item.classList.contains('active'));
+    const rail = current?.parentElement;
+    if (rail && rail.scrollWidth > rail.clientWidth) {
+      const item = current.getBoundingClientRect();
+      const bounds = rail.getBoundingClientRect();
+      if (item.left < bounds.left) rail.scrollLeft += item.left - bounds.left;
+      else if (item.right > bounds.right) rail.scrollLeft += item.right - bounds.right;
+    }
+  }
 }
 
 async function refreshCurrentProjectStatus(activeStep = state.currentStep) {

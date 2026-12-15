@@ -330,19 +330,19 @@ function ensureArticleSystemContentModal() {
   modal.style.display = 'none';
   modal.innerHTML = `
     <div class="modal-content config-editor-modal prompt-editor-modal" role="dialog" aria-modal="true" aria-labelledby="article-system-heading">
-      <header class="prompt-title-row early-prompt-header">
+      <header class="prompt-title-row early-prompt-header" data-dialog-header>
         <h3 id="article-system-heading" class="highlight-title">话题生成文章</h3>
         <button class="prompt-help-button" type="button" data-prompt-help="article" aria-label="查看话题生成文章的输入输出示例">?</button>
         <button id="btn-article-system-x" class="icon-button" type="button" aria-label="关闭">×</button>
       </header>
-      <div class="config-editor-scroll">
+      <div class="config-editor-scroll" data-dialog-body>
         <div class="prompt-editor-intro">
-          <label for="article-generation-system-content">系统提示词 <span>System Prompt</span></label>
+          <label for="article-generation-system-content">系统提示词</label>
           <p id="article-generation-scope" class="prompt-editor-note" role="status"></p>
         </div>
         <textarea id="article-generation-system-content" rows="10" aria-describedby="article-generation-scope" spellcheck="false"></textarea>
       </div>
-      <footer class="config-editor-actions">
+      <footer class="config-editor-actions" data-dialog-footer>
         <button id="btn-article-system-cancel" class="secondary" type="button">取消</button>
         <button id="btn-article-system-save" class="success" type="button">保存为系统默认</button>
       </footer>
@@ -421,8 +421,8 @@ async function openArticleSystemContentModal() {
   button.hidden = !owner.editable;
   cancel.textContent = owner.editable ? '取消' : '关闭';
   scope.textContent = owner.editable
-    ? '此项目使用系统默认提示词。保存后，所有使用默认提示词的项目都会受影响。'
-    : '只读预览。此项目使用创建时保存的提示词，不受系统默认值变化影响。';
+    ? '修改将影响所有使用系统默认值的项目。'
+    : '项目已固定提示词（只读）';
   textarea.scrollTop = 0;
 }
 

@@ -148,7 +148,7 @@ async function main() {
     const modelModal = page.locator('#modal-model-management');
     const leftCard = modelModal.locator('.model-library-section');
     const rightCard = modelModal.locator('.model-setup-card');
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('#modal-model-management .config-editor-scroll')).paddingTop === '24px');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#modal-model-management .config-editor-scroll')).paddingTop === '16px');
     const close = modelModal.getByRole('button', { name: '关闭', exact: true });
     assert.equal(await close.evaluate(node => getComputedStyle(node, '::before').content), 'none');
     assert.equal(await close.evaluate(node => getComputedStyle(node, '::after').content), 'none');
@@ -164,8 +164,8 @@ async function main() {
       const heading = await modelModal.locator('.prompt-title-row').boundingBox();
       const scroller = modelModal.locator('.config-editor-scroll');
       assert.ok(Math.abs(right.x - left.x - left.width - 24) < 1);
-      assert.ok(Math.abs(left.y - heading.y - heading.height - 24) < 1);
-      assert.equal(await scroller.evaluate(node => getComputedStyle(node).paddingBottom), '24px');
+      assert.ok(Math.abs(left.y - heading.y - heading.height - 16) < 1);
+      assert.equal(await scroller.evaluate(node => getComputedStyle(node).paddingBottom), '16px');
     }
     await modelModal.getByRole('tab', { name: '图片模型' }).click();
     const protocol = modelModal.locator('[data-select-menu-for="model-form-protocol"] .ppt-select-menu-trigger');
@@ -283,9 +283,9 @@ async function main() {
       resetStep3ProjectState();
       renderStep3Grid();
     });
-    assert.deepEqual(await page.locator('.app-header-actions > :visible').evaluateAll(nodes => nodes.map(node => node.id)), ['btn-back-home']);
+    assert.deepEqual(await page.locator('.app-header-actions > :visible').evaluateAll(nodes => nodes.map(node => node.id)), ['btn-open-creation-config-management', 'btn-back-home']);
     await page.evaluate(() => { state.currentStep = 2; applyProjectAiMode('manual'); });
-    assert.deepEqual(await page.locator('.app-header-actions > :visible').evaluateAll(nodes => nodes.map(node => node.id)), ['ai-mode-segment', 'btn-back-home']);
+    assert.deepEqual(await page.locator('.app-header-actions > :visible').evaluateAll(nodes => nodes.map(node => node.id)), ['btn-open-creation-config-management', 'ai-mode-segment', 'btn-back-home']);
     const modeSwitch = await page.locator('#ai-mode-segment').boundingBox();
     const backHome = await page.locator('#btn-back-home').boundingBox();
     assert.equal(modeSwitch.height, backHome.height);
@@ -365,7 +365,7 @@ async function main() {
       const style = getComputedStyle(node);
       return [style.height, style.paddingLeft, style.gap];
     });
-    assert.deepEqual(headerLayout, ['56px', '24px', '16px']);
+    assert.deepEqual(headerLayout, ['36px', '24px', '16px']);
     const stepHeaderLayouts = await page.locator('#workspace-main').evaluate(workspace => {
       const panels = [...workspace.querySelectorAll(':scope > .step-panel')];
       const displays = panels.map(panel => panel.style.display);
@@ -494,7 +494,7 @@ async function main() {
       const sectionStyles = [...dialog.children].map(child => getComputedStyle(child).padding);
       return [getComputedStyle(dialog).width, ...sectionStyles];
     });
-    assert.deepEqual(confirmLayout, ['448px', '8px 24px', '24px', '8px 24px']);
+    assert.deepEqual(confirmLayout, ['448px', '16px 24px', '16px 24px', '16px 24px']);
     await page.keyboard.press('Shift+Tab');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'btn-confirm-close');
     await page.keyboard.press('Shift+Tab');

@@ -89,37 +89,36 @@
     modal.style.display = 'none';
     modal.innerHTML = `
       <div class="modal-content storyboard-bg-modal" role="dialog" aria-modal="true" aria-labelledby="storyboard-bg-title">
-        <header class="storyboard-bg-header">
-          <h3 id="storyboard-bg-title" class="storyboard-bg-title"><span class="storyboard-bg-title-icon">▧</span>最终视频背景设置</h3>
+        <header class="storyboard-bg-header" data-dialog-header>
+          <h3 id="storyboard-bg-title" class="storyboard-bg-title">最终视频背景设置</h3>
           <button id="btn-storyboard-bg-x" class="storyboard-bg-close" type="button" aria-label="关闭"><span aria-hidden="true">×</span></button>
         </header>
-        <div class="storyboard-bg-body">
+        <div class="storyboard-bg-body" data-dialog-body="split">
           <div class="storyboard-bg-column storyboard-bg-options">
             <section class="storyboard-bg-section">
               <h4 class="storyboard-bg-section-title">1. 选择背景类型</h4>
               <div class="storyboard-bg-choice-grid">
                 <label class="storyboard-bg-choice" data-mode-card="image">
                   <input type="radio" name="storyboard-bg-mode" value="image">
-                  <span class="storyboard-bg-choice-icon">▧</span><strong>上传图片</strong><small>上传图片作为最终视频背景</small>
+                  <span class="storyboard-bg-choice-icon">▧</span><strong>上传图片</strong>
                 </label>
                 <label class="storyboard-bg-choice" data-mode-card="solid">
                   <input type="radio" name="storyboard-bg-mode" value="solid">
-                  <span class="storyboard-bg-choice-icon">◉</span><strong>纯色背景</strong><small>使用纯色作为最终视频背景</small>
+                  <span class="storyboard-bg-choice-icon">◉</span><strong>纯色背景</strong>
                 </label>
               </div>
             </section>
             <section id="storyboard-bg-solid-panel" class="storyboard-bg-section storyboard-bg-mode-panel">
               <h4 class="storyboard-bg-section-title">2. 设置背景颜色</h4>
-              <label class="storyboard-bg-hex-label" for="storyboard-bg-color-text">颜色值（HEX）</label>
+              <label class="storyboard-bg-hex-label" for="storyboard-bg-color-text">颜色值（6 位 HEX）</label>
               <div class="storyboard-bg-hex"><span>#</span><input id="storyboard-bg-color-text" type="text" maxlength="7" value="FFFFFF" inputmode="text"><input id="storyboard-bg-color" type="color" value="#FFFFFF" aria-label="选择背景颜色"></div>
-              <p class="storyboard-bg-help">请输入 6 位 HEX 颜色值，例如 #7B61FF</p>
             </section>
             <div id="storyboard-bg-image-panel" class="storyboard-bg-mode-panel">
               <section class="storyboard-bg-section">
                 <h4 class="storyboard-bg-section-title">2. 图片显示方式</h4>
                 <div class="storyboard-bg-choice-grid">
-                  <label class="storyboard-bg-choice" data-fit-card="cover"><input type="radio" name="storyboard-bg-fit-choice" value="cover"><span class="storyboard-bg-choice-icon">▣</span><strong>铺满画面</strong><small>等比放大铺满整个画布，超出边缘会被裁剪</small></label>
-                  <label class="storyboard-bg-choice" data-fit-card="contain"><input type="radio" name="storyboard-bg-fit-choice" value="contain"><span class="storyboard-bg-choice-icon">▭</span><strong>完整显示</strong><small>完整显示图片，留白区域使用背景色补齐</small></label>
+                  <label class="storyboard-bg-choice" data-fit-card="cover"><input type="radio" name="storyboard-bg-fit-choice" value="cover"><span class="storyboard-bg-choice-icon">▣</span><strong>铺满画面（裁切）</strong></label>
+                  <label class="storyboard-bg-choice" data-fit-card="contain"><input type="radio" name="storyboard-bg-fit-choice" value="contain"><span class="storyboard-bg-choice-icon">▭</span><strong>完整显示</strong></label>
                 </div>
                 <input id="storyboard-bg-fit" type="hidden" value="cover">
               </section>
@@ -127,8 +126,8 @@
                 <h4 class="storyboard-bg-section-title">3. 上传背景图片</h4>
                 <div class="storyboard-bg-upload-line"><label class="storyboard-bg-file-button" for="storyboard-bg-file">⇧ 选择文件</label><span id="storyboard-bg-file-name" class="storyboard-bg-file-name">未选择任何文件</span></div>
                 <input id="storyboard-bg-file" type="file" accept="image/jpeg,image/png,image/webp">
-                <p class="storyboard-bg-help">支持 JPG / PNG / WEBP，建议尺寸 ${canvasSizeLabel()}，大小不超过 12MB</p>
-                <label id="storyboard-bg-dropzone" class="storyboard-bg-dropzone" for="storyboard-bg-file"><div><span>⬆</span><strong>拖拽图片到这里，或点击上传</strong><small>始终以 ${canvasAspectLabel()} 画面预览</small></div></label>
+                <p class="storyboard-bg-help">JPG / PNG / WEBP · ≤12 MB · ${canvasSizeLabel()}</p>
+                <label id="storyboard-bg-dropzone" class="storyboard-bg-dropzone" for="storyboard-bg-file"><div><span>⬆</span><strong>拖拽图片到这里，或点击上传</strong></div></label>
               </section>
             </div>
           </div>
@@ -139,7 +138,7 @@
             <p id="storyboard-bg-status" class="storyboard-bg-help"></p>
           </div>
         </div>
-        <footer class="storyboard-bg-footer"><button id="btn-storyboard-bg-cancel" class="secondary" type="button">取消</button><button id="btn-storyboard-bg-save" class="primary" type="button">保存设置</button></footer>
+        <footer class="storyboard-bg-footer" data-dialog-footer><button id="btn-storyboard-bg-cancel" class="secondary" type="button">取消</button><button id="btn-storyboard-bg-save" class="primary" type="button">保存设置</button></footer>
       </div>`;
     document.body.appendChild(modal);
 
@@ -244,7 +243,7 @@
     if (mode === 'image' && imageUrl) {
       preview.innerHTML = `<img src="${imageUrl}" alt="最终视频背景预览" style="object-fit:${fit};background:${color}">`;
     } else if (mode === 'image') {
-      preview.innerHTML = `<div class="storyboard-bg-preview-placeholder"><span>▧</span><strong>上传后在这里预览</strong><small>预览比例固定为 ${canvasAspectLabel()}</small></div>`;
+      preview.innerHTML = `<div class="storyboard-bg-preview-placeholder"><span>▧</span><strong>暂无背景图片</strong></div>`;
     } else {
       preview.innerHTML = `<strong>纯色背景预览<br><small>${color}</small></strong>`;
     }
@@ -256,8 +255,7 @@
     const modal = ensureModal();
     modal.dataset.projectId = String(projectId);
     modal.querySelector('#storyboard-bg-image-panel .storyboard-bg-help').textContent =
-      `支持 JPG / PNG / WEBP，建议尺寸 ${canvasSizeLabel()}，大小不超过 12MB`;
-    modal.querySelector('#storyboard-bg-dropzone small').textContent = `始终以 ${canvasAspectLabel()} 画面预览`;
+      `JPG / PNG / WEBP · ≤12 MB · ${canvasSizeLabel()}`;
     modal.querySelector('.storyboard-bg-preview-meta').textContent = `${canvasAspectLabel()} 预览`;
     if (modal.dataset.previewObjectUrl) URL.revokeObjectURL(modal.dataset.previewObjectUrl);
     modal.dataset.previewObjectUrl = '';

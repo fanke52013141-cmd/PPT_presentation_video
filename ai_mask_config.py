@@ -29,10 +29,25 @@ from ai_mask_prompt_templates import (
 )
 
 
+MASK_OUTPUT_SEPARATOR = "--- OUTPUT STRUCTURE / 输出结构 ---"
+
+
+def resolve_ai_mask_prompts(configured: Any, fallback: tuple[str, str]) -> tuple[str, str]:
+    """The package stores the editable candidate matcher as one text block.
+
+    The grounding engine uses a different, fixed protocol. Never replace that
+    protocol, or send the output section twice to the candidate matcher.
+    """
+    if not isinstance(configured, str) or not configured.strip():
+        return fallback
+    methodology, _, output = configured.partition(MASK_OUTPUT_SEPARATOR)
+    return methodology.strip() or fallback[0], output.strip() or fallback[1]
+
+
 def compose_ai_mask_full_prompt(methodology: str, output_structure: str) -> str:
     return (
         methodology.strip()
-        + "\n\n--- OUTPUT STRUCTURE / 输出结构 ---\n"
+        + f"\n\n{MASK_OUTPUT_SEPARATOR}\n"
         + output_structure.strip()
     )
 

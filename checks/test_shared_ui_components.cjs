@@ -42,19 +42,38 @@ async function main() {
       });
       await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
       if (width === 390) {
-        await page.evaluate(() => showToast('账号切换失败：示例服务暂时不可用，请重试。'));
+        // Read the first layout in the same turn as insertion. Waiting for
+        // visibility alone can miss an off-screen start on a faster runner.
         const toast = page.locator('#toast-container .toast');
-        await toast.waitFor();
-        const notice = await toast.boundingBox();
         const header = await page.locator('header.app-header').boundingBox();
-        assert.ok(notice.y > header.y + header.height, 'global failure notice must not cover narrow header controls');
-        assert.ok(notice.y + notice.height <= height);
-        if (process.env.PPT_UI_AUDIT_SHOTS) await page.screenshot({path:path.join(process.env.PPT_UI_AUDIT_SHOTS, 'toast-390.png')});
-        await toast.evaluate(node => node.remove());
+        for (const motion of ['no-preference', 'reduce']) {
+          await page.emulateMedia({reducedMotion: motion});
+          const initial = await page.evaluate(mode => {
+            showToast('账号切换失败：示例服务暂时不可用，请重试。' + (mode === 'reduce' ? '' : '连接超时。'));
+            const card = document.querySelector('#toast-container .toast');
+            const box = card.getBoundingClientRect();
+            const rail = card.parentElement.getBoundingClientRect();
+            return {top: box.top, bottom: box.bottom, left: box.left, right: box.right,
+              railLeft: rail.left, railRight: rail.right, opacity: getComputedStyle(card).opacity};
+          }, motion);
+          assert.ok(initial.top > header.y + header.height && initial.bottom <= height,
+            'the first error frame must fit below the header: ' + JSON.stringify(initial));
+          assert.ok(initial.left >= initial.railLeft && initial.right <= initial.railRight,
+            'the notice must not be clipped on either side');
+          if (motion === 'reduce') assert.equal(initial.opacity, '1', 'reduced motion shows the error immediately');
+          await toast.waitFor();
+          const notice = await toast.boundingBox();
+          assert.ok(notice.y > header.y + header.height, 'global failure notice must not cover narrow header controls');
+          assert.ok(notice.y + notice.height <= height);
+          if (motion === 'reduce' && process.env.PPT_UI_AUDIT_SHOTS) await page.screenshot({path:path.join(process.env.PPT_UI_AUDIT_SHOTS, 'toast-390.png')});
+          await toast.evaluate(node => node.remove());
+        }
       }
       await page.getByText(project.name, {exact:true}).first().click();
-      const entry = page.locator('#step3-btn-prompt-settings');
-      await entry.waitFor();
+      await page.locator('#step-panel-3').waitFor();
+      assert.equal(await page.locator('#page-workspace #step3-btn-prompt-settings').count(), 0);
+      const configure = page.locator('#btn-open-creation-config-management');
+      await configure.waitFor();
       if (width === 390) {
         const rail = page.locator('#page-workspace > .sidebar');
         if (process.env.PPT_UI_AUDIT_SHOTS) await page.screenshot({path:path.join(process.env.PPT_UI_AUDIT_SHOTS, 'narrow-rail-390.png')});
@@ -66,6 +85,12 @@ async function main() {
         await page.keyboard.press('Home');
         assert.equal(await rail.getByRole('button', {name:/导入文章/}).evaluate(node => node === document.activeElement), true);
       }
+      // Project-specific editing for pre-package projects lives inside the
+      // configuration drawer, not in the image-generation toolbar.
+      await configure.click();
+      await page.locator('#creation-config-tab-prompts').click();
+      await page.locator('#creation-config-legacy-prompts > summary').click();
+      const entry = page.locator('#creation-config-legacy-image_generation');
       await entry.click();
       const prompt = page.locator('#modal-step3-prompt-settings');
       const help = prompt.locator('[data-prompt-help]');
@@ -90,7 +115,7 @@ async function main() {
       assert.equal(await help.evaluate(node => node === document.activeElement), true, 'restore nested help opener');
       await page.keyboard.press('Escape');
       await prompt.waitFor({state:'hidden'});
-      assert.equal(await entry.evaluate(node => node === document.activeElement), true, 'restore workspace opener');
+      assert.equal(await entry.evaluate(node => node === document.activeElement), true, 'restore configuration opener');
 
       // Component-level stress fixture inside the real overlay/style layers.
       // Endpoint-specific data coverage is separate from these edge cases.
@@ -135,6 +160,9 @@ async function main() {
       await page.keyboard.press('Escape');
       await prompt.waitFor({state:'hidden'});
       assert.equal(await prompt.locator('#qa-cancel-field-edit').getAttribute('data-clicked'), null);
+      await page.keyboard.press('Escape');
+      await page.locator('#modal-creation-config-management').waitFor({state:'hidden'});
+      assert.equal(await configure.evaluate(node => node === document.activeElement), true, 'restore workspace opener');
       // Navigate via the actual step controls, not show/hide injection. This is
       // the empty project transition smoke; populated fixtures are in other suites.
       const steps = [1, 2, 3, 5, 6, 10, 9, 8];
@@ -145,6 +173,15 @@ async function main() {
         await panel.waitFor();
         await page.waitForFunction(id => document.querySelector(`.step-item[data-step="${id}"]`)?.getAttribute('aria-current') === 'step', step);
         assert.deepEqual(await page.locator('.step-panel:visible').evaluateAll(panels => panels.map(node => node.id)), [`step-panel-${step}`]);
+        // A clipped button can still be "visible" or accept a click on its edge.
+        // Check the actual header bounds and center point after every step switch.
+        for (const id of ['btn-open-creation-config-management', 'btn-back-home']) {
+          assert(await page.locator('#'+id).evaluate(node => {
+            const r = node.getBoundingClientRect(), h = node.closest('header').getBoundingClientRect();
+            return r.top >= h.top-1 && r.bottom <= h.bottom+1 && r.left >= 0 && r.right <= innerWidth+1 &&
+              node.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2));
+          }), id+' clipped or covered at '+width+'px step '+step);
+        }
       }
       if (width === 390) {
         await page.setViewportSize({width: 320, height});

@@ -37,8 +37,19 @@ def test_legacy_checks():
         ):
             assert deleted_script not in html
 
-        assert "step2-btn-script-prompt" in html
-        assert "step2-btn-visual-prompt" in html
+        # System prompt editors moved to the shared configuration area. They
+        # remain accessible for legacy projects, not in any production toolbar.
+        section = html.split('id="creation-config-legacy-prompts"', 1)[1].split("</details>", 1)[0]
+        for module in ("article_generation", "storyboard", "visualization", "image_generation",
+                       "narration_annotation", "ai_mask"):
+            assert f'id="creation-config-legacy-{module}"' in section
+        for obsolete in ("step1-btn-system-content", "step2-btn-script-prompt", "step2-btn-visual-prompt",
+                         "step3-btn-prompt-settings", "step6-btn-ai-prompt"):
+            assert obsolete not in html
+            assert obsolete not in read_text("static/event_bindings.js")
+        for retained in ("step1-btn-generate-article", "step2-btn-settings", "step3-btn-copy-prompts",
+                         "step3-prompt-input", "step6-btn-ai-annotate"):
+            assert f'id="{retained}"' in html
         assert "step3-btn-background-settings" in read_text("static/storyboard_background_extension.js")
         assert "step3-video-background-apply" not in html
 

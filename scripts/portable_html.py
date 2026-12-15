@@ -16,7 +16,6 @@ _DROP_ROLES = {
 }
 _REPLACEMENTS = {
     "after-annotation": "进入作品输出",
-    "manual-mode-copy": "创建后进入第 1 步；图片、AI Mask、旁白与勾画标注等环节由你逐项完成。",
 }
 
 

@@ -195,19 +195,19 @@
     modal.style.display = 'none';
     modal.innerHTML = `
       <div class="modal-content one-click-modal" role="dialog" aria-modal="true" aria-labelledby="one-click-title">
-        <div class="prompt-title-row">
+        <div class="prompt-title-row" data-dialog-header>
           <h3 id="one-click-title" class="highlight-title">一键生成视频</h3>
           <button id="btn-one-click-close-icon" class="icon-button" type="button" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
         </div>
-        <div class="one-click-body">
+        <div class="one-click-body" data-dialog-body>
         <div id="one-click-status" class="one-click-status-line">尚未读取状态。</div>
         <div id="one-click-stages" class="one-click-stage-list"></div>
         </div>
-        <div class="one-click-toolbar modal-actions">
-          <button id="btn-one-click-start" class="success" type="button">生成视频</button>
+        <div class="one-click-toolbar modal-actions" data-dialog-footer>
           <button id="btn-one-click-restart" class="secondary" type="button">从头重跑</button>
           <button id="btn-one-click-pause" class="secondary" type="button" hidden>暂停生成</button>
           <button id="btn-one-click-refresh" class="secondary" type="button">刷新状态</button>
+          <button id="btn-one-click-start" class="success" type="button">生成视频</button>
         </div>
       </div>
     `;
@@ -403,10 +403,9 @@
     summary.innerHTML = `
       <strong>状态：</strong><span class="one-click-pill ${esc(state)}">${esc(statusLabel(state))}</span>
       ${current ? `<span style="margin-left:.5rem;">当前阶段：${esc(stageLabel(current))}</span>` : ''}
-      ${state === 'running' ? '<br><small>系统会复用已完成且仍有效的产物；你可以继续查看已解锁步骤。</small>' : ''}
       ${state === 'waiting_for_review' ? status?.review_decision === 'rejected'
-        ? '<br><small>当前阶段已驳回，可以选择从头重跑。</small>'
-        : `<br><small>请在发起审查的 Agent 会话审批当前阶段（${esc(stageLabel(current))}），再继续。</small>` : ''}
+        ? '<br><small>已驳回，可从头重跑。</small>'
+        : `<br><small>请在原 Agent 会话审批。</small>` : ''}
       ${state === 'waiting_for_user' && status?.message ? `<br><small>${esc(status.message)}</small>` : ''}
       ${status?.run_started_at || status?.started_at ? `<br><small>本次开始：${esc(status.run_started_at || status.started_at)}　${state === 'running' ? '已用' : '总耗时'}：${esc(formatElapsedSeconds(status.run_elapsed_seconds))}</small>` : ''}
       ${status?.run_finished_at ? `<br><small>本次结束：${esc(status.run_finished_at)}</small>` : ''}
@@ -423,16 +422,16 @@
     const needsConfig = preflight && /未配置|密钥|API\s*Key|模型|OCR|创作包|创作配置|凭据/i.test(
       [...(preflight.blocking_errors || []), preflight.message || ''].join(' '));
     if (project && !isAutomatic() && state !== 'running') {
-      summary.insertAdjacentHTML('beforeend', '<p>手动模式不会自动生成视频。切换后仍需确认生成。</p><button type="button" class="secondary compact-action-btn" data-resolve="auto">切换为自动模式</button>');
+      summary.insertAdjacentHTML('beforeend', '<p>当前为手动模式。</p><button type="button" class="secondary compact-action-btn" data-resolve="auto">切换为自动模式</button>');
     } else if ((missingArticle || unsaved) && !['running', 'waiting_for_review'].includes(state)) {
       if (startButton) startButton.disabled = true;
       if (restartButton) restartButton.disabled = true;
       summary.insertAdjacentHTML('beforeend', `
-        <p>${unsaved ? '文章还有未保存的修改。' : '项目已保存为草稿。'}请先在第 1 步确认文章，再点「${launchLabel(status)}」。</p>
+        <p>${unsaved ? '文章有未保存的修改。' : '尚未导入文章。'}</p>
         <button type="button" class="secondary compact-action-btn" data-resolve="article">${unsaved ? '查看草稿' : '去导入文章'}</button>`);
     } else if (['failed', 'paused'].includes(state) && needsConfig) {
       summary.insertAdjacentHTML('beforeend', `
-        <p>补齐所需服务后点「重新检查并生成」。也可手动编写分镜、上传图片，配音仍需配置语音服务。</p>
+        <p>缺少必需的服务配置。</p>
         <button type="button" class="secondary compact-action-btn" data-resolve="models">模型设置</button>
         <button type="button" class="secondary compact-action-btn" data-resolve="config">创作配置</button>
         <button type="button" class="secondary compact-action-btn" data-resolve="manual">改为手动制作</button>`);

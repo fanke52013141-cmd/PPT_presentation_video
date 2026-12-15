@@ -10,21 +10,22 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Liu+Jian+Mao+Cao&family=Long+Cang&family=LXGW+Marker+Gothic&family=LXGW+WenKai+TC:wght@300;400;700&family=Ma+Shan+Zheng&family=Noto+Sans+SC:wght@300;400;500;600;700;800&family=Noto+Sans+TC:wght@300;400;500;600;700;800&family=Noto+Serif+SC:wght@300;400;500;600;700;800&family=Noto+Serif+TC:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700&family=ZCOOL+KuaiLe&family=ZCOOL+QingKe+HuangYou&family=ZCOOL+XiaoWei&family=Zhi+Mang+Xing&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261213.54">
+  <link rel="stylesheet" href="style.css?v=20261214.87">
   <!-- Stitch screen contract: the supplied page code is the visual source of truth. -->
-  <link rel="stylesheet" href="stitch.css?v=20261213.54">
+  <link rel="stylesheet" href="stitch.css?v=20261214.87">
   <!-- 勾画标注工作区(可选步骤 10)作用域样式,置于既有层之后,仅覆盖新面板。 -->
   <link rel="stylesheet" href="annotations.css?v=20261213.54">
   <link rel="stylesheet" href="workspace_content.css?v=20261213.54">
-  <link rel="stylesheet" href="sunny_butter.css?v=20261214.82">
+  <link rel="stylesheet" href="sunny_butter.css?v=20261214.87">
   <link rel="stylesheet" href="ui_polish_home.css?v=20261213.54">
-  <link rel="stylesheet" href="ui_polish_workspace.css?v=20261214.82">
+  <link rel="stylesheet" href="ui_polish_workspace.css?v=20261215.02">
   <link rel="stylesheet" href="annotation_timeline.css?v=20261214.81">
-  <link rel="stylesheet" href="ui_home_repair.css?v=20261214.81">
+  <link rel="stylesheet" href="ui_home_repair.css?v=20261214.87">
+  <link rel="stylesheet" href="dialog_shell.css?v=20261214.87">
   <link rel="stylesheet" href="ui_early_repair.css?v=20261214.81">
   <link rel="stylesheet" href="ui_midlate_repair.css?v=20261214.81">
-  <link rel="stylesheet" href="ui_component_contract.css?v=20261214.82">
-  <link rel="stylesheet" href="image_review.css?v=20261214.82">
+  <link rel="stylesheet" href="ui_component_contract.css?v=20261215.01">
+  <link rel="stylesheet" href="image_review.css?v=20261214.87">
   <link rel="stylesheet" href="annotation_review.css?v=20261214.81">
 </head>
 <body>
@@ -172,8 +173,6 @@
           <div class="step1-heading-row workflow-header workflow-header--titlebar">
             <h2 class="highlight-title workflow-title">准备文章</h2>
             <div class="step1-heading-actions">
-              <button id="step1-btn-system-content" class="secondary" type="button" aria-haspopup="dialog">内容创作 Prompt</button>
-              <span class="workflow-titlebar-divider" aria-hidden="true"></span>
               <button id="step1-btn-submit" class="success ws-primary" type="button" title="保存文章并进入分镜规划">
                 进入分镜规划
               </button>
@@ -240,12 +239,6 @@
             <div class="workflow-titlebar">
               <div class="workflow-titlebar-actions">
                 <h2 class="highlight-title workflow-title">分镜规划</h2>
-                <button id="step2-btn-script-prompt" class="secondary" type="button" aria-haspopup="dialog">
-                  演讲稿 Prompt
-                </button>
-                <button id="step2-btn-visual-prompt" class="secondary" type="button" aria-haspopup="dialog">
-                  可视化 Prompt
-                </button>
                 <button id="step2-btn-settings" type="button" class="secondary" aria-haspopup="dialog">分镜设置</button>
                 <span class="workflow-titlebar-divider" aria-hidden="true"></span>
                 <button id="step2-btn-save" class="secondary" style="display: none;">
@@ -339,10 +332,6 @@
           <div class="step3-toolbar-row workflow-header workflow-header--titlebar">
             <h2 class="highlight-title workflow-title">图片生成与管理</h2>
             <div class="workflow-toolbar">
-              <button id="step3-btn-prompt-settings" class="secondary" type="button">
-                生图 Prompt
-              </button>
-              <span class="workflow-titlebar-divider" aria-hidden="true"></span>
               <button id="step3-btn-copy-prompts" class="secondary">
                 复制提示词
               </button>
@@ -462,8 +451,6 @@
           <div class="step6-compact-header workflow-header workflow-header--titlebar">
             <h2 class="highlight-title workflow-title">旁白与音频</h2>
             <div class="step6-header-actions workflow-toolbar">
-              <button id="step6-btn-ai-prompt" class="secondary compact-action-btn" type="button" title="编辑旁白 AI 停顿语气标注使用的提示词">AI 标注 Prompt</button>
-              <span class="workflow-titlebar-divider" aria-hidden="true"></span>
               <button id="step6-btn-init" class="secondary" title="按最新分镜与画面同步旁白内容">
                 同步旁白
               </button>
@@ -901,48 +888,48 @@
 
   <!-- Modal: 新建项目 -->
   <div id="modal-create" class="modal-overlay" style="display: none;">
-    <div class="modal-content">
-      <button type="button" class="modal-corner-close" data-modal-close aria-label="关闭">×</button>
-      <h3 class="highlight-title" style="margin-bottom: 1.2rem;">新建视频项目</h3>
-      <div style="margin-bottom: 1rem;">
-        <label style="font-weight: bold; display: block; margin-bottom: 0.4rem;">项目名称:</label>
-        <input type="text" id="input-project-name" placeholder="请输入项目名称，如：AI大模型原理解析">
-      </div>
-      <div style="margin-bottom: 1rem;">
-        <label style="font-weight: bold; display: block; margin-bottom: 0.4rem;">项目描述:</label>
-        <textarea id="input-project-desc" rows="3" placeholder="请输入可选的项目描述"></textarea>
-      </div>
-      <div id="create-creation-config-section" style="margin-bottom: 1.5rem;">
-        <label style="font-weight: bold; display: block; margin-bottom: 0.4rem;" for="input-creation-config">创作配置包:</label>
-        <select id="input-creation-config" style="width: 100%; padding: 0.5rem; border: 1px solid var(--border-color); border-radius: 6px; background: #fff;">
-          <option value="">不使用创作配置包</option>
-        </select>
-        <div id="create-creation-config-help" style="font-size: 0.85rem; color: var(--muted-color); margin-top: 0.4rem; line-height: 1.5;">
-          选择后会固定使用该配置包的最新版本；不选择则沿用当前项目创建方式。
+    <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="modal-create-title">
+      <header class="modal-header-row" data-dialog-header>
+        <h3 id="modal-create-title">新建视频项目</h3>
+        <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
+      </header>
+      <div class="dialog-form-fields" data-dialog-body>
+        <div>
+          <label for="input-project-name">项目名称</label>
+          <input type="text" id="input-project-name" placeholder="例如：AI 大模型原理解析">
+        </div>
+        <div>
+          <label for="input-project-desc">项目描述</label>
+          <textarea id="input-project-desc" rows="3" placeholder="选填"></textarea>
+        </div>
+        <div id="create-creation-config-section">
+          <label for="input-creation-config">创作配置包</label>
+          <select id="input-creation-config">
+            <option value="">不使用创作配置包</option>
+          </select>
+        </div>
+        <div>
+          <label for="input-project-canvas-profile">画面比例</label>
+          <select id="input-project-canvas-profile">
+            <option value="landscape_16_9" selected>横屏 16:9（1920×1080）</option>
+            <option value="portrait_9_16">竖屏 9:16（1080×1920）</option>
+          </select>
+        </div>
+        <div id="create-target-duration-section">
+          <label for="input-project-target-duration">目标视频时长</label>
+          <select id="input-project-target-duration">
+            <option value="" selected>不设置（默认）</option>
+            <option value="600">10 分钟</option><option value="570">9 分 30 秒</option><option value="540">9 分钟</option>
+            <option value="510">8 分 30 秒</option><option value="480">8 分钟</option><option value="450">7 分 30 秒</option>
+            <option value="420">7 分钟</option><option value="390">6 分 30 秒</option><option value="360">6 分钟</option>
+            <option value="330">5 分 30 秒</option><option value="300">5 分钟</option><option value="270">4 分 30 秒</option>
+            <option value="240">4 分钟</option><option value="210">3 分 30 秒</option><option value="180">3 分钟</option>
+            <option value="150">2 分 30 秒</option><option value="120">2 分钟</option><option value="90">1 分 30 秒</option>
+            <option value="60">1 分钟</option><option value="30">30 秒</option>
+          </select>
         </div>
       </div>
-      <div style="margin-bottom: 1.5rem;">
-        <label style="font-weight: bold; display: block; margin-bottom: 0.4rem;" for="input-project-canvas-profile">画面比例:</label>
-        <select id="input-project-canvas-profile" style="width: 100%; padding: 0.5rem; border: 1px solid var(--border-color); border-radius: 6px; background: #fff;">
-          <option value="landscape_16_9" selected>横屏 16:9（1920×1080）</option>
-          <option value="portrait_9_16">竖屏 9:16（1080×1920）</option>
-        </select>
-      </div>
-      <div id="create-target-duration-section" style="margin-bottom: 1.5rem;">
-        <label style="font-weight: bold; display: block; margin-bottom: 0.4rem;" for="input-project-target-duration">目标视频时长:</label>
-        <select id="input-project-target-duration" style="width: 100%; padding: 0.5rem; border: 1px solid var(--border-color); border-radius: 6px; background: #fff;">
-          <option value="" selected>不设置（默认）</option>
-          <option value="600">10 分钟</option><option value="570">9 分 30 秒</option><option value="540">9 分钟</option>
-          <option value="510">8 分 30 秒</option><option value="480">8 分钟</option><option value="450">7 分 30 秒</option>
-          <option value="420">7 分钟</option><option value="390">6 分 30 秒</option><option value="360">6 分钟</option>
-          <option value="330">5 分 30 秒</option><option value="300">5 分钟</option><option value="270">4 分 30 秒</option>
-          <option value="240">4 分钟</option><option value="210">3 分 30 秒</option><option value="180">3 分钟</option>
-          <option value="150">2 分 30 秒</option><option value="120">2 分钟</option><option value="90">1 分 30 秒</option>
-          <option value="60">1 分钟</option><option value="30">30 秒</option>
-        </select>
-        <div style="font-size: 0.85rem; color: var(--muted-color); margin-top: 0.4rem; line-height: 1.5;">仅在选择时约束 Step 2 演讲稿规划；不设置则按内容自由规划。</div>
-      </div>
-      <div style="display: flex; justify-content: flex-end; gap: 1rem;">
+      <div class="modal-actions" data-dialog-footer>
         <button id="btn-create-cancel" class="secondary">取消</button>
         <button id="btn-create-submit" class="success">确认新建</button>
       </div>
@@ -952,26 +939,30 @@
 
   <!-- Modal: 修改视频项目设定 -->
   <div id="modal-edit-project" class="modal-overlay" style="display: none;">
-    <div class="modal-content">
-      <button type="button" class="modal-corner-close" data-modal-close aria-label="关闭">×</button>
-      <h3 class="highlight-title" style="margin-bottom: 1.2rem;">修改视频设定</h3>
-      <input type="hidden" id="edit-project-id">
-      <div style="margin-bottom: 1rem;">
-        <label style="font-weight: bold; display: block; margin-bottom: 0.4rem;">项目名称:</label>
-        <input type="text" id="edit-project-name" placeholder="请输入项目名称">
+    <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="modal-edit-project-title">
+      <header class="modal-header-row" data-dialog-header>
+        <h3 id="modal-edit-project-title">修改视频设定</h3>
+        <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
+      </header>
+      <div class="dialog-form-fields" data-dialog-body>
+        <input type="hidden" id="edit-project-id">
+        <div>
+          <label for="edit-project-name">项目名称</label>
+          <input type="text" id="edit-project-name" placeholder="请输入项目名称">
+        </div>
+        <div>
+          <label for="edit-project-desc">项目描述</label>
+          <textarea id="edit-project-desc" rows="3" placeholder="选填"></textarea>
+        </div>
+        <div>
+          <label for="edit-project-ai-mode">AI 模式</label>
+          <select id="edit-project-ai-mode">
+            <option value="auto" selected>自动模式</option>
+            <option value="manual">手动模式</option>
+          </select>
+        </div>
       </div>
-      <div style="margin-bottom: 1rem;">
-        <label style="font-weight: bold; display: block; margin-bottom: 0.4rem;">项目描述:</label>
-        <textarea id="edit-project-desc" rows="3" placeholder="请输入可选的项目描述"></textarea>
-      </div>
-      <div style="margin-bottom: 1.5rem;">
-        <label style="font-weight: bold; display: block; margin-bottom: 0.4rem;">AI 模式:</label>
-        <select id="edit-project-ai-mode" style="width: 100%; padding: 0.5rem; border: 1px solid var(--border-color); border-radius: 6px; background: #fff;">
-          <option value="auto" selected>自动模式（AI 规划分镜 + 可视化 + Mask）</option>
-          <option value="manual">手动模式（自填标题与演讲稿，按需触发 AI）</option>
-        </select>
-      </div>
-      <div style="display: flex; justify-content: flex-end; gap: 1rem;">
+      <div class="modal-actions" data-dialog-footer>
         <button id="btn-edit-cancel" class="secondary" onclick="document.getElementById('modal-edit-project').style.display='none';">取消</button>
         <button id="btn-edit-submit" class="success" onclick="saveEditProject()">保存修改</button>
       </div>
@@ -981,10 +972,11 @@
   <!-- Modal: 系统设置 -->
   <div id="modal-settings" class="modal-overlay" style="display: none;">
     <div class="modal-content settings-modal">
-      <h3 class="highlight-title" style="margin-bottom: 1.2rem;">
-        <svg class="icon" viewBox="0 0 24 24" style="margin-right: 0.2rem;"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-        系统设置
-      </h3>
+      <header class="modal-header-row" data-dialog-header>
+        <h3>系统设置</h3>
+        <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
+      </header>
+      <div data-dialog-body>
 
       <div class="tabs legacy-settings-tabs" style="display:none" aria-hidden="true">
         <div class="tab-item active" data-tab="tab-llm">
@@ -1049,9 +1041,8 @@
           </div>
           <div style="margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid rgba(17,24,39,0.1);">
             <label style="font-weight: bold; display: block; margin-bottom: 0.3rem;">勾画标注 · 百度 OCR 密钥:</label>
-            <input type="password" id="setting-annotation-ocr-key" placeholder="bce-v3/ALTAK-.../...">
-            <small style="display:block; margin-top:0.3rem; color:#6b7280;">支持统一 API Key；使用 AK/SK 时，上方填 Access Key ID，下方填 Secret Access Key。</small>
-            <input type="password" id="setting-annotation-ocr-secret" placeholder="Secret Access Key（统一 API Key 方式留空）" autocomplete="new-password">
+            <input type="password" id="setting-annotation-ocr-key" aria-label="百度 OCR API Key 或 Access Key ID" placeholder="API Key 或 Access Key ID">
+            <input type="password" id="setting-annotation-ocr-secret" aria-label="百度 OCR Secret Access Key" placeholder="Secret Access Key（统一 API Key 留空）" autocomplete="new-password">
           </div>
         </div>
 
@@ -1075,9 +1066,6 @@
             <label style="font-weight: bold; display: block; margin-bottom: 0.3rem;">生图模型 (Model):</label>
             <input type="text" id="setting-image-model" placeholder="gpt-image-1 / doubao-seedream-3-0-t2i">
           </div>
-          <p style="font-size: 0.78rem; color: #888; margin-top: 0.2rem;">
-            图片比例由新建项目时的画面比例决定。火山/豆包 Seedream 可填写方舟模型 ID，接口地址通常为方舟兼容地址。
-          </p>
           <div style="margin-top: 1.2rem; display: flex; justify-content: flex-start;">
             <button type="button" class="secondary" id="btn-test-image" style="padding: 0.4rem 1rem; font-size: 0.85rem; display: flex; align-items: center; gap: 0.4rem;">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
@@ -1105,9 +1093,6 @@
               <span id="tts-comfyui-workflow-status" style="font-size: 0.85rem; color: #888;">未导入</span>
             </div>
             <input type="file" id="tts-comfyui-workflow-file" accept=".json,application/json" style="display: none;">
-            <p style="font-size: 0.8rem; color: #888; margin-top: 0.4rem; line-height: 1.5;">
-              在 ComfyUI 中搭建 IndexTTS2 工作流，使用「Save (API Format)」导出 JSON 后导入即可。文本与参考音频由系统自动注入，其余参数（语速等）均以工作流 JSON 中的设置为准。ComfyUI 服务默认地址 http://127.0.0.1:8188。
-            </p>
           </div>
           <div id="tts-row-endpoint" style="margin-bottom: 0.8rem;">
             <label style="font-weight: bold; display: block; margin-bottom: 0.3rem;">语音接口地址 (Endpoint):</label>
@@ -1172,8 +1157,7 @@
 
       <!-- 任务并发（方案④）：跨项目后台任务的全局吞吐上限，独立于上方 legacy Tab 容器，始终可见 -->
       <section class="soft-outline" id="settings-job-concurrency-section" style="padding:1rem; border-radius:12px; margin-top:1.2rem;">
-        <h4 style="margin-top:0;">任务并发</h4>
-        <p class="config-editor-note" style="margin:0.2rem 0 0.8rem;">控制多账号/多项目同时输出时的全局吞吐。超出的任务会自动排队，并在输出页显示“前面还有 N 个”。</p>
+        <h4 style="margin-top:0;">全局任务并发</h4>
         <div style="display:flex; flex-wrap:wrap; gap:1rem;">
           <label style="flex:1; min-width:220px;">
             <span style="font-weight:bold; display:block; margin-bottom:0.3rem;">同时渲染的视频数（1-3）</span>
@@ -1188,8 +1172,7 @@
             <input id="setting-llm-max-concurrency" type="number" min="1" max="4" step="1" placeholder="2" inputmode="numeric">
           </label>
         </div>
-        <h4 style="margin:1.2rem 0 0.2rem;">上游网关额度</h4>
-        <p class="config-editor-note" style="margin:0.2rem 0 0.8rem;">额度按<b>网关全局</b>计算，所有账号与项目共享同一份；超出即排队等待，不会失败。生图额度同时被参考图上传、任务提交和状态轮询消耗，因此“每分钟 500 次”不等于“每分钟 500 张图”。</p>
+        <h4 style="margin:1.2rem 0 0.2rem;">全局网关限额</h4>
         <div style="display:flex; flex-wrap:wrap; gap:1rem;">
           <label style="flex:1; min-width:220px;">
             <span style="font-weight:bold; display:block; margin-bottom:0.3rem;">生图网关请求上限/分钟</span>
@@ -1208,10 +1191,9 @@
             <input id="setting-tts-gateway-concurrency" type="number" min="1" max="16" step="1" placeholder="4" inputmode="numeric">
           </label>
         </div>
-        <p class="config-editor-note" style="margin:0.8rem 0 0;">排队超时上限（秒，5-3600）与总开关：把“网关治理开关”设为 0 可临时退回不限流行为。</p>
         <div style="display:flex; flex-wrap:wrap; gap:1rem;">
           <label style="flex:1; min-width:220px;">
-            <span style="font-weight:bold; display:block; margin-bottom:0.3rem;">排队超时上限（秒）</span>
+            <span style="font-weight:bold; display:block; margin-bottom:0.3rem;">排队超时（5–3600 秒）</span>
             <input id="setting-generation-queue-max-wait" type="number" min="5" max="3600" step="1" placeholder="600" inputmode="numeric">
           </label>
           <label style="flex:1; min-width:220px;">
@@ -1221,7 +1203,8 @@
         </div>
       </section>
 
-      <div class="settings-footer-actions">
+      </div>
+      <div class="settings-footer-actions" data-dialog-footer>
         <!-- Compatibility hooks for older extensions; the visible entry points
              are the two overview cards above to avoid duplicate actions. -->
         <input id="settings-import-file" type="file" accept="application/zip,.zip,application/json,.json" style="display: none;">
@@ -1234,11 +1217,11 @@
   <!-- Modal: 创作配置 -->
   <div id="modal-creation-config-management" class="modal-overlay" style="display: none;">
     <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="creation-config-management-title">
-        <div class="prompt-title-row">
+        <div class="prompt-title-row" data-dialog-header>
           <h3 id="creation-config-management-title" class="highlight-title">创作配置</h3>
           <button id="btn-creation-config-management-close" class="icon-button" type="button" data-modal-close aria-label="关闭"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
         </div>
-        <div id="creation-config-management-body" class="creation-config-management-body">
+        <div id="creation-config-management-body" class="creation-config-management-body" data-dialog-body="split">
           <section class="soft-outline cc-split-grid">
             <div class="cc-aside">
             <h4 style="margin-top:0;">创作配置包</h4>
@@ -1288,8 +1271,8 @@
                 </div>
                 <div class="creation-config-mode-selector" role="radiogroup" aria-label="生成模式">
                   <h6>生成模式</h6>
-                  <label class="creation-config-mode-card"><input type="radio" name="creation-config-automation-mode" value="auto" checked><span><strong>自动模式</strong><small>创建后连续推进流水线；实施中可以暂停，并在当前环节完成后停下。</small></span></label>
-                  <label class="creation-config-mode-card"><input type="radio" name="creation-config-automation-mode" value="manual"><span><strong>手动模式</strong><small data-portable-text="manual-mode-copy">创建后进入第 1 步；图片、AI Mask、旁白与数字人等环节由你逐项完成。</small></span></label>
+                  <label class="creation-config-mode-card"><input type="radio" name="creation-config-automation-mode" value="auto" checked><span><strong>自动连续生成</strong></span></label>
+                  <label class="creation-config-mode-card"><input type="radio" name="creation-config-automation-mode" value="manual"><span><strong>手动逐步生成</strong></span></label>
                 </div>
               </section>
               <section id="creation-config-panel-output" class="creation-config-section creation-config-section--options" role="tabpanel" aria-labelledby="creation-config-tab-output" data-creation-config-panel="output">
@@ -1439,12 +1422,12 @@
                   </div>
                 </div>
                 <div class="creation-config-option-group creation-config-option-group--runtime creation-config-concurrency-group">
-                  <h5>自动化并发</h5>
+                  <h5>项目并发与限额</h5>
                   <div class="creation-config-number-grid creation-config-concurrency-grid">
-                    <label><span>图片生成并发</span><input id="creation-config-image-concurrency" type="number" min="1" max="12" value="5" inputmode="numeric"><small>同一项目可同时生成的图片页数；总速率仍受全局生图网关额度约束。</small></label>
-                    <label><span>语音合成并发</span><input id="creation-config-tts-concurrency" type="number" min="1" max="10" value="4" inputmode="numeric"><small>第 5 步可同时提交给 TTS 的语音任务数；这是项目级请求上限，实际还会与全局网关额度取较小值。</small></label>
-                    <label><span>豆包语音合成并发</span><input id="creation-config-seed-audio-concurrency" type="number" min="1" max="5" value="5" inputmode="numeric"><small>仅豆包音频生成 1.0 使用；最大 5 个并发任务。</small></label>
-                    <label><span>MiniMax 每分钟上限</span><input id="creation-config-tts-rpm" type="number" min="1" max="600" value="10" inputmode="numeric"><small>本项目可用的 MiniMax 请求上限；实际还会受全局网关额度（默认 10/分钟）约束，超出即排队。</small></label>
+                    <label><span>图片生成并发</span><input id="creation-config-image-concurrency" type="number" min="1" max="12" value="5" inputmode="numeric"></label>
+                    <label><span>语音合成并发</span><input id="creation-config-tts-concurrency" type="number" min="1" max="10" value="4" inputmode="numeric"></label>
+                    <label><span>豆包语音合成并发</span><input id="creation-config-seed-audio-concurrency" type="number" min="1" max="5" value="5" inputmode="numeric"></label>
+                    <label><span>MiniMax 每分钟上限</span><input id="creation-config-tts-rpm" type="number" min="1" max="600" value="10" inputmode="numeric"></label>
                   </div>
                 </div>
                 <div class="creation-config-option-group creation-config-option-group--runtime">
@@ -1453,21 +1436,30 @@
                 </div>
               </section>
               <section id="creation-config-panel-prompts" class="creation-config-section creation-config-prompts-section" role="tabpanel" aria-labelledby="creation-config-tab-prompts" data-creation-config-panel="prompts">
-                <h5>Prompt</h5>
+                <details id="creation-config-legacy-prompts" hidden>
+                  <summary>当前项目沿用的旧版提示词</summary>
+                  <div>
+                    <button id="creation-config-legacy-article_generation" class="secondary" type="button" aria-haspopup="dialog">内容创作 · 全局</button>
+                    <button id="creation-config-legacy-storyboard" class="secondary" type="button" aria-haspopup="dialog">演讲稿 · 项目</button>
+                    <button id="creation-config-legacy-visualization" class="secondary" type="button" aria-haspopup="dialog">可视化 · 项目</button>
+                    <button id="creation-config-legacy-image_generation" class="secondary" type="button" aria-haspopup="dialog">生图 · 项目</button>
+                    <button id="creation-config-legacy-narration_annotation" class="secondary" type="button" aria-haspopup="dialog">旁白 AI 标注 · 全局</button>
+                    <button id="creation-config-legacy-ai_mask" class="secondary" type="button" aria-haspopup="dialog">AI Mask 候选匹配 · 全局</button>
+                  </div>
+                </details>
                 <div id="creation-config-prompt-fields" class="creation-config-prompt-fields"></div>
               </section>
             </div>
             <details class="creation-config-json-editor">
               <summary>高级 JSON 编辑</summary>
-              <p class="config-editor-note">结构化表单与 JSON 会同步。直接修改 JSON 后点击“从 JSON 载入”以刷新表单。</p>
               <label>配置内容 JSON<textarea id="creation-config-package-payload" rows="12" spellcheck="false">{}</textarea></label>
-              <button id="btn-creation-config-load-json" class="secondary" type="button">从 JSON 载入</button>
+              <button id="btn-creation-config-load-json" class="secondary" type="button">将 JSON 加载到表单</button>
             </details>
             </div>
             </div>
             </section>
         </div>
-        <div class="creation-config-package-actions">
+        <div class="creation-config-package-actions" data-dialog-footer>
               <button id="btn-cancel-creation-config-edit" class="secondary" type="button">放弃修改</button>
               <button id="btn-prepare-save-creation-config-as" class="secondary" type="button">另存为新配置</button>
               <button id="btn-create-creation-config" class="success" type="button">保存当前修改</button>
@@ -1478,19 +1470,18 @@
   <!-- Modal: 在创作配置中创建可复用图片风格。 -->
   <div id="modal-creation-config-style" class="modal-overlay" style="display:none;">
     <div class="modal-content creation-config-style-modal" role="dialog" aria-modal="true" aria-labelledby="creation-config-style-title">
-      <div class="modal-header-row">
+      <div class="modal-header-row" data-dialog-header>
         <h3 id="creation-config-style-title" class="highlight-title">新建图片风格</h3>
         <button id="btn-creation-config-style-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
       </div>
-      <div class="creation-config-style-body">
-        <p class="config-editor-note">填写风格名称和创作提示词；可选上传 1–3 张参考图。创建后会自动选中这个风格。</p>
+      <div class="creation-config-style-body" data-dialog-body>
         <label class="form-field">风格名称<input id="creation-config-style-name" type="text" maxlength="120" placeholder="例如：轻松教学风"></label>
         <label class="form-field">风格说明（可选）<input id="creation-config-style-summary" type="text" maxlength="500" placeholder="例如：低饱和蓝绿、亲和信息图"></label>
         <label class="form-field">图片风格提示词<textarea id="creation-config-style-system-content" rows="6" maxlength="30000" spellcheck="false" placeholder="描述配色、构图、材质、氛围、字体气质与需要避免的内容。"></textarea></label>
         <label class="form-field">参考图（可选，最多 3 张）<input id="creation-config-style-reference-files" type="file" accept="image/*" multiple></label>
         <div id="creation-config-style-reference-preview" class="creation-config-style-reference-preview" aria-live="polite"></div>
       </div>
-      <div class="modal-actions">
+      <div class="modal-actions" data-dialog-footer>
         <button id="btn-creation-config-style-cancel" class="secondary" type="button">取消</button>
         <button id="btn-creation-config-style-submit" class="success" type="button">创建并选用</button>
       </div>
@@ -1500,11 +1491,11 @@
   <!-- Modal: 模型设置。独立于创作配置，避免跨概念切换。 -->
   <div id="modal-model-management" class="modal-overlay" style="display: none;">
     <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="model-management-title">
-      <div class="prompt-title-row">
+      <div class="prompt-title-row" data-dialog-header>
         <h3 id="model-management-title" class="highlight-title">模型设置</h3>
         <button id="btn-model-management-close-icon" class="icon-button" type="button" data-modal-close aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></svg></button>
       </div>
-      <div class="config-editor-scroll">
+      <div class="config-editor-scroll" data-dialog-body>
         <p id="model-management-status" class="config-editor-note" aria-live="polite"></p>
         <div class="mm-split">
         <section class="model-library-section">
@@ -1577,7 +1568,7 @@
               <button id="btn-model-form-comfyui-workflow" class="secondary" type="button">导入 IndexTTS 工作流 JSON</button>
               <span id="model-form-comfyui-workflow-status" class="config-editor-note" aria-live="polite"></span>
             </div>
-            <p class="config-editor-note">参考音频会作为默认音色保存；每次合成时都会自动上传到 ComfyUI 并与旁白文本一同注入工作流。</p>
+            <p class="config-editor-note">合成时会向所配置的 ComfyUI 发送参考音频和旁白。</p>
           </div>
           <div id="model-form-seed-audio" class="model-provider-panel" hidden>
             <div class="model-setup-grid">
@@ -1590,15 +1581,15 @@
               <label>音调<input id="model-form-seed-audio-pitch" type="number" min="-12" max="12" step="1" value="0"></label>
               <label class="model-setup-grid-span-two">口播风格<input id="model-form-seed-audio-prompt-prefix" type="text" maxlength="300" value="参考此音频中的人物音色。一个人在做口播短视频，内容如下："></label>
             </div>
-            <p class="config-editor-note">系统会自动绑定已上传的参考音频，并将口播风格置于旁白前。输出固定为 MP3 / 48kHz；字幕与水印不会发送。</p>
+            <p class="config-editor-note">合成时会向豆包发送参考音频和旁白。</p>
           </div>
           <p id="model-setup-editing-status" class="config-editor-note" aria-live="polite" hidden></p>
         </section>
         </div>
       </div>
-      <div class="model-setup-actions">
-        <button id="btn-save-model" class="success" type="button">保存文本模型</button>
+      <div class="model-setup-actions" data-dialog-footer>
         <button id="btn-cancel-model-edit" class="secondary" type="button" hidden>取消编辑</button>
+        <button id="btn-save-model" class="success" type="button">保存文本模型</button>
       </div>
     </div>
   </div>
@@ -1606,17 +1597,17 @@
   <!-- Modal: 通用确认对话框 -->
   <div id="modal-confirm" class="modal-overlay" style="display: none;">
     <div class="modal-content confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-      <div class="confirm-modal-header">
+      <div class="confirm-modal-header" data-dialog-header>
         <h3 id="confirm-title">操作确认</h3>
         <button id="btn-confirm-close" class="icon-button" type="button" aria-label="关闭">×</button>
       </div>
-      <div class="confirm-modal-body">
+      <div class="confirm-modal-body" data-dialog-body>
         <div class="confirm-modal-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
         </div>
         <p id="confirm-message"></p>
       </div>
-      <div class="confirm-modal-actions">
+      <div class="confirm-modal-actions" data-dialog-footer>
         <button id="btn-confirm-no" class="secondary" type="button">取消</button>
         <button id="btn-confirm-yes" type="button">确认</button>
       </div>
@@ -1625,11 +1616,11 @@
 
   <div id="modal-step3-ai" class="modal-overlay" style="display: none;">
     <div id="step3-editor" class="modal-content step3-ai-modal" role="dialog" aria-modal="true" aria-labelledby="step3-ai-title">
-      <div class="step3-ai-header">
+      <div class="step3-ai-header" data-dialog-header>
         <h3 id="step3-ai-title">AI 生成图片：<span id="step3-slide-id-label" hidden>--</span><span id="step3-slide-display-label"></span></h3>
         <button id="step3-btn-close-editor" class="icon-button step3-ai-close" type="button" data-modal-close aria-label="关闭">×</button>
       </div>
-      <div class="step3-ai-layout">
+      <div class="step3-ai-layout" data-dialog-body="split">
         <section class="step3-ai-pane">
           <div class="prompt-field-heading">
             <label class="step3-ai-label" for="step3-prompt-input">生图提示词 (Prompt)</label>
@@ -1669,13 +1660,12 @@
 
   <div id="modal-step3-prompt-settings" class="modal-overlay" style="display: none;">
     <div class="modal-content config-editor-modal step3-prompt-settings-modal" role="dialog" aria-modal="true" aria-labelledby="step3-prompt-settings-title">
-      <div class="prompt-title-row early-prompt-header">
+      <div class="prompt-title-row early-prompt-header" data-dialog-header>
         <h3 id="step3-prompt-settings-title" class="highlight-title">图片生成 Prompt</h3>
         <button class="prompt-help-button" type="button" data-prompt-help="step3-image" aria-label="查看图片生成 Prompt 的输入输出示例">?</button>
         <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
       </div>
-      <div class="config-editor-scroll">
-        <p class="config-editor-note">这里只编辑内容表达与构图方法。画布、标题区、正文区、字幕安全区和白底规则由服务端固定，不能被项目 Prompt 或风格模板覆盖。</p>
+      <div class="config-editor-scroll" data-dialog-body>
         <label class="storyboard-config-field storyboard-rule-field">
           <span>图片生成 · 创作指引（可编辑）</span>
           <textarea id="step3-image-system-prompt" rows="16" spellcheck="false"></textarea>
@@ -1693,7 +1683,7 @@
           <textarea id="step3-image-full-prompt" rows="18" readonly spellcheck="false"></textarea>
         </label>
       </div>
-      <div class="config-editor-actions">
+      <div class="config-editor-actions" data-dialog-footer>
         <button id="btn-step3-prompt-reset" class="secondary" type="button">恢复默认</button>
         <button id="btn-step3-prompt-cancel" class="secondary" type="button">取消</button>
         <button id="btn-step3-prompt-save" class="success" type="button">保存当前 Prompt</button>
@@ -1704,18 +1694,16 @@
   <!-- ==================== IP 形象管理 ==================== -->
   <div id="modal-ip-character" class="modal-overlay" style="display: none;">
     <div class="modal-content config-editor-modal ip-character-modal" role="dialog" aria-modal="true" aria-labelledby="ip-character-title">
-      <div class="prompt-title-row early-prompt-header">
+      <div class="prompt-title-row early-prompt-header" data-dialog-header>
         <h3 id="ip-character-title" class="highlight-title">IP 形象管理</h3>
         <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
       </div>
-      <div class="config-editor-scroll">
-        <p class="config-editor-note">为当前项目配置 IP 形象角色（最多 2 个）。</p>
+      <div class="config-editor-scroll" data-dialog-body>
 
         <div class="ip-character-settings-card">
           <label class="ip-character-toggle-bar">
             <span class="ip-character-toggle-text">
               <strong>启用 IP 形象融入</strong>
-              <small>开启后，下方配置的 IP 角色将自动融入生图画面</small>
             </span>
             <span class="ip-character-switch">
               <input type="checkbox" id="ip-character-enabled">
@@ -1732,47 +1720,48 @@
             </label>
           </div>
           <div id="ip-character-selected-row" class="ip-character-slide-panel" style="display:none;">
-            <div class="ip-character-slide-panel-hint">勾选需要融入 IP 形象的页面</div>
             <div id="ip-character-slide-checklist" class="ip-character-slide-checklist"></div>
           </div>
         </div>
 
         <div class="ip-character-section-header">
           <span>IP 形象角色</span>
-          <small>最多 2 个，以参考图作为主要载体</small>
+          <small>最多 2 个</small>
         </div>
         <div id="ip-character-list" class="ip-character-list"></div>
-        <button id="ip-character-btn-add" class="secondary ip-character-add-btn" type="button">+ 添加角色</button>
 
         <details class="ip-character-template-block">
           <summary class="ip-character-advanced-summary">
-            高级选项：自定义 IP 融入提示词模板
+            自定义 IP 融入提示词模板
           </summary>
           <div class="ip-character-template-header">
             <span class="storyboard-config-field" style="margin-bottom:0;">
-              <span>IP 融入提示词模板（{characters} 占位符会被角色列表替换）</span>
+              <span>角色占位符：{characters}</span>
             </span>
             <button id="btn-ip-character-reset-template" class="secondary" type="button" style="margin-left:auto;">恢复默认模板</button>
           </div>
           <textarea id="ip-character-prompt-template" class="ip-character-input" rows="6" spellcheck="false" placeholder="请保持 {characters} 占位符；不要删除 <IPCharacterRequirements> 标记。"></textarea>
         </details>
       </div>
-      <div class="config-editor-actions">
-        <button id="btn-ip-character-cancel" class="secondary" type="button">关闭</button>
+      <div class="config-editor-actions" data-dialog-footer>
+        <button id="ip-character-btn-add" class="secondary ip-character-add-btn" type="button">+ 添加角色</button>
+        <button id="btn-ip-character-cancel" class="secondary" type="button">取消</button>
         <button id="btn-ip-character-save-config" class="success" type="button">保存设置</button>
       </div>
     </div>
   </div>
 
   <div id="modal-step2-generate" class="modal-overlay" style="display: none;">
-    <div class="modal-content ai-generation-modal">
-      <button type="button" class="modal-corner-close" data-modal-close aria-label="关闭">×</button>
-      <h3 class="highlight-title">生成演讲稿</h3>
-      <label class="ai-requirement-field">
+    <div class="modal-content ai-generation-modal" role="dialog" aria-modal="true" aria-labelledby="step2-generation-heading">
+      <header class="early-generation-header" data-dialog-header>
+        <h3 id="step2-generation-heading">生成演讲稿</h3>
+        <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
+      </header>
+      <label class="ai-requirement-field" data-dialog-body>
         <span>本次补充需求（可选）</span>
-        <textarea id="step2-generation-requirement" rows="8" placeholder="例如：控制在 6 页以内；先解释概念，再讲工作机制和实际应用；每页只讲一个重点，多用流程图和对比结构；旁白简洁，避免重复。"></textarea>
+        <textarea id="step2-generation-requirement" rows="8" placeholder="例如：不超过 6 页，每页一个重点。"></textarea>
       </label>
-      <div class="config-editor-actions">
+      <div class="config-editor-actions" data-dialog-footer>
         <button id="btn-step2-generation-cancel" class="secondary" type="button">取消</button>
         <button id="btn-step2-generation-confirm" class="success" type="button">生成演讲稿</button>
       </div>
@@ -1781,18 +1770,13 @@
 
   <div id="modal-step2-batch-import" class="modal-overlay" style="display: none;">
     <div class="modal-content step2-batch-import-modal" role="dialog" aria-modal="true" aria-labelledby="step2-batch-import-title">
-      <header class="modal-header-row step2-batch-import-header">
+      <header class="modal-header-row step2-batch-import-header" data-dialog-header>
         <div>
           <h3 id="step2-batch-import-title" class="highlight-title">批量导入分镜</h3>
         </div>
         <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
       </header>
-      <div class="step2-import-body">
-        <p class="config-editor-note">下载模板后，按示例填写或交给 AI 生成。请上传 UTF-8 编码的 TXT 文件，只保留标准 JSON 数组。</p>
-        <details class="step2-import-guide">
-          <summary>查看填写规则</summary>
-          <p>不要附加说明或代码围栏。narration 是整页完整演讲稿；segments 从中摘取片段，分别对应标题和正文画面。标题用 role: title；正文支持 text 文字和 picture 画面元素。</p>
-        </details>
+      <div class="step2-import-body" data-dialog-body>
       <div class="step2-batch-import-actions">
         <button id="step2-batch-import-download" class="secondary" type="button">
           <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"></path></svg>
@@ -1800,29 +1784,28 @@
         </button>
         <label class="btn secondary step2-batch-import-upload-label">
           <svg class="icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"></path></svg>
-          选择 txt 文件
+          选择 TXT 文件
           <input id="step2-batch-import-file" type="file" accept=".txt,text/plain" style="display: none;">
         </label>
       </div>
       <div id="step2-batch-import-preview" class="step2-batch-import-preview" style="display: none;"></div>
       </div>
-      <div class="config-editor-actions">
+      <div class="config-editor-actions" data-dialog-footer>
+        <button id="btn-step2-batch-import-overwrite" class="danger" type="button" disabled>覆盖导入</button>
         <button id="btn-step2-batch-import-cancel" class="secondary" type="button">取消</button>
         <button id="btn-step2-batch-import-append" class="success" type="button" disabled>追加导入</button>
-        <button id="btn-step2-batch-import-overwrite" class="danger" type="button" disabled>覆盖导入</button>
       </div>
     </div>
   </div>
 
   <div id="modal-step6-ai-prompt" class="modal-overlay" style="display: none;">
     <div class="modal-content config-editor-modal prompt-editor-modal step6-ai-prompt-modal" role="dialog" aria-modal="true" aria-labelledby="step6-prompt-title">
-      <header class="prompt-title-row early-prompt-header">
+      <header class="prompt-title-row early-prompt-header" data-dialog-header>
         <h3 id="step6-prompt-title" class="highlight-title">旁白 AI 标注 Prompt</h3>
         <button class="prompt-help-button" type="button" data-prompt-help="narration-annotation" aria-label="查看旁白 AI 标注的输入输出示例">?</button>
         <button type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
       </header>
-      <div class="config-editor-scroll">
-        <p class="prompt-editor-note">用于第 5 步的 MiniMax 停顿与语气标记。保存后应用于后续所有旁白 AI 标注。</p>
+      <div class="config-editor-scroll" data-dialog-body>
         <div class="prompt-editor-tabs" role="tablist" aria-label="旁白提示词内容">
           <button type="button" role="tab" id="step6-tab-system" aria-controls="step6-panel-system" aria-selected="true">系统提示词</button>
           <button type="button" role="tab" id="step6-tab-example" aria-controls="step6-panel-example" aria-selected="false" tabindex="-1">输出示例</button>
@@ -1835,11 +1818,10 @@
           <textarea id="step6-ai-output-example" aria-label="旁白输出示例" rows="10" spellcheck="false"></textarea>
         </div>
         <div role="tabpanel" id="step6-panel-preview" aria-labelledby="step6-tab-preview" hidden>
-          <p class="prompt-editor-note">由系统提示词和输出示例组成，仅供查看和复制。</p>
           <textarea id="step6-ai-full-prompt" aria-label="完整旁白提示词" rows="10" readonly spellcheck="false"></textarea>
         </div>
       </div>
-      <div class="config-editor-actions">
+      <div class="config-editor-actions" data-dialog-footer>
         <button id="btn-step6-ai-prompt-cancel" class="secondary" type="button">取消</button>
         <button id="btn-step6-ai-prompt-save" class="success" type="button">保存当前 Prompt</button>
       </div>
@@ -1848,12 +1830,12 @@
 
   <div id="modal-storyboard-rules" class="modal-overlay" style="display: none;">
     <div class="modal-content config-editor-modal prompt-editor-modal" role="dialog" aria-modal="true" aria-labelledby="storyboard-prompt-modal-title">
-      <header class="prompt-title-row early-prompt-header">
+      <header class="prompt-title-row early-prompt-header" data-dialog-header>
         <h3 id="storyboard-prompt-modal-title" class="highlight-title">演讲稿 Prompt</h3>
         <button id="step2-prompt-help" class="prompt-help-button" type="button" data-prompt-help="step2-script" aria-label="查看当前 Prompt 的输入输出示例">?</button>
         <button id="btn-storyboard-rules-close" type="button" class="icon-button" data-modal-close aria-label="关闭">×</button>
       </header>
-      <div class="config-editor-scroll">
+      <div class="config-editor-scroll" data-dialog-body>
         <div class="step2-prompt-template-bar">
           <label class="prompt-template-picker">
             <span>模板</span>
@@ -1870,7 +1852,6 @@
           </label>
           <button id="btn-step2-prompt-template-create-cancel" class="secondary" type="button">取消新建</button>
           <button id="btn-step2-prompt-template-save" class="secondary" type="button">创建模板</button>
-          <p class="prompt-editor-note">将当前系统提示词和输出示例保存为新模板，不会替换当前项目的设置。</p>
         </div>
         <div class="prompt-editor-tabs" role="tablist" aria-label="提示词内容">
           <button type="button" role="tab" id="step2-tab-system" aria-controls="step2-panel-system" aria-selected="true">系统提示词</button>
@@ -1886,12 +1867,11 @@
           <textarea data-prompt-mode="visual" id="step2-visual-output-example" aria-label="可视化输出示例" rows="10" spellcheck="false" hidden></textarea>
         </div>
         <div role="tabpanel" id="step2-panel-preview" aria-labelledby="step2-tab-preview" hidden>
-          <p class="prompt-editor-note">由系统提示词和输出示例组成，仅供查看和复制。</p>
           <textarea data-prompt-mode="script" id="step2-script-full-prompt" aria-label="完整演讲稿提示词" rows="10" readonly spellcheck="false"></textarea>
           <textarea data-prompt-mode="visual" id="step2-visual-full-prompt" aria-label="完整可视化提示词" rows="10" readonly spellcheck="false" hidden></textarea>
         </div>
       </div>
-      <footer class="config-editor-actions">
+      <footer class="config-editor-actions" data-dialog-footer>
         <button id="btn-storyboard-rules-cancel" class="secondary" type="button">取消</button>
         <button id="btn-step2-prompts-save" class="success" type="button">保存当前 Prompt</button>
       </footer>
@@ -1900,14 +1880,13 @@
 
   <div id="modal-subtitle-settings" class="modal-overlay" style="display: none;">
     <div class="modal-content subtitle-settings-modal">
-      <div class="subtitle-settings-header">
+      <div class="subtitle-settings-header" data-dialog-header>
         <div>
           <h3 class="highlight-title">字幕样式与位置</h3>
-          <p class="config-editor-note">优先使用当前项目第一张 Slide；没有 Slide 时使用图片风格中的模板参考图。预览样式会直接进入最终视频。</p>
         </div>
         <button id="btn-subtitle-settings-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
       </div>
-      <div class="subtitle-settings-layout">
+      <div class="subtitle-settings-layout" data-dialog-body="split">
         <div class="subtitle-preview-stage">
           <img id="subtitle-preview-image" alt="字幕背景预览">
           <div id="subtitle-margin-left-shade" class="subtitle-margin-shade left"></div>
@@ -1920,7 +1899,7 @@
         <div class="subtitle-settings-controls">
           <label class="subtitle-checkbox-label">
             <input id="subtitle-enabled" type="checkbox" checked>
-            <span>在视频中显示字幕（关闭后仍生成音频和字幕时间轴）</span>
+            <span>在视频中显示字幕</span>
           </label>
           <label>
             <span>预览字幕文字</span>
@@ -1964,11 +1943,11 @@
           </label>
           <label class="subtitle-checkbox-label">
             <input id="subtitle-token-highlight" type="checkbox" checked>
-            <span>启用逐字高亮（关闭则整页同色显示）</span>
+            <span>启用逐字高亮</span>
           </label>
         </div>
       </div>
-      <div class="config-editor-actions">
+      <div class="config-editor-actions" data-dialog-footer>
         <button id="btn-subtitle-settings-reset" class="secondary" type="button">恢复默认</button>
         <button id="btn-subtitle-settings-save" class="success" type="button">保存字幕设置</button>
       </div>
@@ -1977,14 +1956,13 @@
 
   <div id="modal-animation-settings" class="modal-overlay" style="display: none;">
     <div class="modal-content subtitle-settings-modal animation-settings-modal">
-      <div class="subtitle-settings-header">
+      <div class="subtitle-settings-header" data-dialog-header>
         <div>
           <h3 class="highlight-title">统一动画设置</h3>
-          <p class="config-editor-note">当前设置会同步到全部 Slide 的全部语块。预览使用当前页已经涂抹的 Mask。</p>
         </div>
         <button id="btn-animation-settings-close" class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
       </div>
-      <div class="subtitle-settings-layout">
+      <div class="subtitle-settings-layout" data-dialog-body="split">
         <div class="animation-preview-stage">
           <canvas id="animation-preview-canvas" width="1920" height="1080"></canvas>
           <div id="animation-preview-empty">当前页还没有可预览的 Mask</div>
@@ -2004,7 +1982,7 @@
           </button>
         </div>
       </div>
-      <div class="config-editor-actions">
+      <div class="config-editor-actions" data-dialog-footer>
         <button id="btn-animation-settings-reset" class="secondary" type="button">恢复默认</button>
         <button id="btn-animation-settings-save" class="success" type="button">应用到全部语块</button>
       </div>
@@ -2016,24 +1994,24 @@
   <!-- 主业务 JavaScript 脚本 -->
   <script src="flow.js?v=20261009.9"></script>
   <script src="workflow_state.js?v=20260928.1"></script>
-  <script src="ui_foundation.js?v=20261214.81"></script>
+  <script src="ui_foundation.js?v=20261214.87"></script>
   <script src="api_client.js?v=20261005.1"></script>
   <script src="artifact_repair.js?v=20261005.1"></script>
-  <script src="prompt_help.js?v=20261214.81"></script>
-  <script src="settings.js?v=20261214.81"></script>
+  <script src="prompt_help.js?v=20261214.87"></script>
+  <script src="settings.js?v=20261214.87"></script>
   <script src="projects.js?v=20260916.1"></script>
-  <script src="model_connection_tests.js?v=20261214.81"></script>
-  <script src="creation_config_management.js?v=20261214.81"></script>
-  <script src="select_menus.js?v=20261214.81"></script>
+  <script src="model_connection_tests.js?v=20261214.87"></script>
+  <script src="creation_config_management.js?v=20261214.88"></script>
+  <script src="select_menus.js?v=20261215.02"></script>
   <script src="courses.js?v=20261214.82"></script>
-  <script src="article.js?v=20261214.1"></script>
+  <script src="article.js?v=20261214.87"></script>
   <dialog id="storyboard-settings-modal" class="modal-content" aria-labelledby="storyboard-settings-title">
     <form id="storyboard-settings-form">
-      <header class="prompt-title-row">
+      <header class="prompt-title-row" data-dialog-header>
         <h2 id="storyboard-settings-title">分镜设置</h2>
         <button type="button" class="icon-button storyboard-settings-close" aria-label="关闭"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </header>
-      <div class="storyboard-settings-fields">
+      <div class="storyboard-settings-fields" data-dialog-body>
         <fieldset><legend>版式模式</legend>
           <label><input type="radio" name="mode" value="classic_ppt" checked>经典 PPT</label>
           <label><input type="radio" name="mode" value="open_canvas">开放画布</label>
@@ -2047,18 +2025,18 @@
           <label><input type="radio" name="titleEnabled" value="no">否</label>
         </fieldset>
       </div>
-      <footer class="modal-actions">
+      <footer class="modal-actions" data-dialog-footer>
         <button type="button" class="secondary storyboard-settings-close">取消</button>
         <button type="submit" class="success">保存设置</button>
       </footer>
     </form>
   </dialog>
-  <script src="storyboard.js?v=20261214.81"></script>
+  <script src="storyboard.js?v=20261214.87"></script>
   <script src="early_dialogs.js?v=20261214.81"></script>
   <script src="storyboard_prompts.js?v=20261214.81"></script>
-  <script src="images.js?v=20261214.81"></script>
-  <script src="image_prompts.js?v=20261214.82"></script>
-  <script src="ip_character_manager.js?v=20261214.82"></script>
+  <script src="images.js?v=20261214.87"></script>
+  <script src="image_prompts.js?v=20261214.87"></script>
+  <script src="ip_character_manager.js?v=20261214.87"></script>
   <script src="mask_reveal.js?v=20260801.1"></script>
   <script src="mask_workspace.js?v=20261213.54"></script>
   <script src="mask_editor.js?v=20261213.54"></script>
@@ -2071,18 +2049,18 @@
   <script src="annotations_editor.js?v=20261214.81"></script>
   <script src="annotation_timeline_editor.js?v=20261213.43"></script>
   <script src="annotation_review.js?v=20261213.3"></script>
-  <script src="annotation_preview.js?v=20261214.81"></script>
-  <script src="video_controls.js?v=20261214.82"></script>
+  <script src="annotation_preview.js?v=20261214.87"></script>
+  <script src="video_controls.js?v=20261215.02"></script>
   <script src="output_render.js?v=20261214.81"></script>
-  <script src="account_management.js?v=20261214.81"></script>
+  <script src="account_management.js?v=20261214.87"></script>
   <script src="workspace_navigation.js?v=20261214.81"></script>
   <script src="generation_controls.js?v=20261005.1"></script>
-  <script src="event_bindings.js?v=20261213.54"></script>
-  <script src="project_profile_extension.js?v=20261214.81"></script>
-  <script src="storyboard_background_extension.js?v=20261214.81"></script>
-  <script src="style_reference_manager_extension.js?v=20261214.82"></script>
+  <script src="event_bindings.js?v=20261214.87"></script>
+  <script src="project_profile_extension.js?v=20261214.87"></script>
+  <script src="storyboard_background_extension.js?v=20261214.87"></script>
+  <script src="style_reference_manager_extension.js?v=20261214.87"></script>
   <script data-portable-remove="presenter-script" src="digital_human_panel.js?v=20261214.81"></script>
-  <script src="ai_mask_extension.js?v=20261214.81"></script>
-  <script src="one_click_extension.js?v=20261214.1"></script>
+  <script src="ai_mask_extension.js?v=20261214.87"></script>
+  <script src="one_click_extension.js?v=20261214.87"></script>
 </body>
 </html>

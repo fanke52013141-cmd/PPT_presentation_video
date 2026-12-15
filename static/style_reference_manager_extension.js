@@ -93,34 +93,32 @@
     modal.style.display = 'none';
     modal.innerHTML = `
       <div class="modal-content style-ref-modal" role="dialog" aria-modal="true" aria-labelledby="style-ref-title">
-        <header class="style-ref-header prompt-title-row"><h3 id="style-ref-title">图片风格设置</h3><button id="btn-style-panel-reference-prompt" class="secondary" type="button">预览图 Prompt</button><button class="prompt-help-button" type="button" data-prompt-help="step3-style" aria-label="查看图片风格设置的输入输出示例">?</button><button id="btn-style-ref-x" class="style-ref-x icon-button" type="button" aria-label="关闭">×</button></header>
+        <header class="style-ref-header prompt-title-row" data-dialog-header><h3 id="style-ref-title">图片风格设置</h3><button id="btn-style-panel-reference-prompt" class="secondary" type="button">预览图 Prompt</button><button class="prompt-help-button" type="button" data-prompt-help="step3-style" aria-label="查看图片风格设置的输入输出示例">?</button><button id="btn-style-ref-x" class="style-ref-x icon-button" type="button" aria-label="关闭">×</button></header>
         <nav class="style-ref-tabs" aria-label="图片风格设置方式">
           <button class="style-ref-tab active" type="button" data-style-tab="template">使用模板</button>
           <button class="style-ref-tab" type="button" data-style-tab="manual">手写 System Content</button>
           <button class="style-ref-tab" type="button" data-style-tab="reverse">图片反推</button>
         </nav>
-        <main class="style-ref-workbench">
+        <main class="style-ref-workbench" data-dialog-body>
           <section class="style-ref-view" data-style-view="template">
-            <div class="style-workbench-panel"><h4>选择模板</h4><select id="style-panel-template-select" hidden><option value="current">当前图片风格</option></select><div id="style-template-catalog" class="style-template-catalog"></div></div>
+            <div class="style-workbench-panel"><h4>选择模板 <small data-style-canvas></small></h4><select id="style-panel-template-select" hidden><option value="current">当前图片风格</option></select><div id="style-template-catalog" class="style-template-catalog"></div></div>
             <div class="style-workbench-panel">
               <label class="style-panel-label" for="style-template-system-content">System Content</label>
-              <textarea id="style-template-system-content" class="style-system-textarea" rows="8" readonly placeholder="选择模板后显示对应的 System Content"></textarea>
-              <div class="style-ref-output-head"><h4>效果预览</h4><div class="style-ref-actions"><button id="btn-style-panel-template-apply" class="secondary" type="button">应用模板</button><button id="btn-style-template-generate" class="style-ref-primary" type="button">✦ 生成3张预览图</button></div></div>
+              <textarea id="style-template-system-content" class="style-system-textarea" rows="8" readonly placeholder="待选模板"></textarea>
+              <div class="style-ref-output-head"><h4>效果预览（生图参考）</h4><div class="style-ref-actions"><button id="btn-style-panel-template-apply" class="secondary" type="button">应用模板</button><button id="btn-style-template-generate" class="style-ref-primary" type="button">生成 3 张预览图</button></div></div>
               <div id="style-template-preview" class="style-ref-preview-grid" data-style-preview-list></div>
-              <p class="style-ref-product-note">这 3 张效果预览会作为后续图片生成的实际参考图。</p>
             </div>
           </section>
           <section class="style-ref-view" data-style-view="manual" hidden>
             <div class="style-workbench-panel">
               <div class="style-ref-output-head early-style-action-head"><h4>System Content</h4><div class="style-ref-actions"><button id="btn-style-panel-clear-system" class="secondary" type="button">清空内容</button><button id="btn-style-ref-regenerate" class="style-ref-primary" type="button">生成 3 张预览图</button></div></div>
               <div class="style-ref-field"><label class="style-panel-label" for="style-panel-template-name">模板名称（可选）</label><input id="style-panel-template-name" class="style-ref-input" type="text" maxlength="120" placeholder="例如：极简自然产品风格"></div>
-              <textarea id="style-panel-system-content" aria-label="手写图片风格系统提示词" class="style-system-textarea" rows="16" spellcheck="false" placeholder="写入图片生成的 System Content，例如风格、光线、色彩、构图、材质、氛围和适用场景。"></textarea>
+              <textarea id="style-panel-system-content" aria-label="手写图片风格系统提示词" class="style-system-textarea" rows="16" spellcheck="false" placeholder="输入图片风格提示词"></textarea>
               <button id="btn-style-panel-save-system" type="button" hidden>保存 System Content</button>
             </div>
             <div class="style-workbench-panel">
-              <div class="style-ref-output-head"><h4>效果预览</h4><div class="style-ref-actions"><label class="style-ref-upload-button" for="style-panel-upload-files">⇧ 手动上传参考图</label><input id="style-panel-upload-files" aria-label="手动上传参考图" type="file" accept="image/*" multiple><button id="btn-style-panel-upload-run" type="button" hidden>上传为参考图</button></div></div>
+              <div class="style-ref-output-head"><h4>效果预览（生图参考）</h4><div class="style-ref-actions"><label class="style-ref-upload-button" for="style-panel-upload-files">⇧ 手动上传参考图</label><input id="style-panel-upload-files" aria-label="手动上传参考图" type="file" accept="image/*" multiple><button id="btn-style-panel-upload-run" type="button" hidden>上传为参考图</button></div></div>
               <div id="style-ref-list" class="style-ref-preview-grid" data-style-preview-list></div>
-              <p class="style-ref-product-note">所有图片统一保存为 <span data-style-canvas></span>；预览图会直接参与后续生图。</p>
             </div>
           </section>
           <section id="style-panel-reverse-section" class="style-ref-view" data-style-view="reverse" hidden>
@@ -128,21 +126,19 @@
               <div class="style-ref-output-head"><h4>上传参考图 <small id="style-reverse-file-count">0 / 3</small></h4><div class="style-ref-actions"><button id="btn-style-panel-reverse-run" class="style-ref-primary" type="button">反推 System Content</button><button id="btn-style-panel-reverse-prompt" class="secondary" type="button">反推 Prompt</button><button class="prompt-help-button" type="button" data-prompt-help="style-reverse" aria-label="查看参考图反推 Prompt 的输入输出示例">?</button></div></div>
               <input id="style-panel-reverse-files" aria-label="上传或更换反推参考图" type="file" accept="image/*" multiple>
               <div id="style-panel-reverse-preview" class="style-reverse-upload-grid"></div>
-              <p class="style-reverse-help">上传图片会以 <span data-style-canvas></span> 卡片展示，反推时保留画面风格而不照抄内容。</p>
               <label class="style-panel-label" for="style-panel-reverse-requirement">补充要求（可选）</label>
-              <textarea id="style-panel-reverse-requirement" class="style-system-textarea" rows="5" placeholder="请输入希望保留或偏好的风格特征，例如：光线、色调、构图、材质等。"></textarea>
+              <textarea id="style-panel-reverse-requirement" class="style-system-textarea" rows="5" placeholder="例如：保留光线与色调"></textarea>
               <label hidden><input id="style-panel-reverse-generate-refs" type="checkbox">反推后生成参考图</label>
             </div>
             <div class="style-workbench-panel">
-              <div class="style-ref-output-head"><h4>System Content 结果</h4><button id="btn-style-reverse-generate" class="secondary" type="button">生成3张预览图</button></div>
-              <textarea id="style-panel-reverse-result" aria-label="反推得到的系统提示词" class="style-reverse-result" rows="10" readonly placeholder="完成图片反推后显示 System Content"></textarea>
-              <div class="style-ref-output-head"><h4>效果预览</h4></div>
+              <div class="style-ref-output-head"><h4>System Content 结果</h4><button id="btn-style-reverse-generate" class="secondary" type="button">生成 3 张预览图</button></div>
+              <textarea id="style-panel-reverse-result" aria-label="反推得到的系统提示词" class="style-reverse-result" rows="10" readonly placeholder="待反推"></textarea>
+              <div class="style-ref-output-head"><h4>效果预览（生图参考）</h4></div>
               <div id="style-reverse-output-preview" class="style-ref-preview-grid" data-style-preview-list></div>
-              <p class="style-ref-product-note">System Content 与这组效果预览共同构成新的图片风格。</p>
             </div>
           </section>
         </main>
-        <footer class="style-ref-footer"><div class="style-ref-footer-left"><button id="btn-style-panel-template-save" class="secondary" type="button">保存为模板</button><button id="btn-style-panel-template-delete" type="button" hidden>删除所选模板</button><button id="btn-style-ref-refresh" type="button" hidden>刷新</button><button id="btn-style-ref-delete-all" type="button" hidden>清空全部</button></div><div class="style-ref-footer-right"><button id="btn-style-ref-close" class="secondary" type="button">取消</button><button id="btn-style-apply" class="style-ref-primary" type="button">应用到本次生成</button></div></footer>
+        <footer class="style-ref-footer" data-dialog-footer><div class="style-ref-footer-left"><button id="btn-style-panel-template-save" class="secondary" type="button">保存为模板</button><button id="btn-style-panel-template-delete" type="button" hidden>删除所选模板</button><button id="btn-style-ref-refresh" type="button" hidden>刷新</button><button id="btn-style-ref-delete-all" type="button" hidden>清空全部</button></div><div class="style-ref-footer-right"><button id="btn-style-ref-close" class="secondary" type="button">取消</button><button id="btn-style-apply" class="style-ref-primary" type="button">应用到本次生成</button></div></footer>
       </div>`;
     document.body.appendChild(modal);
 
@@ -199,9 +195,8 @@
     modal.style.display = 'none';
     modal.innerHTML = `
       <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="style-reverse-prompt-title">
-        <div class="prompt-title-row early-prompt-header"><h3 id="style-reverse-prompt-title" class="highlight-title">参考图反推 · Prompt</h3><button class="prompt-help-button" type="button" data-prompt-help="style-reverse" aria-label="查看参考图反推的输入输出示例">?</button><button id="btn-style-reverse-prompt-x" type="button" class="icon-button" aria-label="关闭">×</button></div>
-        <div class="config-editor-scroll">
-          <p class="config-editor-note">这里定义模型如何从参考图抽取可复用视觉语言。生产白底、Mask 和画布规则由程序另行追加，不需要写入本 Prompt。</p>
+        <div class="prompt-title-row early-prompt-header" data-dialog-header><h3 id="style-reverse-prompt-title" class="highlight-title">参考图反推 · Prompt</h3><button class="prompt-help-button" type="button" data-prompt-help="style-reverse" aria-label="查看参考图反推的输入输出示例">?</button><button id="btn-style-reverse-prompt-x" type="button" class="icon-button" aria-label="关闭">×</button></div>
+        <div class="config-editor-scroll" data-dialog-body>
           <label for="style-reverse-system-prompt">System Content</label>
           <textarea id="style-reverse-system-prompt" rows="14" spellcheck="false"></textarea>
           <label for="style-reverse-output-example">Output Example</label>
@@ -209,7 +204,7 @@
           <label for="style-reverse-full-prompt">完整提示词（只读）</label>
           <textarea id="style-reverse-full-prompt" rows="16" readonly spellcheck="false"></textarea>
         </div>
-        <div class="config-editor-actions">
+        <div class="config-editor-actions" data-dialog-footer>
           <button id="btn-style-reverse-prompt-reset" class="secondary" type="button">恢复默认</button>
           <button id="btn-style-reverse-prompt-cancel" class="secondary" type="button">取消</button>
           <button id="btn-style-reverse-prompt-save" class="success" type="button">保存当前 Prompt</button>
@@ -285,15 +280,14 @@
     modal.style.display = 'none';
     modal.innerHTML = `
       <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="style-reference-generation-prompt-title">
-        <div class="prompt-title-row early-prompt-header"><h3 id="style-reference-generation-prompt-title" class="highlight-title">风格预览图 · Prompt</h3><button class="prompt-help-button" type="button" data-prompt-help="style-reference-generation" aria-label="查看风格预览图的输入输出示例">?</button><button id="btn-style-reference-generation-x" class="icon-button" type="button" aria-label="关闭">×</button></div>
-        <div class="config-editor-scroll">
-          <p class="config-editor-note">这里定义预览图如何展示当前视觉风格。具体风格、场景和不可覆盖的白底/画布规则由程序在运行时追加。</p>
+        <div class="prompt-title-row early-prompt-header" data-dialog-header><h3 id="style-reference-generation-prompt-title" class="highlight-title">风格预览图 · Prompt</h3><button class="prompt-help-button" type="button" data-prompt-help="style-reference-generation" aria-label="查看风格预览图的输入输出示例">?</button><button id="btn-style-reference-generation-x" class="icon-button" type="button" aria-label="关闭">×</button></div>
+        <div class="config-editor-scroll" data-dialog-body>
           <label for="style-reference-generation-system-prompt">System Content</label>
           <textarea id="style-reference-generation-system-prompt" rows="14" spellcheck="false"></textarea>
           <label for="style-reference-generation-full-prompt">完整提示词示例（只读）</label>
           <textarea id="style-reference-generation-full-prompt" rows="18" readonly spellcheck="false"></textarea>
         </div>
-        <div class="config-editor-actions">
+        <div class="config-editor-actions" data-dialog-footer>
           <button id="btn-style-reference-generation-reset" class="secondary" type="button">恢复默认</button>
           <button id="btn-style-reference-generation-cancel" class="secondary" type="button">取消</button>
           <button id="btn-style-reference-generation-save" class="success" type="button">保存当前 Prompt</button>

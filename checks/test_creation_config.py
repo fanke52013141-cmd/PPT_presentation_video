@@ -387,3 +387,95 @@ def test_historical_package_versions_are_read_exactly_and_not_destroyed():
     saved = store.read()["packages"][created["id"]]
     assert saved["versions"]["1"] == first
     assert set(saved["versions"]) == {"1", "2"}
+
+
+def test_workspace_prompt_source_and_queued_image_version_follow_bound_package(tmp_path: Path, monkeypatch) -> None:
+    """Live edits affect new work; local overrides and archived snapshots still win."""
+    from types import SimpleNamespace
+
+    from creation_config_defaults import default_creation_config_payload
+    import image_workflow_service as images
+    from pipeline_lifecycle import write_json_atomic
+    from project_service import legacy_prompt_modules
+    from scripts.write_visual_prompts import load_step3_system_content
+
+    payload = default_creation_config_payload()
+    payload["prompts"]["image_generation"]["system_content"] = "first creative direction"
+    package = service.create_creation_config(name="prompt source", payload=payload)
+    project = SimpleNamespace(
+        run_dir=str(tmp_path), creation_config_package_id=package["id"], account_id="default"
+    )
+    snapshot = service.resolve_creation_config(package["id"])
+    config_path = tmp_path / "planning/project_config.json"
+    write_json_atomic(config_path, {**snapshot, "project_overrides": {}})
+    snapshot_bytes = config_path.read_bytes()
+    monkeypatch.setattr(images, "preview_image_change", lambda *_: {"version": "slot"})
+
+    def version():
+        return images.step3_generation_input_version(project, "slide_001", slide_contract_hash="slide")
+
+    assert not legacy_prompt_modules(project)
+    assert images.read_step3_image_system_content(project) == "first creative direction"
+    first_version = version()
+    payload["prompts"]["image_generation"]["system_content"] = "second creative direction"
+    service.update_creation_config(package["id"], payload=payload)
+    assert images.read_step3_image_system_content(project) == "second creative direction"
+    assert version() != first_version
+    # A package edit between composition and hashing must not bless the old text
+    # with the new package stamp.
+    assert images.step3_generation_input_version(
+        project, "slide_001", slide_contract_hash="slide", effective_prompt="first creative direction"
+    ) == first_version
+    assert load_step3_system_content(tmp_path) == "first creative direction"  # offline snapshot
+    assert config_path.read_bytes() == snapshot_bytes
+
+    images.write_step3_image_system_content(project, "legacy project override")
+    assert legacy_prompt_modules(project) == ["image_generation"]
+    assert images.read_step3_image_system_content(project) == "legacy project override"
+    assert load_step3_system_content(tmp_path) == "legacy project override"
+    images.write_step3_image_system_content(project, images.inherited_step3_image_system_content(project))
+    assert not legacy_prompt_modules(project)
+    payload["prompts"]["image_generation"]["system_content"] = "third creative direction"
+    service.update_creation_config(package["id"], payload=payload)
+    assert images.read_step3_image_system_content(project) == "third creative direction"
+    service.archive_creation_config(package["id"])
+    assert images.read_step3_image_system_content(project) == "first creative direction"
+
+
+def test_partial_and_legacy_packages_expose_only_active_prompt_fallbacks(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    import image_workflow_service as images
+    from pipeline_lifecycle import write_json_atomic
+    from project_config_runtime import ProjectConfigBindingError
+    from project_service import legacy_prompt_modules
+
+    project = SimpleNamespace(run_dir=str(tmp_path))
+    assert set(legacy_prompt_modules(project)) == {
+        "article_generation", "storyboard", "visualization", "image_generation", "narration_annotation", "ai_mask"
+    }
+    assert images.read_step3_image_system_content(project) == images.default_step3_image_system_content()
+    write_json_atomic(tmp_path / "planning/project_config.json", {
+        "payload": {"schema_version": "creation_config_v1", "prompts": {
+            "article_generation": {"system_content": "article"},
+            "storyboard": {"script_system": "script"},
+            "visualization": {"visual_system": "visual"},
+            "image_generation": {"system_content": "package image"},
+            "narration_annotation": {"system_content": " "},
+        }}
+    })
+    assert legacy_prompt_modules(project) == ["narration_annotation", "ai_mask"]
+    write_json_atomic(tmp_path / "planning/step3_image_prompts.json", {
+        "system_content": images.default_step3_image_system_content()
+    })
+    assert images.read_step3_image_system_content(project) == "package image"
+    assert "image_generation" not in legacy_prompt_modules(project)
+    write_json_atomic(tmp_path / "planning/step3_image_prompts.json", "custom legacy string")
+    assert images.read_step3_image_system_content(project) == "custom legacy string"
+
+    project.creation_config_package_id = "broken"
+    write_json_atomic(tmp_path / "planning/project_config.json", {})
+    write_json_atomic(tmp_path / "planning/step3_image_prompts.json", {})
+    assert legacy_prompt_modules(project) == []
+    with pytest.raises(ProjectConfigBindingError):
+        images.read_step3_image_system_content(project)

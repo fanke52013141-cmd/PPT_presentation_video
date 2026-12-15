@@ -117,6 +117,12 @@ async function main() {
     }
     const click = selector => page.locator(selector).first().click();
     const close = () => page.keyboard.press('Escape');
+    async function openLegacyMenu() {
+      await click('#btn-open-creation-config-management');
+      await click('#creation-config-tab-prompts');
+      const area = page.locator('#creation-config-legacy-prompts');
+      if (!await area.evaluate(node => node.open)) await area.locator('summary').click();
+    }
     for (const width of [1366, 1024]) {
       await page.setViewportSize({width, height: width === 1366 ? 768 : 650});
       await page.goto(base + '/index.html', {waitUntil: 'domcontentloaded'});
@@ -147,12 +153,14 @@ async function main() {
     assert.equal(await page.locator('header.app-header').evaluate(el => el.offsetHeight), 36);
     assert.equal(await page.locator('.stitch-video-play').count(), 0);
     // An old response after closing and reopening must not replace a newer edit.
+    assert.equal(await page.locator('#page-workspace #step3-btn-prompt-settings').count(), 0);
+    await openLegacyMenu();
     const oldRequest = page.waitForRequest(request => request.url().endsWith('/steps/3/prompt-settings'));
-    await click('#step3-btn-prompt-settings');
+    await click('#creation-config-legacy-image_generation');
     const old = await oldRequest;
     assert.equal(await page.locator('#btn-step3-prompt-save').isDisabled(), true);
     await close();
-    await click('#step3-btn-prompt-settings');
+    await click('#creation-config-legacy-image_generation');
     const prompt = page.locator('#step3-image-system-prompt');
     await page.locator('#btn-step3-prompt-save:enabled').waitFor();
     assert.equal(await prompt.inputValue(), '本次读取');
@@ -162,14 +170,18 @@ async function main() {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await prompt.inputValue(), '用户新编辑');
     await close();
+    await close();
+    await page.locator('#modal-creation-config-management').waitFor({state:'hidden'});
 
     for (const viewport of [{width: 1366, height: 768}, {width: 1024, height: 650}]) {
       await page.setViewportSize(viewport);
       for (const [trigger, overlay, header, closeButton] of [
-        ['#step3-btn-prompt-settings', '#modal-step3-prompt-settings', '.prompt-title-row', '[data-modal-close]'],
+        ['#creation-config-legacy-image_generation', '#modal-step3-prompt-settings', '.prompt-title-row', '[data-modal-close]'],
         ['#step3-btn-image-style-panel', '#modal-style-reference-manager', '.style-ref-header', '#btn-style-ref-x'],
         ['#step3-btn-ip-character', '#modal-ip-character', '.prompt-title-row', '[data-modal-close]'],
       ]) {
+        const nested = trigger.startsWith('#creation-config-legacy-');
+        if (nested) await openLegacyMenu();
         await click(trigger);
         const dialog = page.locator(overlay + ' [role="dialog"]');
         const closeControl = dialog.locator(header + ' ' + closeButton);
@@ -177,6 +189,10 @@ async function main() {
         assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
         await closeControl.click();
         await dialog.waitFor({state: 'hidden'});
+        if (nested) {
+          await close();
+          await page.locator('#modal-creation-config-management').waitFor({state:'hidden'});
+        }
       }
     }
     await page.setViewportSize({width: 390, height: 844});
@@ -240,14 +256,17 @@ async function main() {
 
     await openStep(5);
     await click('#step5-btn-new-block');
-    const initialBlock = page.locator('.mask-block-card.highlight-glow .mask-block-head');
-    const firstBlock = initialBlock.locator('xpath=..');
+    const selectedHead = page.locator('.mask-block-card.highlight-glow .mask-block-head');
+    const firstBlock = selectedHead.locator('xpath=..');
     const previousIndex = await firstBlock.evaluate(el => [...el.parentElement.children].indexOf(el));
-    const previousColor = await initialBlock.evaluate(el => getComputedStyle(el).backgroundColor);
+    const selectedColor = await selectedHead.evaluate(el => getComputedStyle(el).backgroundColor);
     await click('#step5-btn-new-block');
     const previousBlock = page.locator('#step5-boxes-list > .mask-block-card').nth(previousIndex);
     assert.equal(await previousBlock.evaluate(el => el.classList.contains('highlight-glow')), false);
-    assert.equal(await previousBlock.locator('.mask-block-head').evaluate(el => getComputedStyle(el).backgroundColor), previousColor);
+    // Selection must move with the active block, not paint the old block as active.
+    assert.equal(await selectedHead.count(), 1);
+    assert.equal(await selectedHead.evaluate(el => getComputedStyle(el).backgroundColor), selectedColor);
+    assert.notEqual(await previousBlock.locator('.mask-block-head').evaluate(el => getComputedStyle(el).backgroundColor), selectedColor);
     await click('#step5-btn-ai-mask-settings');
     const hint = page.locator('#modal-ai-mask-settings .ai-mask-help').first();
     await hint.press('Enter');
@@ -272,13 +291,15 @@ async function main() {
     await close();
 
     await openStep(6);
-    for (const id of ['step6-btn-ai-prompt', 'step6-btn-init', 'step6-btn-ai-annotate', 'step6-btn-save-and-tts']) {
+    assert.equal(await page.locator('#page-workspace #step6-btn-ai-prompt').count(), 0);
+    for (const id of ['step6-btn-init', 'step6-btn-ai-annotate', 'step6-btn-save-and-tts']) {
       assert.equal(await page.locator('#' + id).evaluate(el => {
         const box = el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
       }), true, id + ' must be reachable without another action covering it');
     }
-    await click('#step6-btn-ai-prompt');
+    await openLegacyMenu();
+    await click('#creation-config-legacy-narration_annotation');
     await page.locator('#btn-step6-ai-prompt-save:enabled').waitFor();
     await page.locator('#step6-tab-system').press('ArrowRight');
     assert.equal(await page.locator('#step6-tab-example').getAttribute('aria-selected'), 'true');

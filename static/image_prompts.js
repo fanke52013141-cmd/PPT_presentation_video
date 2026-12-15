@@ -105,7 +105,7 @@ async function openStep3PromptSettingsModal() {
   try {
     const [result] = await Promise.all([
       API.get(`/api/projects/${state.currentProject.id}/steps/3/prompt-settings`),
-      refreshStep3Prompts(),
+      Number(state.currentStep) === 3 ? refreshStep3Prompts() : null,
     ]);
     if (!session.current()) return;
     if (!result.prompts) return session.failed();
@@ -146,7 +146,8 @@ async function saveStep3PromptSettings() {
     );
     if (!session.current()) return;
     state.step3PromptSettings = result.prompts || {};
-    await refreshStep3Prompts({ updateOpenEditor: true });
+    if (Number(state.currentStep) === 3) await refreshStep3Prompts({ updateOpenEditor: true });
+    else window.invalidateStep3PromptCache();
     if (!session.current()) return;
     closeStep3PromptSettingsModal();
     showToast('图片生成 Prompt 已保存');

@@ -44,7 +44,8 @@ def test_image_style_modal_has_three_product_modes():
 def test_style_previews_follow_project_canvas_and_template_refs_are_readable():
     assert ".style-ref-card" in STYLE_CSS
     assert "aspect-ratio:var(--project-aspect-ratio,16 / 9)" in STYLE_CSS
-    assert "会作为后续图片生成的实际参考图" in STYLE_UI
+    assert STYLE_UI.count("效果预览（生图参考）") == 3
+    assert "style-ref-product-note" not in STYLE_UI
     assert '"/api/image-style/project-templates/{template_id}"' in STYLE_RUNTIME
     assert '"/api/image-style/project-templates/{template_id}/reference-images/{index}"' in STYLE_RUNTIME
     assert "上传图片已成为本次生成的实际参考图" in STYLE_UI

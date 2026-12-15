@@ -519,6 +519,11 @@ html body:not(.workspace-open) #page-home .stitch-video-card .stitch-video-previ
 }
 
 .video-preview-box.shared-video-player { position: relative; }
+/* On short previews, let the expanded settings clear the player edge.
+   The video and its composition still clip their own content. */
+#step-panel-8 .video-preview-box.shared-video-player:has(> .output-playback-settings[open]) {
+  overflow: visible;
+}
 .video-preview-box .output-playback-settings {
   position: absolute;
   z-index: 2;
@@ -557,5 +562,15 @@ html body:not(.workspace-open) #page-home .stitch-video-card .stitch-video-previ
   margin: 0;
   white-space: nowrap;
 }
-.output-playback-options select { width: 72px; min-height: 28px; padding: 0 4px; font-size: inherit; }
+.output-playback-options label > .ppt-select-menu {
+  flex: 0 0 88px;
+  width: 88px;
+  margin: 0 !important;
+}
+html body .output-playback-options .ppt-select-menu .ppt-select-menu-trigger {
+  height: 32px !important;
+  padding-block: 0 !important;
+  font-size: 12px !important;
+  font-variant-numeric: tabular-nums;
+}
 .output-playback-options [role="status"]:empty { display: none; }

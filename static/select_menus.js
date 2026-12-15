@@ -216,7 +216,8 @@
         active?.close();
         // Native dialogs are top-layer boundaries. Keep the popup inside the
         // active dialog's focus scope even though it itself enters top layer.
-        const scope = trigger.closest('dialog[open], .modal-overlay');
+        // An opt-in disclosure keeps the portalled list in its own focus scope.
+        const scope = trigger.closest('dialog[open], .modal-overlay, details[data-select-menu-scope]');
         const fullscreen = document.fullscreenElement;
         const host = fullscreen?.contains(trigger) && !fullscreen.contains(scope)
           ? fullscreen : scope || document.body;

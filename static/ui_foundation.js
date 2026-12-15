@@ -81,7 +81,7 @@ function showInlineNotice(message) {
     notice = document.createElement('p');
     notice.className = 'inline-validation-notice workspace-operation-status';
     notice.setAttribute('role', 'status');
-    const header = scope.querySelector('.workflow-header, h2, h3');
+    const header = scope.querySelector('[data-dialog-header], .workflow-header, h2, h3');
     if (header) header.insertAdjacentElement('afterend', notice);
     else scope.prepend(notice);
   }
@@ -164,9 +164,20 @@ function requestTextInput(title, label, initialValue = '') {
     overlay.className = 'modal-overlay';
     overlay.style.display = 'flex';
     const panel = document.createElement('div');
-    panel.className = 'modal-content';
+    panel.className = 'modal-content text-input-modal';
+    const header = document.createElement('header');
+    header.setAttribute('data-dialog-header', '');
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'icon-button';
+    close.setAttribute('data-modal-close', '');
+    close.setAttribute('aria-label', '关闭');
+    close.textContent = '×';
+    const body = document.createElement('div');
+    body.setAttribute('data-dialog-body', '');
     const heading = document.createElement('h3');
     heading.textContent = title;
+    header.append(heading, close);
     const field = document.createElement('label');
     field.textContent = label;
     const input = document.createElement('input');
@@ -179,6 +190,7 @@ function requestTextInput(title, label, initialValue = '') {
     error.setAttribute('role', 'status');
     const actions = document.createElement('div');
     actions.className = 'config-editor-actions';
+    actions.setAttribute('data-dialog-footer', '');
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'secondary';
@@ -188,7 +200,13 @@ function requestTextInput(title, label, initialValue = '') {
     submit.className = 'success';
     submit.textContent = '保存';
     const finish = value => { overlay.remove(); resolve(value); };
+    close.addEventListener('click', () => finish(null));
     cancel.addEventListener('click', () => finish(null));
+    input.addEventListener('input', () => {
+      if (!input.value.trim()) return;
+      input.removeAttribute('aria-invalid');
+      error.textContent = '';
+    });
     submit.addEventListener('click', () => {
       if (!input.value.trim()) {
         error.textContent = '名称不能为空';
@@ -199,12 +217,19 @@ function requestTextInput(title, label, initialValue = '') {
       finish(input.value.trim());
     });
     input.addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); submit.click(); }
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); submit.click(); }
     });
     actions.append(cancel, submit);
-    panel.append(heading, field, error, actions);
+    body.append(field, error);
+    panel.append(header, body, actions);
     overlay.appendChild(panel);
+    overlay.returnFocus = document.activeElement;
     document.body.appendChild(overlay);
+    queueMicrotask(() => {
+      if (!overlay.isConnected) return;
+      input.focus();
+      input.select();
+    });
   });
 }
 
@@ -260,7 +285,7 @@ function initModalAccessibility() {
   const canRestore = node => node?.isConnected && !node.matches(':disabled, [aria-disabled="true"]')
     && !node.closest('[inert], [hidden], [aria-hidden="true"]')
     && node.getClientRects().length && getComputedStyle(node).visibility === 'visible';
-  const controls = modal => [...modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')]
+  const controls = modal => [...modal.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex]')]
     .filter(node => node.tabIndex >= 0 && canRestore(node));
   function closeControl(modal) {
     const buttons = [...modal.querySelectorAll('button')].filter(button =>

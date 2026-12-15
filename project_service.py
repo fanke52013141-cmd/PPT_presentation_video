@@ -35,11 +35,39 @@ from visual_settings_service import (
     normalize_subtitle_style,
 )
 from storyboard_planning import normalize_target_duration_sec
-from project_config_runtime import MAX_PROJECT_CONFIG_BYTES
+from project_config_runtime import MAX_PROJECT_CONFIG_BYTES, ProjectConfigBindingError, get_config_value
+from pipeline_lifecycle import read_json_file
+from repository_paths import STEP3_IMAGE_PROMPT_TEMPLATE_PATH
+from scripts.step3_prompt_policy import STEP3_IMAGE_PROMPTS_FILE, custom_image_prompt
 import project_directory_transaction as directory_tx
 
 
 logger = logging.getLogger("PPTStudio.Projects")
+
+
+def legacy_prompt_modules(project: Project) -> list[str]:
+    """Return only module names, never prompt contents, in workspace metadata."""
+    try:
+        prompts = get_config_value(project, "prompts", {})
+    except ProjectConfigBindingError:
+        # A broken binding is not an invitation to modify global defaults.
+        return []
+    aliases = {"storyboard": "script_system", "visualization": "visual_system"}
+    missing = []
+    for key in ("article_generation", "storyboard", "visualization", "image_generation",
+                "narration_annotation", "ai_mask"):
+        module = prompts.get(key) if isinstance(prompts, dict) else None
+        module = module if isinstance(module, dict) else {}
+        value = module.get(aliases.get(key, "system_content"), module.get("system_content"))
+        if not isinstance(value, str) or not value.strip():
+            missing.append(key)
+    if "image_generation" not in missing:
+        path = Path(project.run_dir) / "planning" / STEP3_IMAGE_PROMPTS_FILE
+        if path.is_file() and custom_image_prompt(
+            read_json_file(path), Path(STEP3_IMAGE_PROMPT_TEMPLATE_PATH).read_text(encoding="utf-8-sig")
+        ):
+            missing.append("image_generation")
+    return missing
 
 
 def _normalize_mode(value: str, name: str, allowed: set[str]) -> str:
@@ -496,6 +524,7 @@ class ProjectService:
             "production_mode": project.production_mode or "guided",
             "presentation_mode": project.presentation_mode or "full_frame",
             "creation_config": self._creation_config_summary(project),
+            "legacy_prompt_modules": legacy_prompt_modules(project),
             "course_id": project.course_id,
             "chapter_id": project.chapter_id,
         }

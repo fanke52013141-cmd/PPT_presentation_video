@@ -199,7 +199,7 @@ function initGlobalEvents() {
     button.addEventListener('click', () => setStep1Mode(button.dataset.step1Mode));
   });
   document.getElementById('step1-btn-generate-article')?.addEventListener('click', () => generateStep1Article());
-  document.getElementById('step1-btn-system-content')?.addEventListener('click', () => openArticleSystemContentModal());
+  document.getElementById('creation-config-legacy-article_generation')?.addEventListener('click', () => openArticleSystemContentModal());
   document.getElementById('step1-copy-article')?.addEventListener('click', () => copyStep1Article());
   document.getElementById('step1-article-input')?.addEventListener('input', event => autoResizeTextarea(event.currentTarget));
   document.getElementById('step1-markdown-editor')?.addEventListener('input', recordStep1ArticleInput);
@@ -213,8 +213,8 @@ function initGlobalEvents() {
   document.getElementById('step2-btn-regenerate-script')?.addEventListener('click', () => openStep2GenerationModal());
   document.getElementById('btn-step2-generation-cancel')?.addEventListener('click', () => closeStep2GenerationModal());
   document.getElementById('btn-step2-generation-confirm')?.addEventListener('click', () => confirmStep2Generation());
-  document.getElementById('step2-btn-script-prompt')?.addEventListener('click', () => openStoryboardRulesModal('script'));
-  document.getElementById('step2-btn-visual-prompt')?.addEventListener('click', () => openStoryboardRulesModal('visual'));
+  document.getElementById('creation-config-legacy-storyboard')?.addEventListener('click', () => openStoryboardRulesModal('script'));
+  document.getElementById('creation-config-legacy-visualization')?.addEventListener('click', () => openStoryboardRulesModal('visual'));
   bindStoryboardSettings();
   document.getElementById('step2-slide-diagram-layout')?.addEventListener('change', event => {
     handleStep2DiagramLayoutChange(String(event.target?.value || ''));
@@ -245,7 +245,7 @@ function initGlobalEvents() {
   document.getElementById('step3-btn-batch-generate')?.addEventListener('click', () => generateAllStep3Images());
   document.getElementById('step3-btn-stop-queue')?.addEventListener('click', stopStep3GenerationQueue);
   document.getElementById('step3-btn-copy-prompts')?.addEventListener('click', () => copyStep2Prompts());
-  document.getElementById('step3-btn-prompt-settings')?.addEventListener('click', () => openStep3PromptSettingsModal());
+  document.getElementById('creation-config-legacy-image_generation')?.addEventListener('click', () => openStep3PromptSettingsModal());
   document.getElementById('btn-step3-prompt-cancel')?.addEventListener('click', () => closeStep3PromptSettingsModal());
   document.getElementById('btn-step3-prompt-save')?.addEventListener('click', () => saveStep3PromptSettings());
   document.getElementById('btn-step3-prompt-reset')?.addEventListener('click', () => resetStep3PromptSettings());
@@ -269,7 +269,7 @@ function initGlobalEvents() {
   // ================= 步骤 6 事件 =================
   document.getElementById('step6-btn-init')?.addEventListener('click', () => initStep6Narration());
   document.getElementById('step6-btn-ai-annotate')?.addEventListener('click', () => annotateStep6Narration());
-  document.getElementById('step6-btn-ai-prompt')?.addEventListener('click', () => openStep6AnnotationPromptModal());
+  document.getElementById('creation-config-legacy-narration_annotation')?.addEventListener('click', () => openStep6AnnotationPromptModal());
   document.getElementById('btn-step6-ai-prompt-cancel')?.addEventListener('click', () => closeStep6AnnotationPromptModal());
   document.getElementById('btn-step6-ai-prompt-save')?.addEventListener('click', () => saveStep6AnnotationPrompts());
   document.getElementById('step6-ai-system-prompt')?.addEventListener('input', () => updateStep6AnnotationFullPrompt());

@@ -82,7 +82,7 @@ def test_scoped_ip_prompt_goes_only_to_the_requested_slide_and_replaces_stale_se
     for name, mock in {
         "project_or_404":lambda *_:project, "profile_style_prompt":lambda *_:"style",
         "read_step3_image_system_content":lambda *_:"system", "_image_reference_policy":lambda *_:{"policy":"text_only"},
-        "project_generate_prompt_for_slide":lambda p,s,t,ip_prompt_segment:ip_prompt_segment,
+        "project_generate_prompt_for_slide":lambda p,s,t,ip_prompt_segment,system_content:ip_prompt_segment,
         "build_step3_slide_specific_prompt":lambda slide,*_,**__:slide["main_title"],
         "build_step3_global_image_prompt":lambda *_:"global",
         "enforce_white_generation_background":lambda prompt,*_,**__:prompt,

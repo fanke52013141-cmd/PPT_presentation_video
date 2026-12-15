@@ -19,8 +19,8 @@
     {
       key: 'grounding_mode', label: '语义定位模式', type: 'select', default: 'auto',
       options: [
-        ['auto', '自动（推荐：VLM 语义定位 + 像素吸附，失败回退）'],
-        ['grounding', '强制 VLM 语义定位 + 像素吸附'],
+        ['auto', '自动（推荐）'],
+        ['grounding', '强制 VLM 定位'],
         ['legacy', '旧版切图批处理']
       ],
       usual: '推荐使用“自动”',
@@ -29,16 +29,16 @@
     {
       key: 'segmentation_device_mode', label: '分割算力引擎', type: 'select', default: 'auto',
       options: [
-        ['auto', '自动探测（ComfyUI SAM 3.1 → SAM 2 → CPU）'],
-        ['cpu', '纯 CPU 像素证据吸附（零 GPU 依赖）'],
-        ['cuda', '要求 GPU 后端（不可用时回退 CPU）']
+        ['auto', '自动探测'],
+        ['cpu', 'CPU 像素吸附'],
+        ['cuda', 'GPU 优先（回退 CPU）']
       ],
       usual: '默认“自动探测”',
       help: '优先使用局域网或本机 ComfyUI 原生 SAM 3.1，其次兼容 SAM 2，未连接时无缝走纯 CPU 像素吸附。'
     },
     {
       key: 'comfyui_base_url', label: 'ComfyUI 服务地址', type: 'text', default: '',
-      placeholder: '如 http://192.168.1.20:8188（留空探测本机）',
+      placeholder: '留空探测本机',
       usual: '可逗号分隔多个候选地址',
       help: '填写部署了 SAM 3.1 / SAM 2 的 GPU 机器 ComfyUI 地址；保存后立即重新探测，无需重启服务。'
     },
@@ -51,10 +51,10 @@
     {
       key: 'sam2_tier', label: 'SAM 2 兼容档位', type: 'select', default: 'large',
       options: [
-        ['large', 'large（精度最高，建议 8GB+ 显存）'],
-        ['base_plus', 'base_plus（均衡，6-8GB 显存）'],
-        ['small', 'small（轻量，4-6GB 显存）'],
-        ['tiny', 'tiny（最快）']
+        ['large', 'large · 8GB+'],
+        ['base_plus', 'base_plus · 6–8GB'],
+        ['small', 'small · 4–6GB'],
+        ['tiny', 'tiny']
       ],
       usual: '仅回退 SAM 2 时生效',
       help: '当 ComfyUI 未安装 SAM 3.1 而仅安装 SAM 2 节点时，按此档位加载权重。'
@@ -62,8 +62,8 @@
     {
       key: 'background_mode', label: '背景色模式', type: 'select', default: 'auto',
       options: [
-        ['auto', '自动识别（支持米色/浅灰/淡彩底）'],
-        ['white', '纯白底（原始行为）']
+        ['auto', '自动识别'],
+        ['white', '纯白底']
       ],
       usual: '白底图两种模式结果一致',
       help: '自动模式从图片四边估计背景色再拆分元素。底色不是纯白时必须用自动；边缘被内容铺满的图建议裁边或用纯白底。'
@@ -449,33 +449,29 @@
     modal.style.display = 'none';
     modal.innerHTML = `
       <div class="modal-content config-editor-modal" role="dialog" aria-modal="true" aria-labelledby="ai-mask-settings-title" style="max-width:900px;width:min(900px,94vw)">
-        <header class="prompt-title-row">
+        <header class="prompt-title-row" data-dialog-header>
           <h3 id="ai-mask-settings-title" class="highlight-title">AI Mask 自动标注设置</h3>
           <button class="prompt-help-button" type="button" data-prompt-help="ai-mask" aria-label="查看 AI Mask 的输入输出示例">?</button>
           <button class="icon-button" type="button" data-modal-close aria-label="关闭">×</button>
         </header>
-        <div class="ai-mask-modal-scroll">
-          <p class="config-editor-note">支持 Top-down VLM 语义定位 + ComfyUI 原生 SAM 3.1 / SAM 2 / 纯 CPU 像素证据吸附自动级联。</p>
+        <div class="ai-mask-modal-scroll" data-dialog-body>
           <div id="ai-mask-engine-banner" class="ai-mask-engine-banner"></div>
-          <div class="ai-mask-section-title"><h4 style="margin:0">引擎与 Mask 参数</h4><span class="config-editor-note" style="margin:0">点击问号查看说明</span></div>
+          <div class="ai-mask-section-title"><h4 style="margin:0">引擎与 Mask 参数</h4></div>
           <div id="ai-mask-settings-grid" class="ai-mask-compact-grid"></div>
-          <div class="config-editor-note" style="margin-top:.75rem">最终手动抠图固定使用“Mask 边界连通近白色剔除”，保留被内容包围的内部白色，并执行抗锯齿白边去污染。以上白底参数用于自动元素检测。</div>
           <div class="ai-mask-prompt-block">
             <h4>匹配规则提示词</h4>
-            <p class="config-editor-note">这里控制“画面元素如何匹配到语块和演讲稿”。可以改方法论；不需要调大模型参数。</p>
             <textarea aria-label="匹配规则提示词" id="ai-mask-methodology" rows="10" spellcheck="false"></textarea>
           </div>
           <details class="ai-mask-prompt-block">
             <summary style="font-weight:800;cursor:pointer">高级：输出 JSON 结构</summary>
-            <p class="config-editor-note">默认不要修改。只有后端解析结构同步调整时才需要改。</p>
             <textarea aria-label="输出 JSON 结构" id="ai-mask-output-structure" rows="8" spellcheck="false"></textarea>
           </details>
           <div class="ai-mask-prompt-block">
-            <h4>完整提示词（可直接复制）</h4>
+            <h4>完整提示词（只读）</h4>
             <textarea aria-label="完整提示词" id="ai-mask-full-prompt" rows="16" readonly spellcheck="false"></textarea>
           </div>
         </div>
-        <div class="config-editor-actions">
+        <div class="config-editor-actions" data-dialog-footer>
           <button id="btn-ai-mask-settings-cancel" class="secondary" type="button">取消</button>
           <button id="btn-ai-mask-settings-save" class="success" type="button">保存设置</button>
         </div>
@@ -510,9 +506,18 @@
     );
   }
 
-  async function openSettings() {
+  function openLegacyMaskPrompts() {
+    return openSettings({ promptsOnly: true });
+  }
+
+  async function openSettings({ promptsOnly = false } = {}) {
     const modal = ensureModal();
-    const session = beginEarlyDialog(modal, '.ai-mask-modal-scroll', '#btn-ai-mask-settings-save', openSettings);
+    modal.dataset.promptsOnly = String(promptsOnly);
+    modal.querySelector('#ai-mask-settings-title').textContent = promptsOnly ? 'AI Mask 候选匹配 · 全局' : 'AI Mask 自动标注设置';
+    modal.querySelectorAll('.ai-mask-prompt-block, [data-prompt-help]').forEach(el => { el.hidden = !promptsOnly; });
+    modal.querySelectorAll('#ai-mask-engine-banner, .ai-mask-section-title, #ai-mask-settings-grid').forEach(el => { el.hidden = promptsOnly; });
+    const session = beginEarlyDialog(modal, '.ai-mask-modal-scroll', '#btn-ai-mask-settings-save',
+      promptsOnly ? openLegacyMaskPrompts : openSettings);
     const grid = modal.querySelector('#ai-mask-settings-grid');
     modal.querySelector('details').open = false;
     try {
@@ -526,7 +531,7 @@
         bannerEl.classList.toggle('gpu-ready', !!info.ready);
         bannerEl.innerHTML = info.html;
       }
-      grid.innerHTML = PARAMS.map(def => paramRow(def, settings)).join('');
+      grid.innerHTML = promptsOnly ? '' : PARAMS.map(def => paramRow(def, settings)).join('');
       modal.querySelector('#ai-mask-methodology').value = data.prompts?.methodology || '';
       modal.querySelector('#ai-mask-output-structure').value = data.prompts?.output_structure || '';
       modal.querySelector('#ai-mask-full-prompt').value = data.prompts?.full_prompt || '';
@@ -547,8 +552,10 @@
       else if (input.type === 'number') settings[key] = Number(input.value);
       else settings[key] = input.value;
     });
+    // A parameter edit must never overwrite an unrelated global prompt, or vice versa.
+    if (modal.dataset.promptsOnly !== 'true') return { settings };
     return {
-      settings,
+      settings: {},
       prompts: {
         methodology: modal.querySelector('#ai-mask-methodology').value,
         output_structure: modal.querySelector('#ai-mask-output-structure').value
@@ -653,6 +660,7 @@
   }
 
   function boot() {
+    document.getElementById('creation-config-legacy-ai_mask')?.addEventListener('click', openLegacyMaskPrompts);
     installFullscreenFitWatch();
     installPreviewEvents();
     fitFullscreenCanvas();

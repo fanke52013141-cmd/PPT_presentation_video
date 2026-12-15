@@ -33,11 +33,11 @@ def test_legacy_checks():
     assert "updateStep2FullPromptPreviews" in storyboard_prompts
     assert '<OutputExample>' in server.compose_step2_system_prompt("system", "example")
     assert '<OutputExample>' not in server.compose_step2_system_prompt("system", "")
-    assert 'id="step6-btn-ai-prompt"' in html
+    assert 'id="creation-config-legacy-narration_annotation"' in html
     assert 'id="step6-ai-system-prompt"' in html
     assert 'id="step6-ai-output-example"' in html
     assert 'id="step6-ai-full-prompt"' in html
-    assert 'id="step3-btn-prompt-settings"' in html
+    assert 'id="creation-config-legacy-image_generation"' in html
     assert 'id="step3-image-system-prompt"' in html
     assert 'id="step3-image-input-preview"' in html
     assert 'id="step3-image-full-prompt"' in html

@@ -79,25 +79,32 @@ def full_audio_current(run_dir, *, require_timeline=False):
         if record.get("timeline_version") in {PRESENTER_TIMELINE_VERSION, PRESENTER_LEGACY_TIMELINE_VERSION}:
             return record.get("timeline") == presenter_timeline(run_dir, ids)
         return not require_timeline
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
 
 
-def export_full_audio(run_dir, ids, audio_files, output, *, gap, ffmpeg, run_command, probe, align_to_video=False):
+def export_full_audio(run_dir, ids, audio_files, output, *, gap, ffmpeg, run_command, probe,
+                      align_to_video=False, validate_inputs=None):
     if isinstance(gap, bool) or not math.isfinite(float(gap)):
         raise ValueError("页间隔必须是有限秒数")
     gap = max(0.0, min(3.0, float(gap)))
     if not ids or len(ids) != len(audio_files):
         raise ValueError("未找到完整的页面音频")
-    missing = [sid for sid, path in zip(ids, audio_files) if not Path(path).is_file() or Path(path).stat().st_size <= 0]
-    if missing:
-        raise ValueError("以下页面缺少音频，请先完成合成：" + "、".join(missing))
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     record_path = output.with_suffix(".source.json")
     with tempfile.TemporaryDirectory(prefix="audio-export-", dir=output.parent) as temporary:
         directory = Path(temporary)
         with project_artifact_lock(run_dir):
+            # Text/voice settings can change while voice.mp3 and its checksum
+            # remain untouched. Check inside both critical sections, including
+            # the cache-hit path, without holding the project lock over FFmpeg.
+            if validate_inputs is not None:
+                validate_inputs()
+            missing = [sid for sid, path in zip(ids, audio_files)
+                       if not Path(path).is_file() or Path(path).stat().st_size <= 0]
+            if missing:
+                raise ValueError("以下页面缺少音频，请先完成合成：" + "、".join(missing))
             snapshot = audio_inputs(run_dir, ids)
             timeline = presenter_timeline(run_dir, ids) if align_to_video else None
             if full_audio_current(run_dir):
@@ -147,6 +154,8 @@ def export_full_audio(run_dir, ids, audio_files, output, *, gap, ffmpeg, run_com
         if duration is None or not math.isfinite(duration) or duration <= 0:
             raise RuntimeError("导出的整段音频无法解码")
         with project_artifact_lock(run_dir):
+            if validate_inputs is not None:
+                validate_inputs()
             if (read_contract_slide_ids(run_dir) != ids or audio_inputs(run_dir, ids) != snapshot
                     or (timeline is not None and presenter_timeline(run_dir, ids) != timeline)):
                 raise FullAudioConflict("导出期间页面或音频已变化，请重新导出整段语音")

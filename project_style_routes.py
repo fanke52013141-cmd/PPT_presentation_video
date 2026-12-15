@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime
+import json
+import tempfile
+from types import SimpleNamespace
+import uuid
 from pathlib import Path
 import time
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -16,6 +21,7 @@ from database import Project, get_db
 import image_style_reverse_service as reverse_service
 import project_profile_service
 import project_profile_store
+from pipeline_lifecycle import project_artifact_lock
 from project_style_context import (
     ProjectStyleDependencies,
     get_project_style_context,
@@ -170,16 +176,14 @@ async def reverse_step3_image_style(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     project = _project_or_404(db, project_id)
+    if not apply:
+        # A preview must not replace the last published reverse inputs, either.
+        with tempfile.TemporaryDirectory(prefix="ppt-reverse-preview-") as scratch:
+            _, style = await _reverse_style(SimpleNamespace(run_dir=scratch), files, requirement)
+        return {"success": True, "style": style, "style_state": {}, "inputs": []}
     saved, style = await _reverse_style(project, files, requirement)
-    state = (
-        style_service.save_step3_style(
-            project,
-            style,
-            "image_reverse_engineered",
-        )
-        if apply
-        else {}
-    )
+    with project_artifact_lock(project.run_dir):
+        state = style_service.save_step3_style(project, style, "image_reverse_engineered")
     _log(
         project,
         "step3_image_style_saved",
@@ -234,11 +238,35 @@ def get_step3_image_style(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     project = _project_or_404(db, project_id)
-    return {
-        "success": True,
-        "style_state": style_service.step3_style_state(project),
-        "style": style_service.step3_style(project),
-    }
+    with project_artifact_lock(project.run_dir):
+        return {
+            "success": True,
+            "style_state": style_service.step3_style_state(project),
+            "style": style_service.step3_style(project),
+            "style_revision": reference_store.style_revision(project),
+        }
+
+
+@contextmanager
+def _style_publication(project, expected_revision):
+    try:
+        with reference_store.style_publication(project, expected_revision):
+            yield
+    except reference_store.StaleStyleDraft as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def _save_style_draft(project, style):
+    if not isinstance(style, dict):
+        raise HTTPException(400, "图片生成 System Content 不能为空")
+    if style.get("source") == "image_reverse_engineered":
+        normalized = style_service.manual_style_from_payload({"style": style}, {})
+    else:
+        normalized = style_service.manual_style_from_payload({"style": style}, style_service.step3_style(project))
+    if not normalized.get("system_content"):
+        raise HTTPException(400, "图片生成 System Content 不能为空")
+    style_service.save_step3_style(project, normalized, normalized["source"])
+    return normalized
 
 
 @router.put("/api/projects/{project_id}/steps/3/image-style")
@@ -248,26 +276,21 @@ def put_step3_image_style(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     project = _project_or_404(db, project_id)
-    style = style_service.manual_style_from_payload(
-        payload if isinstance(payload, dict) else {},
-        style_service.step3_style(project),
-    )
-    if not style_service.safe_text(style.get("system_content"), 12000):
-        raise HTTPException(
-            status_code=400,
-            detail="图片生成 System Content 不能为空",
-        )
-    state = style_service.save_step3_style(
-        project,
-        style,
-        "manual_system_content",
-    )
-    _log(
-        project,
-        "step3_image_style_manual_saved",
-        path=str(style_service.state_path(project)),
-    )
-    return {"success": True, "style": style, "style_state": state}
+    payload = dict(payload) if isinstance(payload, dict) else {}
+    expected = payload.pop("expected_style_revision", None)
+    keep = payload.pop("retain_reference_indices", None)
+    if keep is not None and (not isinstance(keep, list) or len(keep) > 3
+                             or any(type(i) is not int or i not in (1, 2, 3) for i in keep)):
+        raise HTTPException(422, "保留的参考图编号无效")
+    with _style_publication(project, expected):
+        style = (style_service.step3_style(project) if keep is not None and not payload
+                 else _save_style_draft(project, payload.get("style", payload)))
+        if keep is not None:
+            reference_store.retain_reference_indices(project, project_id, keep)
+        state = style_service.step3_style_state(project)
+        revision = reference_store.style_revision(project)
+    _log(project, "step3_image_style_manual_saved", path=str(style_service.state_path(project)))
+    return {"success": True, "style": style, "style_state": state, "style_revision": revision}
 
 
 @router.get("/api/settings/image-style-reference-generation")
@@ -330,7 +353,9 @@ def list_step3_reference_images(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     project = _project_or_404(db, project_id)
-    return {"success": True, "references": _step3_references(project, project_id)}
+    with project_artifact_lock(project.run_dir):
+        return {"success": True, "references": _step3_references(project, project_id),
+                "style_revision": reference_store.style_revision(project)}
 
 
 @router.post("/api/projects/{project_id}/steps/3/image-style/reference-images/generate")
@@ -346,13 +371,9 @@ def generate_step3_reference_images(
         project_id,
         payload if isinstance(payload, dict) else {},
     )
-    return {
-        "success": True,
-        "references": template_service.rewrite_reference_urls(
-            manifest,
-            project_id,
-        ),
-    }
+    if payload and payload.get("preview_only") is True:
+        return {"success": True, "preview_only": True, "references": manifest}
+    return {"success": True, "references": template_service.rewrite_reference_urls(manifest, project_id)}
 
 
 @router.post("/api/projects/{project_id}/steps/3/image-style/reference-images")
@@ -360,64 +381,54 @@ async def upload_step3_reference_images(
     project_id: str,
     files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
+    style_json: Annotated[str | None, Form()] = None,
+    expected_style_revision: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     project = _project_or_404(db, project_id)
     selected = [file for file in (files or []) if file is not None]
-    if not selected:
-        raise HTTPException(status_code=400, detail="请上传 1-3 张参考图")
-    if len(selected) > 3:
-        raise HTTPException(status_code=400, detail="最多只能上传 3 张参考图")
-    refs_dir = reference_service.references_dir(project)
-    refs_dir.mkdir(parents=True, exist_ok=True)
+    if not 1 <= len(selected) <= 3:
+        raise HTTPException(400, "请上传 1-3 张参考图")
+    try:
+        draft = json.loads(style_json) if style_json is not None else None
+    except ValueError as exc:
+        raise HTTPException(400, "无法读取图片风格设置") from exc
     canvas = get_project_canvas(project)
-    uploaded: list[dict[str, Any]] = []
-    for index, file in enumerate(selected, start=1):
-        content_type = str(file.content_type or "").lower()
-        if content_type and not content_type.startswith("image/"):
-            raise HTTPException(
-                status_code=415,
-                detail=f"参考图 {index} 必须是图片文件",
-            )
-        content = await file.read(MAX_REFERENCE_IMAGE_BYTES + 1)
-        if not content:
-            continue
-        if len(content) > MAX_REFERENCE_IMAGE_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail=f"参考图 {index} 超过 12MB，请压缩后再上传",
-            )
-        filename = f"style_reference_{index:02d}.png"
-        _context().process_and_save_image(
-            content,
-            str(refs_dir / filename),
-            target_width=canvas["width"],
-            target_height=canvas["height"],
-        )
-        uploaded.append({
-            "index": index,
-            "filename": filename,
-            "prompt": f"手动上传参考图：{Path(str(file.filename or filename)).name}",
-            "source": "manual_upload",
-            "uploaded_at": datetime.now().isoformat(timespec="seconds"),
-            "url": f"/api/projects/{project_id}/steps/3/image-style/reference-images/{index}?t={int(time.time())}",
-        })
-    if not uploaded:
-        raise HTTPException(status_code=400, detail="参考图文件为空")
-    manifest = {
-        "version": "step3_style_references_v1",
-        "legacy_version": "project_style_references_v1",
-        "scope": "step3_image_style",
-        "updated_at": datetime.now().isoformat(timespec="seconds"),
-        "style_name": "手动上传参考图",
-        "images": uploaded,
-    }
-    reference_store.write_normalized_manifest(project, manifest)
-    _log(
-        project,
-        "step3_image_style_reference_images_uploaded",
-        count=len(uploaded),
-    )
-    return {"success": True, "references": _step3_references(project, project_id)}
+    uploaded = []
+    # Complete all validation off the live paths. No await inside the
+    # project lock; the browser only needs a single Apply transaction.
+    with tempfile.TemporaryDirectory(prefix="ppt-refs-") as staging:
+        for index, file in enumerate(selected, start=1):
+            content_type = str(file.content_type or "").lower()
+            if content_type and not content_type.startswith("image/"):
+                raise HTTPException(415, f"参考图 {index} 必须是图片文件")
+            content = await file.read(MAX_REFERENCE_IMAGE_BYTES + 1)
+            if not content:
+                raise HTTPException(400, f"参考图 {index} 文件为空")
+            if len(content) > MAX_REFERENCE_IMAGE_BYTES:
+                raise HTTPException(413, f"参考图 {index} 超过 12MB，请压缩后再上传")
+            filename = f"style_reference_{index:02d}_{uuid.uuid4().hex}.png"
+            try:
+                _context().process_and_save_image(
+                    content, str(Path(staging) / filename),
+                    target_width=canvas["width"], target_height=canvas["height"],
+                )
+            except (ValueError, SyntaxError) as exc:
+                raise HTTPException(400, f"参考图 {index} 无法识别，请重新选择图片。") from exc
+            uploaded.append({
+                "index": index,
+                "filename": filename,
+                "prompt": f"手动上传参考图：{Path(str(file.filename or filename)).name}",
+                "source": "manual_upload",
+                "uploaded_at": datetime.now().isoformat(timespec="seconds"),
+                "url": f"/api/projects/{project_id}/steps/3/image-style/reference-images/{index}?t={time.time_ns()}",
+            })
+        with _style_publication(project, expected_style_revision):
+            style = _save_style_draft(project, draft) if style_json is not None else style_service.step3_style(project)
+            reference_store.publish_uploaded_images(project, Path(staging), uploaded, style)
+            references = _step3_references(project, project_id)
+            revision = reference_store.style_revision(project)
+    _log(project, "step3_image_style_reference_images_uploaded", count=len(uploaded))
+    return {"success": True, "references": references, "style": style, "style_revision": revision}
 
 
 @router.get("/api/projects/{project_id}/steps/3/image-style/reference-images/{index}")
@@ -672,18 +683,17 @@ def apply_step3_template(
     project_id: str,
     template_id: str,
     db: Session = Depends(get_db),
+    expected_style_revision: str | None = None,
 ) -> dict[str, Any]:
     project = _project_or_404(db, project_id)
-    outcome = template_service.apply_named_template(
-        _context(),
-        project,
-        template_id,
-    )
-    return {
-        "success": True,
-        "style": outcome["style"],
-        "references": _step3_references(project, project_id),
-    }
+    with _style_publication(project, expected_style_revision):
+        outcome = template_service.apply_named_template(_context(), project, template_id)
+        return {
+            "success": True,
+            "style": outcome["style"],
+            "references": _step3_references(project, project_id),
+            "style_revision": reference_store.style_revision(project),
+        }
 
 
 @router.delete("/api/image-style/project-templates/{template_id}")

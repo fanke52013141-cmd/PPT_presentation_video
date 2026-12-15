@@ -193,9 +193,9 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.cancel_job",
     ),
     AgentCapability(
-        id="annotation.preview.export", version="1.3", behavior_version="10",
+        id="annotation.preview.export", version="1.3", behavior_version="11",
         status=CapabilityStatus.stable,
-        description="Export a slide annotation preview using confirmed, validated ink only; returns a download token and a count of eligible AI drafts omitted if nonzero.",
+        description="Export a slide annotation preview using confirmed, validated ink only. Reuse the configured local render browser; an unavailable render environment returns 503 without fetching another browser. Returns a download token plus omitted draft count when nonzero.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/export-preview",
         mcp_tool_name="ppt_annotation_preview_export", cli_command="annotation export-preview",

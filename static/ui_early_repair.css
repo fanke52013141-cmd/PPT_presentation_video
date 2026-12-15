@@ -26,6 +26,19 @@ html body.workspace-open #workspace-main #step-panel-1 .step1-topic-input-wrap {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+html body.workspace-open #step1-editor-shell .page-task-surface[data-task-state="error"] {
+  min-height: 0;
+  flex-shrink: 0;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.text-model-recovery {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  vertical-align: middle;
+}
 #step1-empty-hint { color: var(--sb-ink-2); font-size: 12px; white-space: nowrap; }
 #step1-empty-hint[hidden] { display: none !important; }
 

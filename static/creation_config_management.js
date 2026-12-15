@@ -18,6 +18,10 @@
     accountRevision: 0,
     loading: false,
     editingPackageId: null,
+    editingPackageHash: null,
+    editingProjectId: null,
+    loadingPackage: null,
+    workspaceEntry: 0,
     editingVersion: null,
     editingConnectionId: null,
     activeModelKind: 'text',
@@ -27,7 +31,6 @@
     refreshPromise: null,
     editorLoadSequence: 0,
     loadedConfigJson: null,
-    promptEditSynced: false,
     pendingEditorDefaultsRevision: null,
   };
 
@@ -107,7 +110,7 @@
   // Saving a model, a style, or a package can take multiple requests. Lock the
   // whole editor, not only the clicked button: a sibling action could otherwise
   // submit the same draft again, or replace its file input before upload.
-  function lockEditor(submit) {
+  function lockEditor(submit, busyText = '保存中…') {
     const modal = submit.closest('.modal-overlay');
     const form = modal.querySelector('.creation-config-management-body, .creation-config-style-body, .config-editor-scroll');
     const actions = [...modal.querySelectorAll('button:enabled')].filter(button => !form.contains(button));
@@ -116,12 +119,13 @@
     modal.setAttribute('aria-busy', 'true');
     form.inert = true;
     actions.forEach(button => { button.disabled = true; });
-    submit.textContent = '保存中…';
+    submit.textContent = busyText;
     return () => {
       modal.removeAttribute('aria-busy');
       form.inert = false;
       actions.forEach(button => { button.disabled = false; });
-      if (submit.textContent === '保存中…') submit.textContent = label;
+      if (submit.textContent === busyText) submit.textContent = label;
+      if (modal.id === 'modal-creation-config-management') updateProjectBindingUI();
       if (hadFocus && modal.getClientRects().length) submit.focus({ preventScroll: true });
     };
   }
@@ -249,7 +253,7 @@
     note.className = 'home-model-binding-note';
     note.hidden = true;
     const text = document.createElement('span');
-    text.textContent = '未配置可用模型';
+    text.dataset.missingModelKinds = '';
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'secondary';
@@ -262,12 +266,17 @@
       openModelManagement();
     });
     note.append(text, open);
-    bindingTarget.after(note);
+    const current = document.createElement('div');
+    current.id = 'creation-config-project-models';
+    current.className = 'home-model-binding-note';
+    current.hidden = true;
+    current.setAttribute('role', 'status');
+    bindingTarget.after(current, note);
   }
 
   function renderConnectionSelectors() {
-    let missingKinds = 0;
-    MODEL_BINDING_GROUPS.forEach(([key, , kind]) => {
+    const missingKinds = [];
+    MODEL_BINDING_GROUPS.forEach(([key, label, kind]) => {
       const select = element(`creation-config-binding-${key}`);
       if (!select) return;
       const selected = select.value;
@@ -288,10 +297,15 @@
           select.append(option);
         });
       if ([...select.options].some(option => option.value === selected)) select.value = selected;
-      if (select.options.length <= 1) missingKinds += 1;
+      if (select.options.length <= 1) missingKinds.push(label.replace('模型', ''));
     });
+    renderProjectModels();
     const note = element('creation-config-bindings-empty');
-    if (note) note.hidden = missingKinds === 0;
+    if (note) {
+      note.hidden = !missingKinds.length;
+      const text = note.querySelector('[data-missing-model-kinds]');
+      if (text) text.textContent = missingKinds.length ? `暂无可用的${missingKinds.join('、')}模型` : '';
+    }
   }
 
   function connectionValue(reference) {
@@ -457,6 +471,7 @@
       name.textContent = item.name || '未命名风格';
       const pick = () => {
         state.editorDraftRevision += 1;
+        updateProjectBindingUI();
         select.value = item.id;
         updateImageStyleSummary();
         syncStructuredFieldsToJson();
@@ -598,6 +613,8 @@
       if (selector) selector.value = template.id;
       updateImageStyleSummary();
       renderImageStyleCards();
+      state.editorDraftRevision += 1;
+      updateProjectBindingUI();
       syncStructuredFieldsToJson();
       closeCreationConfigStyleDialog();
       toast(files.length ? '新风格及参考图已创建并选用。' : '新风格已创建并选用。');
@@ -636,6 +653,7 @@
 
   function restorePromptModule(key, label) {
     state.editorDraftRevision += 1;
+    updateProjectBindingUI();
     const defaults = objectValue(objectValue(state.defaultPayload).prompts)[key];
     const module = objectValue(defaults);
     setStringField(`creation-config-prompt-${key}-system-content`, module.system_content);
@@ -656,12 +674,11 @@
     return Math.max(1, Math.min(5, Math.round(numeric)));
   }
 
-  function writeConfigJson(payload, { promptEdit = false } = {}) {
+  function writeConfigJson(payload) {
     const field = element('creation-config-package-payload');
     if (!field) return;
     field.value = JSON.stringify(payload, null, 2);
     state.loadedConfigJson = field.value;
-    state.promptEditSynced = promptEdit;
     window.clearFieldError?.(field);
   }
 
@@ -689,13 +706,41 @@
       }
       return null;
     }
-    if (!state.promptEditSynced) syncStructuredFieldsToJson();
+    // Inputs sync as they change. Rebuilding an existing package on rename
+    // would discard fields that the compact selectors cannot represent.
+    const error = element('creation-config-editing-status');
+    if (error?.dataset.configError) throw new Error(error.textContent);
+    if (!state.editingPackageId) syncStructuredFieldsToJson();
     return parseCreationConfigPayload();
   }
 
-  function syncStructuredFieldsToJson(changedPrompt) {
+  function syncStructuredFieldsToJson(changedPrompt, changedBinding) {
     if (hasPendingConfigJson()) return;
     const payload = clonePayload(parseCreationConfigPayload());
+    // The UI has one compact text picker; the underlying model can have six
+    // different role bindings. Only an explicit picker change may unify them.
+    if (changedBinding) {
+      const binding = readBindingValue(changedBinding);
+      const bindings = objectValue(payload.model_bindings);
+      if (changedBinding === 'tts') {
+        const tts = objectValue(payload.tts);
+        if (binding) tts.connection = binding;
+        else delete tts.connection;
+        if (Object.keys(tts).length) payload.tts = tts;
+        else delete payload.tts;
+        delete bindings.tts;
+      } else {
+        const roles = changedBinding === 'text' ? TEXT_BINDING_KEYS : ['image_generation'];
+        roles.forEach(key => {
+          if (binding) bindings[key] = binding;
+          else delete bindings[key];
+        });
+      }
+      if (Object.keys(bindings).length) payload.model_bindings = bindings;
+      else delete payload.model_bindings;
+      return writeConfigJson(payload);
+    }
+
     const prompts = objectValue(payload.prompts);
     // Existing packages can contain separate per-stage model bindings and
     // settings not representable by the compact editor. A prompt edit should
@@ -724,29 +769,13 @@
     });
     if (Object.keys(prompts).length) payload.prompts = prompts;
     else delete payload.prompts;
-    if (promptEdit) return writeConfigJson(payload, { promptEdit: true });
+    if (promptEdit) return writeConfigJson(payload);
 
     // Pipeline validation remains internal.  New packages do not persist a
     // second user-authored input/output contract layer.
     delete payload.step_contracts;
 
-    const bindings = objectValue(payload.model_bindings);
-    const textBinding = readBindingValue('text');
-    TEXT_BINDING_KEYS.forEach(key => {
-      if (textBinding) bindings[key] = textBinding;
-      else delete bindings[key];
-    });
-    const imageBinding = readBindingValue('image');
-    if (imageBinding) bindings.image_generation = imageBinding;
-    else delete bindings.image_generation;
-    delete bindings.tts;
-    if (Object.keys(bindings).length) payload.model_bindings = bindings;
-    else delete payload.model_bindings;
-
     const tts = objectValue(payload.tts);
-    const ttsBinding = readBindingValue('tts');
-    if (ttsBinding) tts.connection = ttsBinding;
-    else delete tts.connection;
     const ttsConcurrency = Math.max(1, Math.min(10, Number(element('creation-config-tts-concurrency')?.value) || 4));
     tts.concurrency = ttsConcurrency;
     const seedAudioConcurrency = boundedSeedAudioConcurrency(element('creation-config-seed-audio-concurrency')?.value);
@@ -925,8 +954,137 @@
     toast('已从 JSON 更新结构化表单');
   }
 
+  function workspaceProject() {
+    return window.PPTStudio?.runtime?.state?.currentProject;
+  }
+
+  function renderProjectModels() {
+    // These are the saved, effective project bindings, not the template being edited.
+    const row = element('creation-config-project-models');
+    if (!row) return;
+    const project = workspaceProject();
+    const refs = project?.creation_model_bindings;
+    row.hidden = !project?.id || refs === undefined || (!project.creation_config && !Object.keys(refs || {}).length);
+    row.textContent = '';
+    if (row.hidden) return;
+    if (!refs) {
+      row.textContent = '本项目配置不可读，请先检查配置快照。';
+      return;
+    }
+    const names = new Map(state.connections.map(item => [item.id,
+      item.state === 'active' ? item.name : (item.name + '（未启用）')]));
+    const name = id => id ? names.get(id) || '连接不可用' : '未绑定';
+    const labels = { article_generation: '文章', storyboard: '讲稿', visualization: '可视化',
+      ai_mask: 'Mask', narration_annotation: '旁白标注', annotation_planning: '勾画' };
+    const byModel = new Map();
+    for (const key of TEXT_BINDING_KEYS) {
+      const id = refs[key];
+      if (!byModel.has(id)) byModel.set(id, []);
+      byModel.get(id).push(labels[key]);
+    }
+    const parts = [...byModel].map(([id, roles]) => (byModel.size === 1 ? '文本' : roles.join('/')) + '：' + name(id));
+    parts.push('图片：' + name(refs.image_generation), '语音：' + name(refs.tts));
+    row.textContent = '当前项目 · ' + parts.join(' · ');
+  }
+
+  function updateProjectBindingUI() {
+    renderProjectModels();
+    const apply = element('btn-apply-project-config');
+    if (!apply) return;
+    const project = workspaceProject();
+    const packageId = state.editingPackageId;
+    const current = project?.creation_config?.package_id;
+    const isBound = Boolean(packageId && packageId === current);
+    const dirty = state.editorCleanRevision !== state.editorDraftRevision;
+    const busy = state.loadingPackage || element('modal-creation-config-management')?.getAttribute('aria-busy') === 'true';
+    apply.hidden = !project?.id || !packageId;
+    apply.disabled = Boolean(busy || isBound || dirty || !state.editingPackageHash);
+    if (!busy) apply.textContent = isBound ? '本项目已应用' : '应用到当前项目';
+    const status = element('creation-config-editing-status');
+    if (!status || status.dataset.configError) return;
+    const name = state.packages.find(item => item.id === current)?.name;
+    const scope = current ? `本项目：${name || '原配置快照'}` : '本项目未绑定配置包';
+    if (project?.id) {
+      status.hidden = false;
+      status.textContent = isBound ? '本项目正在使用此包。保存会影响所有使用它的项目。'
+        : packageId && dirty ? `${scope}。请先保存配置包，再应用。`
+        : packageId ? `${scope}。保存配置包不会切换绑定。` : `${scope}。请选择或创建配置包。`;
+    } else if (state.editingProjectId) {
+      status.hidden = !packageId;
+      status.textContent = packageId ? '保存会影响所有使用此包的项目。' : '';
+    }
+  }
+
+  async function applyProjectPackage() {
+    const apply = element('btn-apply-project-config');
+    const project = workspaceProject();
+    const id = state.editingPackageId;
+    const hash = state.editingPackageHash;
+    if (!project?.id || !id || !hash || apply.disabled || hasPendingConfigJson()
+        || state.editorCleanRevision !== state.editorDraftRevision) return;
+    const sequence = state.editorLoadSequence;
+    const entry = state.workspaceEntry;
+    const revision = state.accountRevision;
+    const isCurrent = () => revision === state.accountRevision && entry === state.workspaceEntry
+      && project.id === workspaceProject()?.id && sequence === state.editorLoadSequence
+      && id === state.editingPackageId && hash === state.editingPackageHash
+      && state.editorDraftRevision === state.editorCleanRevision;
+    const url = `/api/projects/${encodeURIComponent(project.id)}`;
+    const unlock = lockEditor(apply, '核对中…');
+    try {
+      const [latest, source] = await Promise.all([
+        window.API.get(url, { silent: true }),
+        window.API.get(`/api/creation-configs/${encodeURIComponent(id)}`, { silent: true }),
+      ]);
+      if (!isCurrent()) return;
+      const pack = source?.package;
+      const version = pack?.versions?.find(item => Number(item.version) === Number(pack.latest_version));
+      if (!pack || pack.id !== id || pack.archived || !version || pack.content_hash !== hash
+          || latest?.id !== project.id || !Number.isInteger(latest.revision)
+          || (latest.creation_config?.package_id || null) !== (project.creation_config?.package_id || null)) {
+        throw new Error('项目或配置包已变化，请重新打开项目核对。');
+      }
+      const from = state.packages.find(item => item.id === latest.creation_config?.package_id);
+      const old = latest.creation_config?.package_id ? (from?.name || '原配置快照') : '未绑定';
+      const bindings = version.payload?.model_bindings || {};
+      const missing = [
+        !bindings.article_generation && '文章', !bindings.storyboard && '演讲稿',
+        !bindings.visualization && !bindings.storyboard && '可视化', !bindings.image_generation && '生图',
+        !version.payload?.tts?.connection && !bindings.tts && '配音',
+      ].filter(Boolean);
+      const confirmation = [
+        `「${latest.name}」：${old} → ${pack.name}`,
+        '仅此项目后续生成使用新的文章、分镜、生图、Mask、配音、勾画和输出设置。',
+        missing.length ? `包内未绑定模型：${missing.join('、')}。` : '',
+        '保留项目覆盖、画风素材和已有作品，不自动生成。音色或字幕变化需重新核对后导出。',
+      ].filter(Boolean).join('\n');
+      const ok = await window.confirmAction('应用到当前项目？', confirmation, { confirm: '确认应用' });
+      if (!ok || !isCurrent()) return;
+      apply.textContent = '应用中…';
+      const result = await window.API.put(url, {
+        config_package_id: id, expected_config_hash: hash, expected_revision: latest.revision,
+      }, { silent: true });
+      if (!isCurrent()) return;
+      if (!result?.success || result.project?.id !== project.id || result.project.creation_config?.package_id !== id) {
+        throw new Error('未收到绑定确认，请重新打开项目核对。');
+      }
+      const active = workspaceProject();
+      active.creation_config = result.project.creation_config;
+      active.revision = result.project.revision;
+      toast(`已应用到「${latest.name}」，未重新生成`);
+      await refreshWorkspacePrompts(id);
+    } catch (error) {
+      if (isCurrent()) requestError('应用配置包失败', error);
+    } finally {
+      unlock();
+    }
+  }
+
   function resetCreationConfigEditor() {
     state.editingPackageId = null;
+    state.editingPackageHash = null;
+    state.loadingPackage = null;
+    state.editingProjectId = workspaceProject()?.id || null;
     state.editingVersion = null;
     state.editorCleanRevision = state.editorDraftRevision;
     clearValidation(element('modal-creation-config-management'));
@@ -947,10 +1105,11 @@
     if (cancel) { cancel.hidden = false; cancel.textContent = '放弃修改'; }
     const status = element('creation-config-editing-status');
     if (status) {
-      // 新建配置不再显示“不会修改已有项目”的说明；此状态区只保留校验错误和保存结果。
+      delete status.dataset.configError;
       status.hidden = true;
       status.textContent = '';
     }
+    updateProjectBindingUI();
   }
 
   function renderPackages() {
@@ -1309,12 +1468,17 @@
 
   async function editPackage(packageItem, { reload = false } = {}) {
     if (!packageItem?.id) return false;
-    const request = ++state.editorLoadSequence;
-    const draftRevision = state.editorDraftRevision;
     if (!reload && state.editingPackageId === packageItem.id) {
+      state.editorLoadSequence++;
+      state.loadingPackage = null;
+      updateProjectBindingUI();
       element('creation-config-package-name')?.focus();
       return;
     }
+    const request = ++state.editorLoadSequence;
+    const draftRevision = state.editorDraftRevision;
+    state.loadingPackage = request;
+    updateProjectBindingUI();
     try {
       const response = await window.API.get(`/api/creation-configs/${encodeURIComponent(packageItem.id)}`);
       if (request !== state.editorLoadSequence || draftRevision !== state.editorDraftRevision) return false;
@@ -1326,6 +1490,8 @@
       }
       clearValidation(element('modal-creation-config-management'));
       state.editingPackageId = current.id;
+      state.editingPackageHash = current.content_hash || version.content_hash || null;
+      state.editingProjectId = workspaceProject()?.id || null;
       state.editingVersion = Number(version.version);
       state.editorCleanRevision = state.editorDraftRevision;
       renderPackages();
@@ -1335,11 +1501,12 @@
       renderConnectionSelectors();
       loadPayloadIntoStructured(version.payload);
       const submit = element('btn-create-creation-config');
-      if (submit) submit.textContent = '保存当前修改';
+      if (submit) submit.textContent = '保存配置包';
       const status = element('creation-config-editing-status');
       if (status) {
         status.hidden = false;
-        status.textContent = '使用此配置包的项目下次生成时生效。';
+        delete status.dataset.configError;
+        status.textContent = '保存会影响所有使用此包的项目。';
       }
       const prepareSaveAs = element('btn-prepare-save-creation-config-as');
       if (prepareSaveAs) prepareSaveAs.hidden = false;
@@ -1350,6 +1517,11 @@
     } catch (error) {
       if (request === state.editorLoadSequence) requestError('加载配置包失败', error);
       return false;
+    } finally {
+      if (request === state.loadingPackage) {
+        state.loadingPackage = null;
+        updateProjectBindingUI();
+      }
     }
   }
 
@@ -1389,21 +1561,24 @@
     const revision = state.accountRevision;
     const savedPackageId = state.editingPackageId;
     try {
-      if (state.editingPackageId) {
-        await window.API.put(`/api/creation-configs/${encodeURIComponent(state.editingPackageId)}`, { name, payload });
-        toast('当前创作配置已保存');
-      } else {
-        await window.API.post('/api/creation-configs', { name, payload });
-        toast('创作配置包已创建');
-      }
+      const saved = savedPackageId
+        ? await window.API.put(`/api/creation-configs/${encodeURIComponent(state.editingPackageId)}`, { name, payload })
+        : await window.API.post('/api/creation-configs', { name, payload });
+      if (revision !== state.accountRevision) return;
+      const project = workspaceProject();
+      const notApplied = project?.id && project.creation_config?.package_id !== saved?.package?.id;
+      toast(notApplied ? '配置包已保存，尚未应用到当前项目' : savedPackageId ? '配置包已保存' : '创作配置包已创建');
       await refreshCreationConfigManagement();
       if (typeof window.loadCreationConfigs === 'function') window.loadCreationConfigs();
       if (revision !== state.accountRevision) return;
       if (savedPackageId) {
         state.editorCleanRevision = state.editorDraftRevision;
+        state.editingPackageHash = saved?.package?.content_hash || null;
         await refreshWorkspacePrompts(savedPackageId);
         const status = element('creation-config-editing-status');
-        if (status) status.textContent = '已保存，下次生成生效。';
+        if (status) status.textContent = '已保存，已绑定的项目下次生成生效。';
+      } else if (project?.id && saved?.package?.id) {
+        await editPackage(saved.package);
       } else {
         resetCreationConfigEditor();
       }
@@ -1442,12 +1617,12 @@
     const unlock = lockEditor(saveAs);
     const revision = state.accountRevision;
     try {
-      await window.API.post('/api/creation-configs', { name, payload });
+      const saved = await window.API.post('/api/creation-configs', { name, payload });
       toast('已按当前名称另存为新配置包');
       await refreshCreationConfigManagement();
       if (typeof window.loadCreationConfigs === 'function') window.loadCreationConfigs();
       if (revision !== state.accountRevision) return;
-      const created = state.packages.find(item => item.name === name);
+      const created = state.packages.find(item => item.id === saved?.package?.id);
       if (created) await editPackage(created);
       else resetCreationConfigEditor();
     } catch (error) {
@@ -1857,7 +2032,13 @@
     window.invalidateStep3PromptCache?.();
     try {
       const latest = await window.API.get(`/api/projects/${encodeURIComponent(project.id)}`);
-      if (runtime.currentProject?.id !== project.id) return;
+      if (runtime.currentProject?.id !== project.id || runtime.currentProject.creation_config?.package_id !== savedPackageId) return;
+      if (latest?.creation_config?.package_id === savedPackageId && 'creation_model_bindings' in latest) {
+        const previous = runtime.currentProject.creation_model_bindings;
+        runtime.currentProject.creation_model_bindings = latest.creation_model_bindings;
+        renderProjectModels();
+        window.clearStep2ModelRecovery?.(latest.creation_model_bindings, previous);
+      }
       if (Array.isArray(latest?.legacy_prompt_modules)) {
         runtime.currentProject.legacy_prompt_modules = latest.legacy_prompt_modules;
         updateLegacyPromptControls(runtime.currentProject);
@@ -1882,20 +2063,24 @@
     const project = window.PPTStudio?.runtime?.state?.currentProject;
     const packageId = project?.creation_config?.package_id;
     const dirty = state.editorDraftRevision !== state.editorCleanRevision;
-    if (packageId && dirty && state.editingPackageId !== packageId) {
-      const discard = await window.confirmAction('切换配置包', '放弃未保存的修改，打开当前项目的配置包？');
+    const projectChanged = state.editingProjectId !== (project?.id || null);
+    if (project?.id && dirty && ((packageId && state.editingPackageId !== packageId) || projectChanged)) {
+      const discard = await window.confirmAction('切换配置包', '放弃未保存的修改，打开当前项目的创作配置？');
       if (!discard || window.PPTStudio?.runtime?.state?.currentProject?.id !== project.id) return;
     }
-    const loadBound = packageId && (!dirty || state.editingPackageId !== packageId);
+    const loadBound = packageId && (!dirty || projectChanged || state.editingPackageId !== packageId);
     if (loadBound) {
       resetCreationConfigEditor();
       state.pendingEditorDefaultsRevision = null;
-    } else if (modal.style.display === 'none' && !state.editingPackageId && !dirty) {
+    } else if ((project?.id && projectChanged) || (modal.style.display === 'none' && !state.editingPackageId && !dirty)) {
       resetCreationConfigEditor();
       state.pendingEditorDefaultsRevision = state.editorDraftRevision;
     }
     modal.style.display = 'flex';
-    if (project && event?.currentTarget === element('btn-open-creation-config-management')) {
+    updateProjectBindingUI();
+    if (event?.tab === 'models') {
+      selectCreationConfigTab('models');
+    } else if (project && event?.currentTarget === element('btn-open-creation-config-management')) {
       selectCreationConfigTab('prompts');
     }
     if (!loadBound) return refreshCreationConfigManagement();
@@ -1928,9 +2113,13 @@
     }
   }
 
-  function openModelManagement() {
+  function openModelManagement(options = {}) {
     const modal = element('modal-model-management');
     if (!modal) return;
+    // Recovery links may suggest a tab, but never discard an in-progress edit or secret.
+    if (options.kind && !state.editingConnectionId && ![...modal.querySelectorAll('input[type="password"]')].some(field => field.value)) {
+      selectModelKind(options.kind);
+    }
     modal.style.display = 'flex';
     refreshCreationConfigManagement();
   }
@@ -2021,11 +2210,32 @@
   }
 
   function initCreationConfigManagementEvents() {
-    document.addEventListener('ppt:workspace-opened', () => updateLegacyPromptControls(window.PPTStudio?.runtime?.state?.currentProject));
-    document.addEventListener('ppt:workspace-closed', () => updateLegacyPromptControls(null));
+    document.addEventListener('ppt:workspace-opened', () => {
+      state.workspaceEntry++;
+      updateLegacyPromptControls(workspaceProject());
+    });
+    document.addEventListener('ppt:workspace-closed', () => {
+      state.workspaceEntry++;
+      updateLegacyPromptControls(null);
+      if (element('modal-creation-config-management')?.style.display === 'flex') closeCreationConfigManagement();
+    });
+    const save = element('btn-create-creation-config');
+    if (save && !element('btn-apply-project-config')) {
+      const apply = document.createElement('button');
+      apply.id = 'btn-apply-project-config';
+      apply.type = 'button';
+      apply.className = 'secondary';
+      apply.textContent = '应用到当前项目';
+      apply.hidden = true;
+      apply.addEventListener('click', applyProjectPackage);
+      save.before(apply);
+    }
     const configEditor = element('modal-creation-config-management');
     const markDraftChanged = event => {
-      if (event.target.matches('input, textarea, select')) state.editorDraftRevision += 1;
+      if (event.target.matches('input, textarea, select')) {
+        state.editorDraftRevision += 1;
+        updateProjectBindingUI();
+      }
     };
     configEditor?.addEventListener('input', markDraftChanged, true);
     configEditor?.addEventListener('change', markDraftChanged, true);
@@ -2154,12 +2364,13 @@
     const syncEditor = event => {
       try {
         const card = event?.target?.closest('[data-creation-prompt-module]');
-        syncStructuredFieldsToJson(card?.dataset.creationPromptModule);
+        syncStructuredFieldsToJson(card?.dataset.creationPromptModule, event?.target?.dataset.binding);
         const status = element('creation-config-editing-status');
         if (status?.dataset.configError) {
           delete status.dataset.configError;
           status.textContent = state.editingPackageId ? '使用此配置包的项目下次生成时生效。' : '';
           status.hidden = !state.editingPackageId;
+          updateProjectBindingUI();
         }
       } catch (error) {
         const status = element('creation-config-editing-status');

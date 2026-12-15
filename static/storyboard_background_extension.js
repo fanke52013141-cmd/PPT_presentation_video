@@ -209,6 +209,7 @@
     const modal = ensureModal();
     const file = modal.querySelector('#storyboard-bg-file').files?.[0];
     if (!file) return;
+    modal.querySelector('#storyboard-bg-status').textContent = '';
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024) {
       if (modal.dataset.previewObjectUrl) URL.revokeObjectURL(modal.dataset.previewObjectUrl);
       modal.dataset.previewObjectUrl = '';
@@ -264,6 +265,7 @@
     save.textContent = '保存设置';
     clearFieldError(modal.querySelector('#storyboard-bg-color-text'));
     modal.querySelector('#storyboard-bg-file').value = '';
+    modal.querySelector('#storyboard-bg-status').textContent = '';
     try {
       const result = await apiGet(`/api/projects/${encodeURIComponent(projectId)}/storyboard-background`);
       if (String(activeProjectId()) !== String(projectId) || modal.dataset.projectId !== String(projectId)) return;
@@ -307,14 +309,17 @@
     session.busy(true);
     button.textContent = '保存中...';
     try {
-      // First persist the requested fit so the upload endpoint renders the new file correctly.
-      await apiPut(`/api/projects/${encodeURIComponent(projectId)}/storyboard-background`, payload);
-      if (file) {
+      const url = `/api/projects/${encodeURIComponent(projectId)}/storyboard-background`;
+      let result;
+      if (mode === 'image' && file) {
         const form = new FormData();
         form.append('file', file);
-        await apiPostForm(`/api/projects/${encodeURIComponent(projectId)}/storyboard-background/image`, form);
+        form.append('image_fit', payload.image_fit);
+        form.append('solid_color', payload.solid_color);
+        result = await apiPostForm(`${url}/image`, form);
+      } else {
+        result = await apiPut(url, payload);
       }
-      const result = await apiPut(`/api/projects/${encodeURIComponent(projectId)}/storyboard-background`, payload);
       if (!session.current()) return;
       if (modal.dataset.previewObjectUrl) URL.revokeObjectURL(modal.dataset.previewObjectUrl);
       modal.dataset.previewObjectUrl = '';
@@ -322,7 +327,11 @@
       modal.style.display = 'none';
       toast('最终视频背景已保存。', 3500);
     } catch (error) {
-      if (session.current()) toast(`最终视频背景保存失败：${error.message}`, 7000);
+      if (session.current()) {
+        modal.querySelector('#storyboard-bg-status').textContent = error.status
+          ? '保存失败。请检查文件或设置后重试。'
+          : '未收到保存结果，请重新打开设置核对。';
+      }
     } finally {
       session.busy(false);
       if (session.current()) button.textContent = '保存设置';

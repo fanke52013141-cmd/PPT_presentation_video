@@ -22,6 +22,7 @@ IMPACT_RULES: dict[str, ImpactRule] = {
     "stage_already_completed": ImpactRule("step confirmation", "none", (), "reuse"),
     "stage_completed": ImpactRule("step confirmation", "stage", (), "reuse"),
     "stage_started": ImpactRule("stage execution", "stage", (), "reuse"),
+    "project_package_bound": ImpactRule("future generation settings", "project", (), "reuse"),
     "article_changed": ImpactRule("article content", "project", ("storyboard",), "review"),
     "storyboard_changed": ImpactRule("visual contract", "project", ("images", "Mask", "audio", "output"), "review"),
     "storyboard_script_changed": ImpactRule("storyboard speech script", "project", ("storyboard",), "review"),

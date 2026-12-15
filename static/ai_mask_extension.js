@@ -289,19 +289,66 @@
     return panel;
   }
 
-  function setReviewIssues(issues, qualityStatus = '') {
-    reviewIssues = Array.isArray(issues)
-      ? issues.filter(issue => issue && typeof issue === 'object' && issue.severity === 'blocking')
+  function fallbackPages(report) {
+    const ids = new Set([...(report?.fallback_slide_ids || []), ...(report?.quota_wait_timeout_slide_ids || [])]);
+    for (const slide of report?.slides || []) {
+      if (slide.vision_status === 'skipped_background_leakage') continue;
+      if (['deterministic_fallback', 'quota_wait_timeout_fallback'].includes(slide.vision_status)
+        || slide.semantic_quality?.model_participated === false
+        || String(slide.matching_method || '').startsWith('deterministic_prior')) {
+        ids.add(slide.slide_id);
+      }
+    }
+    return [...ids].filter(Boolean);
+  }
+
+  // Keep the review banner and page navigation after closing/reopening a
+  // project. A segmentation engine (CPU/SAM) says nothing about whether a
+  // vision model actually answered the semantic matching request.
+  function setReviewIssues(report, redraw = true) {
+    reviewIssues = Array.isArray(report?.review_issues)
+      ? report.review_issues.filter(issue => issue && typeof issue === 'object')
       : [];
-    reviewIndex = Math.min(reviewIndex, Math.max(0, reviewIssues.length - 1));
-    reviewQualityStatus = String(qualityStatus || (reviewIssues.length ? 'needs_review' : 'passed'));
+    const fallback = fallbackPages(report);
+    for (const slide_id of fallback) {
+      reviewIssues.push({
+        slide_id, severity: 'warning', type: 'local_match',
+        message: '此页由本地规则初标。请核对讲稿与画面的对应关系，或重新运行 AI 标注。',
+      });
+    }
+    reviewIndex = 0;
+    reviewQualityStatus = String(report?.quality_status || (reviewIssues.length ? 'needs_review' : 'passed'));
     window.__aiMaskReviewIssues = reviewIssues;
     renderReviewPanel();
     const stepPanel = document.getElementById('step-panel-5');
-    if (stepPanel && typeof window.renderStep5Workspace === 'function' && window.getComputedStyle(stepPanel).display !== 'none') {
+    if (redraw && stepPanel && typeof window.renderStep5Workspace === 'function' && window.getComputedStyle(stepPanel).display !== 'none') {
       window.renderStep5Workspace();
     }
   }
+
+  // A previous run belongs to its original images. Do not leave its green
+  // completion message on a new, empty Mask manifest after a redraw.
+  window.restoreAiMaskReview = (report, reset = false) => {
+    setReviewIssues(report, false);
+    const local = document.getElementById('step5-task-status');
+    const activity = ensureInlineStatus();
+    if (reset || (!report && local?.dataset.taskState === 'done')) {
+      if (local) {
+        local.hidden = true;
+        local.textContent = '';
+      }
+      if (activity?.querySelector('[data-ai-mask-message]')) {
+        activity.textContent = '';
+        activity.classList.remove('active', 'running');
+      }
+    }
+    if (reset) {
+      for (const id of ['step5-btn-ai-mask', 'step5-btn-ai-mask-settings']) {
+        const button = document.getElementById(id);
+        if (button) button.disabled = false;
+      }
+    }
+  };
 
   function renderReviewPanel() {
     const panel = ensureReviewPanel();
@@ -310,7 +357,7 @@
     const position = panel.querySelector('#ai-mask-review-position');
     const hasResult = reviewQualityStatus === 'failed' || reviewIssues.length > 0;
     panel.classList.toggle('visible', hasResult);
-    panel.classList.toggle('passed', reviewQualityStatus === 'passed');
+    panel.classList.toggle('passed', reviewQualityStatus === 'passed' && !reviewIssues.length);
     panel.classList.toggle('needs-review', reviewIssues.length > 0);
     panel.classList.toggle('failed', reviewQualityStatus === 'failed');
     if (!hasResult) return;
@@ -319,7 +366,14 @@
     if (reviewQualityStatus === 'failed') {
       summary.innerHTML = `<strong>AI 标注未生成有效结果</strong><span>${escapeAttr(current?.message || '请检查设置后重新运行。')}</span>`;
     } else {
-      summary.innerHTML = `<strong>${blockingCount} 处 Mask 问题需修正</strong><span>${escapeAttr(current?.message || '请修正后重新运行 AI 标注。')}</span>`;
+      const count = reviewIssues.filter(issue => issue.type === 'local_match').length;
+      const warnings = reviewIssues.length - count - blockingCount;
+      const title = [
+        count ? `${count} 页本地规则初标` : '',
+        blockingCount ? `${blockingCount} 处需修正` : '',
+        warnings ? `${warnings} 项提醒` : '',
+      ].filter(Boolean).join(' · ');
+      summary.innerHTML = `<strong>${title}</strong><span>${escapeAttr(current?.message || '请核对标注后再继续。')}</span>`;
     }
     if (position) position.textContent = reviewIssues.length ? `${reviewIndex + 1} / ${reviewIssues.length}` : '0 / 0';
     panel.querySelector('#ai-mask-review-prev').disabled = reviewIssues.length < 2;
@@ -350,7 +404,7 @@
     const status = ensureInlineStatus();
     if (!status) return;
     status.innerHTML = message
-      ? `${spinning ? '<span class="button-spinner"></span>' : ''}<span>${escapeAttr(message)}</span>`
+      ? `${spinning ? '<span class="button-spinner"></span>' : ''}<span data-ai-mask-message>${escapeAttr(message)}</span>`
       : '';
     status.classList.toggle('active', !!active && !!message);
     status.classList.toggle('running', !!spinning);
@@ -410,7 +464,11 @@
         ? 'SAM 2'
         : 'CPU 像素吸附';
     const usedGrounding = slides.some(s => String(s?.matching_method || '').includes('vlm_grounding'));
-    const modeLabel = usedGrounding ? 'VLM 语义定位' : '多模态匹配';
+    const fallback = fallbackPages(result);
+    const hasModelMatch = slides.some(s => !fallback.includes(s.slide_id)
+      && s.vision_status !== 'skipped_background_leakage'
+      && (s.semantic_quality?.model_participated || usedGrounding || String(s.matching_method || '').includes('multimodal')));
+    const modeLabel = hasModelMatch ? (usedGrounding ? 'VLM 语义定位' : '多模态匹配') : '本地规则初标';
     const timing = result?.timing_ms || {};
     const totalMs = ['foreground', 'components', 'vision', 'assignment', 'apply']
       .reduce((acc, k) => acc + Number(timing[k] || 0), 0);
@@ -418,6 +476,7 @@
     const fullCount = result?.whole_page_slide_ids?.length || 0;
     const manualCount = result?.protected_background_slide_ids?.length || 0;
     const notes = [
+      fallback.length ? `${fallback.length} 页使用本地规则初标，请复核或重试 AI 标注` : '',
       fullCount ? `${fullCount} 页背景不适合逐步揭示，使用整页展示` : '',
       manualCount ? `${manualCount} 页保留人工标注，请预览核对` : '',
     ].filter(Boolean);
@@ -600,7 +659,10 @@
     }
     const btn = document.getElementById('step5-btn-ai-mask');
     const settingsBtn = document.getElementById('step5-btn-ai-mask-settings');
-    const status = ensureInlineStatus();
+    const navigation = typeof workspaceNavigationVersion === 'undefined' ? null : workspaceNavigationVersion;
+    const ownsWorkspace = () => projectId() === id
+      && (navigation === null || workspaceNavigationVersion === navigation);
+    ensureInlineStatus();
     btn.disabled = true;
     setPreviewMode('mask');
     if (settingsBtn) settingsBtn.disabled = true;
@@ -609,7 +671,7 @@
       if (!(await flushStep5DraftBeforeAiMask())) {
         throw new Error('Mask 草稿尚未保存，请先核对当前修改。');
       }
-      if (projectId() !== id) return false;
+      if (!ownsWorkspace()) return false;
       setInlineStatus('AI 正在关联画面元素与演讲稿...', true, true);
       const result = await apiPost(`/api/projects/${encodeURIComponent(id)}/steps/5/ai-mask/annotate`, {
         scope: 'all_slides',
@@ -619,39 +681,43 @@
           skip_locked_groups: true,
         },
       });
-      if (projectId() !== id) return result.success === true;
+      if (!ownsWorkspace()) return result.success === true;
       if (result.cancelled) {
         setInlineStatus('AI 标注已停止，原有 Mask 保留。可重新执行标注。', true, false);
         return false;
       }
       if (result.complete !== true) {
-        setReviewIssues(result.review_issues || [], result.quality_status || 'failed');
+        setReviewIssues({...result, quality_status: 'failed'});
         const error = new Error('仍有画面语块未能完成关联，请重新运行 AI 标注');
         error.retryable = false;
         throw error;
       }
       setInlineStatus(summarizeAnnotationRun(result), true, false);
-      const qualityStatus = String(result.quality_status || 'passed');
-      if (!(await window.loadStep5Data?.())) {
+      const loaded = await window.loadStep5Data?.();
+      if (!ownsWorkspace()) return true;
+      if (!loaded) {
         setInlineStatus('AI 标注已保存；当前未保存的人工修改仍保留在编辑器中。', true, false);
         return true;
       }
-      setReviewIssues(result.review_issues || [], qualityStatus);
+      setReviewIssues(result);
       if (reviewIssues.length > 0) {
+        // The persistent, navigable review panel already states the result.
+        // A second "done" pill can push the next-step button off screen.
+        setInlineStatus('', false, false);
         focusReviewIssue(0);
       } else if (typeof window.focusFirstAiMaskResult === 'function') {
         window.focusFirstAiMaskResult();
       }
       return true;
     } catch (e) {
-      if (projectId() === id) {
+      if (ownsWorkspace()) {
         setInlineStatus(`AI 标注失败：${e.message || '请求未完成'}`, true, false);
         if (!options.automatic) toast(`❌ AI 标注失败：${e.message}`, 8000);
       }
       if (options.rethrow) throw e;
       return false;
     } finally {
-      if (projectId() === id) {
+      if (ownsWorkspace()) {
         if (settingsBtn) settingsBtn.disabled = false;
         btn.disabled = false;
         fitFullscreenCanvas();

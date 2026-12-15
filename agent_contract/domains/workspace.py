@@ -256,7 +256,7 @@ CAPABILITIES = [
         service_ref="storyboard_background.get_background",
     ),
     _cap(
-        id="media.background_config.update",
+        id="media.background_config.update", behavior_version="2",
         description="Update the storyboard video-background configuration; prompts, manifest and Reveal assets are synchronized.",
         request_model=FreeFormRequest,
         agent_api_method="PUT", agent_api_path="/api/agent/v1/projects/{project_id}/storyboard-background",
@@ -264,8 +264,8 @@ CAPABILITIES = [
         service_ref="storyboard_background.put_background",
     ),
     _cap(
-        id="media.background_image.upload",
-        description="Upload a custom storyboard background image (multipart/form-data).",
+        id="media.background_image.upload", behavior_version="2",
+        description="Atomically upload a background with optional image_fit (contain/cover) and solid_color (#RRGGBB) using multipart/form-data.",
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/storyboard-background/image",
         cli_command="media background-image-upload",
         service_ref="storyboard_background.upload_background",

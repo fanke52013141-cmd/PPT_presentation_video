@@ -413,10 +413,11 @@ if (!article.includes('await navigateToStep(2)') || article.includes('setTimeout
   throw new Error('Step 1 save still relies on an artificial navigation delay');
 }
 if (!html.includes('storyboard.js')) throw new Error('Step 2 storyboard frontend module is not loaded explicitly');
-if (html.includes('id="step2-batch-import-download-example"')
-    || eventBindings.includes('downloadStep2BatchTemplate(false)')
-    || !eventBindings.includes("document.getElementById('step2-batch-import-download')?.addEventListener('click', () => downloadStep2BatchTemplate())")) {
-  throw new Error('Manual storyboard must have a single template download including AI instructions');
+if (!html.includes('id="step2-batch-import-guide"')
+    || !html.includes('accept=".json,application/json,.txt,text/plain"')
+    || !eventBindings.includes("document.getElementById('step2-batch-import-download')?.addEventListener('click', () => downloadStep2BatchTemplate())")
+    || !eventBindings.includes("document.getElementById('step2-batch-import-guide')?.addEventListener('click', () => downloadStep2BatchTemplate({ guide: true }))")) {
+  throw new Error('Manual storyboard must download importable JSON separately from AI instructions');
 }
 // 每个步骤主 CTA 必须在 event_bindings 中显式绑定(此前 Step5 确认按钮无监听,
 // 用户只能通过步骤条硬跳,切层确认从未被触发)。
@@ -810,8 +811,8 @@ if (!maskEditor.includes('hexToRgba(color, isSelected ? 0.68 : 0.55)')) {
 }
 if (!images.includes('generateAllStep3Images')) throw new Error('step 3 batch generation handler missing');
 if (!images.includes('step3GeneratingSlides')) throw new Error('step 3 per-slide generation state missing');
-if (!images.includes('step3ImageOrder.forEach(item => step3QueuedBatchSlides.add(item.slide_id))')) {
-  throw new Error('batch generation does not switch all cards to loading immediately');
+if (!images.includes('step3PendingBatchRequest.slide_ids.forEach(id => step3QueuedBatchSlides.add(id))')) {
+  throw new Error('batch generation must only switch selected cards to loading immediately');
 }
 if (!images.includes("document.getElementById('step3-preview-box').innerHTML = step3GeneratingPreviewHtml()")) {
   throw new Error('single image generation does not show loading in the preview pane');

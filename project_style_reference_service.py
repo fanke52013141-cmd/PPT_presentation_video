@@ -9,6 +9,8 @@ The explicit router keeps legacy URLs as compatibility aliases.
 
 from __future__ import annotations
 
+import base64
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -214,7 +216,7 @@ def _project_reference_paths(project: Any) -> list[str]:
             path = _safe_child_path(refs_dir, item.get("filename"))
             if path is not None:
                 candidates.append(path)
-    if not candidates and refs_dir.exists():
+    if not _manifest_path(project).exists() and not candidates and refs_dir.exists():
         candidates = sorted(refs_dir.glob("style_reference_*.png"))[:3]
     result: list[str] = []
     for path in candidates[:3]:
@@ -238,8 +240,9 @@ def _generate_reference_images(
     project_id: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    image_style = _profile_image_style(project)
-    if not image_style:
+    preview_only = payload.get("preview_only") is True
+    image_style = payload.get("style") if preview_only else _profile_image_style(project)
+    if not isinstance(image_style, dict) or not image_style:
         raise dependencies.http_exception(status_code=400, detail="Step 3 当前图片风格为空，无法生成图片风格参考图")
 
     requested_count = _safe_count(payload.get("count") or image_style.get("reference_image_count_target") or 3)
@@ -256,13 +259,14 @@ def _generate_reference_images(
         raise dependencies.http_exception(status_code=400, detail="未配置生图 API 密钥，请先在系统设置中配置")
 
     client = dependencies.get_openai_client(api_key=api_key, base_url=base_url, timeout=180.0, max_retries=0)
-    references_dir = _references_dir(project)
-    references_dir.mkdir(parents=True, exist_ok=True)
-
+    # Preview generation must never replace live project references on Cancel.
+    scratch = tempfile.TemporaryDirectory(prefix="ppt-style-preview-") if preview_only else None
+    references_dir = Path(scratch.name) if scratch else _references_dir(project)
     generated = []
     generation_system_content = _read_reference_generation_system_content(dependencies)
     created_paths = []
     try:
+        references_dir.mkdir(parents=True, exist_ok=True)
         for index, raw_prompt in enumerate(prompts, start=1):
             final_prompt = _style_generation_prompt(
                 raw_prompt,
@@ -307,6 +311,11 @@ def _generate_reference_images(
             "style_name": _safe_text(image_style.get("style_name"), 120),
             "images": generated,
         }
+        if preview_only:
+            return {"images": [
+                {"index": row["index"], "png_base64": base64.b64encode(path.read_bytes()).decode("ascii")}
+                for row, path in zip(generated, created_paths)
+            ]}
         from project_style_reference_store import reference_metadata_publication
         metadata = [_manifest_path(project), _run_dir(project) / "planning/step3_image_style.json"]
         with reference_metadata_publication(project, metadata):
@@ -317,6 +326,8 @@ def _generate_reference_images(
             path.unlink(missing_ok=True)
         raise
     finally:
+        if scratch:
+            scratch.cleanup()
         client.close()
     try:
         dependencies.write_project_log(

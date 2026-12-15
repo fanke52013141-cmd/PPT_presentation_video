@@ -35,7 +35,7 @@ from visual_settings_service import (
     normalize_subtitle_style,
 )
 from storyboard_planning import normalize_target_duration_sec
-from project_config_runtime import MAX_PROJECT_CONFIG_BYTES, ProjectConfigBindingError, get_config_value
+from project_config_runtime import MAX_PROJECT_CONFIG_BYTES, ProjectConfigBindingError, load_project_config
 from pipeline_lifecycle import read_json_file
 from repository_paths import STEP3_IMAGE_PROMPT_TEMPLATE_PATH
 from scripts.step3_prompt_policy import STEP3_IMAGE_PROMPTS_FILE, custom_image_prompt
@@ -45,13 +45,30 @@ import project_directory_transaction as directory_tx
 logger = logging.getLogger("PPTStudio.Projects")
 
 
-def legacy_prompt_modules(project: Project) -> list[str]:
-    """Return only module names, never prompt contents, in workspace metadata."""
+def _workspace_config_status(project: Project) -> dict[str, Any]:
+    """Show the effective project references, never prompts, endpoints or keys."""
     try:
-        prompts = get_config_value(project, "prompts", {})
+        payload = (load_project_config(project) or {}).get("payload", {})
     except ProjectConfigBindingError:
         # A broken binding is not an invitation to modify global defaults.
-        return []
+        return {"legacy_prompt_modules": [], "creation_model_bindings": None}
+    refs = payload.get("model_bindings")
+    refs = dict(refs) if isinstance(refs, dict) else {}
+    tts = payload.get("tts")
+    if isinstance(tts, dict) and isinstance(tts.get("connection"), dict):
+        refs["tts"] = tts["connection"]
+    # Match the two per-stage fallbacks used by the generation services.
+    if refs.get("visualization") is None:
+        refs["visualization"] = refs.get("storyboard")
+    if refs.get("annotation_planning") is None:
+        refs["annotation_planning"] = refs.get("ai_mask")
+    role_ids = {}
+    for role in ("article_generation", "storyboard", "visualization", "image_generation",
+                 "ai_mask", "narration_annotation", "annotation_planning", "tts"):
+        ref = refs.get(role)
+        if isinstance(ref, dict) and isinstance(ref.get("connection_id"), str) and ref["connection_id"].strip():
+            role_ids[role] = ref["connection_id"].strip()
+    prompts = payload.get("prompts", {})
     aliases = {"storyboard": "script_system", "visualization": "visual_system"}
     missing = []
     for key in ("article_generation", "storyboard", "visualization", "image_generation",
@@ -67,7 +84,11 @@ def legacy_prompt_modules(project: Project) -> list[str]:
             read_json_file(path), Path(STEP3_IMAGE_PROMPT_TEMPLATE_PATH).read_text(encoding="utf-8-sig")
         ):
             missing.append("image_generation")
-    return missing
+    return {"legacy_prompt_modules": missing, "creation_model_bindings": role_ids}
+
+
+def legacy_prompt_modules(project: Project) -> list[str]:
+    return _workspace_config_status(project)["legacy_prompt_modules"]
 
 
 def _normalize_mode(value: str, name: str, allowed: set[str]) -> str:
@@ -126,6 +147,8 @@ class AiModeUpdate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
+    config_package_id: Optional[str] = Field(None, min_length=1, max_length=120)
+    expected_config_hash: Optional[str] = Field(None, pattern=r"^[0-9a-f]{64}$")
     expected_revision: Optional[int] = Field(None, ge=0)
     name: Optional[str] = None
     description: Optional[str] = None
@@ -524,7 +547,8 @@ class ProjectService:
             "production_mode": project.production_mode or "guided",
             "presentation_mode": project.presentation_mode or "full_frame",
             "creation_config": self._creation_config_summary(project),
-            "legacy_prompt_modules": legacy_prompt_modules(project),
+            **_workspace_config_status(project),
+            "revision": project.revision,
             "course_id": project.course_id,
             "chapter_id": project.chapter_id,
         }
@@ -561,6 +585,13 @@ class ProjectService:
 
     def apply_update(self, project_id: str, payload: ProjectUpdate, db: Session) -> tuple[Project, bool]:
         """Single Web/Agent metadata edit command and optimistic write boundary."""
+        if payload.config_package_id is not None or payload.expected_config_hash is not None:
+            from project_config_binding import apply_project_package
+            from project_execution_guard import project_execution_guard
+
+            with project_execution_guard(project_id):
+                project = self._project(project_id, db, get_current_account_id())
+                return project, apply_project_package(project, payload, db, self.dependencies)
         project = self._project(project_id, db, get_current_account_id())
         changes: dict[str, Any] = {}
         if payload.name is not None:
@@ -611,6 +642,7 @@ class ProjectService:
                 "production_mode": project.production_mode or "guided",
                 "presentation_mode": project.presentation_mode or "full_frame",
                 "revision": project.revision,
+                "creation_config": self._creation_config_summary(project),
             },
         }
 

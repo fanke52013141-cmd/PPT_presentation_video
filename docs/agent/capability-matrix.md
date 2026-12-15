@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 5.3.3
-- **Contract Hash**: `23e8d12791f97828`
+- **Agent API Version**: 5.4.0
+- **Contract Hash**: `74c4c7dccecf592b`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -21,10 +21,10 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `project.create` | 1.8 | stable | POST | `/api/agent/v1/projects` | `ppt_project_create` | Yes | `project create` | `project_service.ProjectService.create` | No | No |
 | `project.list` | 1.6 | stable | GET | `/api/agent/v1/projects` | `ppt_project_list` | Yes | `project list` | `project_service.ProjectService.list` | No | No |
 | `project.get` | 1.3 | stable | GET | `/api/agent/v1/projects/{project_id}` | `ppt_project_get` | Yes | `project show` | `project_service.ProjectService.get` | No | No |
-| `project.update` | 1.4 | stable | PATCH | `/api/agent/v1/projects/{project_id}` | `ppt_project_update` | Yes | `project update` | `project_service.ProjectService.update` | No | No |
+| `project.update` | 1.5 | stable | PATCH | `/api/agent/v1/projects/{project_id}` | `ppt_project_update` | Yes | `project update` | `project_service.ProjectService.update` | No | No |
 | `source.set` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/source` | `ppt_source_set` | Yes | `source set` | `article_service.import_article / generate_article_from_topic` | No | No |
 | `pipeline.run` | 1.3 | stable | POST | `/api/agent/v1/projects/{project_id}/runs` | `ppt_pipeline_run` | Yes | `run start` | `one_click_orchestrator.start_one_click` | Yes | No |
-| `pipeline.status` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/runs/latest` | `ppt_pipeline_status` | Yes | `run status` | `one_click_orchestrator.get_one_click_status` | No | No |
+| `pipeline.status` | 1.3 | stable | GET | `/api/agent/v1/projects/{project_id}/runs/latest` | `ppt_pipeline_status` | Yes | `run status` | `one_click_orchestrator.get_one_click_status` | No | No |
 | `pipeline.resume` | 1.2 | stable | POST | `/api/agent/v1/projects/{project_id}/runs/latest/resume` | `ppt_pipeline_resume` | Yes | `run resume` | `one_click_orchestrator.start_one_click` | Yes | No |
 | `pipeline.stream` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/runs/latest/stream` | `ppt_pipeline_stream` | No | `run stream` | `agent_api.routes.agent_pipeline_stream` | Yes | No |
 | `checkpoint.approve` | 2.0 | stable | POST | `/api/agent/v1/projects/{project_id}/checkpoints/{checkpoint}/approve` | `ppt_checkpoint_approve` | Yes | `approve` | `one_click_orchestrator (stage gating)` | No | No |
@@ -36,8 +36,8 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `artifacts.list` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/artifacts` | `ppt_artifacts_list` | Yes | `artifacts list` | `database.ArtifactRecord` | No | No |
 | `artifact.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/artifacts/{artifact_id}` | `ppt_artifact_get` | Yes | `artifact get` | `database.ArtifactRecord` | No | No |
 | `diagnostics` | 1.0 | stable | GET | `/api/agent/v1/diagnostics` | `ppt_diagnostics` | Yes | `diagnostics` | `agent_api.routes.get_diagnostics` | No | No |
-| `digital_human.config.get` | 1.4 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_get` | Yes | `digital-human config` | `digital_human_routes.router` | No | No |
-| `digital_human.config.update` | 1.4 | stable | PATCH | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_update` | Yes | `digital-human config --set` | `digital_human_routes.router` | No | No |
+| `digital_human.config.get` | 1.5 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_get` | Yes | `digital-human config` | `digital_human_routes.router` | No | No |
+| `digital_human.config.update` | 1.5 | stable | PATCH | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_update` | Yes | `digital-human config --set` | `digital_human_routes.router` | No | No |
 | `digital_human.health` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/health` | `ppt_digital_human_health` | Yes | `digital-human health` | `digital_human_client.get_digital_human_client` | No | No |
 | `digital_human.generate` | 2.1 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/generate-full` | `ppt_digital_human_generate` | Yes | `digital-human generate` | `digital_human_routes.generate_dh_full` | Yes | No |
 | `project.delete` | 1.1 | stable | DELETE | `/api/agent/v1/projects/{project_id}` | `ppt_project_delete` | Yes | `project delete` | `project_service.ProjectService.delete` | No | Yes |
@@ -88,9 +88,9 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `media.background.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/media/background` | `ppt_media_background_update` | Yes | `media background --set` | `visual_settings_service.VisualSettingsService.update_background` | No | No |
 | `media.subtitles.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/media/subtitles` | `ppt_media_subtitles_get` | Yes | `media subtitles` | `visual_settings_service.VisualSettingsService.get_subtitles` | No | No |
 | `media.subtitles.update` | 1.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/media/subtitles` | `ppt_media_subtitles_update` | Yes | `media subtitles --set` | `visual_settings_service.VisualSettingsService.update_subtitles` | No | No |
-| `video.list` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/videos` | `ppt_video_list` | Yes | `video list` | `video_render_service.VideoRenderService.list_videos` | No | No |
+| `video.list` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/videos` | `ppt_video_list` | Yes | `video list` | `video_render_service.VideoRenderService.list_videos` | No | No |
 | `video.download` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/videos/{filename}/content` | `ppt_video_download` | No | `video download` | `video_render_service.VideoRenderService.video_download` | No | No |
-| `video.status.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/video/status` | `ppt_video_status_get` | Yes | `video status` | `video_render_service.VideoRenderService.final_video_status` | No | No |
+| `video.status.get` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/video/status` | `ppt_video_status_get` | Yes | `video status` | `video_render_service.VideoRenderService.final_video_status` | No | No |
 | `video.speed` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/videos/{filename}/speed` | `ppt_video_speed` | Yes | `video speed` | `video_render_service.VideoRenderService.create_speed_adjusted_video` | Yes | No |
 | `video.delete` | 1.0 | stable | DELETE | `/api/agent/v1/projects/{project_id}/videos/{filename}` | `ppt_video_delete` | Yes | `video delete` | `video_render_service.VideoRenderService.delete_video` | No | Yes |
 | `pptx.readiness` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/pptx/readiness` | `ppt_pptx_readiness` | Yes | `pptx readiness` | `pptx_service.PptxExportService.readiness` | No | No |
@@ -102,7 +102,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `pptx.jobs.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/pptx/jobs/{job_id}` | `ppt_pptx_jobs_get` | Yes | `pptx job` | `pptx_service.PptxExportService.get_job` | No | No |
 | `pptx.jobs.retry` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/pptx/jobs/{job_id}/retry` | `ppt_pptx_jobs_retry` | Yes | `pptx retry` | `pptx_service.PptxExportService.retry_job` | Yes | No |
 | `subtitles.readiness` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/subtitles/readiness` | `ppt_subtitles_readiness` | Yes | `subtitles readiness` | `subtitle_export_service.subtitle_export_readiness` | No | No |
-| `subtitles.download` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/subtitles/content` | `ppt_subtitles_download` | No | `subtitles download` | `subtitle_export_service.build_subtitle_export` | No | No |
+| `subtitles.download` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/subtitles/content` | `ppt_subtitles_download` | No | `subtitles download` | `subtitle_export_service.build_subtitle_export` | No | No |
 | `image.batch.stop` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/images/batch/{job_id}/stop` | `ppt_image_batch_stop` | Yes | `image batch-stop` | `image_batch_service.stop` | No | No |
 | `image.batch.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/images/batch` | `ppt_image_batch_get` | Yes | `image batch-get` | `image_batch_service.get_latest` | No | No |
 | `image.batch.submit` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/images/batch` | `ppt_image_batch_submit` | Yes | `image batch-submit` | `image_batch_service.submit` | No | No |
@@ -313,17 +313,17 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_project_create` — Create a project with canvas, production/presentation mode, versioned creation configuration, and optional course/chapter ownership.
 - `ppt_project_list` — List all projects with optional status filter.
 - `ppt_project_get` — Get project details including article/contract status, slide IDs, and mask mode.
-- `ppt_project_update` — Update project name, description, AI mode, production mode, or presentation mode.
+- `ppt_project_update` — Update project metadata/modes, or separately bind a saved account package using config_package_id, expected_config_hash and expected_revision. Preserves overrides and existing work, rejects active jobs and never starts generation.
 - `ppt_source_set` — Set project source content — either direct article text or a topic for AI generation.
 - `ppt_pipeline_run` — Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout. The image and AI Mask candidate-matching stages honor the effective project prompts.
-- `ppt_pipeline_status` — Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task. A render that outlives the one-click polling window is reconciled against the original render task before returning its latest state.
+- `ppt_pipeline_status` — Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Run artifacts belong to the specific render task. run_status reports the original run state before current artifact validation; delivery_state and current_video report present deliverability without substituting another render into task history. A render that outlives the one-click polling window is reconciled against the original render task before returning its latest state.
 - `ppt_pipeline_resume` — Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render. New image work and AI Mask candidate matching honor the effective project prompts.
 - `ppt_checkpoint_approve` — Approve or reject the current checkpoint using its exact operation_id and review_revision from pipeline.status. Stale requests are rejected. If the reviewed inputs change before the worker starts the next stage, the same run returns to review without running that stage. Final video approval publishes only the reviewed result.
 - `ppt_stage_get` — Get detailed data for a specific pipeline stage (storyboard, narration, etc.).
 - `ppt_image_regenerate` — Regenerate a single slide image with optional modification instruction.
 - `ppt_narration_update` — Update one slide’s spoken beat text and preserve the existing beat IDs. Multi-beat input requires one line per beat.
 - `ppt_tts_synthesize` — Submit durable TTS for an entire project or exactly one selected slide. Require valid scene timelines before enqueue, initialize narration on untouched projects and reuse current audio unless force=true. SCENE_TIMELINE_UNAVAILABLE returns repair_actions. Overlap is rejected without a phantom operation; returns operation_id.
-- `ppt_video_render` — Render only validated confirmed ink. Eligible untouched AI drafts may be omitted; stale, manual and unresolved automatic workflows still gate rendering. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.
+- `ppt_video_render` — Render only validated confirmed ink. Eligible untouched AI drafts may be omitted; stale, manual and unresolved automatic workflows still gate rendering. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result. New complete videos can carry an exact-match subtitle snapshot.
 - `ppt_artifacts_list` — List registered project artifacts with exact per-artifact resource URIs, never substituting the latest output. Hashes are computed by artifact.get.
 - `ppt_artifact_get` — Get exact artifact metadata, controlled download path and current SHA-256. Hash is null when its file is unavailable; no arbitrary file paths are accepted.
 - `ppt_diagnostics` — Get system diagnostics including API version, capabilities, and health checks.
@@ -375,9 +375,9 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_media_background_update` — Update project visual settings (video_background, slide_title.enabled, layout.mode classic_ppt|open_canvas, layout.density standard|dense); downstream invalidation follows the registered impact rules.
 - `ppt_media_subtitles_get` — Read project subtitle settings (font, color, position) with preview selection.
 - `ppt_media_subtitles_update` — Update project subtitle settings; identical saves are no-ops.
-- `ppt_video_list` — List published MP4s, distinguished as full renders, single-slide previews or speed variants, with input freshness.
-- `ppt_video_status_get` — Resolve the same published full-length video as the default download; single-slide previews and speed variants are excluded.
-- `ppt_video_speed` — Create a speed-adjusted MP4 variant of one rendered video; the new file is registered in the artifact registry.
+- `ppt_video_list` — List published MP4s, distinguished as full renders, single-slide previews or speed variants, with input freshness and per-artifact subtitle availability.
+- `ppt_video_status_get` — Resolve the same published full-length video as the default download; single-slide previews and speed variants are excluded. The artifact indicates whether matching subtitles are available.
+- `ppt_video_speed` — Create a speed-adjusted MP4 variant of one rendered video. When the original render has a subtitle snapshot, the new artifact gets matching scaled subtitles.
 - `ppt_video_delete` — Delete one rendered MP4 together with its .render.json sidecar and artifact record. Destructive and irreversible.
 - `ppt_pptx_readiness` — Read image-only PPTX export readiness and its blockers.
 - `ppt_pptx_export_create` — Submit an image-only or Mask-flow PPTX export with mode-specific input validation; returns an exact job ID.
@@ -389,7 +389,7 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_subtitles_readiness` — Read merged SRT subtitle export readiness for the current slides.
 - `ppt_image_batch_stop` — Stop dispatching pages for the specified batch while allowing in-flight pages to complete.
 - `ppt_image_batch_get` — Observe the latest image batch and its per-slide results after reconnecting.
-- `ppt_image_batch_submit` — Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result. Uses the effective project image prompt; queued jobs reject changed prompt inputs.
+- `ppt_image_batch_submit` — Queue missing images only by default. To redraw, review image.list and pass explicit slide_ids, replace_existing=true and expected_order_version from order_version. Previous images and associated work are archived; review Masks again. Replay the identical payload after an unknown result. Changed page or prompt inputs are rejected.
 - `ppt_image_prompt_settings_get` — Read project Step 3 image-generation prompt settings. The default follows the bound creation package; an existing project override takes precedence.
 - `ppt_image_prompt_settings_update` — Update project Step 3 image-generation prompt settings. Restoring the effective package default clears the local override.
 - `ppt_image_prompts_get` — Read the composed per-slide image-generation prompts. Composes the effective creation-package prompt or existing project override.
@@ -409,12 +409,12 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_style_generate` — Generate a project image style from the topic/article via LLM synchronously.
 - `ppt_style_reverse_settings_get` — Read the image-style reverse-analysis prompt settings.
 - `ppt_style_reverse_settings_update` — Update the image-style reverse-analysis prompt settings.
-- `ppt_style_get` — Read the project Step 3 image style settings.
-- `ppt_style_update` — Update the project Step 3 image style settings; refreshes prompts and downstream state.
+- `ppt_style_get` — Read the project Step 3 image style settings and style_revision.
+- `ppt_style_update` — Update Step 3 style; optional expected_style_revision guards against stale writes. Use retain_reference_indices to keep an explicit subset (empty to clear).
 - `ppt_style_reference_settings_get` — Read the style reference-generation prompt settings.
 - `ppt_style_reference_settings_update` — Update the style reference-generation prompt settings.
-- `ppt_style_references_list` — List the project Step 3 style reference images.
-- `ppt_style_references_generate` — Generate style reference images via LLM synchronously.
+- `ppt_style_references_list` — List Step 3 references and the shared style_revision.
+- `ppt_style_references_generate` — Generate reference images synchronously; preview_only=true and style return PNGs as png_base64 without publishing.
 - `ppt_style_references_delete` — Delete one style reference image by index. Destructive.
 - `ppt_style_references_delete_all` — Delete all Step 3 style reference images. Destructive.
 - `ppt_style_references_legacy_list` — Legacy project-profile reference image listing kept in parity with the business route.
@@ -425,7 +425,7 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_style_templates_get` — Read one image style template detail.
 - `ppt_style_templates_create` — Create an account image style template.
 - `ppt_style_project_template_save` — Save the project-scoped Step 3 image style template.
-- `ppt_style_project_template_apply` — Apply one image style template to the project.
+- `ppt_style_project_template_apply` — Apply a template and its references together, optionally checking expected_style_revision.
 - `ppt_style_templates_delete` — Delete one account image style template. Destructive.
 - `ppt_global_style_get` — Read the legacy-compatible global image style settings.
 - `ppt_global_style_update` — Update the global image style settings.
@@ -461,11 +461,11 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_annotation_jobs_submit` — Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing.
 - `ppt_annotation_jobs_get` — Read one scoped job. Check outcome and page_outcomes; retry_slide_ids and review_slide_ids distinguish failed work from unresolved suggestions that need review.
 - `ppt_annotation_jobs_cancel` — Request cancellation of one annotation job at a safe boundary.
-- `ppt_annotation_preview_export` — Export a slide annotation preview using confirmed, validated ink only; returns a download token and a count of eligible AI drafts omitted if nonzero.
+- `ppt_annotation_preview_export` — Export a slide annotation preview using confirmed, validated ink only. Reuse the configured local render browser; an unavailable render environment returns 503 without fetching another browser. Returns a download token plus omitted draft count when nonzero.
 - `ppt_digital_human_slide_generate` — Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.
 - `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal. done requires a published media file; awaiting_retry allows explicit same-key retry. stale marks a result built from changed footage, quality or audio inputs.
 - `ppt_digital_human_slide_compose` — Compose the slide video with the digital-human presenter overlay.
-- `ppt_digital_human_audio_export` — Export full narration aligned to the final video timeline by default; align_to_video=false exports legacy gap-based audio unsuitable for presenter generation.
+- `ppt_digital_human_audio_export` — Export only current, complete narration with verified voice settings. Default: video timeline; align_to_video=false uses fixed gaps unsuitable for presenter generation.
 - `ppt_digital_human_avatars_list` — List uploaded digital-human avatars.
 - `ppt_course_tree_get` — Read the full course/chapter/project tree.
 - `ppt_course_reorder` — Reorder courses with an ordered id list.

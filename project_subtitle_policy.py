@@ -22,7 +22,7 @@ def inherited_subtitle_override(project: Any, settings: dict[str, Any]) -> dict[
             snapshot = json.loads(path.read_text(encoding="utf-8-sig"))
             payload = snapshot.get("payload", {}) if isinstance(snapshot, dict) else {}
             if isinstance(payload, dict) and isinstance(payload.get("schema_version"), str):
-                original = payload.get("subtitle", {})
+                original = snapshot.get("legacy_subtitle_base", payload.get("subtitle", {}))
         except (OSError, ValueError, UnicodeDecodeError):
             pass
     if not isinstance(original, dict):

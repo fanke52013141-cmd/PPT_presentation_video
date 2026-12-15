@@ -151,6 +151,7 @@
   }
 
   function closeScope() {
+    if (STATE.scope?.deliveryTimer) clearTimeout(STATE.scope.deliveryTimer);
     STATE.scope?.controller.abort();
     STATE.scope = null;
     STATE.lastFollowedStage = '';
@@ -171,7 +172,37 @@
     stopPolling();
   }
 
+  function scheduleDeliveryCheck(projectId) {
+    const scope = STATE.scope;
+    const status = STATE.lastStatus;
+    if (!ownsScope(scope) || projectId !== scope.projectId || scope.starting || scope.preparing
+        || status?.status === 'running' || !(status?.delivery_state || status?.status === 'completed'
+          || (status?.current_stage === 'render' && ['failed', 'paused'].includes(status?.status)))) return;
+    // Invalidate older reads immediately, including a response already on its way.
+    scope.appliedRequest = ++scope.nextRequest;
+    if (scope.deliveryTimer) clearTimeout(scope.deliveryTimer);
+    if (status?.delivery_state === 'current' || status?.delivery_state === 'other_current') {
+      renderStatus({ ...status, delivery_state: 'checking', current_video: null, video: null });
+    }
+    scope.deliveryTimer = setTimeout(() => {
+      if (!ownsScope(scope) || scope.starting || scope.preparing || STATE.lastStatus?.status === 'running') return;
+      refreshStatus(scope).catch(() => {
+        if (ownsScope(scope) && STATE.lastStatus?.delivery_state === 'checking') {
+          renderStatus({ ...STATE.lastStatus, delivery_state: 'unverified', message: '暂时无法核实成片，请刷新状态。' });
+        }
+      });
+    }, 350);
+  }
+
   function bindWorkspaceLifecycle() {
+    document.addEventListener('ppt:project-write', ({ detail }) => {
+      const path = detail?.path || '';
+      if (/^(?:subtitle-settings|digital-human\/(?:config|upload|generate-full)|steps\/[1-7]\/(?:import|(?:script\/|visual\/)?(?:result|execute)|compose|repair|generate|upload|apply-candidate|images(?:\/[^/]+)?|visual-settings|image-order|confirm|synthesize)|annotations\/(?:settings|slides\/[^/]+(?:\/confirm)?))$/.test(path)
+          || (detail?.method === 'DELETE' && /^videos\/[^/]+$/.test(path))) {
+        scheduleDeliveryCheck(detail.projectId);
+      }
+    });
+    window.refreshOneClickDelivery = scheduleDeliveryCheck;
     document.addEventListener('ppt:workspace-closed', closeScope);
     document.addEventListener('ppt:workspace-opened', event => {
       const projectId = event.detail.projectId;
@@ -268,7 +299,19 @@
       renderPageTaskState(document.getElementById('step-panel-5'), 'mask', contentStage === 'ai_mask' ? 'running' : status?.status === 'failed' ? 'error' : 'done', contentStage === 'ai_mask' ? '正在关联画面元素与演讲稿，生成 AI Mask 标注' : status?.status === 'failed' ? 'AI Mask 标注失败' : 'AI Mask 标注已完成', 'image');
     }
     if (contentStage === 'render' || oneClickContentStage === 'render') {
-      renderPageTaskState(document.getElementById('step-panel-8'), 'one-click-output', contentStage === 'render' ? 'running' : status?.status === 'completed' ? 'done' : 'error', contentStage === 'render' ? '正在生成作品视频' : status?.status === 'completed' ? '作品视频生成完成' : '作品生成已停止', 'video');
+      // End the page replacement in every terminal state. A stale error panel
+      // must not cover a later manual retry or survive into a different project.
+      const rendering = contentStage === 'render';
+      renderPageTaskState(document.getElementById('step-panel-8'), 'one-click-output',
+        rendering ? 'running' : 'done', rendering ? '正在生成作品视频' : '', 'video');
+      const result = {
+        cancelled: '一键生成已取消，可重新提交。',
+        paused: '一键生成已暂停，可在一键生成中继续。',
+        failed: '一键生成未完成，请在一键生成中查看失败原因。',
+      }[status?.status];
+      window.setStep8Feedback?.('step8-render-feedback', result || '');
+    } else if (contentStage && !oneClickContentStage) {
+      window.setStep8Feedback?.('step8-render-feedback', '');
     }
     oneClickContentStage = contentStage;
 
@@ -384,25 +427,32 @@
     const freshNote = STATE.lastRefreshAt
       ? `页面数据刷新于 ${Math.max(0, Math.round((Date.now() - STATE.lastRefreshAt) / 1000))} 秒前`
       : '';
+    const delivery = status?.delivery_state;
+    const isCurrentFull = item => item?.kind === 'full' && item.artifact_state === 'current'
+      && !item.preview_slide_id && !item.is_speed_variant && item.artifact_id && item.url;
+    const other = delivery === 'other_current' && isCurrentFull(status?.current_video);
+    const finished = state === 'completed' && delivery === 'current' && isCurrentFull(status?.video);
+    const link = other ? status.current_video : finished ? status.video : null;
+    const deliveryLabel = other ? '当前成片可用'
+      : delivery === 'stale' ? '输入已变化，需重新生成'
+      : delivery === 'missing' ? '成片已移走或删除'
+      : delivery === 'checking' ? '正在核实成片…'
+      : delivery === 'unverified' || (state === 'completed' && !finished) ? '成片待核实' : '';
     const activity = document.getElementById('project-activity-status');
     if (activity) {
       const currentStage = (status?.stages || []).find(stage => stage.id === current);
       const message = currentStage?.title || stageLabel(current) || currentStage?.message || '';
-      // [完成基准 20260904] 一键生成的完成以视频产出为基准：
-      // 后端保证 completed 时 status.video.url 存在；前端双保险，
-      // 拿不到视频链接时不显示"已完成"，避免渲染仍在后台跑时误报。
-      const finished = state === 'completed' && !!status?.video?.url;
       activity.innerHTML = state === 'running'
         ? `<span class="button-spinner"></span><span>${esc(message || '一键生成运行中')}</span>`
-        : finished
-          ? '<span>一键生成已完成</span>'
-          : '';
-      activity.classList.toggle('active', state === 'running' || finished);
+        : finished ? '<span>一键生成已完成</span>'
+        : deliveryLabel ? `<span>${esc(deliveryLabel)}</span>` : '';
+      activity.classList.toggle('active', !!activity.innerHTML);
       activity.classList.toggle('running', state === 'running');
     }
     summary.innerHTML = `
-      <strong>状态：</strong><span class="one-click-pill ${esc(state)}">${esc(statusLabel(state))}</span>
-      ${current ? `<span style="margin-left:.5rem;">当前阶段：${esc(stageLabel(current))}</span>` : ''}
+      <strong>状态：</strong><span class="one-click-pill ${esc(other ? 'done' : deliveryLabel ? 'paused' : state)}">${esc(deliveryLabel || statusLabel(state))}</span>
+      ${other ? '<br><small>另有匹配当前内容的完整视频。下方是上次一键生成记录。</small>' : ''}
+      ${current && !deliveryLabel ? `<span style="margin-left:.5rem;">当前阶段：${esc(stageLabel(current))}</span>` : ''}
       ${state === 'waiting_for_review' ? status?.review_decision === 'rejected'
         ? '<br><small>已驳回，可从头重跑。</small>'
         : `<br><small>请在原 Agent 会话审批。</small>` : ''}
@@ -410,11 +460,18 @@
       ${status?.run_started_at || status?.started_at ? `<br><small>本次开始：${esc(status.run_started_at || status.started_at)}　${state === 'running' ? '已用' : '总耗时'}：${esc(formatElapsedSeconds(status.run_elapsed_seconds))}</small>` : ''}
       ${status?.run_finished_at ? `<br><small>本次结束：${esc(status.run_finished_at)}</small>` : ''}
       ${freshNote ? `<br><small>${freshNote}</small>` : ''}
-      ${status?.video?.url ? `<br><a href="${esc(status.video.url)}" target="_blank">打开生成视频</a>` : ''}
+      ${link ? `<br><a href="${esc(link.url)}" target="_blank" rel="noopener">${other ? '打开当前成片' : '打开生成视频'}</a>` : ''}
       ${state === 'waiting_for_review' && status?.pending_video?.url
         ? `<br><a href="${esc(status.pending_video.url)}" target="_blank" rel="noopener">预览待审成片</a>` : ''}
     `;
-    const list = Array.isArray(status?.stages) ? status.stages : [];
+    let list = Array.isArray(status?.stages) ? status.stages : [];
+    if (other) {
+      const prior = list.find(stage => stage.id === 'render');
+      const reason = prior?.blocking_errors?.join(' / ') || prior?.message || '';
+      summary.insertAdjacentHTML('beforeend', `<details><summary>上次一键任务：${esc(statusLabel(state))}</summary><small>${esc(reason)}</small></details>`);
+      list = list.map(item => item.id === 'render'
+        ? { ...item, status: 'done', blocking_errors: [], message: '', independentVideo: true } : item);
+    }
     const project = window.PPTStudio?.runtime?.state?.currentProject;
     const missingArticle = project && !articleIsReady(project);
     const unsaved = window.hasUnsavedStep1Draft?.();
@@ -454,7 +511,7 @@
       const active = members.find(item => item.status === 'running' || item.status === 'failed') || members[members.length - 1];
       const message = errors.length ? `错误：${errors.join(' / ')}` : cardStatus === 'done' ? '' : cardStatus === 'paused' ? '' : active?.message || '';
       copiedErrors[index] = message;
-      return `<article class="one-click-stage"><strong>${esc(title)}<span class="one-click-pill ${esc(cardStatus)}">${esc(statusLabel(cardStatus))}</span></strong>
+      return `<article class="one-click-stage"><strong>${esc(title)}<span class="one-click-pill ${esc(cardStatus)}">${members.some(item => item.independentVideo) ? '另有成片' : esc(statusLabel(cardStatus))}</span></strong>
         ${errors.length ? `<button type="button" class="one-click-stage-message" data-copy-error="${index}" title="点击复制完整错误" aria-label="复制完整错误：${esc(message)}">${esc(message)}</button>` : `<small class="one-click-stage-message">${esc(message)}</small>`}</article>`;
     }).join('');
     stages.querySelectorAll('[data-copy-error]').forEach(button => {

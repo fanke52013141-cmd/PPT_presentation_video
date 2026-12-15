@@ -113,6 +113,8 @@ class DigitalHumanOutputReadiness(BaseModel):
     ready: bool = True
     issues: list[str] = Field(default_factory=list)
     message: str | None = None
+    duration_sec: float | None = Field(None, description="已上传视频的时长（秒）；未测得时为空")
+    expected_duration_sec: float | None = Field(None, description="拒绝短视频时需要覆盖的课程时长（秒）")
 
 
 class DigitalHumanConfigResult(BaseModel):
@@ -120,6 +122,7 @@ class DigitalHumanConfigResult(BaseModel):
     slides: dict[str, dict[str, Any]] = Field(default_factory=dict)
     audio_ready: dict[str, bool] = Field(default_factory=dict)
     audio_ready_count: int = 0
+    audio_export_issue: str | None = Field(None, description="整段语音不可导出时的原因和修复建议")
     total_slides: int = 0
     upload_video_exists: bool = False
     output_readiness: DigitalHumanOutputReadiness | None = None
@@ -202,8 +205,8 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     _cap(
-        id="digital_human.audio.export", version="1.1", behavior_version="4",
-        description="Export full narration aligned to the final video timeline by default; align_to_video=false exports legacy gap-based audio unsuitable for presenter generation.",
+        id="digital_human.audio.export", version="1.1", behavior_version="5",
+        description="Export only current, complete narration with verified voice settings. Default: video timeline; align_to_video=false uses fixed gaps unsuitable for presenter generation.",
         request_model=OptionalFreeFormRequest,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/export-audio",
         cli_command="digital-human export-audio",
@@ -211,8 +214,8 @@ CAPABILITIES = [
         long_running=True,
     ),
     _cap(
-        id="digital_human.audio.file",
-        description="Download the exported full audio file as binary content.",
+        id="digital_human.audio.file", behavior_version="2",
+        description="Download current full audio only. Stale source, narration, voice or timeline requires re-export.",
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/digital-human/export-audio/content",
         cli_command="digital-human audio",
         service_ref="digital_human_routes.get_full_audio",

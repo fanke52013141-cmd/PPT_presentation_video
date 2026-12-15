@@ -132,6 +132,9 @@ def agent_pipeline_status(
         blocking_errors=op.blocking_errors,
         warnings=op.warnings,
         artifacts=op.artifacts,
+        run_status=str(status_dict.get("run_status") or status_dict.get("status") or "idle"),
+        delivery_state=str(status_dict.get("delivery_state") or ""),
+        current_video=status_dict.get("current_video"),
         review_checkpoint=str(status_dict.get("review_checkpoint") or ""),
         review_revision=status_dict.get("review_revision"),
         review_decision=str(status_dict.get("review_decision") or ""),
@@ -257,6 +260,9 @@ def _sse_generator(
             "review_revision": status_dict.get("review_revision"),
             "review_decision": status_dict.get("review_decision", ""),
             "candidate_video": status_dict.get("pending_video") if status == "waiting_for_review" else None,
+            "run_status": status_dict.get("run_status", status),
+            "delivery_state": status_dict.get("delivery_state", ""),
+            "current_video": status_dict.get("current_video"),
             "updated_at": status_dict.get("updated_at", ""),
         }
 

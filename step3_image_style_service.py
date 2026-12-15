@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from pipeline_lifecycle import write_json_atomic
+
 
 STATE_FILENAME = "step3_image_style.json"
 
@@ -40,8 +42,7 @@ def _read_json(path: Path, fallback: Any) -> Any:
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_json_atomic(path, value)
 
 
 def _safe_text(value: Any, limit: int = 8000) -> str:

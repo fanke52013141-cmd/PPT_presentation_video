@@ -79,6 +79,17 @@ const API = {
         statusError.body = data;
         throw statusError;
       }
+      // The one-click banner is otherwise static once its worker has finished.
+      // Emit only after a successful project write; the owning workspace decides
+      // which paths can change delivery and coalesces repeated saves.
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && data?.success !== false) {
+        const project = /^\/api\/projects\/([^/?]+)\/([^?]+)/.exec(url);
+        if (project && typeof document !== 'undefined' && typeof CustomEvent !== 'undefined') {
+          document.dispatchEvent(new CustomEvent('ppt:project-write', {
+            detail: { projectId: project[1], path: project[2], method },
+          }));
+        }
+      }
       return data;
     } catch (error) {
       if (timedOut) {

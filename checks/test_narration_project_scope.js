@@ -566,7 +566,61 @@ async function scenarioNarrationAudition() {
   assert.ok(players.every(e => e.paused));
 }
 
+async function scenarioFirstNarration() {
+  const first = (mode = 'auto') => {
+    const box = createSandbox();
+    box.state.currentProject = { ...projectFixture('proj-A'), ai_mode: mode,
+      step_status: { '2': 'completed', [mode === 'manual' ? '7' : '5']: 'completed' } };
+    box.openWorkspace();
+    box.route('/steps/6/result', () => ({ success: false, narration_sha256: null }));
+    box.route('/steps/6/init', () => ({ success: true, beats: beatsFor('已写好的旁白'), narration_sha256: 'seed' }));
+    return box;
+  };
+  for (const mode of ['auto', 'manual']) {
+    const box = first(mode);
+    await box.loadStep6Data();
+    assert.equal(box.apiLog.post.length, 1);
+    assert.equal(box.apiLog.post[0].url, '/api/projects/proj-A/steps/6/init');
+    assert.equal(box.apiLog.post[0].body.only_if_empty, true);
+    const saved = await snapshotNarrationState(box);
+    assert.equal(saved.payload.slides[0].beats[0].tts_text, '已写好的旁白');
+    assert.equal(saved.payload.expected_narration_sha256, 'seed');
+  }
+  for (const res of [{ success: false }, { success: false, narration_sha256: 'stale' },
+    { success: true, beats: { slides: [] } }, { success: true, beats: beatsFor('用户修改稿') }]) {
+    const box = first();
+    box.route('/steps/6/result', () => res);
+    await box.loadStep6Data();
+    assert.equal(box.apiLog.post.length, 0, 'absence must be explicit; no rewriting saved drafts');
+  }
+  const unready = first();
+  unready.state.currentProject.step_status['5'] = 'pending';
+  await unready.loadStep6Data();
+  assert.equal(unready.apiLog.post.length, 0);
+  const failure = first();
+  failure.route('/steps/6/init', () => { throw new Error('第 2 页缺稿'); });
+  await failure.loadStep6Data();
+  assert.match(failure.element('step6-beats-list').childNodes.at(-1).textContent, /第 2 页缺稿/);
+  assert.equal(failure.element('step6-btn-init').disabled, false);
+
+  const delayed = first();
+  const pending = deferred();
+  const requested = deferred();
+  delayed.route('/steps/6/init', () => { requested.resolve(); return pending.promise; });
+  const opening = delayed.loadStep6Data();
+  await requested.promise;
+  assert.equal(delayed.element('step6-btn-init').disabled, true);
+  assert.equal(await delayed.initStep6Narration(), false);
+  assert.equal(delayed.apiLog.post.length, 1);
+  routeProjectB(delayed);
+  await delayed.enterWorkspace('proj-B');
+  pending.resolve({ success: true, beats: beatsFor('迟到 A') });
+  await opening;
+  assert.equal((await snapshotNarrationState(delayed)).payload.slides[0].beats[0].tts_text, 'B原文');
+}
+
 (async () => {
+  await scenarioFirstNarration();
   await scenarioNarrationAudition();
   await scenarioSwitchWithinDebounce();
   await scenarioRetryStaysOnOriginalProject();

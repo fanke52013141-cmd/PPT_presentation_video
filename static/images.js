@@ -31,6 +31,7 @@ let step3BatchJobId = null;
 const step3QueuedBatchSlides = new Set();
 let step3BatchPollTimer = null;
 let step3PendingBatchRequest = null;
+let step3UploadReport = null;
 
 function resetStep3ProjectState() {
   resetStep3CandidateRepair();
@@ -44,6 +45,7 @@ function resetStep3ProjectState() {
   step3QueuedBatchSlides.clear();
   step3BatchJobId = null;
   step3PendingBatchRequest = null;
+  step3UploadReport = null;
   clearTimeout(step3BatchPollTimer);
   step3CurrentUploading = null;
   step3ImageWrite = null;
@@ -294,6 +296,7 @@ async function refreshStep3Images(
   }
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
   step3ImageOrder = images;
+  reconcileStep3UploadReport();
   syncStep3ActiveSlideIndex();
   renderStep3Grid();
   if (step3ImageOrder.length > 0 && step3ImageOrder.every(img => img.exists)) {
@@ -936,6 +939,11 @@ async function openStep3ImageHistory(slideId, operation) {
       row.querySelector('small').textContent = original
         ? `可下载原件 · ${entry.original.width} × ${entry.original.height}`
         : '仅有处理版，无法还原已清除的内容，请重新上传原图。';
+      if (archive && (entry.mask_groups || entry.annotation_items)) {
+        const saved = document.createElement('small');
+        saved.textContent = `已归档：${entry.mask_groups || 0} 组 Mask，${entry.annotation_items || 0} 条勾画。恢复原图不会自动恢复标注。`;
+        row.querySelector('div').appendChild(saved);
+      }
       const link = row.querySelector('a');
       link.textContent = original ? '下载原图' : '下载处理版';
       link.href = original || working;
@@ -1183,6 +1191,7 @@ async function uploadStep3Files(operation, slideIds, files) {
 async function submitStep3Uploads(operation, slideIds, files, prepared = null) {
   const { projectId, sessionVersion } = operation;
   document.querySelector('#step-panel-3 .inline-validation-notice')?.remove();
+  step3UploadReport = null;
   const failed = [], fitted = [];
   slideIds.forEach(id => step3UploadingSlides.add(id));
   for (const [index, slideId] of slideIds.entries()) {
@@ -1193,7 +1202,7 @@ async function submitStep3Uploads(operation, slideIds, files, prepared = null) {
       const choice = prepared ? prepared[index] : await getStep3ReplacementVersion(slideId, operation);
       if (!step3OperationIsCurrent(operation)) return;
       if (!choice) {
-        failed.push(step3SlideLabel(slideId));
+        failed.push(slideId);
         continue;
       }
       if (!prepared && choice.hasImage) {
@@ -1217,10 +1226,10 @@ async function submitStep3Uploads(operation, slideIds, files, prepared = null) {
           target.provenance = { valid: true };
         }
         if (res.fitted_for_subtitles) fitted.push(step3ImageOrder.findIndex(img => img.slide_id === slideId) + 1);
-      } else failed.push(step3SlideLabel(slideId));
+      } else failed.push(slideId);
     } catch (error) {
       if (!step3OperationIsCurrent(operation)) return;
-      failed.push(step3SlideLabel(slideId));
+      failed.push(slideId);
     } finally {
       if (step3ImageWrite?.operation === operation) {
         step3UploadingSlides.delete(slideId);
@@ -1233,10 +1242,38 @@ async function submitStep3Uploads(operation, slideIds, files, prepared = null) {
   if (!step3OperationIsCurrent(operation)) return;
   await refreshCurrentProjectStatus(3);
   if (step3OperationIsCurrent(operation) && (failed.length || fitted.length)) {
-    showInlineNotice([
-      failed.length ? `这些页未确认上传成功，请核对：${failed.join('、')}。` : '',
-      fitted.length ? `第 ${fitted.join('、')} 页已等比缩小以避开字幕，原件可在“原图与历史”中下载。` : '',
-    ].join(''));
+    const text = step3UploadReportText(failed, fitted);
+    showInlineNotice(text);
+    step3UploadReport = {
+      text, fitted, failed: failed.map(id => ({ id, url: step3ImageOrder.find(img => img.slide_id === id)?.url })),
+    };
+  }
+}
+
+function step3UploadReportText(failed, fitted) {
+  return [
+    failed.length ? `这些页未确认上传成功，请核对：${failed.map(step3SlideLabel).join('、')}。` : '',
+    fitted.length ? `第 ${fitted.join('、')} 页已等比缩小以避开字幕，原件可在“原图与历史”中下载。` : '',
+  ].join('');
+}
+
+function reconcileStep3UploadReport() {
+  if (!step3UploadReport) return;
+  const notice = document.querySelector('#step-panel-3 .inline-validation-notice');
+  if (!notice || notice.textContent !== step3UploadReport.text) {
+    step3UploadReport = null;  // Never erase a newer, unrelated warning.
+    return;
+  }
+  const report = step3UploadReport;
+  report.failed = report.failed.filter(({id, url}) => {
+    const page = step3ImageOrder.find(item => item.slide_id === id);
+    return page && (!page.exists || !page.provenance?.valid || page.url === url);
+  });
+  report.text = step3UploadReportText(report.failed.map(item => item.id), report.fitted);
+  if (report.text) notice.textContent = report.text;
+  else {
+    notice.remove();
+    step3UploadReport = null;
   }
 }
 
@@ -1299,17 +1336,68 @@ function makeStep3RequestId() {
   return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
 }
 
+// Existing images are never an implicit paid rerun. The reviewed slot
+// version is checked by the service even if another tab changes the project.
+async function reviewStep3BatchGeneration(slots, version) {
+  const missing = slots.filter(item => !item.exists);
+  const existing = slots.length - missing.length;
+  const { dialog, body, note, submit, result } = createStep3Review('选择批量生图范围', '只补缺图');
+  dialog.id = 'step3-batch-review';
+  const pages = slots.flatMap((item, i) => !item.exists ? [i + 1] : []);
+  const pageLabel = pages.length ? `第 ${pages.slice(0, 12).join('、')}${pages.length > 12 ? ' 等' : ''} 页缺图` : '所有页面已有图片';
+  body.innerHTML = `<p>${pageLabel}。默认保留已有的 ${existing} 张图片和标注。</p>
+    <div class="step3-review-decisions">
+      <label><input id="step3-batch-replace" type="checkbox">重新生成全部 ${slots.length} 页，替换 ${existing} 张已有图片</label>
+    </div>
+    <p>重绘会调用生图服务，可能产生费用。旧图与标注会归档；新图不自动沿用旧标注，需重新确认并复核 Mask 与勾画。</p>`;
+  const replace = body.querySelector('#step3-batch-replace');
+  const update = () => {
+    submit.disabled = replace.checked ? !version : !missing.length;
+    submit.textContent = replace.checked ? `确认重绘 ${slots.length} 页` : missing.length ? `只补 ${missing.length} 页` : '无缺图';
+    submit.classList.toggle('danger', replace.checked);
+    submit.classList.toggle('success', !replace.checked);
+    note.textContent = replace.checked
+      ? (version ? `将重绘 ${slots.length} 页，不保留现有图作为当前图。` : '图片版本未加载，请刷新后重试。')
+      : missing.length ? `只生成缺图的 ${missing.length} 页。` : '无需生图，可直接取消。';
+  };
+  replace.addEventListener('change', update);
+  update();
+  dialog.showModal();
+  dialog.querySelector('[data-dismiss]').focus();
+  if (!await result || submit.disabled) return null;
+  return {
+    slide_ids: (replace.checked ? slots : missing).map(item => item.slide_id),
+    replace_existing: replace.checked,
+    expected_order_version: version || null,
+  };
+}
+
 async function generateAllStep3Images() {
-  const projectId = state.currentProject?.id;
-  const sessionVersion = workspaceNavigationVersion;
+  const operation = step3WorkspaceOperation();
+  const {projectId, sessionVersion} = operation;
   if (!projectId || step3ImageManagementBusy() || !step3ImageOrder.length) return;
+  const slots = step3ImageOrder.map(item => ({...item}));
+  const version = step3OrderVersion;
+  if (step3PendingBatchRequest) {
+    const pending = step3PendingBatchRequest;
+    const ok = await confirmAction('核对上次批量生图任务',
+      `上次${pending.replace_existing ? '重绘' : '补图'} ${pending.slide_ids.length} 页的提交结果未知。将按原请求查询；若未提交，会按上次确认的范围执行。`,
+      {confirm: '按原请求重试'});
+    if (!ok || !step3OperationIsCurrent(operation) || step3ImageManagementBusy() || pending !== step3PendingBatchRequest) return;
+  } else {
+    const selection = slots.some(item => item.exists)
+      ? await reviewStep3BatchGeneration(slots, version)
+      : {slide_ids: slots.map(item => item.slide_id), replace_existing: false, expected_order_version: version || null};
+    if (!selection || !step3OperationIsCurrent(operation) || step3ImageManagementBusy() || step3PendingBatchRequest) return;
+    if (version !== step3OrderVersion) return showInlineNotice('分镜或图片已变化，请重新核对生图范围。');
+    step3PendingBatchRequest = { request_id: makeStep3RequestId(), ...selection };
+  }
   step3BatchJobId = null;
-  if (!step3PendingBatchRequest) step3PendingBatchRequest = { request_id: makeStep3RequestId() };
   step3BatchGenerating = true;
   step3BatchStopRequested = false;
   step3BatchCompleted = 0;
-  step3BatchTotal = step3ImageOrder.length;
-  step3ImageOrder.forEach(item => step3QueuedBatchSlides.add(item.slide_id));
+  step3BatchTotal = step3PendingBatchRequest.slide_ids.length;
+  step3PendingBatchRequest.slide_ids.forEach(id => step3QueuedBatchSlides.add(id));
   renderStep3Grid();
   try {
     const job = await API.post(
@@ -1326,7 +1414,8 @@ async function generateAllStep3Images() {
   } catch (error) {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     if (error.status >= 400 && error.status < 500) step3PendingBatchRequest = null;
-    showToast(error.message, 6000);
+    if (error.status === 409) await refreshStep3Images(projectId, sessionVersion).catch(() => {});
+    if (isCurrentWorkspaceProject(projectId, sessionVersion)) showToast(error.message, 6000);
   }
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
   if (!step3BatchJobId) {

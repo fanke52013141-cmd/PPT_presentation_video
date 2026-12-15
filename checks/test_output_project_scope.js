@@ -38,7 +38,9 @@ function fixture({ realCards = false } = {}) {
     'dh-comfyui-avatar-file', 'dh-comfyui-avatar-status', 'dh-tab-upload']) {
     elements.set(id, element(id));
   }
-  for (const id of ['dh-circle-canvas', 'dh-circle-layer', 'dh-preview-video', 'dh-btn-save']) {
+  for (const id of ['dh-circle-canvas', 'dh-circle-layer', 'dh-preview-video', 'dh-btn-save',
+    'dh-btn-apply-layout', 'dh-lock-status', 'dh-upload-start', 'dh-upload-short-policy',
+    'dh-upload-timing', 'dh-upload-video-status', 'dh-tab-comfyui', 'step9-btn-skip']) {
     elements.set(id, element(id));
   }
   for (const id of ['step6-btn-export-audio', 'dh-btn-export-audio', 'dh-audio-export-status']) {
@@ -70,11 +72,14 @@ function fixture({ realCards = false } = {}) {
       querySelector: () => null, querySelectorAll: sel => sel.includes('video') ? [target, unrelated] : [],
     },
     showToast: text => toasts.push(text), addEventListener() {}, FormData: class { append() {} },
-    renderPageTaskState() {}, setUiTaskState() {}, escHtml: text => String(text),
+    renderPageTaskState() {}, setUiTaskState(node, _, label) { if (node) node.textContent = label; },
+    escHtml: text => String(text),
+    URL: { createObjectURL: file => file.url, revokeObjectURL() {} },
     setTimeout(fn, ms) { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {},
     localStorage: { getItem: key => local.get(key), setItem: (key, val) => local.set(key, val), removeItem: key => local.delete(key) },
     API: {
       get: async (url, extra) => dispatch('GET', url, extra),
+      getBinary: async url => ({ url, size: 1024 }),
       post: async (url, body) => dispatch('POST', url, body),
       put: async (url, body) => dispatch('PUT', url, body),
       delete: async (url, body) => dispatch('DELETE', url, body),
@@ -171,6 +176,104 @@ async function testSharedAudioExport() {
   assert.ok(!audio.disabled && !presenter.disabled);
 }
 
+async function testNarrationExportProtection() {
+  const f = fixture();
+  const panel = f.box.DigitalHumanPanel;
+  const audio = f.elements.get('step6-btn-export-audio');
+  const presenter = f.elements.get('dh-btn-export-audio');
+  const run = f.listeners.get('step6-btn-export-audio:click');
+  const writes = () => f.requests.filter(r => r.method === 'POST' && r.url.endsWith('/export-audio'));
+  panel.setNarrationReadiness('第 2 页旁白已修改');
+  assert.ok(audio.disabled && presenter.disabled);
+  assert.match(presenter.title, /第 2 页/);
+  await run();
+  assert.equal(writes().length, 0);
+  panel.setNarrationReadiness('');
+  f.box.hasStep6PendingEdits = () => true;
+  f.box.flushStep6PendingEdits = async () => false;
+  await run();
+  assert.equal(writes().length, 0);
+  assert.ok(f.toasts.some(s => /保存失败/.test(s)));
+  f.box.hasStep6PendingEdits = () => false;
+  panel.syncAudioExportState();
+  assert.ok(!audio.disabled && !presenter.disabled);
+  const downloads = [];
+  f.box.document.body = { appendChild() {} };
+  f.box.document.createElement = () => ({ click() { downloads.push(this.href); }, remove() {} });
+  f.routes.set('POST /api/projects/A/digital-human/export-audio', () => ({ success: true, url: '/output.mp3' }));
+  const transfer = defer();
+  f.box.API.getBinary = async () => transfer.promise;
+  const exporting = run();
+  await drain();
+  panel.setNarrationReadiness('第 1 页旁白已修改');
+  transfer.resolve({ url: '/output.mp3', size: 1 });
+  await exporting;
+  assert.deepEqual(downloads, [], 'edited during transfer must suppress download');
+  panel.setNarrationReadiness('');
+  f.box.API.getBinary = async () => { throw Object.assign(new Error('语音配置不符'), {status: 409}); };
+  await run();
+  assert.deepEqual(downloads, [], 'a stale GET is not an audio download');
+  assert.match(f.elements.get('dh-audio-export-status').textContent, /语音配置不符/);
+}
+
+async function testDisabledPresenterRecovers() {
+  const f = fixture();
+  const panel = f.box.DigitalHumanPanel;
+  const enabled = f.elements.get('dh-enabled');
+  let config = { enabled: true, mode: 'upload', upload_start_sec: 0 };
+  const base = '/api/projects/A/digital-human/config';
+  const input = f.elements.get('dh-upload-start');
+  const warning = f.elements.get('dh-upload-timing');
+  f.routes.set('GET ' + base, () => ({
+    config: { ...config }, total_slides: 2, audio_ready_count: 1,
+    audio_export_issue: '第 1 页需补齐音频', upload_video_exists: true,
+    output_readiness: config.enabled && config.mode === 'upload'
+      ? { enabled: true, ready: false, issues: ['upload_video_too_short'],
+        message: '讲师视频短于课程，请更换视频', duration_sec: 2, expected_duration_sec: 5.8 }
+      : { enabled: config.enabled, ready: !config.enabled, issues: [] },
+  }));
+  let rejectDisable = true;
+  f.routes.set('PUT ' + base, body => {
+    if (body.upload_start_sec < 0) throw new Error('视频起点必须为非负秒数');
+    if (body.enabled === false && rejectDisable) throw new Error('保存失败');
+    return { success: true, config: config = { ...config, ...body } };
+  });
+  await panel.loadStep9Data();
+  assert.match(warning.textContent, /素材 2 秒.*课程 5.8 秒.*短于课程/);
+  assert.equal(f.elements.get('dh-btn-export-audio').disabled, true);
+  const badStart = async () => {
+    input.value = '-1';
+    f.listeners.get('dh-upload-start:change')();
+    await assert.rejects(panel.waitForPendingPersistence(), /非负秒数/);
+    assert.equal(input.getAttribute('aria-invalid'), 'true');
+  };
+  await badStart();
+  enabled.checked = false;
+  f.listeners.get('dh-enabled:change')();
+  await assert.rejects(panel.waitForPendingPersistence(), /非负秒数|保存失败/);
+  await drain();
+  assert.equal(config.enabled, true, 'rejected disable cannot release a block');
+  rejectDisable = false;
+  enabled.checked = false;
+  f.listeners.get('dh-enabled:change')();
+  await panel.waitForPendingPersistence();
+  await drain();
+  assert.equal(input.getAttribute('aria-invalid'), 'false');
+  assert.equal((await panel.getOutputStatus()).canRender, true);
+  let next = null;
+  f.box.navigateToStep = async step => { next = step; };
+  await f.listeners.get('step9-btn-skip:click')({ preventDefault() {}, stopImmediatePropagation() {} });
+  assert.equal(next, 8, 'successful disable must allow direct navigation without reloading');
+  enabled.checked = true;
+  f.listeners.get('dh-enabled:change')();
+  await panel.waitForPendingPersistence();
+  await drain();
+  await badStart();
+  f.listeners.get('dh-tab-comfyui:click')();
+  await panel.waitForPendingPersistence();
+  assert.equal(config.mode, 'latentsync', 'obsolete upload validation cannot poison the other mode');
+}
+
 function testPublishedVideoCards() {
   const f = fixture({ realCards: true });
   const current = { kind: 'full', artifact_state: 'current', filename: 'new.mp4', url: '/new.mp4' };
@@ -201,6 +304,8 @@ function testPublishedVideoCards() {
 async function main() {
   testPublishedVideoCards();
   await testSharedAudioExport();
+  await testNarrationExportProtection();
+  await testDisabledPresenterRecovers();
   const f = fixture();
   await drain();
   const upload = defer();
@@ -300,7 +405,13 @@ async function main() {
   assert.ok(!f.requests.some(r => r.method === 'PUT' && r.body?.video?.zoom === 2));
   f.listeners.get('dh-btn-save:click')();
   await f.box.DigitalHumanPanel.waitForPendingPersistence();
-  assert.ok(f.requests.some(r => r.method === 'PUT' && r.body?.video?.zoom === 2));
+  const saved = f.requests.filter(r => r.method === 'PUT').at(-1).body;
+  assert.equal(saved.circle.cx, 0.5, 'save must keep the current geometry');
+  assert.equal(saved.shape, 'circle');
+  assert.ok(!f.requests.some(r => r.method === 'PUT' && r.body?.video?.zoom === 2));
+  f.listeners.get('dh-btn-apply-layout:click')();
+  await f.box.DigitalHumanPanel.waitForPendingPersistence();
+  assert.ok(f.requests.some(r => r.method === 'PUT' && r.body?.video?.zoom === 2 && r.body?.shape === 'rect'));
   console.log('output project scoping and presenter preview checks passed');
 }
 

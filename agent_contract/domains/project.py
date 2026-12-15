@@ -108,6 +108,8 @@ class ProjectGetResult(BaseModel):
 
 
 class ProjectUpdateRequest(BaseModel):
+    config_package_id: Optional[str] = Field(None, min_length=1, max_length=120, description="单独应用当前账号的配置包；同时提交 expected_config_hash 和 expected_revision，不自动生成")
+    expected_config_hash: Optional[str] = Field(None, pattern=r"^[0-9a-f]{64}$", description="配置包列表中的源 content_hash，并非项目覆盖后的有效哈希")
     name: Optional[str] = None
     description: Optional[str] = None
     ai_mode: Optional[AutomationMode] = None

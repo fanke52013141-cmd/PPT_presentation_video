@@ -288,6 +288,9 @@ function setStep1Mode(mode) {
   const topicView = document.getElementById('step1-topic-view');
   document.querySelector('#step-panel-1 .step1-content-card')?.classList.toggle('is-topic', normalized === 'topic');
   const editorShell = document.getElementById('step1-editor-shell');
+  if (normalized !== 'topic' && editorShell?.querySelector?.('[data-page-task-key="article"][data-task-state="error"]')) {
+    renderPageTaskState(editorShell, 'article', null, '');
+  }
   const topicEditorSlot = document.getElementById('step1-topic-editor-slot');
   const editorTarget = normalized === 'topic' ? topicEditorSlot : importView;
   if (editorShell && editorTarget && editorShell.parentElement !== editorTarget) {
@@ -448,9 +451,10 @@ async function generateStep1Article() {
     const reusing = draft.pending?.topic === topic;
     const result = reusing ? draft.pending : await API.post(
       `/api/projects/${projectId}/steps/1/generate-article`,
-      { topic }, { timeoutMs: 300000 },
+      { topic }, { timeoutMs: 300000, silent: true },
     );
-    draft.pending = {topic, content: result.content || ''};
+    if (typeof result?.content !== 'string' || !result.content.trim()) throw new Error('没有返回文章内容，请重试。');
+    draft.pending = {topic, content: result.content};
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     if (draft.revision !== revision || reusing) {
       const reviewedRevision = draft.revision;
@@ -471,7 +475,9 @@ async function generateStep1Article() {
     renderPageTaskState(shell, 'article', 'done', '文章已生成');
     showToast('AI 文章已生成');
   } catch (error) {
-    if (isCurrentWorkspaceProject(projectId, sessionVersion)) renderPageTaskState(shell, 'article', 'error', `文章生成失败：${error.message}`);
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+    renderPageTaskState(shell, 'article', 'error', textGenerationFailure('文章', error));
+    appendTextModelRecovery(shell?.querySelector('[data-page-task-key="article"] .page-task-title'), error.message);
   } finally {
     if (step1GenerationOwners.get(projectId) === owner) {
       step1GenerationOwners.delete(projectId);

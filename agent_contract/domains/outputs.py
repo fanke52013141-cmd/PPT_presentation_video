@@ -13,6 +13,10 @@ class VideoSpeedRequest(BaseModel):
     payload: Dict[str, Any] = Field(..., description="变速参数（如 speed 倍数）")
 
 
+class SubtitleDownloadRequest(BaseModel):
+    artifact_id: str | None = Field(None, description="与 SRT 对应的精确 MP4 产物 ID；不传时导出当前项目原速字幕")
+
+
 class VideoArtifactResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -22,6 +26,8 @@ class VideoArtifactResult(BaseModel):
     preview_slide_id: str | None = None
     url: str
     artifact_state: Literal["current", "stale", "legacy", "invalid"]
+    download_filename: str | None = None
+    subtitle_available: bool = False
 
 
 class VideoListResult(BaseModel):
@@ -71,9 +77,9 @@ class PptxJobsListRequest(BaseModel):
 
 CAPABILITIES = [
     AgentCapability(
-        id="video.list", version="1.1", behavior_version="2",
+        id="video.list", version="1.2", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="List published MP4s, distinguished as full renders, single-slide previews or speed variants, with input freshness.",
+        description="List published MP4s, distinguished as full renders, single-slide previews or speed variants, with input freshness and per-artifact subtitle availability.",
         request_model=BaseModel, response_model=VideoListResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/videos",
         mcp_tool_name="ppt_video_list", cli_command="video list",
@@ -91,18 +97,18 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     AgentCapability(
-        id="video.status.get", version="1.1", behavior_version="2",
+        id="video.status.get", version="1.2", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Resolve the same published full-length video as the default download; single-slide previews and speed variants are excluded.",
+        description="Resolve the same published full-length video as the default download; single-slide previews and speed variants are excluded. The artifact indicates whether matching subtitles are available.",
         request_model=BaseModel, response_model=VideoStatusResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/video/status",
         mcp_tool_name="ppt_video_status_get", cli_command="video status",
         service_ref="video_render_service.VideoRenderService.final_video_status",
     ),
     AgentCapability(
-        id="video.speed", version="1.0", behavior_version="2",
+        id="video.speed", version="1.0", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Create a speed-adjusted MP4 variant of one rendered video; the new file is registered in the artifact registry.",
+        description="Create a speed-adjusted MP4 variant of one rendered video. When the original render has a subtitle snapshot, the new artifact gets matching scaled subtitles.",
         request_model=VideoSpeedRequest, response_model=BaseModel,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/videos/{filename}/speed",
         mcp_tool_name="ppt_video_speed", cli_command="video speed",
@@ -206,10 +212,10 @@ CAPABILITIES = [
         service_ref="subtitle_export_service.subtitle_export_readiness",
     ),
     AgentCapability(
-        id="subtitles.download", version="1.0", behavior_version="3",
+        id="subtitles.download", version="1.1", behavior_version="4",
         status=CapabilityStatus.stable,
-        description="Download a merged binary SRT using the same frame-aligned page and narration starts as the corresponding MP4.",
-        request_model=BaseModel, response_model=BaseModel,
+        description="Download the current project SRT at normal speed, or pass artifact_id for the matching published MP4 subtitle snapshot (including its speed and duration). Historical videos without a snapshot do not substitute current project subtitles.",
+        request_model=SubtitleDownloadRequest, response_model=BaseModel,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/subtitles/content",
         mcp_tool_name="ppt_subtitles_download", cli_command="subtitles download",
         service_ref="subtitle_export_service.build_subtitle_export",

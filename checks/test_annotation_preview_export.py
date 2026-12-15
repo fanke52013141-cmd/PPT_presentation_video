@@ -1,6 +1,7 @@
 """Export snapshots remain isolated and clean up failed renders."""
 import copy
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,8 @@ def prepared():
 
 def test_export_copies_snapshot_and_cleans_runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(exporter, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(exporter, "remotion_runtime_errors", lambda bundle: [])
+    monkeypatch.setenv("PPT_STUDIO_REMOTION_BROWSER", sys.executable)
     slide = tmp_path / "slide"
     slide.mkdir()
     (slide / "visual_draft.png").write_bytes(b"image")
@@ -23,6 +26,7 @@ def test_export_copies_snapshot_and_cleans_runtime(tmp_path, monkeypatch):
     original = copy.deepcopy(data)
     def render(args, **kwargs):
         from pathlib import Path
+        assert args.count(f"--browser-executable={sys.executable}") == 1
         props = Path(args[6].removeprefix("--props="))
         payload = json.loads(props.read_text(encoding="utf-8"))
         assert payload["slides"][0]["audio_file"].startswith("runtime/annotation_previews/")
@@ -33,6 +37,21 @@ def test_export_copies_snapshot_and_cleans_runtime(tmp_path, monkeypatch):
     assert (slide / "preview_exports" / f"{token}.mp4").read_bytes() == b"mp4"
     assert data == original
     assert not list((tmp_path / "scripts/remotion/public/runtime/annotation_previews").iterdir())
+
+
+def test_export_fails_before_launch_without_local_browser(tmp_path, monkeypatch):
+    monkeypatch.setattr(exporter, "REPO_ROOT", tmp_path)
+    monkeypatch.setenv("PPT_STUDIO_REMOTION_BROWSER", str(tmp_path / "missing chrome"))
+    monkeypatch.setattr(exporter, "remotion_runtime_errors", lambda bundle: ["本地浏览器未安装"])
+    monkeypatch.setattr(exporter, "run_subprocess_killable", lambda *a, **kw: pytest.fail("unexpected download"))
+    slide = tmp_path / "slide"
+    slide.mkdir()
+    (slide / "visual_draft.png").write_bytes(b"image")
+    (slide / "voice.mp3").write_bytes(b"audio")
+    with pytest.raises(exporter.PreviewRuntimeUnavailable, match="本地浏览器未安装"):
+        exporter.export_preview(slide, prepared())
+    assert not list((tmp_path / "scripts/remotion/public/runtime/annotation_previews").iterdir())
+    assert not list((slide / "preview_exports").iterdir())
 
 
 def test_export_rejects_escape_and_removes_scratch(tmp_path, monkeypatch):

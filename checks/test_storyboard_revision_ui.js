@@ -74,5 +74,48 @@ async function main() {
     assert.equal(await c.flushStep2PendingSaves(),true);
     assert.deepEqual(writes,[['/api/projects/p/steps/2/script/result','edited'],['/api/projects/p/steps/2/script/result','edited']]);
   }
+  {
+    const c = testContext();
+    const status = {
+      style: {}, dataset: {},
+      set textContent(text) { this.message = text; this.button = false; },
+      querySelector() { return this.button; },
+    };
+    c.document.querySelector=()=>null;
+    c.document.getElementById=id=>id==='step2-generation-status' ? status : null;
+    c.setUiTaskState=()=>{};
+    c.renderPageTaskState=()=>{};
+    c.textGenerationFailure=(label,error)=>label+error.message;
+    c.appendTextModelRecovery=el=>{ el.button=true; };
+    c.API.post=async()=>{ throw new Error('A 未配置模型'); };
+    assert.equal(await c.generateStep2ScriptPlan(),false);
+    assert.match(status.message,/A 未配置模型/);
+    assert.equal(status.button,true);
+    c.clearStep2ModelRecovery({image_generation:'image'});
+    assert.equal(status.button,true);  // binding an unrelated role is not recovery
+    c.clearStep2ModelRecovery({storyboard:'old'}, {storyboard:'old'});
+    assert.equal(status.button,true);  // saving the same model is not a fix either
+    c.clearStep2ModelRecovery({storyboard:'text'});
+    assert.equal(status.button,false);
+    assert.equal(status.style.display,'none');
+    assert.equal(await c.generateStep2ScriptPlan(),false);
+    c.resetStep2ScriptState();
+    assert.equal(status.message,'');
+    assert.equal(status.button,false);
+    const requests=[];
+    c.API.post=()=>new Promise((resolve,reject)=>requests.push({resolve,reject}));
+    const a=c.generateStep2ScriptPlan();
+    c.workspaceNavigationVersion++;
+    c.state.currentProject={id:'b'};
+    c.resetStep2ScriptState();
+    const b=c.generateStep2ScriptPlan();
+    requests[0].reject(new Error('late A failure'));
+    assert.equal(await a,false);
+    assert.equal(status.message,'');
+    assert.equal(vm.runInContext('step2TaskPhases.script',c),'running');
+    requests[1].resolve({success:true,script_plan:{slides:[{slide_title:'B'}]}});
+    assert.equal(await b,true);
+    assert.equal(c.state.step2ScriptPlan.slides[0].slide_title,'B');
+  }
 }
-main().then(()=>console.log('storyboard draft/confirmation regressions passed (3 scenarios)')).catch(err=>{console.error(err);process.exitCode=1;});
+main().then(()=>console.log('storyboard draft/confirmation regressions passed (4 scenarios)')).catch(err=>{console.error(err);process.exitCode=1;});

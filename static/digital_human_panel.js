@@ -18,7 +18,8 @@
         video: { ox: 0.65, oy: 0.75, zoom: 1 },
         slides: {},
       },
-      audioReady: {}, polling: {}, uploadVideoExists: false, videoSize: null,
+      audioReady: {}, audioExportIssue: "", outputReadiness: null,
+      polling: {}, uploadVideoExists: false, videoSize: null,
       avatarUploaded: false, avatarUploadFeedback: null, audioReadyCount: 0, totalSlides: 0,
     };
   }
@@ -144,6 +145,9 @@
         dhState.config.slides = res.slides;
       }
       dhState.uploadVideoExists = !!(res && res.upload_video_exists);
+      dhState.outputReadiness = res?.output_readiness || null;
+      dhState.audioExportIssue = res?.audio_export_issue || "";
+      syncAudioExportState();
       dhState.avatarUploaded = !!dhState.config.avatar_id;
       updateAudioStatus();
       applyConfigToUI();
@@ -193,9 +197,11 @@
     // 上传视频状态
     var uploadStatus = document.getElementById("dh-upload-video-status");
     if (uploadStatus) {
-      uploadStatus.textContent = dhState.uploadVideoExists ? "已上传" : "未上传";
-      uploadStatus.style.color = dhState.uploadVideoExists ? "#4CAF50" : "";
+      const blocked = dhState.uploadVideoExists && dhState.outputReadiness?.ready === false;
+      uploadStatus.textContent = blocked ? "已上传，暂不能合成" : dhState.uploadVideoExists ? "已上传" : "未上传";
+      uploadStatus.style.color = "";
     }
+    renderUploadTiming();
     // 上传按钮选中态视觉反馈
     var uploadVideoBtn = document.querySelector("#dh-upload-video-file");
     if (uploadVideoBtn && uploadVideoBtn.parentElement) {
@@ -208,6 +214,35 @@
       avatarBtn.parentElement.classList.toggle("dh-uploaded", !!dhState.avatarUploaded);
     }
 
+  }
+
+  function renderUploadTiming(error = "") {
+    const feedback = document.getElementById("dh-upload-timing");
+    const input = document.getElementById("dh-upload-start");
+    const readiness = dhState.outputReadiness;
+    const visible = dhState.config.enabled && dhState.config.mode === "upload";
+    const invalid = visible && (!!error || readiness?.issues?.includes("upload_start_invalid"));
+    if (input) input.setAttribute("aria-invalid", String(!!invalid));
+    if (!feedback) return;
+    const duration = readiness?.duration_sec;
+    const expected = readiness?.expected_duration_sec;
+    const details = [];
+    if (Number.isFinite(duration)) details.push("素材 " + Number(duration.toFixed(2)) + " 秒");
+    if (Number.isFinite(expected)) details.push("课程 " + Number(expected.toFixed(2)) + " 秒");
+    // Use the renderer's measured duration and tolerance, not an independent
+    // browser calculation that may disagree with the final MP4 preflight.
+    const start = Number(dhState.config.upload_start_sec);
+    if (!error && Number.isFinite(duration) && start > 0 && start < duration) {
+      details.push("可用 " + Number((duration - start).toFixed(2)) + " 秒");
+    }
+    let issue = error || (dhState.uploadVideoExists && readiness?.ready === false && readiness.message);
+    if (!error && readiness?.issues?.includes("upload_video_too_short") && start === 0) {
+      issue = "讲师视频短于课程，请更换较长的视频或选择循环播放。";
+    }
+    const message = [details.join(" · "), issue].filter(Boolean).join("。");
+    feedback.hidden = !visible || !message;
+    if (feedback.hidden) feedback.textContent = "";
+    else setUiTaskState(feedback, issue ? "error" : "done", message);
   }
 
   function updateAvatarUploadStatus() {
@@ -269,11 +304,16 @@
         if ("enabled" in payload) window.__dhMarkEnabled?.(payload.enabled);
       }
       const errors = persistence.get(context.pid)?.errors;
-      if (payload.enabled === false) errors?.delete("video");
-      if (payload.enabled === false || payload.mode === "upload") {
-        // Selecting the direct-upload branch supersedes the failed attempt to
-        // select footage; that old error must not block the output step.
+      // Supersede errors only after the switch was accepted. A failed switch
+      // or an unrelated edit in the active mode must still block submission.
+      if (payload.enabled === false) {
+        // This queue belongs exclusively to this project's optional presenter.
+        errors?.clear();
+      } else if (payload.mode === "latentsync") {
+        for (const key of ["video", "config:upload_start_sec", "config:upload_short_video_policy"]) errors?.delete(key);
+      } else if (payload.mode === "upload") {
         errors?.delete("avatar");
+        errors?.delete("config:sync_mode");
       }
       return res;
     });
@@ -349,7 +389,7 @@
     }).then(() => {
       if (!context.owns()) return;
       loadConfig();
-      if (owns()) showToast("数字人讲解视频已上传并保存。请到作品输出重新生成 MP4。");
+      if (owns()) showToast("讲师视频已上传，正在核对素材时长。");
     }, error => {
       if (!owns()) return;
       const message = "上传失败：" + (error.message || "未知错误");
@@ -673,7 +713,7 @@
           video: dhState.config.video,
           shape: dhState.config.shape,
         }));
-        showToast("已固定布局预设。在其他项目点保存设置可应用。");
+        showToast("当前布局已固定，可在其他项目点击「应用固定布局」。");
       } catch (e) {
         showToast("固定失败：" + ((e && e.message) || "未知错误"));
       }
@@ -690,10 +730,9 @@
       btn.classList.toggle("dh-locked", !!fixed);
       btn.setAttribute("aria-pressed", String(!!fixed));
     }
-    if (status) {
-      status.textContent = fixed ? "已固定（点保存设置应用）" : "未固定";
-      status.className = "dh-lock-status " + (fixed ? "dh-lock-on" : "");
-    }
+    if (status) status.hidden = !!fixed;
+    const apply = document.getElementById("dh-btn-apply-layout");
+    if (apply) apply.hidden = !fixed;
   }
 
   // ---------------- 位置预设 / 重置（保留函数，按钮已移除） ----------------
@@ -706,18 +745,27 @@
 
   // ---------------- 整段语音导出 ----------------
 
+  function audioExportBlockReason() {
+    if (window.hasStep6PendingEdits?.()) return "旁白尚未保存，请保存后补齐音频。";
+    if (window.step7IsBusy?.()) return "正在生成音频，请在完成后再导出。";
+    return dhState.audioExportIssue;
+  }
+
   function syncAudioExportState(status = "") {
     const running = pendingAudioExports.has(projectId());
+    const blocked = audioExportBlockReason();
     for (const id of ["step6-btn-export-audio", "dh-btn-export-audio"]) {
       const button = document.getElementById(id);
       if (!button) continue;
       button.dataset.exportLabel ??= button.textContent;
       button.textContent = running ? "语音导出中…" : button.dataset.exportLabel;
-      button.disabled = running;
+      button.dataset.exportTitle ??= button.title || "";
+      button.title = blocked || button.dataset.exportTitle;
+      button.disabled = running || !!blocked;
       button.setAttribute("aria-busy", String(running));
     }
     const feedback = document.getElementById("dh-audio-export-status");
-    if (feedback) feedback.textContent = running ? "导出中…" : status;
+    if (feedback) feedback.textContent = running ? "导出中…" : blocked || status;
   }
 
   async function exportFullAudio() {
@@ -731,21 +779,43 @@
     syncAudioExportState();
     let status = "";
     try {
+      if (window.hasStep6PendingEdits?.()) {
+        const saved = await window.flushStep6PendingEdits?.();
+        if (!ownsExport()) return;
+        if (!saved) throw new Error("旁白保存失败，请先保存修改。");
+      }
+      if (audioExportBlockReason()) throw new Error(audioExportBlockReason());
       const res = await API.post(context.api + "/export-audio", { gap_sec: 0.6 }, { timeoutMs: 900000, silent: true });
       if (!ownsExport()) return;
       if (!res?.success || !res.url) throw new Error(res?.detail || res?.message || "未收到音频下载链接");
-      const mins = res.duration_sec ? (res.duration_sec / 60).toFixed(1) : "?";
-      status = "已导出 " + res.slides + " 页，时长约 " + mins + " 分钟";
-      const a = document.createElement("a");
-      a.href = res.url;
-      a.download = "course_audio_full.mp3";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      if (audioExportBlockReason()) throw new Error(audioExportBlockReason());
+      // The GET rechecks freshness. Do not download an HTTP 409 as an MP3,
+      // or deliver a previous draft after an edit made during transfer.
+      const file = await API.getBinary(res.url, { timeoutMs: 900000, silent: true, cache: "no-store" });
+      if (!ownsExport()) return;
+      if (audioExportBlockReason()) throw new Error(audioExportBlockReason());
+      if (!file?.size) throw new Error("未收到完整音频，请重新导出。");
+      const url = URL.createObjectURL(file);
+      try {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "course_audio_full.mp3";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      }
+      const seconds = Number(res.duration_sec);
+      status = "已导出 " + res.slides + " 页" + (seconds > 0 ? "，时长约 " + Math.ceil(seconds) + " 秒" : "");
     } catch (e) {
       if (!ownsExport()) return;
-      status = "导出失败";
-      showToast("导出失败：" + (e?.detail || e?.message || "未知错误"));
+      status = "导出失败：" + (e?.detail || e?.message || "请重试");
+      showToast(status, 7000);
+      if (e?.status === 409) {
+        if (state.currentStep === 6) void window.loadStep7Data?.().catch(() => {});
+        else if (state.currentStep === 9) void loadConfig();
+      }
     } finally {
       pendingAudioExports.delete(context.pid);
       if (projectId() === context.pid) syncAudioExportState(status);
@@ -761,7 +831,8 @@
       "publishing", "submission_unknown"].includes(dhState.config.slides?.full?.status);
     const reason = running ? "已有讲师视频任务，请等待结果。"
       : !dhState.config.avatar_id ? "请先上传真人实拍底片。"
-      : !dhState.audioReadyCount ? "请先完成第 5 步的旁白音频。" : "";
+      : audioExportBlockReason() || (!dhState.audioReadyCount || dhState.audioReadyCount < dhState.totalSlides
+        ? "请先完成第 5 步的旁白音频。" : "");
     button.disabled = !!reason || !!dhState.submitting;
     button.title = reason;
   }
@@ -930,8 +1001,8 @@
     }
     var ready = dhState.audioReadyCount || 0;
     var total = dhState.totalSlides || 0;
-    if (!ready) {
-      showToast("尚无已合成的旁白音频（0 / " + total + " 页），请先完成音频合成");
+    if (audioExportBlockReason() || !ready || ready < total) {
+      showToast(audioExportBlockReason() || "旁白音频未就绪（" + ready + " / " + total + " 页），请先补齐音频。");
       return;
     }
 
@@ -1080,12 +1151,13 @@
       });
     });
     if (btnGenAll) btnGenAll.addEventListener("click", generateAll);
-    if (btnSave) btnSave.addEventListener("click", () => {
+    if (btnSave) btnSave.addEventListener("click", () => saveConfig());
+    document.getElementById("dh-btn-apply-layout")?.addEventListener("click", () => {
+      if (!getFixedLayout()) { updateLockUI(); return; }
       applyFixedLayout();
-      const context = projectContext();
-      saveConfig().then(() => {
-        if (context.owns()) loadConfig();
-      }, () => {});
+      applyConfigToUI();
+      applyCircleToPreview();
+      saveConfig();
     });
     if (btnLock) btnLock.addEventListener("click", lockLayout);
 
@@ -1103,14 +1175,22 @@
     if (uploadStart) uploadStart.addEventListener("change", function () {
       dhState.config.upload_start_sec = Number(uploadStart.value);
       const context = projectContext();
-      saveConfig({ upload_start_sec: dhState.config.upload_start_sec }).then(() => {
-        if (context.owns()) loadPreview();
-      }, () => {});
+      const requested = dhState.config.upload_start_sec;
+      saveConfig({ upload_start_sec: requested }).then(() => {
+        if (context.owns()) loadConfig();
+      }, error => {
+        if (context.owns() && requested === dhState.config.upload_start_sec) {
+          renderUploadTiming(error.message || "视频起点未保存，请重新设置。");
+        }
+      });
     });
     var uploadPolicy = document.getElementById("dh-upload-short-policy");
     if (uploadPolicy) uploadPolicy.addEventListener("change", function () {
       dhState.config.upload_short_video_policy = uploadPolicy.value;
-      saveConfig({ upload_short_video_policy: uploadPolicy.value });
+      const context = projectContext();
+      saveConfig({ upload_short_video_policy: uploadPolicy.value }).then(() => {
+        if (context.owns()) loadConfig();
+      }, () => {});
     });
 
     // 导入视频上传
@@ -1272,6 +1352,11 @@
       return JSON.parse(JSON.stringify(dhState));
     },
     resetProjectState,
+    syncAudioExportState,
+    setNarrationReadiness: function (reason) {
+      dhState.audioExportIssue = reason || "";
+      syncAudioExportState();
+    },
     waitForPendingPersistence: () => waitForPendingPersistence(),
     getOutputStatus: async function () {
       const context = projectContext();

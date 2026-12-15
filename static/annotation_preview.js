@@ -364,13 +364,21 @@ async function showAnnotationSyncPreview(refreshDialog = null, includeDrafts = f
         return;
       }
       const button = event.currentTarget;
+      const feedback = dialog.querySelector('#annotation-video-change');
+      feedback.textContent = '';
       button.disabled = true; button.textContent = '正在导出 MP4…';
       try {
-        const exported = await API.post(`${base}/export-preview`, {expected_revision: result.revision, subtitle_style: subtitleSettings.subtitle_style}, {timeoutMs: 660000});
+        const exported = await API.post(`${base}/export-preview`, {expected_revision: result.revision, subtitle_style: subtitleSettings.subtitle_style}, {timeoutMs: 660000, silent: true});
+        if (ANNOTATION_PREVIEW.prepared !== prepared || !dialog.open || ANNOTATION_PREVIEW.request) return;
+        if (!annotationPreviewSnapshotCurrent(prepared)) {
+          feedback.textContent = '页面已经更新，请先保存并更新预览。';
+          return;
+        }
         const link = document.createElement('a'); link.href = exported.url; link.download = `${slideId}_annotation_preview.mp4`; link.click();
+        feedback.textContent = '预览 MP4 已生成。';
       } catch (error) {
-        if (ANNOTATION_PREVIEW.prepared === prepared && dialog.open) {
-          dialog.querySelector('#annotation-video-change').textContent = `预览导出失败：${annotationPrepareError(error)}`;
+        if (ANNOTATION_PREVIEW.prepared === prepared && dialog.open && !ANNOTATION_PREVIEW.request) {
+          feedback.textContent = `预览导出失败：${annotationPrepareError(error)}`;
         }
       }
       finally {

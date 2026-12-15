@@ -956,7 +956,7 @@ class AnnotationService:
                 "audio_url": f"/api/projects/{project_id}/slides/{slide_id}/audio"}
 
     def export_preview(self, db, project_id, slide_id, payload):
-        from annotation_preview_export import export_preview
+        from annotation_preview_export import PreviewRuntimeUnavailable, export_preview
         if self._job_manager is None:
             raise HTTPException(503, "勾画任务引擎尚未配置")
         prepared = self.prepare_slide(db, project_id, slide_id, payload, output_only=True)
@@ -973,6 +973,9 @@ class AnnotationService:
                             mime_type="video/mp4", metadata={"slide_id": slide_id, "revision": prepared["revision"]})
             db.commit()
             store.mark_succeeded(job.id, "done", {"export_token": token})
+        except PreviewRuntimeUnavailable as error:
+            store.mark_failed(job.id, str(error))
+            raise HTTPException(503, str(error)) from error
         except Exception as error:
             store.mark_failed(job.id, str(error))
             raise

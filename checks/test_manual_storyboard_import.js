@@ -59,14 +59,20 @@ async function main() {
   assert.equal(template[0].segments[0].role, 'title');
   assert.equal(template[0].segments.map(seg => seg.speech_segment).join(''), template[0].narration);
   scope.downloadStep2BatchTemplate();
+  const json = await downloaded.blob.text();
+  assert.equal(downloaded.filename, '手动分镜模板.json');
+  assert.match(downloaded.blob.type, /^application\/json/);
+  assert.deepEqual(JSON.parse(json), template);
+  assert.match(read(json), /已解析 2 页分镜/);
+  scope.downloadStep2BatchTemplate({ guide: true });
   const guide = await downloaded.blob.text();
-  assert.equal(downloaded.filename, '手动分镜模板.txt');
+  assert.equal(downloaded.filename, '手动分镜填写说明.txt');
   assert.match(guide, /narration 是本页唯一的完整演讲稿/);
   assert.match(guide, /最终只输出一个标准 JSON 数组/);
   assert.match(guide, /不编造数据/);
   assert.ok(guide.endsWith(vm.runInContext('STEP2_BATCH_TEMPLATE', scope)));
   const guideError = read(guide);
-  assert.match(guideError, /不是 JSON 数组/);
+  assert.match(guideError, /AI 填写说明，不是 JSON 数组/);
   assert.match(guideError, /<details><summary>查看技术详情<\/summary>/);
   assert.equal(pending(), null);
   scope.openStep2BatchImportModal();
@@ -109,8 +115,12 @@ async function main() {
 
   state.step2SlideTitleEnabled = false;
   scope.downloadStep2BatchTemplate();
+  const jsonWithoutTitle = await downloaded.blob.text();
+  assert.match(read(jsonWithoutTitle), /已解析 2 页分镜/);
+  scope.downloadStep2BatchTemplate({ guide: true });
   const guideWithoutTitle = await downloaded.blob.text();
   const exampleWithoutTitle = guideWithoutTitle.split('合法格式示例（仅演示结构；实际内容必须来自用户材料）\n')[1];
+  assert.equal(jsonWithoutTitle, exampleWithoutTitle);
   const parsedWithoutTitle = JSON.parse(exampleWithoutTitle);
   assert.ok(parsedWithoutTitle.every(page => page.segments.every(segment => segment.role === 'content_body')));
   assert.ok(parsedWithoutTitle.every(page => page.narration === page.segments.map(segment => segment.speech_segment).join('')));

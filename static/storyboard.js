@@ -12,6 +12,7 @@ let step2ContractEdits = 0;
 let step2ContractSaved = 0;
 
 let step2TaskPhases = {};
+let step2RequestOwners = {};
 function refreshStep2TaskStates() {
   const script = step2TaskPhases.script || (state.step2ScriptPlan?.slides?.length ? 'done' : 'pending');
   const visual = step2TaskPhases.visual || (state.step2VisualExists && !state.step2VisualStale ? 'done' : 'pending');
@@ -33,8 +34,8 @@ function setStep2TaskPhase(phase, status) {
 // 所有权守卫丢弃在途生成结果时（切换步骤/项目、返回首页），不允许再触碰
 // 当前视图的 DOM，但必须清掉运行中的任务相位：否则下一次渲染分镜规划会
 // 沿着残留的 running 相位永远显示“生成中”，看起来就是页面卡死。
-function discardStep2RunningPhase(phase) {
-  if (step2TaskPhases[phase] !== 'running') return;
+function discardStep2RunningPhase(phase, owner) {
+  if (step2RequestOwners[phase] !== owner || step2TaskPhases[phase] !== 'running') return;
   delete step2TaskPhases[phase];
 }
 
@@ -59,6 +60,16 @@ function step2VisualButtonReady() {
 function resetStep2ScriptState() {
   document.getElementById("step-panel-2")?.classList.remove("is-generating-storyboard");
   step2TaskPhases = {};
+  step2RequestOwners = {};
+  // The same DOM nodes (including recovery buttons) are reused by every project.
+  setStep2GenerationStatus('');
+  updateStep2AutosaveStatus('');
+  const loading = document.getElementById('step2-loading');
+  if (loading) loading.style.display = 'none';
+  for (const [id, key] of [['step2-loading', 'storyboard'], ['step2-script-slides', 'script'], ['step2-script-visuals', 'visual']]) {
+    const host = document.getElementById(id);
+    if (host?.querySelector?.('[data-page-task-key]')) renderPageTaskState(host, key, null, '');
+  }
   if (step2ScriptSaveTimer) clearTimeout(step2ScriptSaveTimer);
   step2ScriptSaveTimer = null;
   step2ContractConflictProject = null;
@@ -241,6 +252,7 @@ async function loadStep2Data() {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     state.step2ScriptPlan = scriptRes.success ? scriptRes.script_plan : null;
   } catch (e) {
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     state.step2ScriptPlan = null;
   }
   try {
@@ -252,6 +264,7 @@ async function loadStep2Data() {
     state.step2VisualStale = visualPlanRes.stale === true
       || (state.step2WorkflowPending && state.step2VisualExists);
   } catch (e) {
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     state.step2VisualExists = false;
     state.step2VisualStale = false;
     const step2Status = state.currentProject?.step_status?.['2'];
@@ -316,6 +329,7 @@ async function generateStep2ScriptPlan(requirement = '') {
   // 生成演讲稿期间「内容可视化」保持可见但不可点击（UI 规范 §8）。
   if (visualButton) visualButton.disabled = true;
   if (loading) loading.style.display = 'block';
+  const owner = step2RequestOwners.script = {};
   setStep2TaskPhase('script', 'running');
   if (loadingText) loadingText.textContent = '第一步：AI 正在根据文章生成每页标题和演讲稿…';
   setStep2GenerationStatus('');
@@ -323,16 +337,14 @@ async function generateStep2ScriptPlan(requirement = '') {
     if (state.step2ScriptPlan && !(await saveStep2ScriptPlan({ silent: true }))) {
       throw new Error('当前演讲稿未能保存，请检查后重试');
     }
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return false;
     const payload = String(requirement || '').trim() ? { requirement: String(requirement).trim() } : {};
     const response = await API.post(
       `/api/projects/${projectId}/steps/2/script/execute`,
       payload,
       { timeoutMs: 900000, silent: true },
     );
-    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) {
-      discardStep2RunningPhase('script');
-      return false;
-    }
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion) || step2RequestOwners.script !== owner) return false;
     if (response.cancelled) {
       setStep2TaskPhase('script', 'paused');
       updateStep2AutosaveStatus(response.message || '演讲稿生成已停止');
@@ -351,23 +363,15 @@ async function generateStep2ScriptPlan(requirement = '') {
     showToast('演讲稿已生成');
     return true;
   } catch (error) {
-    if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
+    if (isCurrentWorkspaceProject(projectId, sessionVersion) && step2RequestOwners.script === owner) {
       setStep2TaskPhase('script', 'error');
-      const detail = String(error?.message || error).replaceAll('系统设置', '模型设置');
-      setStep2GenerationStatus(`演讲稿生成失败：${detail}${requirement ? ' 补充要求已保留。' : ''}`, 'error');
-      const status = document.getElementById('step2-generation-status');
-      if (status && /未配置|模型设置|缺少.*密钥/.test(detail)) {
-        const configure = document.createElement('button');
-        configure.type = 'button';
-        configure.className = 'secondary compact-action-btn';
-        configure.textContent = '去模型设置';
-        configure.addEventListener('click', () => window.openModelManagement?.());
-        status.append(' ', configure);
-      }
+      setStep2GenerationStatus(textGenerationFailure('演讲稿', error) + (requirement ? ' 补充要求已保留。' : ''), 'error', 'script');
+      appendTextModelRecovery(document.getElementById('step2-generation-status'), error?.message || error);
     }
     return false;
   } finally {
-    if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
+    discardStep2RunningPhase('script', owner);
+    if (isCurrentWorkspaceProject(projectId, sessionVersion) && step2RequestOwners.script === owner) {
       if (loadingText) loadingText.textContent = oldLoadingText;
       if (loading) loading.style.display = 'none';
       if (scriptButton) scriptButton.disabled = false;
@@ -616,7 +620,9 @@ async function generateStep2VisualPlan() {
     showToast('请先生成演讲稿，再执行内容可视化。');
     return false;
   }
-  if (!(await saveStep2ScriptPlan({ silent: true }))) return false;
+  if (!(await saveStep2ScriptPlan({ silent: true })) || !isCurrentWorkspaceProject(projectId, sessionVersion)) return false;
+  const owner = step2RequestOwners.visual = {};
+  setStep2GenerationStatus('');
   const button = document.getElementById('step2-btn-generate-visual');
   const loading = document.getElementById('step2-loading');
   const loadingText = document.querySelector('#step2-loading p');
@@ -626,11 +632,10 @@ async function generateStep2VisualPlan() {
   try {
     setStep2TaskPhase('visual', 'running');
     if (loadingText) loadingText.textContent = '第二步：AI 正在根据已保存的演讲稿规划可视化…';
-    const visual = await API.post(`/api/projects/${projectId}/steps/2/visual/execute`, undefined, { timeoutMs: 900000 });
-    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) {
+    const visual = await API.post(`/api/projects/${projectId}/steps/2/visual/execute`, undefined, { timeoutMs: 900000, silent: true });
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion) || step2RequestOwners.visual !== owner) {
       // The checked visual plan is saved on the server. A stale view must not
       // compose against inputs edited after navigating away.
-      discardStep2RunningPhase('visual');
       return false;
     }
     if (visual.cancelled) {
@@ -639,11 +644,10 @@ async function generateStep2VisualPlan() {
       return false;
     }
     if (!visual.success) throw new Error(visual.message || '可视化生成失败');
-    const composed = await API.post(`/api/projects/${projectId}/steps/2/compose`);
-    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) {
+    const composed = await API.post(`/api/projects/${projectId}/steps/2/compose`, undefined, { silent: true });
+    if (!isCurrentWorkspaceProject(projectId, sessionVersion) || step2RequestOwners.visual !== owner) {
       // 合约已在新视图接手前写好：清掉悬挂相位即可，返回分镜规划时会
       // 重新拉取数据并显示最新状态。
-      discardStep2RunningPhase('visual');
       return false;
     }
     if (!composed.success || !composed.contract) throw new Error(composed.message || '分镜合成失败');
@@ -661,13 +665,15 @@ async function generateStep2VisualPlan() {
     showToast('可视化已根据当前演讲稿生成。');
     return true;
   } catch (error) {
-    if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
+    if (isCurrentWorkspaceProject(projectId, sessionVersion) && step2RequestOwners.visual === owner) {
       setStep2TaskPhase('visual', 'error');
-      setStep2GenerationStatus(`可视化生成失败：${error?.message || error}`, 'error');
+      setStep2GenerationStatus(textGenerationFailure('可视化', error), 'error', 'visual');
+      appendTextModelRecovery(document.getElementById('step2-generation-status'), error?.message || error);
     }
     return false;
   } finally {
-    if (isCurrentWorkspaceProject(projectId, sessionVersion)) {
+    discardStep2RunningPhase('visual', owner);
+    if (isCurrentWorkspaceProject(projectId, sessionVersion) && step2RequestOwners.visual === owner) {
       if (loadingText) loadingText.textContent = oldLoadingText;
       if (loading) loading.style.display = 'none';
       if (button) button.disabled = !step2VisualButtonReady();
@@ -812,20 +818,24 @@ const STEP2_BATCH_TEMPLATE = `[
 ]
 `;
 
-// Instructions are for an external AI; only its JSON-array output is imported.
-function getStep2BatchAiGuide(titleEnabled) {
-  const example = titleEnabled ? STEP2_BATCH_TEMPLATE : JSON.stringify(JSON.parse(STEP2_BATCH_TEMPLATE).map(page => {
+// The downloadable template and the AI guide use exactly the same importable JSON.
+function getStep2BatchTemplate(titleEnabled) {
+  return titleEnabled ? STEP2_BATCH_TEMPLATE : JSON.stringify(JSON.parse(STEP2_BATCH_TEMPLATE).map(page => {
     const [title, first, ...other] = page.segments;
     return { ...page, segments: [{ ...first, speech_segment: title.speech_segment + first.speech_segment }, ...other] };
   }), null, 2);
+}
+
+function getStep2BatchAiGuide(titleEnabled) {
+  const example = getStep2BatchTemplate(titleEnabled);
   const titleRule = titleEnabled
     ? '每页第一个 segment 的 role 为 title，仅填写 role 和 speech_segment；标题画面直接使用 main_title，它是文字元素。其余 segment 的 role 为 content_body。'
     : '当前项目关闭页面主标题。main_title 只作为页名；不得输出 title 片段。全部 segment 的 role 为 content_body，包括承载开场演讲的正文片段。';
-  return `手动分镜模板（含填写说明和标准格式示例，供 Agent / AI 使用）
+  return `手动分镜填写说明（供 Agent / AI 使用，不可直接导入）
 PromptVersion: manual-storyboard-guide-v3
 
 任务
-根据用户提供的文章或演讲稿，生成可导入 PPT Studio 的手动分镜 TXT 内容。用户会在本说明之后提供正文与要求；如未提供材料，先请求材料，不要把示例当作用户正文。
+根据用户提供的文章或演讲稿，生成可导入 PPT Studio 的手动分镜 JSON 内容。用户会在本说明之后提供正文与要求；如未提供材料，先请求材料，不要把示例当作用户正文。
 
 内容规则
 1. 按原材料的逻辑划分页码，每页聚焦一个主题，标题简洁明确。保留事实、顺序与关键内容，不编造数据、案例、结论或用户未指定的页数。
@@ -840,7 +850,7 @@ PromptVersion: manual-storyboard-guide-v3
 - 最终只输出一个标准 JSON 数组，每项是一页，字段仅使用 main_title、narration、segments。
 - ${titleEnabled ? "title 片段仅使用 role、speech_segment；" : ""}text 正文使用 role、visual_type、screen_text、speech_segment；picture 正文使用 role、visual_type、visual_description、speech_segment。
 - 不输出 title_speech_segment、内部 ID、时间戳或额外字段。不要输出本说明、解释、注释、Markdown 代码围栏、前后缀或分析过程。
-- 使用双引号、合法 JSON 转义，不使用尾逗号。保存为 UTF-8 的 .txt 文件；TXT 是文件扩展名，文件内容仍是 JSON。
+- 使用双引号、合法 JSON 转义，不使用尾逗号。保存为 UTF-8 的 .json 文件，或保留相同内容的 .txt 文件。
 - 交付前检查：页名及演讲稿非空，${titleEnabled ? "title 在首位且只有一个" : "没有 title 片段"}，正文类型和字段正确，全部片段拼接与整页演讲稿一致。
 
 合法格式示例（仅演示结构；实际内容必须来自用户材料）
@@ -870,12 +880,14 @@ function closeStep2BatchImportModal() {
   document.getElementById('modal-step2-batch-import').style.display = 'none';
 }
 
-function downloadStep2BatchTemplate() {
-  const blob = new Blob([getStep2BatchAiGuide(state.step2SlideTitleEnabled !== false)], { type: 'text/plain;charset=utf-8' });
+function downloadStep2BatchTemplate({ guide = false } = {}) {
+  const titleEnabled = state.step2SlideTitleEnabled !== false;
+  const content = guide ? getStep2BatchAiGuide(titleEnabled) : getStep2BatchTemplate(titleEnabled);
+  const blob = new Blob([content], { type: guide ? 'text/plain;charset=utf-8' : 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = '手动分镜模板.txt';
+  a.download = guide ? '手动分镜填写说明.txt' : '手动分镜模板.json';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -909,7 +921,9 @@ function handleStep2BatchImportFile(event) {
     }
     if (!Array.isArray(parsed)) {
       previewEl.style.display = 'block';
-      const advice = content.startsWith('```') ? '导入文件不是 JSON 数组。请删除 Markdown 代码围栏，只保留以 [ 开头、以 ] 结尾的 JSON 数组。'
+      const advice = content.includes('PromptVersion: manual-storyboard-guide-')
+        ? '你选择的是 AI 填写说明，不是 JSON 数组。请上传填好的「JSON 模板」或 AI 输出的 JSON 数组。'
+        : content.startsWith('```') ? '导入文件不是 JSON 数组。请删除 Markdown 代码围栏，只保留以 [ 开头、以 ] 结尾的 JSON 数组。'
         : '导入文件不是 JSON 数组。请按模板检查：以 [ 开头、以 ] 结尾，不要包含说明文字。';
       previewEl.innerHTML = `<div class="step2-batch-import-error" role="alert">${advice}${parseError
         ? `<details><summary>查看技术详情</summary><code>${escHtml(parseError)}</code></details>` : ''}</div>`;
@@ -1062,7 +1076,8 @@ async function submitStep2BatchImport(mode) {
   const overwriteButton = document.getElementById('btn-step2-batch-import-overwrite');
   appendButton.disabled = overwriteButton.disabled = true;
   const file = document.getElementById('step2-batch-import-file');
-  file.disabled = true;
+  const chooseFile = document.getElementById('step2-batch-import-choose');
+  chooseFile.disabled = file.disabled = true;
   const importedSlides = step2BatchImportPending;
   saveCurrentSlideInputToState();
   const existingSlides = mode === 'append' ? state.slides.slice() : [];
@@ -1136,7 +1151,7 @@ async function submitStep2BatchImport(mode) {
   } finally {
     if (step2BatchImportOperation === operation) {
       step2BatchImportOperation = null;
-      file.disabled = false;
+      chooseFile.disabled = file.disabled = false;
     }
     if (isCurrentWorkspaceProject(projectId, sessionVersion) && step2BatchImportPending) {
       appendButton.disabled = false;
@@ -1182,10 +1197,21 @@ function openStep2GenerationModal() {
   if (modal) modal.style.display = 'flex';
 }
 
-function setStep2GenerationStatus(message = '', type = '') {
+function clearStep2ModelRecovery(bindings, previous) {
+  const status = document.getElementById('step2-generation-status');
+  if (!status?.querySelector('button')) return;
+  for (const [phase, role] of [['script', 'storyboard'], ['visual', 'visualization']]) {
+    if (step2TaskPhases[phase] !== 'error' || !bindings?.[role] || previous?.[role] === bindings[role]) continue;
+    setStep2TaskPhase(phase, 'done');
+    if (status.dataset.phase === phase) setStep2GenerationStatus('');
+  }
+}
+
+function setStep2GenerationStatus(message = '', type = '', phase = '') {
   const status = document.getElementById('step2-generation-status');
   if (!status) return;
   status.textContent = message;
+  status.dataset.phase = phase;
   status.className = `step2-generation-status${type ? ` ${type}` : ''}`;
   status.style.display = message ? 'block' : 'none';
 }
@@ -1918,7 +1944,7 @@ function renderStep2EditableBeat(beat, index = 0, total = 1) {
   const beatId = String(beat?.id || '');
   return `<div class="vn-beat" data-beat-id="${escHtml(beatId)}">
     <label class="vn-edit-field" aria-label="演讲片段"${total > 1 ? ` title="演讲片段 ${index + 1}（应合并为一段）"` : ''}>
-      <textarea readonly aria-readonly="true" title="${isManualMode() ? '片段来自导入文件；修改后重新导入 TXT。' : '演讲稿请在本步骤「演讲稿」编辑。'}" data-step2-beat-id="${escHtml(beatId)}" data-step2-beat-field="spoken_text">${escHtml(beat?.spoken_text || '')}</textarea>
+      <textarea readonly aria-readonly="true" title="${isManualMode() ? '片段来自导入文件；修改后重新导入 JSON 或 TXT。' : '演讲稿请在本步骤「演讲稿」编辑。'}" data-step2-beat-id="${escHtml(beatId)}" data-step2-beat-field="spoken_text">${escHtml(beat?.spoken_text || '')}</textarea>
     </label>
   </div>`;
 }
@@ -2038,7 +2064,7 @@ function updateStep2NarrationSourceHint(slide) {
     narration.setAttribute('aria-readonly', String(narration.readOnly));
   }
   if (hint) hint.textContent = structuredManual
-    ? '从 TXT 导入的整页演讲稿在此只读。修改演讲稿请编辑原 TXT 后重新导入。'
+    ? '导入的整页演讲稿在此只读。修改演讲稿请编辑原 JSON 或 TXT 后重新导入。'
     : !isManualMode() ? '演讲稿以本步骤「演讲稿」为准。修改后请重新生成可视化。'
       : '手动模式：直接在此输入本页要朗读的演讲稿，可多行。';
 }

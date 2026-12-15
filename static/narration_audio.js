@@ -11,6 +11,7 @@ let narrationData = null;
 let narrationProjectScope = null;
 const step6LocallyEditedSlides = new Set();
 let step6NarrationDigest;
+let step6InitOwner = null;
 let step6EditRevision = 0;
 let step6SavedRevision = 0;
 
@@ -35,6 +36,9 @@ function resetStep6ProjectState() {
   narrationData = null;
   narrationProjectScope = null;
   step6NarrationDigest = undefined;
+  step6InitOwner = null;
+  const init = document.getElementById('step6-btn-init');
+  if (init) init.disabled = false;
   step6EditRevision = step6SavedRevision = 0;
   const annotateBtn = document.getElementById('step6-btn-ai-annotate');
   if (annotateBtn) annotateBtn.disabled = false;
@@ -68,27 +72,33 @@ async function loadStep6Data() {
     void offerArtifactRepair(res, '演讲稿数据', loadStep6Data);
   } else {
     narrationData = { slides: [] };
-    renderStep6Workspace();
-    // 手动分镜已含逐页旁白，历史版本可能只保存了分镜和 MP3，缺少全局旁白。
-    // 只在上游已就绪、明确缺稿时补关联。勿在未开始的步骤、读取失败或有稿时写入。
+    // Both AI-assisted and manual storyboards already contain authored speech.
+    // A missing hash is not the same as an explicit "no saved narration" result.
     const progress = state.currentProject.step_status || {};
-    if (state.currentProject.ai_mode === 'manual' && res.success === false && res.narration_sha256 === null
-      && progress['2'] === 'completed' && (progress['5'] === 'completed' || progress['7'] === 'completed')) {
-      await initStep6Narration({ onEntry: true });
-    }
+    const firstVisit = res.success === false && res.narration_sha256 === null
+      && progress['2'] === 'completed' && (progress['5'] === 'completed' || progress['7'] === 'completed')
+      && !hasStep6PendingEdits() && revision === step6EditRevision;
+    renderStep6Workspace(firstVisit ? '正在从已保存的分镜同步旁白…' : '');
+    if (firstVisit) await initStep6Narration({ onEntry: true });
   }
 }
 
 async function initStep6Narration({ onEntry = false } = {}) {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
-  if (!projectId || !(await flushStep6PendingEdits())
-    || !isCurrentWorkspaceProject(projectId, sessionVersion)) return false;
-  const revision = step6EditRevision;
   const here = () => isCurrentWorkspaceProject(projectId, sessionVersion);
+  if (!projectId || !here()) return false;
+  if (step6InitOwner?.projectId === projectId && step6InitOwner.sessionVersion === sessionVersion) return false;
+  const owner = step6InitOwner = { projectId, sessionVersion };
+  const init = document.getElementById('step6-btn-init');
+  if (init) init.disabled = true;
+  const revision = step6EditRevision;
   try {
-    // 该接口在项目锁内优先复用已有稿件，不会强制还原已编辑的旁白。
-    const res = await API.post(`/api/projects/${projectId}/steps/6/init`, {}, { silent: true });
+    if (!onEntry && !(await flushStep6PendingEdits())) return false;
+    if (!here() || step6EditRevision !== revision || hasStep6PendingEdits()) return false;
+    // The server checks the latest contract under the project lock; no provider is called.
+    const payload = onEntry ? { only_if_empty: true } : {};
+    const res = await API.post(`/api/projects/${projectId}/steps/6/init`, payload, { silent: true });
     if (!here() || step6EditRevision !== revision || hasStep6PendingEdits()) return false;
     if (!res.success || !res.beats?.slides?.length) throw new Error('请先确认分镜中有演讲稿。');
     narrationData = res.beats;
@@ -102,8 +112,17 @@ async function initStep6Narration({ onEntry = false } = {}) {
     }
     return true;
   } catch (error) {
-    if (here()) showToast(`旁白同步未完成：${error.message || '请重试'}`, 6000);
+    if (here() && step6EditRevision === revision && !hasStep6PendingEdits()) {
+      const message = '旁白同步未完成：' + (error.message || '请点击「同步旁白」重试。');
+      if (!narrationData?.slides?.length) renderStep6Workspace(message);
+      else showToast('同步旁白失败：' + (error.message || '请重试。'), 6000);
+    }
     return false;
+  } finally {
+    if (step6InitOwner === owner) {
+      step6InitOwner = null;
+      if (init) init.disabled = false;
+    }
   }
 }
 
@@ -327,6 +346,7 @@ function installStep6WorkspaceFeedback() {
 }
 
 function setStep6NextState(reason = '') {
+  window.DigitalHumanPanel?.setNarrationReadiness?.(reason);
   const status = document.getElementById('step6-next-status');
   if (status) { status.textContent = reason; status.hidden = !reason; }
   const next = document.getElementById('step6-btn-audio-confirm-next');
@@ -345,19 +365,21 @@ function showStep6AudioReadiness(audioStatus) {
   const unmet = narrationData.slides
     .map((slide, index) => {
       const audio = listed.get(slide.slide_id);
-      return !audio?.complete || step6LocallyEditedSlides.has(slide.slide_id) ? index + 1 : null;
+      return !audio?.complete || audio.stale || audio.voice_config_stale
+        || step6LocallyEditedSlides.has(slide.slide_id) ? index + 1 : null;
     })
     .filter(Boolean);
   if (audioStatus?.complete !== true || unmet.length) {
     const location = unmet.length ? '第 ' + unmet.slice(0, 4).join('、')
       + (unmet.length > 4 ? ' 等 ' + unmet.length : '') + ' 页' : '部分页面';
-    setStep6NextState(location + '音频未就绪。请生成或更新，再逐页试听。');
+    const reason = audioStatus?.voice_config_stale ? '语音配置已变更' : '音频未就绪';
+    setStep6NextState(location + reason + '。请点击「补齐音频」后再试听或导出。');
   } else {
     setStep6NextState('');
   }
 }
 
-function renderStep6Workspace() {
+function renderStep6Workspace(emptyMessage = '') {
   const container = document.getElementById('step6-beats-list');
   if (!container) return;
   installStep6WorkspaceFeedback();
@@ -368,7 +390,11 @@ function renderStep6Workspace() {
   container.innerHTML = '';
 
   if (!narrationData?.slides?.length) {
-    container.innerHTML = '<div class="soft-outline step6-empty-state ws-empty">暂无旁白。请先在分镜规划中填写演讲稿，再点击「同步旁白」。</div>';
+    const empty = document.createElement('div');
+    empty.className = 'soft-outline step6-empty-state ws-empty';
+    empty.setAttribute('role', 'status');
+    empty.textContent = emptyMessage || '暂无旁白。请先在分镜规划中填写演讲稿，再点击「同步旁白」。';
+    container.appendChild(empty);
     return;
   }
 
@@ -593,7 +619,10 @@ async function saveStep6Narration(options = {}) {
   try {
     return await savePromise;
   } finally {
-    if (state.step6AutoSavePromise === savePromise) state.step6AutoSavePromise = null;
+    if (state.step6AutoSavePromise === savePromise) {
+      state.step6AutoSavePromise = null;
+      window.DigitalHumanPanel?.syncAudioExportState?.();
+    }
   }
 }
 
@@ -614,6 +643,7 @@ function step7SlideGenerating(slideId) {
 
 function syncStep7GenerationControls({ clearObserved = false } = {}) {
   if (clearObserved) step7ObservedBusy = null;
+  window.DigitalHumanPanel?.syncAudioExportState?.();
   const busy = step7IsBusy();
   for (const id of ['step7-btn-synthesize', 'step6-btn-save-and-tts', 'step7-btn-force-all']) {
     const button = document.getElementById(id);

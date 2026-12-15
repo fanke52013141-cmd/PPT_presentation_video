@@ -64,7 +64,7 @@ class ImageCandidateApplyRequest(BaseModel):
 
 CAPABILITIES = [
     AgentCapability(
-        id="image.batch.stop", version="1.0", behavior_version="1",
+        id="image.batch.stop", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Stop dispatching pages for the specified batch while allowing in-flight pages to complete.",
         request_model=BaseModel, response_model=ImageBatchStatus,
@@ -73,7 +73,7 @@ CAPABILITIES = [
         service_ref="image_batch_service.stop",
     ),
     AgentCapability(
-        id="image.batch.get", version="1.0", behavior_version="1",
+        id="image.batch.get", version="1.0", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Observe the latest image batch and its per-slide results after reconnecting.",
         request_model=BaseModel, response_model=ImageBatchLatest,
@@ -82,9 +82,9 @@ CAPABILITIES = [
         service_ref="image_batch_service.get_latest",
     ),
     AgentCapability(
-        id="image.batch.submit", version="1.0", behavior_version="5",
+        id="image.batch.submit", version="1.0", behavior_version="6",
         status=CapabilityStatus.stable,
-        description="Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result. Uses the effective project image prompt; queued jobs reject changed prompt inputs.",
+        description="Queue missing images only by default. To redraw, review image.list and pass explicit slide_ids, replace_existing=true and expected_order_version from order_version. Previous images and associated work are archived; review Masks again. Replay the identical payload after an unknown result. Changed page or prompt inputs are rejected.",
         request_model=ImageBatchRequest, response_model=ImageBatchStatus,
         agent_api_method="POST", agent_api_path="/api/agent/v1/projects/{project_id}/images/batch",
         mcp_tool_name="ppt_image_batch_submit", cli_command="image batch-submit",

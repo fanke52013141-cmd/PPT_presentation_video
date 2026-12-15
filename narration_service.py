@@ -22,6 +22,7 @@ from config_store import get_setting, update_settings
 import invalidation_service
 from llm_concurrency import governed_llm_request, is_llm_format_incompatibility
 from project_path_service import project_or_404
+from project_execution_guard import track_project_operation
 from project_config_runtime import (
     ProjectConfigBindingError,
     get_config_value,
@@ -159,13 +160,57 @@ def _narration_conflict(current: str | None) -> HTTPException:
     )
 
 
-def init_step6_narration(project_id: str, db: Session):
+def init_step6_narration(project_id: str, db: Session, *, only_if_empty: bool = False):
     project = project_or_404(db, project_id)
     with project_artifact_lock(project.run_dir):
-        return _init_narration(project)
+        return _init_narration(project, only_if_empty=only_if_empty)
 
 
-def _init_narration(project):
+def _seed_first_narration(project, contract_path: str) -> dict[str, Any]:
+    """Never synthesize placeholder copy or replace orphaned drafts on page entry."""
+    from project_storage import UnsafeProjectPath, planning_path, slide_file
+
+    contract = _read_narration_json(contract_path, "分镜规划")
+    slides = contract.get("slides")
+    if not isinstance(slides, list) or not slides:
+        raise HTTPException(409, detail="请先在分镜规划中填写演讲稿。")
+    page_ids: set[str] = set()
+    try:
+        existing = any(planning_path(project.run_dir, name).exists() for name in (
+            "narration_beats.json", "narration.txt", "tts_text.txt"
+        ))
+        for number, slide in enumerate(slides, 1):
+            beats = slide.get("narration_beats") if isinstance(slide, dict) else None
+            if not isinstance(beats, list) or not beats or any(
+                not isinstance(beat, dict) or not isinstance(beat.get("spoken_text"), str)
+                or not beat["spoken_text"].strip() for beat in beats
+            ):
+                raise HTTPException(409, detail=f"第 {number} 页缺少演讲稿，请先在分镜规划中补齐。")
+            slide_id = str(slide.get("slide_id") or "").strip()
+            if slide_id in page_ids:
+                raise HTTPException(409, detail="分镜页面 ID 重复，请返回分镜规划检查。")
+            page_ids.add(slide_id)
+            # Historical manual projects may already have MP3s; linking to
+            # their script does not write audio. Never replace a local text edit.
+            if any(slide_file(project.run_dir, slide_id, name).exists()
+                   for name in ("narration_beats.json", "narration.txt", "tts_text.txt")):
+                existing = True
+        if existing:
+            raise HTTPException(409, detail="检测到已有旁白文件，未自动覆盖。请先核对并备份，再手动同步。")
+    except UnsafeProjectPath as exc:
+        raise HTTPException(409, detail="分镜页面 ID 无效，请返回分镜规划检查。") from exc
+
+    # An authored beat is not a generation candidate. Preserve distinct IDs
+    # even for repeated sentences and use the existing atomic multi-file writer.
+    payload = {"slides": [
+        {"slide_id": slide["slide_id"], "beats": slide["narration_beats"]}
+        for slide in slides
+    ]}
+    beats = persist_narration_beats(project, payload)
+    return {"success": True, "beats": beats, "narration_sha256": _narration_digest(beats)}
+
+
+def _init_narration(project, *, only_if_empty: bool = False):
         
     # 如果不存在 narration，从 visual contract 自动导出初版
     contract_path = os.path.join(project.run_dir, "planning", "visual_contract.json")
@@ -174,9 +219,11 @@ def _init_narration(project):
 
     beats_path = os.path.join(project.run_dir, "planning", "narration_beats.json")
     existing_beats = read_json_file(beats_path, {})
-    if isinstance(existing_beats.get("slides"), list):
+    if isinstance(existing_beats, dict) and isinstance(existing_beats.get("slides"), list):
         return {"success": True, "beats": existing_beats, "reused": True,
                 "narration_sha256": _narration_digest(existing_beats)}
+    if only_if_empty:
+        return _seed_first_narration(project, contract_path)
         
     write_narration_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "scripts", "write_narration_from_visual_contract.py"))
     try:
@@ -517,6 +564,7 @@ def update_narration_annotation_settings(payload: Dict[str, Any]):
         },
     }
 
+@track_project_operation
 def annotate_step6_narration(project_id: str, db: Session, payload: Optional[Dict[str, Any]] = None):
     project = project_or_404(db, project_id)
 

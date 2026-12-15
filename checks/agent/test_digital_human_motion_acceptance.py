@@ -190,3 +190,24 @@ def test_project_state_marks_disabled_presenter_skipped(api):
     assert stage["module_state"] == "disabled"
     assert stage["checks"] == {}
     assert state["render_submission"]["presenter_readiness"]["ready"] is True
+
+
+def test_agent_export_and_direct_download_reject_unverified_audio(api):
+    """An old full MP3 on disk must not bypass missing page evidence."""
+    from pipeline_lifecycle import write_json_atomic
+
+    project_id = _project(api, "Agent voice verification")
+    root = _run_dir(project_id)
+    write_json_atomic(root / "planning/visual_contract.json", {"slides": [{"slide_id": "slide_015"}]})
+    folder = root / "planning/digital_human"
+    folder.mkdir(exist_ok=True, parents=True)
+    (folder / "audio_full.mp3").write_bytes(b"obsolete")
+    config = invoke(api, "digital_human.config.get", {"project_id": project_id}).json()
+    assert "第 1 页" in config["audio_export_issue"]
+    assert config["audio_ready_count"] == 0
+    response = invoke(api, "digital_human.audio.export", {"project_id": project_id, "payload": {}})
+    download = api.get(f"/api/agent/v1/projects/{project_id}/digital-human/export-audio/content")
+    for result in (response, download):
+        assert result.status_code == 409, result.text
+        error = result.json()["error"]
+        assert error["code"] == "CONFLICT" and "补齐音频" in error["message"]

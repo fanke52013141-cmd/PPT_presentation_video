@@ -48,7 +48,9 @@ def test_style_previews_follow_project_canvas_and_template_refs_are_readable():
     assert "style-ref-product-note" not in STYLE_UI
     assert '"/api/image-style/project-templates/{template_id}"' in STYLE_RUNTIME
     assert '"/api/image-style/project-templates/{template_id}/reference-images/{index}"' in STYLE_RUNTIME
-    assert "上传图片已成为本次生成的实际参考图" in STYLE_UI
+    assert "form.append('apply', 'false')" in STYLE_UI
+    assert "stageFiles(files, result.style)" in STYLE_UI
+    assert "await publishDesign(activeProjectId())" in STYLE_UI
     assert "请先生成或上传至少 1 张效果预览" in STYLE_RUNTIME
 
 

@@ -21,6 +21,8 @@ def test_audio_export_failure_cleans_temporary_files(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "read_contract_slide_ids", lambda *args: ["slide_001"])
     monkeypatch.setattr(routes, "_slide_audio_path", lambda *args: audio)
     monkeypatch.setattr(routes, "_full_audio_path", lambda *args: output)
+    # Isolate the transcode failure after the independent freshness check.
+    monkeypatch.setattr(routes, "_course_audio_status", lambda *_: ({"slide_001": True}, None))
     monkeypatch.setattr(routes, "_find_ffmpeg", lambda: "fake-ffmpeg")
     monkeypatch.setattr(routes.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=1, stderr="transcode failed"))
     with pytest.raises(HTTPException) as exc:

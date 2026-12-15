@@ -2,9 +2,15 @@
 from pathlib import Path
 import copy, json, shutil, threading, uuid
 from repository_paths import REPO_ROOT
+from render_runtime import remotion_browser_args, remotion_runtime_errors
 from runtime_support import run_subprocess_killable
 
 _EXPORT_GATE = threading.Lock()
+
+
+class PreviewRuntimeUnavailable(RuntimeError):
+    """Local dependencies need attention; no render was submitted."""
+
 
 def export_preview(slide_dir, prepared, subtitle_style=None):
     repo = Path(REPO_ROOT)
@@ -40,7 +46,18 @@ def export_preview(slide_dir, prepared, subtitle_style=None):
         props_path.write_text(json.dumps(props,ensure_ascii=False),encoding="utf-8")
         with _EXPORT_GATE:
             executable = bundle / "node_modules" / "@remotion" / "cli" / "remotion-cli.js"
-            result = run_subprocess_killable(["node",str(executable),"render","src/index.tsx","ArticleVideo",str(output),f"--props={props_path}","--codec=h264","--concurrency=1"],cwd=str(bundle),timeout_sec=600,capture_output=True,text=True,encoding="utf-8",errors="replace")
+            # Use the same local browser as the full MP4. An empty argument
+            # list would let Remotion start a second Chrome download offline.
+            errors = remotion_runtime_errors(bundle)
+            browser_args = remotion_browser_args(bundle)
+            if errors or not browser_args:
+                raise PreviewRuntimeUnavailable(" ".join(errors) or "本地渲染浏览器不可用，请检查安装。")
+            result = run_subprocess_killable(
+                ["node", str(executable), "render", "src/index.tsx", "ArticleVideo",
+                 str(output), f"--props={props_path}", *browser_args, "--codec=h264", "--concurrency=1"],
+                cwd=str(bundle), timeout_sec=600, capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+            )
         if result.returncode != 0 or not output.is_file():
             raise RuntimeError("预览视频导出失败：" + str(result.stderr)[-1000:])
         return token

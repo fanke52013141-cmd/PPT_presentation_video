@@ -28,7 +28,7 @@ def queued_project(tmp_path, monkeypatch):
     monkeypatch.setattr(batch.images, "get_slide_prompts", lambda *_, **_kw: {
         "prompts": [{"slide_id": sid, "prompt": f"prompt-{sid}", "input_version": f"snapshot-{sid}"} for sid in slide_ids],
     })
-    monkeypatch.setattr(batch.images, "step3_image_batch_plan", lambda *_a, **_kw: (2, slide_ids[0]))
+    monkeypatch.setattr(batch.images, "step3_image_batch_plan", lambda _project, requested, **_kw: (2, slide_ids[0] if slide_ids[0] in requested else None))
     return project_id, slide_ids
 
 
@@ -50,7 +50,8 @@ def test_batch_reconnect_replay_anchor_and_parallel_pages(queued_project, monkey
     lock = threading.Lock()
     calls = []
 
-    def generate(_project_id, slide_id, prompt, preview, db, *, expected_input_version):
+    def generate(_project_id, slide_id, prompt, preview, db, *, expected_input_version, expected_version):
+        assert expected_version
         assert not preview and expected_input_version == f"snapshot-{slide_id}" and get_current_account_id() == "default"
         assert prompt == f"prompt-{slide_id}"
         with lock:
@@ -139,3 +140,44 @@ def test_text_only_relay_anchors_before_fanning_out_even_with_project_refs(queue
     with SessionLocal() as db:
         project = db.get(Project, project_id)
         assert step3_image_batch_plan(project, ids, workers=5) == (2, ids[0])
+
+
+def test_missing_only_and_explicit_batch_replacement(queued_project, tmp_path, monkeypatch):
+    project_id, ids = queued_project
+    first = tmp_path / "slides" / ids[0] / "visual_draft.png"
+    first.parent.mkdir(parents=True)
+    first.write_bytes(b"ready")
+    versions = {}
+    def generate(_pid, sid, *_, **kw):
+        versions[sid] = kw["expected_version"]
+        return {"success": True}
+    monkeypatch.setattr(batch.images, "generate_slide_image", generate)
+    request = ImageBatchRequest(request_id=uuid4())
+    with SessionLocal() as db:
+        missing = batch.submit(project_id, request, db)
+        assert missing.slide_ids == ids[1:]
+        assert missing.skipped_existing_slide_ids == ids[:1]
+        assert missing.skip_reason
+    assert wait_for_terminal(project_id).status == "succeeded"
+    assert set(versions) == set(ids[1:])
+    order = batch.images.step3_image_assignment_version(str(tmp_path), ids)
+    full = ImageBatchRequest(request_id=uuid4(), slide_ids=ids, replace_existing=True, expected_order_version=order)
+    with SessionLocal() as db:
+        for payload, code in [
+            (ImageBatchRequest(request_id=uuid4(), slide_ids=ids[:1]), 409),
+            (ImageBatchRequest(request_id=uuid4(), replace_existing=True), 422),
+            (full.model_copy(update={"expected_order_version": "stale"}), 409),
+            (full.model_copy(update={"request_id": request.request_id}), 409),
+        ]:
+            with pytest.raises(HTTPException) as error:
+                batch.submit(project_id, payload, db)
+            assert error.value.status_code == code
+        job = batch.submit(project_id, full, db)
+    assert wait_for_terminal(project_id).status == "succeeded"
+    assert versions[ids[0]] == batch.preview_image_change(str(tmp_path), ids[0])["version"]
+    first.write_bytes(b"new")
+    with SessionLocal() as db:
+        assert batch.submit(project_id, full, db).job_id == job.job_id
+        with pytest.raises(HTTPException) as conflict:
+            batch.submit(project_id, full.model_copy(update={"request_id": uuid4()}), db)
+        assert conflict.value.status_code == 409

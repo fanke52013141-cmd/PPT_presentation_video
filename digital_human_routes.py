@@ -281,6 +281,40 @@ def _upload_digi_path(project: Project) -> Path:
     return _digi_dir(project) / "digi_upload.mp4"
 
 
+def _course_audio_status(project: Project, ids: list[str]) -> tuple[dict[str, bool], str | None]:
+    """Project the same per-page checks as the narration editor; never count files alone."""
+    from tts_service import inspect_tts_audio_tracks
+
+    if not ids:
+        return {}, "请先在第 5 步准备旁白并生成音频。"
+    tracks, active, voice_verified = inspect_tts_audio_tracks(project, ids)
+    ready = {row["slide_id"]: bool(row["complete"] and voice_verified and row["slide_id"] not in active)
+             for row in tracks}
+    running = [str(i) for i, sid in enumerate(ids, 1) if sid in active]
+    if running:
+        return ready, f"第 {'、'.join(running)} 页正在生成音频，请等待完成后再导出。"
+    outdated = [str(i) for i, row in enumerate(tracks, 1) if not row["complete"]]
+    if outdated:
+        if any(row.get("voice_config_stale") for row in tracks):
+            reason = "音频缺失或与当前旁白、语音配置不符"
+        else:
+            reason = "音频缺失或与当前旁白不符"
+        return ready, f"第 {'、'.join(outdated)} 页{reason}。请到第 5 步点击「补齐音频」。"
+    if not voice_verified:
+        return ready, "无法核对当前语音配置，请检查语音模型连接后再导出。"
+    return ready, None
+
+
+def _require_course_audio(project: Project, ids: list[str]) -> None:
+    from digital_human_audio_service import FullAudioConflict
+
+    if read_contract_slide_ids(project.run_dir) != ids:
+        raise FullAudioConflict("分镜已变化，请在第 5 步核对音频后重新导出。")
+    _, issue = _course_audio_status(project, ids)
+    if issue:
+        raise FullAudioConflict(issue)
+
+
 @router.get("/api/projects/{project_id}/digital-human/config")
 def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     project = _project_or_404(db, project_id)
@@ -288,10 +322,11 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
     # 从 Visual Contract 获取全部 slide ID（不局限于已生成过的）
     contract_ids = read_contract_slide_ids(project.run_dir)
     # 附带每页音频是否就绪、生成状态
+    audio_ready, audio_export_issue = _course_audio_status(project, contract_ids)
     slides_info = {}
     for slide_id in contract_ids:
         item = cfg.get("slides", {}).get(slide_id, {})
-        audio_ok = _slide_audio_path(project, slide_id).exists()
+        audio_ok = audio_ready[slide_id]
         video_exists = _slide_digi_path(project, slide_id).exists()
         stored_hash = published_audio_hash(item)
         slides_info[slide_id] = {
@@ -312,22 +347,26 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
     if full_item:
         full_exists = _slide_digi_path(project, "full").exists()
         full_stored = published_audio_hash(full_item)
+        from digital_human_audio_service import full_audio_current
+        full_ready = not audio_export_issue and full_audio_current(project.run_dir, require_timeline=True)
         slides_info["full"] = {
             "job_id": full_item.get("job_id"),
             "status": "publishing" if full_item.get("status") == "done" and should_poll_presenter(full_item) else full_item.get("status"),
             "video_exists": full_exists,
-            "audio_ready": _full_audio_path(project).exists(),
+            "audio_ready": full_ready,
             "video_stale": bool(
-                (full_exists and presenter_source_stale(project.run_dir, cfg, full_item))
+                (full_exists and (not full_ready or presenter_source_stale(project.run_dir, cfg, full_item)))
                 or full_item.get("status") == "stale_audio"
                 or (full_exists and full_stored
-                    and full_stored != _digi_audio_hash(project, "full"))
+                    and full_stored != sha256_file(_full_audio_path(project)))
             ),
         }
     readiness = presenter_readiness(project.run_dir)
     output_readiness = {
         "enabled": readiness["enabled"], "ready": readiness["ready"], "issues": readiness["issues"],
         "message": None if readiness["ready"] else presenter_blocking_message(readiness),
+        "duration_sec": readiness["presenter"]["duration_sec"],
+        "expected_duration_sec": readiness["presenter"]["expected_duration_sec"],
     }
     return {
         "success": True,
@@ -350,6 +389,7 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
             for slide_id, info in slides_info.items()
         },
         "audio_ready_count": audio_ready_count,
+        "audio_export_issue": audio_export_issue,
         "total_slides": len(contract_ids),
         "upload_video_exists": _upload_digi_path(project).exists(),
         "output_readiness": output_readiness,
@@ -952,7 +992,7 @@ def export_full_audio(
         result = export_audio(project.run_dir, ids, [_slide_audio_path(project, sid) for sid in ids],
             _full_audio_path(project), gap=0.6 if gap is None else gap, ffmpeg=_find_ffmpeg(),
             run_command=subprocess.run, probe=lambda path: probe_media_duration_sec(path, repo_root=REPO_ROOT),
-            align_to_video=align_to_video)
+            align_to_video=align_to_video, validate_inputs=lambda: _require_course_audio(project, ids))
     except FullAudioConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ValueError, TypeError) as exc:
@@ -975,6 +1015,16 @@ def get_full_audio(
 ) -> FileResponse:
     project = _project_or_404(db, project_id)
     path = _full_audio_path(project)
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="整段语音尚未导出")
-    return FileResponse(str(path), media_type="audio/mpeg", filename="course_audio_full.mp3")
+    from digital_human_audio_service import FullAudioConflict, full_audio_current
+
+    with project_artifact_lock(project.run_dir):
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="整段语音尚未导出")
+        try:
+            _require_course_audio(project, read_contract_slide_ids(project.run_dir))
+        except FullAudioConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if not full_audio_current(project.run_dir):
+            raise HTTPException(status_code=409, detail="旁白音频或时间线已变化，请重新导出整段语音。")
+        return FileResponse(str(path), media_type="audio/mpeg", filename="course_audio_full.mp3",
+                            headers={"Cache-Control": "no-store"})

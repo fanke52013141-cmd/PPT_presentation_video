@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -282,8 +282,12 @@ async def agent_upload_background_image(
     project_id: str,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    image_fit: Annotated[str | None, Form()] = None,
+    solid_color: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
-    return await storyboard_background.upload_background(project_id, file=file, db=db)
+    return await storyboard_background.upload_background(
+        project_id, file=file, db=db, image_fit=image_fit, solid_color=solid_color,
+    )
 
 
 @router.get("/projects/{project_id}/storyboard-background/image")

@@ -224,6 +224,8 @@ function initGlobalEvents() {
   document.getElementById('step2-btn-add-slide')?.addEventListener('click', () => addStep2Slide());
   document.getElementById('step2-btn-batch-import')?.addEventListener('click', () => openStep2BatchImportModal());
   document.getElementById('step2-batch-import-download')?.addEventListener('click', () => downloadStep2BatchTemplate());
+  document.getElementById('step2-batch-import-guide')?.addEventListener('click', () => downloadStep2BatchTemplate({ guide: true }));
+  document.getElementById('step2-batch-import-choose')?.addEventListener('click', () => document.getElementById('step2-batch-import-file')?.click());
   document.getElementById('step2-batch-import-file')?.addEventListener('change', e => handleStep2BatchImportFile(e));
   document.getElementById('btn-step2-batch-import-cancel')?.addEventListener('click', closeStep2BatchImportModal);
   document.getElementById('btn-step2-batch-import-append')?.addEventListener('click', () => submitStep2BatchImport('append'));

@@ -31,6 +31,23 @@ function selection(...names) {
 }
 async function run() {
   {
+    const {ctx,js}=twoSlots();
+    const notice = {textContent: '未上传成功', remove() { this.removed = true; }};
+    ctx.document.querySelector = () => notice;
+    js("step3UploadReport={text:'未上传成功',failed:[{id:'slide_002',url:'old'}],fitted:[]};");
+    ctx.reconcileStep3UploadReport();
+    assert.equal(notice.removed, undefined);
+    js("Object.assign(step3ImageOrder[1],{exists:true,provenance:{valid:true},url:'new'});");
+    ctx.reconcileStep3UploadReport();
+    assert.equal(notice.removed, true);
+    assert.equal(js("step3UploadReport"), null);
+    notice.removed = false;
+    notice.textContent = '另一条提示';
+    js("step3UploadReport={text:'未上传成功',failed:[{id:'slide_002',url:'old'}],fitted:[]};");
+    ctx.reconcileStep3UploadReport();
+    assert.equal(notice.removed, false);
+  }
+  {
     const {ctx}=scope();
     const slots=Array.from({length:12},(_,i)=>({slide_id:'S'+(i+1),exists:false}));
     const batch=selection('slide-10.png','第０４页.png','003_slide_003.png','02.png','01.png');

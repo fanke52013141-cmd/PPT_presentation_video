@@ -27,6 +27,7 @@ function resetStep5ProjectState() {
   state.step5AutoSavePromise = null;
   state.step5AutoSaveInFlight = false;
   manifestData = null;
+  window.restoreAiMaskReview?.(null, true);
   manifestProjectId = '';
   manifestVersion = null;
   step2Contract = null;
@@ -616,6 +617,7 @@ async function loadStep5Data() {
   if (!stillOwnsLoad()) return false;
   if (res.success && res.manifest) {
     manifestData = res.manifest;
+    window.restoreAiMaskReview?.(manifestData.ai_mask_annotation);
     manifestProjectId = projectId;
     manifestVersion = res.manifest_sha256;
     // 智能初始化每一页 slide 的状态并向下兼容

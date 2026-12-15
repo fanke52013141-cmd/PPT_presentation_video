@@ -1,6 +1,6 @@
 # 当前 Agent 契约接入
 
-本页描述已实现的 API 5.3.3 接入方式，URL 命名空间仍为 `/api/agent/v1`。能力清单与测试覆盖见 `capability-matrix.md`、`feature-coverage.md`。升级后请重新读取能力详情及其 `contract_revision`，不要用旧指纹盲目重放写操作。
+本页描述已实现的 API 5.4.0 接入方式，URL 命名空间仍为 `/api/agent/v1`。能力清单与测试覆盖见 `capability-matrix.md`、`feature-coverage.md`。升级后请重新读取能力详情及其 `contract_revision`，不要用旧指纹盲目重放写操作。
 
 ## 批注、自动制作与导出（自 5.3 起）
 
@@ -201,6 +201,10 @@ method/path 走专用 HTTP 传输，不能用 invoke 下载或上传。自由形
 
 切换质量档位会使既有讲师结果需要重新生成，旧视频保留；重复保存相同值是 no-op。生成需要选用本项目底片和已确认旁白。生成任务通过 `digital_human.generate` / `digital_human.slide.generate` 提交，并通过 `digital_human.jobs.get` 查询；结果未知时检查原任务，不使用新幂等键盲目重试。上传素材和下载视频属于文件传输，按发现目录中的 HTTP 契约操作。
 
+`digital_human.config.get` 的 `audio_ready` 逐页核对旁白、语音配置和合成状态；`audio_export_issue` 给出阻塞原因。直接上传时，`output_readiness.duration_sec` 是素材秒数，`expected_duration_sec` 是禁止循环时的课程秒数；未知时为 null。关闭数字人不要求准备讲师视频。
+
+`digital_human.audio.export` 和 `digital_human.audio.file` 均拒绝过期、缺失、合成中或无法核验语音配置的音轨（409）。先到第 5 步补齐提示页，再重新导出。无需为单独导出而提前确认整段音频。
+
 `digital_human.audio.export` 默认按最终视频逐页时间线导出，页面时间线改变后需重新导出并生成讲师视频。设置 `align_to_video=false` 只用于按固定间隔导出音频，不能用于整段数字人生成。结果由后台恢复并发布；`publication_failed` 表示结果保存失败且可继续查询同一任务重试。
 
 ## 精确产物与二进制下载
@@ -316,3 +320,10 @@ JSON 参数文件作为 UTF-8 保存。密钥通过环境变量设置。通用 C
   导入硬中断仍建议先核对现有备份，不把文件补偿等同于崩溃后跨资源自动重放。
 - MCP 的视频资源为 JSON 下载描述，真正视频仍通过声明的二进制路由下载。
   产物列表保留完整 ID；数字人视频显示可用、待生成、已过期状态。
+
+### 当前可交付版本与对应的字幕
+
+- `pipeline.status` 的 `run_status` 代表该次运行的历史状态；额外读取 `delivery_state` 和 `current_video` 判断项目现在能否交付。不要用上次任务的完成标记保证历史视频仍适用于新稿件。
+- `video.latest` 只下载当前完整视频；明确查看历史版本用 `video.list` 再按原文件名调用 `video.download`。若最新接口返回 409，先解决输入变更，不用历史文件掩盖过期。
+- 产物的 `subtitle_available` 为真时，`subtitles.download` 传这个视频的 `artifact_id`。调速版会得到对应时间轴。无快照的历史版不退回到当前稿。省略产物 ID 仍只下载当前项目的原速 SRT。
+- 为已有项目应用配置包时，先读取当前 `expected_revision` 与用户确认的配置包内容指纹 `expected_config_hash`；应用与普通项目设置更新分开，不隐式启动任务。

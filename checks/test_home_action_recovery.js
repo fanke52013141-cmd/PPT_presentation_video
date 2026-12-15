@@ -24,6 +24,9 @@ async function main() {
     page.on('pageerror', error => errors.push(error.message));
     const files = path.resolve(__dirname, '..', 'static');
     const course = { id: 'lesson', name: '旧课名', chapters: [{ id: 'chapter', name: '旧章名', projects: [] }] };
+    const courses = [course];
+    const created = [];
+    const imports = [];
     const standalone = [{ id: 'video', name: '示例', step_status: {} }];
     const writes = [];
     let fail;
@@ -42,7 +45,7 @@ async function main() {
       const method = route.request().method();
       const ok = json => route.fulfill({ json });
       if (method === 'GET') {
-        if (pathname === '/api/courses/tree') return ok({ courses: [course], standalone_projects: standalone });
+        if (pathname === '/api/courses/tree') return ok({ courses, standalone_projects: standalone });
         if (pathname === '/api/accounts') return ok({ accounts: [
           ...Array.from({ length: 16 }, (_, i) => ({ id: 'fixture-' + i, name: '长账号名称'.repeat(4) + i })),
           { id: 'default' },
@@ -52,10 +55,21 @@ async function main() {
         return ok({ success: true, items: [], packages: [], settings: {}, images: [] });
       }
       if (pathname.endsWith('/agent-tokens')) return issuance(route);
+      if (pathname === '/api/config/import-zip') {
+        imports.push(route.request().postDataBuffer().toString());
+        if (imports.at(-1) === 'bad') return route.fulfill({ status: 400, json: { detail: '配置包损坏' } });
+        return ok({ success: true, missing_model_credentials: imports.at(-1) === 'partial' ? 2 : 0 });
+      }
       if (method === 'PATCH') {
         const model = pathname === '/api/courses/lesson' ? course : course.chapters[0];
         model.name = route.request().postDataJSON().name;
         return ok({ name: model.name });
+      }
+      if (method === 'POST' && (pathname === '/api/courses' || pathname === '/api/courses/lesson/chapters')) {
+        const entry = { id: 'created-' + created.length, name: route.request().postDataJSON().name, chapters: [], projects: [] };
+        created.push([pathname, entry.name]);
+        (pathname.endsWith('chapters') ? course.chapters : courses).push(entry);
+        return ok(entry);
       }
       writes.push(pathname);
       if (pathname === '/api/projects') {
@@ -110,6 +124,33 @@ async function main() {
     await by('#btn-confirm-no').click();
     assert.ok(!writes.includes('/api/config/export-with-secrets-zip'), 'cancelling must not request the archive');
 
+    const importFixture = async contents => {
+      const file = page.waitForEvent('filechooser');
+      await by('#btn-config-import').click();
+      await (await file).setFiles({ name: '演示.zip', mimeType: 'application/zip', buffer: Buffer.from(contents) });
+      await by('#btn-confirm-yes').click();
+      await by('#btn-config-import:enabled').waitFor();
+    };
+    const result = by('#config-import-feedback');
+    await importFixture('bad');
+    await result.waitFor();
+    assert.match(await result.innerText(), /导入失败：配置包损坏/);
+    assert.equal(await page.locator('#toast-container .toast').count(), 0);
+    await importFixture('ok');
+    assert.match(await result.innerText(), /配置已导入并重新加载/);
+    assert.equal(await page.getByText(/配置包损坏/).count(), 0);
+    assert.equal(await result.getAttribute('role'), 'status');
+    await importFixture('partial');
+    assert.match(await result.innerText(), /补齐 2 项凭据/);
+    assert.equal(await result.getAttribute('role'), 'alert');
+    await importFixture('bad');
+    assert.equal(await page.locator('#config-import-feedback').count(), 1);
+    assert.equal(await page.getByText(/配置已导入/).count(), 0);
+    assert.deepEqual(imports, ['bad', 'ok', 'partial', 'bad']);
+    await by('#account-picker-trigger').click();
+    await accountList.waitFor();
+    await press('Escape');
+
     const openAgent = () => by('#btn-open-agent').click();
     await openAgent();
     const delayed = holdRoute('Agent placeholder', handler => { issuance = handler; });
@@ -144,6 +185,30 @@ async function main() {
     await search.fill('');
 
     const menu = '.tree-overflow-menu.is-open';
+    const addNode = async type => {
+      if (type === 'course') await by('.stitch-tree-add-course').click();
+      else {
+        await by('.stitch-course-header .tree-overflow-trigger').click();
+        await by(menu + ' [data-action="add-chapter"]').click();
+      }
+      await by('.text-input-modal input').waitFor();
+    };
+    for (const type of ['course', 'chapter']) {
+      await addNode(type);
+      await press('Enter');
+      assert.ok(await focused('.text-input-modal input[aria-invalid="true"]'));
+      await by('.text-input-modal input').fill('不应保存');
+      await press('Escape');
+      await by('.text-input-modal').waitFor({ state: 'detached' });
+      assert.equal(created.length, 0, 'Esc cancels before any POST');
+    }
+    for (const [type, name] of [['course', '测试课程'], ['chapter', '测试章节']]) {
+      await addNode(type);
+      await by('.text-input-modal input').fill('  ' + name + '  ');
+      await press('Enter');
+      await by('[data-' + type + '-name="created-' + (type === 'course' ? 0 : 1) + '"]').waitFor();
+    }
+    assert.deepEqual(created, [['/api/courses', '测试课程'], ['/api/courses/lesson/chapters', '测试章节']]);
     for (const [type, label] of [['course', '新课名'], ['chapter', '新章名']]) {
       const row = type === 'course' ? '.stitch-course-header' : '.chapter-node-header';
       const trigger = by(row + ' .tree-overflow-trigger');

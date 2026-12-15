@@ -16,10 +16,12 @@ from fastapi import HTTPException
 
 from pipeline_lifecycle import project_artifact_lock, write_json_atomic
 
+from project_execution_guard import track_project_operation
 from project_config_runtime import (
     ProjectConfigBindingError,
     get_config_value,
     resolve_project_model_binding,
+    text_model_configuration_error,
 )
 
 
@@ -293,6 +295,7 @@ def update_article_generation_settings(
     }
 
 
+@track_project_operation
 def generate_article_from_topic(
     project: Any,
     payload: Dict[str, Any],
@@ -308,11 +311,9 @@ def generate_article_from_topic(
         )
 
     api_key, base_url, model = configured_article_llm(project)
-    if not api_key:
-        raise HTTPException(
-            status_code=400,
-            detail="未配置大模型 API 密钥，请先在系统设置中配置",
-        )
+    configuration_error = text_model_configuration_error(api_key, model)
+    if configuration_error:
+        raise HTTPException(status_code=400, detail=configuration_error)
     system_content = read_project_article_generation_system_content(project)
     client = dependencies.get_openai_client(
         api_key=api_key,

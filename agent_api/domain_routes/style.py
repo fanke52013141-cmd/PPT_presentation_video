@@ -3,7 +3,7 @@ global image style and IP characters."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse
@@ -124,8 +124,12 @@ async def agent_upload_references(
     project_id: str,
     files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
+    style_json: Annotated[str | None, Form()] = None,
+    expected_style_revision: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
-    return await project_style_routes.upload_step3_reference_images(project_id, files=files, db=db)
+    return await project_style_routes.upload_step3_reference_images(
+        project_id, files=files, db=db, style_json=style_json, expected_style_revision=expected_style_revision,
+    )
 
 
 @router.get("/projects/{project_id}/style/references/{index}/content")
@@ -225,9 +229,10 @@ def agent_save_project_style_template(
 
 @router.post("/projects/{project_id}/style/templates/{template_id}/apply")
 def agent_apply_project_style_template(
-    project_id: str, template_id: str, db: Session = Depends(get_db)
+    project_id: str, template_id: str, db: Session = Depends(get_db),
+    expected_style_revision: str | None = None,
 ) -> dict[str, Any]:
-    return project_style_routes.apply_step3_template(project_id, template_id, db)
+    return project_style_routes.apply_step3_template(project_id, template_id, db, expected_style_revision)
 
 
 @router.delete("/style/templates/{template_id}")

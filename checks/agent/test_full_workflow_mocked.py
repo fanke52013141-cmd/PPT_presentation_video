@@ -464,7 +464,8 @@ def test_video_artifact_binary_paths(workflow, api):
     assert downloaded.status_code == 200 and downloaded.content[:4] == b"\x00\x00\x00\x18"
 
     latest = api.get(f"/api/agent/v1/projects/{project_id}/videos/latest")
-    assert latest.status_code == 200 and "video" in latest.headers["content-type"]
+    assert latest.status_code == 409 and status.json()["video_url"] is None
+    assert status.json()["status"] == "legacy"  # explicit historical download succeeded above
 
     removed = invoke(api, "video.delete", {
         "project_id": project_id, "filename": "mock-video.mp4",

@@ -284,8 +284,15 @@ class AgentClient:
         ai_mode: Optional[str] = None,
         expected_revision: Optional[int] = None,
         idempotency_key: Optional[str] = None,
+        *,
+        config_package_id: Optional[str] = None,
+        expected_config_hash: Optional[str] = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {}
+        if config_package_id is not None:
+            body["config_package_id"] = config_package_id
+        if expected_config_hash is not None:
+            body["expected_config_hash"] = expected_config_hash
         if name is not None:
             body["name"] = name
         if description is not None:

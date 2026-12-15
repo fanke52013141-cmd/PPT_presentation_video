@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "5.3.3",
+  "agent_api_version": "5.4.0",
   "capabilities": [
     {
       "behavior_version": "8",
@@ -1969,10 +1969,12 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "ai_mode": "body",
+        "config_package_id": "body",
         "description": "body",
+        "expected_config_hash": "body",
         "expected_revision": "body",
         "idempotency_key": "body",
         "name": "body",
@@ -1985,8 +1987,8 @@
         "expected_revision_supported": true,
         "resource_scope": "project"
       },
-      "contract_revision": "38348da8a98591e29ece1ab7",
-      "description": "Update project name, description, AI mode, production mode, or presentation mode.",
+      "contract_revision": "827bca7b0087b1937f0e2023",
+      "description": "Update project metadata/modes, or separately bind a saved account package using config_package_id, expected_config_hash and expected_revision. Preserves overrides and existing work, rejects active jobs and never starts generation.",
       "destructive": false,
       "domain": "project",
       "id": "project.update",
@@ -2037,6 +2039,20 @@
             ],
             "default": null
           },
+          "config_package_id": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "单独应用当前账号的配置包；同时提交 expected_config_hash 和 expected_revision，不自动生成"
+          },
           "description": {
             "anyOf": [
               {
@@ -2047,6 +2063,19 @@
               }
             ],
             "default": null
+          },
+          "expected_config_hash": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "配置包列表中的源 content_hash，并非项目覆盖后的有效哈希"
           },
           "expected_revision": {
             "anyOf": [
@@ -2304,7 +2333,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.4"
+      "version": "1.5"
     },
     {
       "behavior_version": "2",
@@ -2547,7 +2576,7 @@
       "version": "1.3"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "project_id": "path"
       },
@@ -2556,8 +2585,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "938bbef09730c39cb05d5193",
-      "description": "Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Output belongs to the specific render task. A render that outlives the one-click polling window is reconciled against the original render task before returning its latest state.",
+      "contract_revision": "60836326fb34e0f9a4fba852",
+      "description": "Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Run artifacts belong to the specific render task. run_status reports the original run state before current artifact validation; delivery_state and current_video report present deliverability without substituting another render into task history. A render that outlives the one-click polling window is reconciled against the original render task before returning its latest state.",
       "destructive": false,
       "domain": "pipeline",
       "id": "pipeline.status",
@@ -2618,6 +2647,24 @@
             "title": "Current Stage",
             "type": "string"
           },
+          "current_video": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Current Video"
+          },
+          "delivery_state": {
+            "default": "",
+            "title": "Delivery State",
+            "type": "string"
+          },
           "message": {
             "default": "",
             "title": "Message",
@@ -2658,6 +2705,11 @@
             "default": null,
             "title": "Review Revision"
           },
+          "run_status": {
+            "default": "",
+            "title": "Run Status",
+            "type": "string"
+          },
           "stages": {
             "items": {
               "additionalProperties": true,
@@ -2692,7 +2744,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.2"
+      "version": "1.3"
     },
     {
       "behavior_version": "12",
@@ -3377,7 +3429,7 @@
       "version": "2.1"
     },
     {
-      "behavior_version": "16",
+      "behavior_version": "17",
       "bindings": {
         "idempotency_key": "body",
         "project_id": "path"
@@ -3387,8 +3439,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "3ad0bcde1bbab78b2cf4c845",
-      "description": "Render only validated confirmed ink. Eligible untouched AI drafts may be omitted; stale, manual and unresolved automatic workflows still gate rendering. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result.",
+      "contract_revision": "3056923e36d94c24adee76b3",
+      "description": "Render only validated confirmed ink. Eligible untouched AI drafts may be omitted; stale, manual and unresolved automatic workflows still gate rendering. Exact retries may reuse its verified artifact; stale inputs or another active scope cannot yield a different result. New complete videos can carry an exact-match subtitle snapshot.",
       "destructive": false,
       "domain": "video",
       "id": "video.render",
@@ -3866,7 +3918,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "10",
       "bindings": {
         "project_id": "path"
       },
@@ -3875,7 +3927,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e4f83f3f4000f49a2a723ccd",
+      "contract_revision": "15e1f5ce92131799eb3d936b",
       "description": "Read presenter settings, per-slide outputs, and narration readiness.",
       "destructive": false,
       "domain": "digital_human",
@@ -4014,10 +4066,36 @@
           },
           "DigitalHumanOutputReadiness": {
             "properties": {
+              "duration_sec": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "已上传视频的时长（秒）；未测得时为空",
+                "title": "Duration Sec"
+              },
               "enabled": {
                 "default": false,
                 "title": "Enabled",
                 "type": "boolean"
+              },
+              "expected_duration_sec": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "拒绝短视频时需要覆盖的课程时长（秒）",
+                "title": "Expected Duration Sec"
               },
               "issues": {
                 "items": {
@@ -4083,6 +4161,19 @@
           }
         },
         "properties": {
+          "audio_export_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "整段语音不可导出时的原因和修复建议",
+            "title": "Audio Export Issue"
+          },
           "audio_ready": {
             "additionalProperties": {
               "type": "boolean"
@@ -4136,10 +4227,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.4"
+      "version": "1.5"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "config": "body",
         "project_id": "path"
@@ -4149,7 +4240,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "97830f529a93c87229c0ab79",
+      "contract_revision": "e9a06f8baa236e352a095e9c",
       "description": "Configure live footage with LatentSync 1.6 or direct presenter-video upload. Only supplied fields change.",
       "destructive": false,
       "domain": "digital_human",
@@ -4521,10 +4612,36 @@
           },
           "DigitalHumanOutputReadiness": {
             "properties": {
+              "duration_sec": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "已上传视频的时长（秒）；未测得时为空",
+                "title": "Duration Sec"
+              },
               "enabled": {
                 "default": false,
                 "title": "Enabled",
                 "type": "boolean"
+              },
+              "expected_duration_sec": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "拒绝短视频时需要覆盖的课程时长（秒）",
+                "title": "Expected Duration Sec"
               },
               "issues": {
                 "items": {
@@ -4590,6 +4707,19 @@
           }
         },
         "properties": {
+          "audio_export_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "整段语音不可导出时的原因和修复建议",
+            "title": "Audio Export Issue"
+          },
           "audio_ready": {
             "additionalProperties": {
               "type": "boolean"
@@ -4643,7 +4773,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.4"
+      "version": "1.5"
     },
     {
       "behavior_version": "7",
@@ -5104,8 +5234,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "8c7f2ab71aedda294e999d09",
-      "description": "Download the latest final rendered video as binary content (FileResponse stream; video/mp4, not a JSON tool result).",
+      "contract_revision": "c101c8a5650b0e9eee381410",
+      "description": "Download only the current full video as binary video/mp4. Stale and unverifiable legacy videos return a conflict; select the exact old filename with video.download for explicit historical retrieval.",
       "destructive": false,
       "domain": "video",
       "id": "video.latest",
@@ -8465,7 +8595,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -8474,8 +8604,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "7b5e105fa6fcbf62510d86b8",
-      "description": "List published MP4s, distinguished as full renders, single-slide previews or speed variants, with input freshness.",
+      "contract_revision": "2bfa1c71575a6e15272e3fb7",
+      "description": "List published MP4s, distinguished as full renders, single-slide previews or speed variants, with input freshness and per-artifact subtitle availability.",
       "destructive": false,
       "domain": "video",
       "id": "video.list",
@@ -8529,6 +8659,18 @@
                 "title": "Artifact State",
                 "type": "string"
               },
+              "download_filename": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Download Filename"
+              },
               "filename": {
                 "title": "Filename",
                 "type": "string"
@@ -8553,6 +8695,11 @@
                 ],
                 "default": null,
                 "title": "Preview Slide Id"
+              },
+              "subtitle_available": {
+                "default": false,
+                "title": "Subtitle Available",
+                "type": "boolean"
               },
               "url": {
                 "title": "Url",
@@ -8592,7 +8739,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
       "behavior_version": "2",
@@ -8652,7 +8799,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -8661,8 +8808,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "eb5d118fe7d16608eda9b669",
-      "description": "Resolve the same published full-length video as the default download; single-slide previews and speed variants are excluded.",
+      "contract_revision": "a6ae2b74ff1dfcdd3902c889",
+      "description": "Resolve the same published full-length video as the default download; single-slide previews and speed variants are excluded. The artifact indicates whether matching subtitles are available.",
       "destructive": false,
       "domain": "video",
       "id": "video.status.get",
@@ -8716,6 +8863,18 @@
                 "title": "Artifact State",
                 "type": "string"
               },
+              "download_filename": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Download Filename"
+              },
               "filename": {
                 "title": "Filename",
                 "type": "string"
@@ -8740,6 +8899,11 @@
                 ],
                 "default": null,
                 "title": "Preview Slide Id"
+              },
+              "subtitle_available": {
+                "default": false,
+                "title": "Subtitle Available",
+                "type": "boolean"
               },
               "url": {
                 "title": "Url",
@@ -8815,10 +8979,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "filename": "path",
         "payload": "body",
@@ -8829,8 +8993,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "35717ea0467ffbeb6e31c31e",
-      "description": "Create a speed-adjusted MP4 variant of one rendered video; the new file is registered in the artifact registry.",
+      "contract_revision": "27fcb3869eca55e2b7ecb94d",
+      "description": "Create a speed-adjusted MP4 variant of one rendered video. When the original render has a subtitle snapshot, the new artifact gets matching scaled subtitles.",
       "destructive": false,
       "domain": "video",
       "id": "video.speed",
@@ -9512,8 +9676,9 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
+        "artifact_id": "query",
         "project_id": "path"
       },
       "cli_command": "subtitles download",
@@ -9521,8 +9686,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e803185a589f8703db4da7c0",
-      "description": "Download a merged binary SRT using the same frame-aligned page and narration starts as the corresponding MP4.",
+      "contract_revision": "3f50204e36482ae15ef5b360",
+      "description": "Download the current project SRT at normal speed, or pass artifact_id for the matching published MP4 subtitle snapshot (including its speed and duration). Historical videos without a snapshot do not substitute current project subtitles.",
       "destructive": false,
       "domain": "subtitles",
       "id": "subtitles.download",
@@ -9533,6 +9698,18 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "与 SRT 对应的精确 MP4 产物 ID；不传时导出当前项目原速字幕"
+          },
           "project_id": {
             "description": "The project ID.",
             "minLength": 1,
@@ -9559,10 +9736,10 @@
       ],
       "response_kind": "binary",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -9572,7 +9749,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "fdf9b23ff5eecd48ea1db676",
+      "contract_revision": "5820b6eff54007ba32aea266",
       "description": "Stop dispatching pages for the specified batch while allowing in-flight pages to complete.",
       "destructive": false,
       "domain": "image",
@@ -9656,6 +9833,18 @@
             "title": "Running Slide Ids",
             "type": "array"
           },
+          "skip_reason": {
+            "default": "",
+            "title": "Skip Reason",
+            "type": "string"
+          },
+          "skipped_existing_slide_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped Existing Slide Ids",
+            "type": "array"
+          },
           "slide_ids": {
             "items": {
               "type": "string"
@@ -9699,7 +9888,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -9708,7 +9897,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "55cd269a26165edb1cc2e121",
+      "contract_revision": "47eb00e8ca93d6434a74cd66",
       "description": "Observe the latest image batch and its per-slide results after reconnecting.",
       "destructive": false,
       "domain": "image",
@@ -9786,6 +9975,18 @@
                 "title": "Running Slide Ids",
                 "type": "array"
               },
+              "skip_reason": {
+                "default": "",
+                "title": "Skip Reason",
+                "type": "string"
+              },
+              "skipped_existing_slide_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Skipped Existing Slide Ids",
+                "type": "array"
+              },
               "slide_ids": {
                 "items": {
                   "type": "string"
@@ -9848,9 +10049,11 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "5",
+      "behavior_version": "6",
       "bindings": {
+        "expected_order_version": "body",
         "project_id": "path",
+        "replace_existing": "body",
         "request_id": "body",
         "slide_ids": "body"
       },
@@ -9859,8 +10062,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c296886b458b15e63b638a8e",
-      "description": "Queue persistent page image generation with first-slide style anchoring when needed. Replay the same request ID after an unknown result. Uses the effective project image prompt; queued jobs reject changed prompt inputs.",
+      "contract_revision": "7de0f8820a1a23acbb18a634",
+      "description": "Queue missing images only by default. To redraw, review image.list and pass explicit slide_ids, replace_existing=true and expected_order_version from order_version. Previous images and associated work are archived; review Masks again. Replay the identical payload after an unknown result. Changed page or prompt inputs are rejected.",
       "destructive": false,
       "domain": "image",
       "id": "image.batch.submit",
@@ -9871,10 +10074,28 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "expected_order_version": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "project_id": {
             "description": "The project ID.",
             "minLength": 1,
             "type": "string"
+          },
+          "replace_existing": {
+            "default": false,
+            "description": "Opt in to replacing the reviewed pages, keeping history.",
+            "type": "boolean"
           },
           "request_id": {
             "format": "uuid",
@@ -9955,6 +10176,18 @@
               "type": "string"
             },
             "title": "Running Slide Ids",
+            "type": "array"
+          },
+          "skip_reason": {
+            "default": "",
+            "title": "Skip Reason",
+            "type": "string"
+          },
+          "skipped_existing_slide_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped Existing Slide Ids",
             "type": "array"
           },
           "slide_ids": {
@@ -11390,7 +11623,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path"
       },
@@ -11399,8 +11632,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "c1e588adf9001f3fe3da60dc",
-      "description": "Reverse-analyze the Step 3 style from uploaded reference images via a multimodal call (multipart/form-data: files, requirement, apply).",
+      "contract_revision": "4df2fa85e7325c8c44862bfe",
+      "description": "Reverse-analyze the Step 3 style from uploaded reference images via a multimodal call (multipart/form-data: files, requirement, apply). Set apply=false to preview without writing project files.",
       "destructive": false,
       "domain": "style",
       "id": "style.reverse.generate",
@@ -11490,7 +11723,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -11499,8 +11732,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e37faf5d234adf7697e455ec",
-      "description": "Read the project Step 3 image style settings.",
+      "contract_revision": "191a5a1be0f2e4f09c6d860a",
+      "description": "Read the project Step 3 image style settings and style_revision.",
       "destructive": false,
       "domain": "style",
       "id": "style.get",
@@ -11540,7 +11773,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -11550,8 +11783,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b611c1f73f3d075e41d29b2e",
-      "description": "Update the project Step 3 image style settings; refreshes prompts and downstream state.",
+      "contract_revision": "6c6b8648d2d6934b155905c2",
+      "description": "Update Step 3 style; optional expected_style_revision guards against stale writes. Use retain_reference_indices to keep an explicit subset (empty to clear).",
       "destructive": false,
       "domain": "style",
       "id": "style.update",
@@ -11685,7 +11918,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -11694,8 +11927,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b0c80c24448fe4851681c348",
-      "description": "List the project Step 3 style reference images.",
+      "contract_revision": "5fbf45279333f357cfb59f2d",
+      "description": "List Step 3 references and the shared style_revision.",
       "destructive": false,
       "domain": "style",
       "id": "style.references.list",
@@ -11735,7 +11968,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -11745,8 +11978,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "383a153737d23f2ce18b5886",
-      "description": "Generate style reference images via LLM synchronously.",
+      "contract_revision": "97e93d8ec836325ea10f7e1e",
+      "description": "Generate reference images synchronously; preview_only=true and style return PNGs as png_base64 without publishing.",
       "destructive": false,
       "domain": "style",
       "id": "style.references.generate",
@@ -11792,7 +12025,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -11801,8 +12034,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6a6bb5207868a9d6e7875ac4",
-      "description": "Upload style reference images as multipart/form-data; the reply is JSON but the request is a file transport.",
+      "contract_revision": "7f6fa8a0453e4d4d25418c95",
+      "description": "Upload 1–3 files as multipart/form-data; optional style_json and expected_style_revision publish prompt and images together or preserve the old set.",
       "destructive": false,
       "domain": "style",
       "id": "style.references.upload",
@@ -12564,7 +12797,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "project_id": "path",
         "template_id": "path"
@@ -12574,8 +12807,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "6a44c939c0a0a469621a2854",
-      "description": "Apply one image style template to the project.",
+      "contract_revision": "7a6efbd88dd9833ac2327c33",
+      "description": "Apply a template and its references together, optionally checking expected_style_revision.",
       "destructive": false,
       "domain": "style",
       "id": "style.project_template.apply",
@@ -15294,7 +15527,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "10",
+      "behavior_version": "11",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -15305,8 +15538,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "9595dd476bcdc8a9f2bcd06c",
-      "description": "Export a slide annotation preview using confirmed, validated ink only; returns a download token and a count of eligible AI drafts omitted if nonzero.",
+      "contract_revision": "f8afd0dd03cf36eeac7c94ac",
+      "description": "Export a slide annotation preview using confirmed, validated ink only. Reuse the configured local render browser; an unavailable render environment returns 503 without fetching another browser. Returns a download token plus omitted draft count when nonzero.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.preview.export",
@@ -15953,7 +16186,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -15963,8 +16196,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "8934394f3dc74b2a97100f87",
-      "description": "Export full narration aligned to the final video timeline by default; align_to_video=false exports legacy gap-based audio unsuitable for presenter generation.",
+      "contract_revision": "686a4809832c740cde81e013",
+      "description": "Export only current, complete narration with verified voice settings. Default: video timeline; align_to_video=false uses fixed gaps unsuitable for presenter generation.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.audio.export",
@@ -16018,7 +16251,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -16027,8 +16260,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "15c3a4cdba5c7ffe6d7402c5",
-      "description": "Download the exported full audio file as binary content.",
+      "contract_revision": "73fd332035b7b598ce4ecbb8",
+      "description": "Download current full audio only. Stale source, narration, voice or timeline requires re-export.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.audio.file",
@@ -17738,7 +17971,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -17748,7 +17981,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "0f18d79fc21853b6c8e37d3e",
+      "contract_revision": "98fc74fed04aeea54d3f618b",
       "description": "Update the storyboard video-background configuration; prompts, manifest and Reveal assets are synchronized.",
       "destructive": false,
       "domain": "media",
@@ -17795,7 +18028,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "1",
+      "behavior_version": "2",
       "bindings": {
         "project_id": "path"
       },
@@ -17804,8 +18037,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "d21c7ab387021463d6bfd466",
-      "description": "Upload a custom storyboard background image (multipart/form-data).",
+      "contract_revision": "38ea5af798637fea77ecd1fa",
+      "description": "Atomically upload a background with optional image_fit (contain/cover) and solid_color (#RRGGBB) using multipart/form-data.",
       "destructive": false,
       "domain": "media",
       "id": "media.background_image.upload",
@@ -20419,5 +20652,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "23e8d12791f97828"
+  "contract_hash": "74c4c7dccecf592b"
 }

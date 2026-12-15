@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session, object_session
 from runtime_support import run_subprocess_killable
 
 from account_context import get_current_account_id
-from artifact_fingerprint import render_input_fingerprint, sha256_file
+from artifact_fingerprint import render_input_fingerprint, sha256_bytes, sha256_file
 from artifact_registry import record_artifact, remove_artifact_record
 from database import Account, ArtifactRecord, Project
 from pipeline_lifecycle import project_artifact_lock, write_json_atomic
@@ -35,6 +35,8 @@ from project_storage import (
     video_sidecar,
     videos_dir,
 )
+from scripts.media_tools import probe_media_duration_sec
+from subtitle_export_service import build_subtitle_export, retime_video_subtitles
 from video_contracts import VideoErrorDiagnostics, VideoRenderError
 
 
@@ -316,12 +318,15 @@ class VideoArtifactService:
     def _download_names(self, project: Project, items: list[_Candidate]) -> dict[Path, str]:
         account = _sanitize_download_name_part(self._account_display_name(project), "账号")
         project_name = _sanitize_download_name_part(getattr(project, "name", ""), "项目")
-        counts: dict[str, int] = {}
         result = {}
-        for item in sorted(items, key=lambda value: (value.stat.st_mtime, value.path.name)):
+        for item in items:
             day = datetime.fromtimestamp(item.stat.st_mtime).strftime("%Y%m%d")
-            serial = counts[day] = counts.get(day, 0) + 1
-            result[item.path] = f"{account}_{project_name}_{day}{serial:02d}.mp4"
+            # A version is not a rank: deleting an older file must never rename this one.
+            key = item.record.id if item.record is not None else item.path.name
+            version = sha256_bytes(str(key).encode("utf-8"))[:12]
+            rate = item.metadata.get("playback_rate")
+            speed = f"_{rate:g}x" if type(rate) in (float, int) and 0.5 <= rate <= 2 and rate != 1 else ""
+            result[item.path] = f"{account}_{project_name}_{day}_{version}{speed}.mp4"
         return result
 
     def build_download_filename(self, project: Project, path: str | Path, *, db: Session | None = None) -> str:
@@ -399,7 +404,8 @@ class VideoArtifactService:
             "label": label or filename,
             "size": candidate.stat.st_size,
             "created_at": datetime.fromtimestamp(candidate.stat.st_mtime).isoformat(timespec="seconds"),
-            "url": f"/api/projects/{project.id}/video" if filename == "out.mp4" else f"/api/projects/{project.id}/videos/{filename}",
+            "url": f"/api/projects/{project.id}/videos/{filename}",
+            "subtitle_available": bool(self._subtitle_snapshot(candidate, recorded)) and not invalid,
             "reveal_pipeline_version": pipeline_version or None,
             "video_background": video_background or None,
             "subtitle_style": subtitle_style,
@@ -429,6 +435,66 @@ class VideoArtifactService:
             for item in published
         ]
 
+    @staticmethod
+    def _subtitle_snapshot(candidate: _Candidate, recorded: dict[str, Any]) -> str | None:
+        # Text lives in the publication transaction, never in list/status responses.
+        # A pre-snapshot or damaged file must not borrow today's project captions.
+        content = recorded.get("subtitle_srt")
+        if (not isinstance(content, str) or not content or not candidate.record
+                or not recorded.get("output_sha256")
+                or candidate.record.size_bytes != candidate.stat.st_size
+                or candidate.metadata.get("output_sha256") != recorded["output_sha256"]
+                or candidate.metadata.get("playback_rate") != recorded.get("playback_rate")):
+            return None
+        return content
+
+    def video_subtitles(self, db: Session, project_id: str, artifact_id: str) -> tuple[str, str]:
+        """Resolve an exact registered version, independent of today's slide files."""
+        project = self.get_project(db, project_id)
+        record = db.query(ArtifactRecord).filter_by(
+            project_id=project.id, artifact_type="video", id=artifact_id,
+        ).first()
+        if not record or record.relative_path != f"videos/{record.filename}":
+            raise VideoRenderError(404, "未找到该版本的视频")
+        item = self.published_video(db, project, record.filename, artifact_id=artifact_id)
+        if item is None:
+            raise VideoRenderError(404, "该版本的视频已移走或删除")
+        metadata = record.get_metadata()
+        content = self._subtitle_snapshot(item, metadata)
+        if not content or sha256_file(item.path) != metadata["output_sha256"]:
+            raise VideoRenderError(409, "此版本没有可核实的匹配字幕，请重新生成视频。")
+        name = self._download_names(project, [item])[item.path]
+        return content, Path(name).with_suffix(".srt").name
+
+    def _publication_subtitles(
+        self, project: Project, output_path: Path, metadata: dict[str, Any], *,
+        speed_source: _Candidate | None = None,
+    ) -> str | None:
+        """Capture immutable, duration-bounded SRT while the publication lock is held."""
+        try:
+            if speed_source is not None:
+                saved = speed_source.record.get_metadata() if speed_source.record else {}
+                text = self._subtitle_snapshot(speed_source, saved)
+                if not text:
+                    return None
+            else:
+                slide = metadata.get("preview_slide_id")
+                ids = [slide] if slide else (metadata.get("input_fingerprint") or {}).get("slide_ids")
+                if not ids:
+                    return None
+                text = build_subtitle_export(self.validated_run_dir(project), ids).content
+            duration = probe_media_duration_sec(output_path, ffprobe_binary=self.dependencies.resolve_media_tool("ffprobe"))
+            if not duration:
+                return None
+            return retime_video_subtitles(
+                text, playback_rate=float(metadata.get("playback_rate", 1)), duration_sec=duration,
+            )
+        except (ValueError, TypeError, KeyError, OSError, OverflowError):
+            # Captions are optional: never reject a valid MP4 solely because a page
+            # has no usable SRT, and never pretend another version's SRT matches.
+            logger.info("No matching subtitle snapshot for %s", output_path.name, exc_info=True)
+            return None
+
     def write_render_metadata(
         self,
         output_path: str | Path,
@@ -450,6 +516,7 @@ class VideoArtifactService:
     def record_rendered_video(
         self, db: Session, project: Project, output_path: Path, output_filename: str, *,
         render_metadata: dict[str, Any], render_fingerprint: dict[str, Any],
+        speed_source: _Candidate | None = None,
     ):
         """Install generated files; caller commits the registry and job together.
 
@@ -471,6 +538,7 @@ class VideoArtifactService:
             "publication_version": VIDEO_PUBLICATION_VERSION,
             "output_sha256": sha256_file(output_path),
         }
+        snapshot = self._publication_subtitles(project, output_path, current_metadata, speed_source=speed_source)
         self.write_render_metadata(output_path, current_metadata)
         installed = []
         try:
@@ -484,7 +552,8 @@ class VideoArtifactService:
             artifact = record_artifact(
                 db, project_id=project.id, artifact_type="video", path=destination,
                 relative_path=f"videos/{output_filename}", mime_type="video/mp4",
-                source_fingerprint=render_fingerprint, metadata=current_metadata,
+                source_fingerprint=render_fingerprint,
+                metadata={**current_metadata, "subtitle_srt": snapshot} if snapshot else current_metadata,
             )
             yield artifact, destination
         except BaseException:
@@ -550,10 +619,14 @@ class VideoArtifactService:
             source = requested if source_name == filename else self.published_video(db, project, source_name)
         except VideoRenderError:
             source = None
-        source = source or requested
+        if source is None or self._kind(source)[0] == "speed":
+            raise VideoRenderError(409, "原速视频已不可用，无法再次调速。已有调速版仍可下载。")
         source_path = source.path
         source_name = source_path.name
         source_hash = sha256_file(source_path)
+        recorded_hash = source.record.get_metadata().get("output_sha256") if source.record else None
+        if not source_hash or (recorded_hash and source_hash != recorded_hash):
+            raise VideoRenderError(409, "原视频文件已变化，请重新生成后再调速。")
         if abs(speed - 1.0) <= 0.001:
             return {
                 "success": True,
@@ -673,7 +746,7 @@ class VideoArtifactService:
         fingerprint = source_metadata.get("input_fingerprint")
         with self.record_rendered_video(
             db, project, temporary, temporary.name, render_metadata=source_metadata,
-            render_fingerprint=fingerprint if isinstance(fingerprint, dict) else {},
+            render_fingerprint=fingerprint if isinstance(fingerprint, dict) else {}, speed_source=source,
         ) as (_artifact, path):
             db.commit()
         videos = self.list_video_items(project, db)
@@ -732,7 +805,7 @@ class VideoArtifactService:
         return {
             "success": True,
             "exists": item is not None,
-            "video_url": f"/api/projects/{project_id}/video" if item else None,
+            "video_url": f"/api/projects/{project_id}/video" if item and item["is_current"] else None,
             "size": item["size"] if item else 0,
             "updated_at": item["created_at"] if item else None,
             "stale": item["is_stale"] if item else False,
@@ -745,7 +818,9 @@ class VideoArtifactService:
 
     def final_video_download(self, db: Session, project_id: str) -> Path:
         project = self.get_project(db, project_id)
-        path, _ = self._final_video(db, project)
-        if not path:
+        path, item = self._final_video(db, project)
+        if not path or not item:
             raise VideoRenderError(404, "最终视频尚未渲染生成")
+        if not item["is_current"]:
+            raise VideoRenderError(409, "没有与当前项目匹配的成片，请重新渲染或按文件名下载历史版本。")
         return path

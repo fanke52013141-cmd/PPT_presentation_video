@@ -16,6 +16,7 @@ from account_context import account_scope
 from artifact_fingerprint import sha256_file
 from database import LocalJob, SessionLocal
 from image_batch_contracts import ImageBatchLatest, ImageBatchOutcome, ImageBatchRequest, ImageBatchStatus
+from image_change_preview import preview_image_change
 from pipeline_lifecycle import project_artifact_lock
 import image_workflow_service as images
 from project_path_service import project_or_404, read_current_slide_ids_or_404
@@ -32,6 +33,8 @@ def _status(row: LocalJob) -> ImageBatchStatus:
     return ImageBatchStatus(
         job_id=row.id, status=row.status,
         slide_ids=payload["slide_ids"], running_slide_ids=payload["running"] if row.status in ACTIVE else [],
+        skipped_existing_slide_ids=payload.get("skipped_existing_slide_ids", []),
+        skip_reason="已有图片，未勾选重绘" if payload.get("skipped_existing_slide_ids") else "",
         outcomes=payload["outcomes"], stop_requested=payload["stop_requested"], error=row.error or "",
     )
 
@@ -57,6 +60,8 @@ def submit(project_id: str, payload: ImageBatchRequest, db: Session) -> ImageBat
             if (
                 existing.project_id != project_id or existing.job_type != JOB_TYPE
                 or existing.get_payload().get("requested_slide_ids") != payload.slide_ids
+                or existing.get_payload().get("replace_existing", False) != payload.replace_existing
+                or existing.get_payload().get("expected_order_version") != payload.expected_order_version
             ):
                 raise HTTPException(409, "批量任务请求编号已被使用")
             return _status(existing)
@@ -68,13 +73,31 @@ def submit(project_id: str, payload: ImageBatchRequest, db: Session) -> ImageBat
         requested = payload.slide_ids if payload.slide_ids is not None else current_ids
         if len(set(requested)) != len(requested) or any(sid not in current_ids for sid in requested):
             raise HTTPException(422, "批量任务包含重复或不存在的页面")
+        if payload.replace_existing and (not payload.slide_ids or not payload.expected_order_version):
+            raise HTTPException(422, "重绘前请明确选中页面，并核对最新图片版本")
+        if payload.expected_order_version and payload.expected_order_version != images.step3_image_assignment_version(
+            project.run_dir, current_ids,
+        ):
+            raise HTTPException(409, "分镜或图片已变化，本次未提交。请刷新后重新核对范围")
+        # Individual page versions include the manual Mask and annotations.
+        # Check again before the model call AND before applying each result.
+        previews = {sid: preview_image_change(project.run_dir, sid) for sid in requested}
+        skipped = []
+        if not payload.replace_existing:
+            skipped = [sid for sid in requested if previews[sid]["has_image"]]
+            requested = [sid for sid in requested if not previews[sid]["has_image"]]
+            if not requested:
+                raise HTTPException(409, {
+                    "message": "所选页面已有图片，未发起生图。如需重绘，请先确认替换范围",
+                    "skipped_existing_slide_ids": skipped, "skip_reason": "已有图片，未勾选重绘",
+                })
         prompts = {item["slide_id"]: item for item in images.get_slide_prompts(project_id, db, include_input_versions=True)["prompts"]}
         if any(not prompts.get(sid, {}).get("prompt") or not prompts.get(sid, {}).get("input_version") for sid in requested):
             raise HTTPException(422, "部分页面缺少生图提示词")
 
         workers, anchor = images.step3_image_batch_plan(project, requested, workers=2)
         tasks = [
-            (sid, prompts[sid]["prompt"], prompts[sid]["input_version"])
+            (sid, prompts[sid]["prompt"], prompts[sid]["input_version"], previews[sid]["version"])
             for sid in requested
         ]
         if not contract_hash or sha256_file(contract_path) != contract_hash:
@@ -84,6 +107,8 @@ def submit(project_id: str, payload: ImageBatchRequest, db: Session) -> ImageBat
             id=job_id, project_id=project_id, job_type=JOB_TYPE,
             payload_json=json.dumps({
                 "requested_slide_ids": payload.slide_ids, "slide_ids": requested,
+                "replace_existing": payload.replace_existing, "expected_order_version": payload.expected_order_version,
+                "skipped_existing_slide_ids": skipped,
                 "outcomes": [], "running": [], "stop_requested": False,
             }),
         )
@@ -140,13 +165,14 @@ def recover_interrupted() -> None:
 
 
 def _generate(project_id, account_id, task, contract_path, contract_hash):
-    slide_id, prompt, input_version = task
+    slide_id, prompt, input_version, expected_version = task
     with account_scope(account_id), SessionLocal() as db:
         if not contract_hash or sha256_file(contract_path) != contract_hash:
             return ImageBatchOutcome(slide_id=slide_id, success=False, error="分镜已变化")
         try:
             result = images.generate_slide_image(
-                project_id, slide_id, prompt, False, db, expected_input_version=input_version,
+                project_id, slide_id, prompt, False, db,
+                expected_input_version=input_version, expected_version=expected_version,
             )
             if result.get("success"):
                 return ImageBatchOutcome(slide_id=slide_id, success=True)

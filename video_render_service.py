@@ -706,16 +706,17 @@ class VideoRenderService:
             if task["status"] == "rendering"
             else task.get("elapsed_sec", 0.0)
         )
+        # Resolve the exact publication from the same snapshot as the history.
+        # This avoids scanning and hashing every slide twice for a successful job.
+        videos = self.list_video_items(project, db)
         video = None
         artifact_id = task.get("result_artifact_id")
         output_filename = task.get("output_filename")
         if task["status"] == "success" and output_filename:
-            try:
-                candidate = self.artifacts.published_video(db, project, output_filename, artifact_id=artifact_id)
-                if candidate is not None:
-                    video = self.artifacts.video_item(project, candidate.path, candidate=candidate)
-            except (OSError, VideoRenderError):
-                pass
+            video = next((item for item in videos if (
+                item["filename"] == output_filename
+                and (not artifact_id or item.get("artifact_id") == artifact_id)
+            )), None)
         return {
             "success": True,
             "task_id": task["task_id"],
@@ -728,7 +729,7 @@ class VideoRenderService:
             "queue_ahead": task.get("queue_ahead"),
             "error": task.get("error"),
             "video": video,
-            "videos": self.list_video_items(project, db),
+            "videos": videos,
             "kind": task.get("kind") or "full",
             "preview_slide_id": task.get("preview_slide_id"),
             "result_artifact_id": artifact_id,

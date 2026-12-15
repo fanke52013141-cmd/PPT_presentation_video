@@ -32,7 +32,11 @@ def agent_get_latest_video(
     """Return the latest final video through the configured video service."""
     from video_render_service import get_video_render_service
 
-    path = get_video_render_service().final_video_download(db, project_id)
+    try:
+        path = get_video_render_service().final_video_download(db, project_id)
+    except VideoRenderError as exc:
+        from agent_api.domain_routes.common import agent_http_error
+        raise agent_http_error(exc.status_code, exc.detail) from exc
     return FileResponse(path, media_type="video/mp4")
 
 

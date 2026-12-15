@@ -54,6 +54,37 @@ function regionItem(id, overrides = {}) {
   };
 }
 
+// The same clock and click handler are exposed outside the collapsed editor
+// when an AI suggestion has no usable word timing.
+{
+  setupProject('manual-recovery', 's1');
+  const originalNode = sandbox.document.getElementById;
+  const editor = originalNode();
+  const audio = {readyState: 1, duration: 5, currentTime: 1.75, pause() {},
+    addEventListener() {}, removeEventListener() {}};
+  let useTime;
+  editor.querySelector = selector => selector === '#annotation-use-audio-time'
+    ? {addEventListener: (_, fn) => { useTime = fn; }} : null;
+  sandbox.document.getElementById = id => id === 'annotation-item-editor' ? editor
+    : id === 'annotation-range' ? {querySelector: () => audio} : originalNode();
+  WS.page.items = [regionItem('ai1', {anchor: {quote: '重点'},
+    timing: {trigger_mode: 'anchor_start', draw_duration_sec: .6, hold_mode: 'slide_end'}})];
+  WS.selectedAnnotationId = 'ai1';
+  run('renderAnnotationItemEditor()');
+  assert.match(editor.innerHTML.split('<details')[0], /以当前音频位置起笔/);
+  assert.equal(editor.innerHTML.match(/id="annotation-use-audio-time"/g).length, 1);
+  WS.page.clockStale = true;
+  useTime();
+  assert.equal(WS.pendingOps.length, 0);
+  WS.page.clockStale = false;
+  useTime();
+  assert.equal(WS.page.items[0].timing.manual_start_sec, 1.75);
+  assert.equal(WS.page.items[0].timing.time_reference, 'audio');
+  assert.doesNotMatch(editor.innerHTML.split('<details')[0], /以当前音频位置起笔/);
+  assert.equal(WS.pendingOps.length, 1);
+  sandbox.document.getElementById = originalNode;
+}
+
 // ------------------------------------------------------------ 撤销/重做
 
 // 撤销删除服务端条目:必须重新入队 add(此前数组与自身比较,永远 0 操作)

@@ -37,7 +37,7 @@ import storyboard_template_store as template_store
 from storyboard_template_store import storyboard_template_payload  # noqa: F401 - compatibility export
 from storyboard_planning import _step2_script_plan_fingerprint, stamp_step2_contract_topic
 from visual_contract_service import contract_canonical_sha256, reject_blank_slide_ids
-from project_config_runtime import get_config_value
+from project_config_runtime import get_config_value, text_model_configuration_error
 from storyboard_project_config import read_step2_prompts_for_project, resolve_step2_llm
 from project_storage import slide_file as storage_slide_file
 from repository_paths import (
@@ -387,8 +387,9 @@ def configured_step2_llm() -> tuple[str, Optional[str], str, float, int]:
     llm_temp = float(get_setting("llm_temperature", "0.7"))
     planning_temp = min(llm_temp, 0.2)
     planning_max_tokens = parse_int_setting(get_setting("llm_max_tokens", "50000"), 50000, 1024, 64000)
-    if not llm_api_key:
-        raise HTTPException(status_code=400, detail="未配置大模型 API 密钥，请在系统设置中配置后再试。")
+    configuration_error = text_model_configuration_error(llm_api_key, llm_model)
+    if configuration_error:
+        raise HTTPException(status_code=400, detail=configuration_error)
     return llm_api_key, llm_base_url, llm_model, planning_temp, planning_max_tokens
 
 

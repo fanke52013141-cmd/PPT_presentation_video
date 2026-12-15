@@ -50,6 +50,25 @@ def _preview_manager(monkeypatch):
     return manager
 
 
+def test_download_missing_browser_has_actionable_error(client, project, monkeypatch):
+    from annotation_preview_export import PreviewRuntimeUnavailable
+
+    def missing_browser(*args):
+        raise PreviewRuntimeUnavailable("请设置渲染浏览器")
+
+    base, timeline_path = _prepare_confirmed_project(client, project)
+    url = base + "/slides/slide_001/export-preview"
+    revision = json.loads((timeline_path.parent / "annotations.json").read_text())["revision"]
+    manager = _preview_manager(monkeypatch)
+    failed = []
+    manager._deps.job_store.mark_failed = lambda job, message: failed.append((job, message))
+    monkeypatch.setattr("annotation_preview_export.export_preview", missing_browser)
+    response = client.post(url, json={"expected_revision": revision})
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"] == "请设置渲染浏览器"
+    assert failed == [("test-preview", "请设置渲染浏览器")]
+
+
 def test_defaults_and_download_use_confirmed_ink_without_losing_drafts(client, project, monkeypatch):
     base, timeline_path = _prepare_confirmed_project(client, project)
     page_url = base + "/slides/slide_001"

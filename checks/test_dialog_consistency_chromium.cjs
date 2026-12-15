@@ -282,9 +282,16 @@ async function verify(browser, width, height) {
     await sample('modal-creation-config-style','#btn-creation-config-create-style');
     await click('.creation-config-package-card [aria-label="编辑"]');
     await page.locator('.home-package-edit-by-name[aria-pressed="true"]').waitFor();
+    const expectedPayload = structuredClone({...otherSettings, prompts:promptData});
+    await page.locator('#creation-config-package-name').fill('仅改名称');
+    const [renamed] = await Promise.all([
+      page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith('/creation-configs/fixture-pack')),
+      click('#btn-create-creation-config'),
+    ]);
+    assert.deepEqual(renamed.postDataJSON().payload, expectedPayload, 'Renaming must not merge distinct text models or reset overrides.');
+    await page.locator('#btn-create-creation-config:enabled').waitFor();
     await click('#creation-config-tab-prompts');
     assert(!await page.locator('#creation-config-legacy-prompts').isVisible());
-    const expectedPayload = structuredClone({...otherSettings, prompts:promptData});
     for (const key of ['image_generation', ...keyNames.filter(k => k !== 'image_generation')]) {
       const field = page.locator('#creation-config-prompt-'+key+'-system-content');
       const toggle = field.locator('xpath=ancestor::section[1]').locator('.home-prompt-expand');
@@ -407,6 +414,7 @@ async function verify(browser, width, height) {
     await sample('annotation-sync-preview','#annotation-btn-preview',{ready:'#annotation-video-empty'});
     assert.deepEqual(writes, [
       ['POST','/api/model-connections/local-test/test'],
+      ['PUT','/api/creation-configs/fixture-pack'],
       ['PUT','/api/creation-configs/fixture-pack'],
       ['POST','/api/projects/fixture/annotations/jobs'],
     ], 'Only explicit model-test, package-save and preview actions may write.');

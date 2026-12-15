@@ -660,7 +660,8 @@ window.AnnotationTimeline = (() => {
       : '画完点“完成绘制”，或取消重画。');
     else if (item?.timing?.calibration_stale) hint('配音已更换，请重新试听，再拖动区间确认起笔。', true);
     else if (item && disabled) hint('已忽略，可点“恢复此笔”重新启用。');
-    else if (item && !r) hint('这笔尚无可靠时间，请先定位讲稿或手动设置起笔时间。');
+    else if (item && !r) hint(item.__deferredAdd ? '请先在讲稿中选择关联短语。'
+      : '拖动播放头试听，再点「以当前音频位置起笔」。');
     else if (item && !r.editable) hint(item.timing?.trigger_mode === 'anchor_start'
       ? (session.cues.some(cue => cue.words?.length) ? '拖动整笔只改时间。点字幕中的词，可以更换触发词。' : '拖动整笔只改时间，不改变讲稿关联。')
       : '拖动整笔可调整时间，不改变绘制时长。');

@@ -18,8 +18,11 @@ router = APIRouter()
 def init_step6_narration(
     project_id: str,
     db: Session = Depends(get_db),
+    payload: Optional[Dict[str, Any]] = None,
 ) -> dict[str, Any]:
-    return service.init_step6_narration(project_id, db)
+    return service.init_step6_narration(
+        project_id, db, only_if_empty=(payload or {}).get("only_if_empty") is True
+    )
 
 
 @router.get("/api/projects/{project_id}/steps/6/result")

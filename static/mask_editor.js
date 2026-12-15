@@ -1046,6 +1046,28 @@ async function runStep5SemanticBlocks() {
 
 let step5ConfirmOperation = null;
 
+function step5ReviewDecision(scope) {
+  const pages = scope.slides;
+  const report = scope.ai_mask_annotation || {};
+  const issues = report.review_issues || [];
+  const fallback = report.fallback_slide_ids || report.quota_wait_timeout_slide_ids || [];
+  const empty = pages.flatMap((slide, index) => (slide.groups || []).some(group =>
+    !group.is_static && !group.is_static_header && !group.ai_static_header && hasPaintStroke(group)
+  ) ? [] : [index]);
+  const numbers = empty.slice(0, 5).map(i => i + 1).join('、');
+  const warnings = [
+    empty.length ? `第 ${numbers}${empty.length > 5 ? ' 等' : ''} 页没有有效标注，将整页显示，不会逐步揭示。` : '',
+    fallback.length ? `${fallback.length} 页由本地规则初标，未获视觉模型确认。` : '',
+    issues.length ? `上次 AI 标注提示 ${issues.length} 个问题，请确认已复核。` :
+      (['failed', 'needs_review'].includes(report.quality_status) ? '上次 AI 标注未完全通过，请确认已复核。' : ''),
+  ].filter(Boolean);
+  return {
+    warnings,
+    wholePage: empty.length > 0,
+    first: empty.length ? pages[empty[0]] : (issues[0] || (fallback.length ? {slide_id: fallback[0]} : null)),
+  };
+}
+
 async function saveStep5Masks() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
@@ -1061,16 +1083,30 @@ async function saveStep5Masks() {
   updateStep5SemanticButton();
   let failureMessage = '';
   try {
+    saveStep5CurrentState();
+    const decision = step5ReviewDecision(scope);
+    const recheck = decision.warnings.length > 0;
     if (state.currentProject?.audio_confirmed === true) {
+      decision.warnings.push('已确认音频和已有成片会保留。如果画面有变化，需要重新输出视频。');
+    }
+    if (decision.warnings.length) {
       const choice = await new Promise(resolve => {
         showCustomConfirm(
-          '重新确认 Mask 并构建画面？',
-          '已确认音频和已有成片会保留。如果画面有变化，需要重新输出视频。',
+          recheck ? '确认按当前标注继续？' : '重新确认 Mask 并构建画面？',
+          decision.warnings.join(' '),
           () => resolve(true),
           () => resolve(false),
+          recheck ? {
+            confirm: decision.wholePage ? '未标页整页显示并继续' : '已复核，继续',
+            cancel: decision.wholePage ? '返回补标' : '返回复核',
+          } : {},
         );
       });
-      if (!choice || !ownsWorkspace()) return false;
+      if (!ownsWorkspace()) return false;
+      if (!choice) {
+        if (decision.first) window.focusAiMaskIssue?.(decision.first);
+        return false;
+      }
     }
     if (!(await flushStep5PendingEdits()) || !ownsWorkspace()) {
       failureMessage = '草稿尚未保存，当前修改已保留。';

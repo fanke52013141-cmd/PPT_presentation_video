@@ -698,9 +698,15 @@ function renderAnnotationItemEditor() {
   if (editor.dataset) editor.dataset.owner = item.annotation_id;
   const opacityPercent = AnnotationsCore.opacityToPercent(style.opacity);
   const isDisabled = item.status?.content === 'disabled';
+  // Only one action owns the page's existing audio clock. Surface it beside
+  // the review when there is no trustworthy word or manual calibration.
+  const manualRecovery = !isDisabled && !item.__deferredAdd && !ANNOTATIONS_ED.repair
+    && (timing.calibration_stale || (timing.trigger_mode === 'anchor_start' && !audioCue));
+  const useCurrentTime = '<button type="button" id="annotation-use-audio-time" class="secondary compact-action-btn">以当前音频位置起笔</button>';
   editor.style.display = 'block';
   editor.innerHTML = `
     ${ANNOTATIONS_ED.repair ? '<button type="button" id="annotation-cancel-repair" class="secondary compact-action-btn">取消重画</button>' : ''}
+    ${manualRecovery ? `<div class="annotation-actions">${useCurrentTime}</div>` : ''}
     <details${wasOpen ? ' open' : ''}><summary>更多设置</summary>
     <div class="annotation-actions">
       <button type="button" id="annotation-repair-region" class="secondary compact-action-btn"${isDisabled ? ' disabled' : ''}>重新框选范围</button>
@@ -723,7 +729,7 @@ function renderAnnotationItemEditor() {
       <small>所选短语：${escHtml(item.anchor?.quote || '未关联讲稿')}。请定位第一个字开始发音的位置。</small>
       <small id="annotation-audio-cue" aria-live="polite">${audioCue ? `自动参考 ${audioCue.start.toFixed(3)} 秒（请试听核对）` : '没有可靠的自动参考，可手动试听定位。'}</small>
       <button type="button" id="annotation-listen-phrase" class="secondary compact-action-btn"${audioCue ? '' : ' disabled'}>试听所选短语</button>
-      <button type="button" id="annotation-use-audio-time" class="secondary compact-action-btn">以当前音频位置起笔</button>
+      ${manualRecovery ? '' : useCurrentTime}
       <div class="annotation-actions">
         <button type="button" data-annotation-audio-frame="-1" class="secondary compact-action-btn">前一帧</button>
         <button type="button" data-annotation-audio-frame="1" class="secondary compact-action-btn">后一帧</button>
@@ -927,12 +933,19 @@ function bindAnnotationEditorEvents(annotationId) {
   editor.querySelector('#annotation-use-audio-time')?.addEventListener('click', () => {
     const audio = calibration;
     const item = annotationSelectedItem();
-    if (!audio || !item || !Number.isFinite(audio.duration) || audio.readyState < 1) {
+    if (item?.annotation_id !== annotationId || item.status?.content === 'disabled'
+        || ANNOTATIONS_WS.switchingPage || ANNOTATIONS_ED.repair || ANNOTATIONS_WS.applying) return;
+    if (ANNOTATIONS_WS.page.clockStale) {
+      showToast('旁白已更新，请重新打开本页再调整时间。');
+      return;
+    }
+    if (!audio || !Number.isFinite(audio.duration) || audio.readyState < 1 || window.AnnotationTimeline?.ready?.() === false) {
       showToast('请先加载并试听本页音频。');
       return;
     }
     audio.pause(); stopLoop();
     if (audio.currentTime >= audio.duration) {showToast('请定位到音频结束之前的发音起点。'); return;}
+    flushAnnotationEditorEdits();
     if (!setAnnotationVideoStart(annotationId, audio.currentTime)) return;
     showToast(`已设置音频 ${audio.currentTime.toFixed(3)} 秒起笔，请预览确认。`);
   });

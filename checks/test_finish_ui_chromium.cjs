@@ -63,6 +63,12 @@ async function handle(route) {
     if (range) headers['content-range'] = `bytes ${start}-${wave.length - 1}/${wave.length}`;
     return route.fulfill({status: range ? 206 : 200, body: wave.subarray(start), contentType: 'audio/wav', headers});
   }
+  if (endpoint === '/annotations' && cfg.annotationError) return fail(503, '服务繁忙');
+  if (endpoint === '/annotations' && cfg.annotationBlocked) return json({
+    settings: {revision: 1, enabled: true}, slides, readiness: {can_render: false, blocking: [
+      {slide_id: 's12', annotation_id: 'a1', reason: 'unconfirmed'}, {slide_id: 's12', reason: 'unconfirmed'},
+    ]},
+  });
   if (endpoint === '/annotations') return json({
     settings: {revision: 1, enabled: true}, slides,
     readiness: {can_render: true, skipped_ai_drafts: 1, skipped_by_slide: {s1: 1}},
@@ -111,6 +117,13 @@ async function handle(route) {
   }))});
   if (endpoint === '/jobs') return json({jobs: cfg.queued ? [{id: 'j1', status: 'queued'}] : []});
   if (endpoint === '/jobs/j1') return json({job: {status: 'queued', stage: 'export'}});
+  if (endpoint === '/steps/8/render' && cfg.retry) {
+    cfg.attempt = (cfg.attempt || 0) + 1;
+    return json({success: true, task_id: 'job-' + cfg.attempt, status: 'rendering'});
+  }
+  if (endpoint === '/steps/8/render-status' && cfg.retry && cfg.attempt) {
+    return json({success: true, status: cfg.attempt === 1 ? 'cancelled' : 'queued', videos: []});
+  }
   if (endpoint === '/steps/8/render-status' && cfg.statusError) return fail(503, '暂不可用');
   if (endpoint === '/steps/8/render-status') return json({success: true, task_id: 'render',
     status: cfg.queued ? 'queued' : 'idle', videos: []});
@@ -274,18 +287,61 @@ async function run() {
     assert.equal(await page.locator('#step8-pptx-list a[download]').count(), 1);
     await at('#step8-video-list a[download]').waitFor();
     assert.equal(await page.locator('#step8-video-list a[download]').count(), 1);
+    await enter(8, {annotationError: true});
+    await at('#step8-annotation-repair').waitFor();
+    assert(await at('#step8-btn-render').isDisabled());
+    current.annotationError = false;
+    await at('#step8-annotation-repair').click();
+    await at('#step8-btn-render:enabled').waitFor();
+    assert.match(await at('#step8-annotation-note').innerText(), /跳过 1 条 AI 草稿/);
+    // Another editor changes a page while this output tab stays open.
+    current.annotationBlocked = true;
+    const beforeRender = writes.length;
+    await at('#step8-btn-render').click();
+    await at('#step8-annotation-repair').waitFor();
+    assert(!writes.slice(beforeRender).some(([, endpoint]) => endpoint === '/steps/8/render'));
+    await enter(8, {annotationBlocked: true});
+    await at('#step8-annotation-repair').waitFor();
+    assert.match(await at('#step8-render-gate').innerText(), /第 12 页批注尚未确认/);
+    assert(await at('#step8-btn-render').isDisabled());
+    assert(await at('#step8-btn-pptx').isEnabled());
+    assert(await at('#step8-btn-download-srt').isEnabled());
+    await at('#step8-annotation-repair').click();
+    await at('[data-slide-id="s12"].annotation-page-tab[aria-current=page]').waitFor();
+    await at('.annotation-review-row[data-annotation-id="a1"][aria-pressed=true]').waitFor();
+    assert.match(await at('#annotation-confirm-hint').innerText(), /再生成 MP4/);
     await enter(8, {statusError: true});
     await at('#step8-video-list a[download]').waitFor();
     assert(await at('#step8-btn-render').isDisabled());
     assert.match(await at('#step8-render-gate').innerText(), /状态/);
     assert(await at('#step8-btn-pptx').isEnabled());
     assert(await at('#step8-btn-download-srt').isEnabled());
+    await enter(8, {retry: true});
+    await at('#step8-btn-render:enabled').click();
+    await at('#step8-render-feedback').waitFor();
+    assert.match(await at('#step8-render-feedback').innerText(), /已按请求停止/);
+    assert(await at('#step8-btn-render').isEnabled());
+    await at('#step8-btn-render').click();
+    await at('#step8-loading[data-task-state=queued]').waitFor();
+    assert.equal(current.attempt, 2);
+    assert.equal(await at('#step8-render-feedback').textContent(), '');
+    assert(!await at('#step8-render-feedback').isVisible());
+    assert.equal(await page.getByText(/已按请求停止/).count(), 0);
+    assert(await at('#step8-btn-render').isDisabled());
     await enter(8, {queued: true});
     await at('#step8-loading[data-task-state=queued]').waitFor();
     await at('#step8-pptx-loading[data-task-state=queued]').waitFor();
     for (const name of ['loading-text', 'pptx-loading-text']) {
       assert.match(await at('#step8-' + name).innerText(), /排队中/);
     }
+    // Reopen before the previous poll's next tick; the backend is now idle.
+    // A timer from the previous visit cannot keep either output action locked.
+    current.queued = false;
+    await page.evaluate(() => window.navigateToStep(8));
+    assert(await at('#step8-btn-render').isEnabled(), 'completed task left the render button locked on re-entry');
+    assert(!await at('#step8-loading').isVisible(), 'stale video spinner on re-entry');
+    assert(await at('#step8-btn-pptx').isEnabled());
+    assert(!await at('#step8-pptx-loading').isVisible(), 'stale PPTX spinner on re-entry');
     await enter(8, {pptError: true});
     await at('#step8-pptx-feedback').waitFor();
     assert.match(await at('#step8-pptx-feedback').innerText(), /失败/);

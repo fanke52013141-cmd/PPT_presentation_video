@@ -783,6 +783,14 @@ def _annotate_project(
         "review_issue_count": len(review_issues),
         "review_issues": review_issues,
         "layout_status_counts": layout_status_counts,
+        "fallback_slide_ids": [
+            row["slide_id"] for row in slides_out
+            if row.get("vision_status") != "skipped_background_leakage" and (
+                row.get("vision_status") in ("deterministic_fallback", "quota_wait_timeout_fallback")
+                or row["semantic_quality"].get("model_participated") is False
+                or str(row.get("matching_method") or "").startswith("deterministic_prior")
+            )
+        ],
         "quota_wait_timeout_slide_ids": list(quota_timeout_slide_ids),
         "whole_page_slide_ids": list(whole_page_slide_ids),
         "protected_background_slide_ids": list(protected_background_slide_ids),

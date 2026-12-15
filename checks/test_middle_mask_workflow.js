@@ -219,6 +219,41 @@ async function testMaskConfirmationGuard() {
   assert.equal(ctx.state.canvasState.confirmingMasks, false);
 }
 
+async function testMaskWarningAndEmptyHandoff() {
+  const ctx = makeContext();
+  ctx.fixture = {
+    slides: [{slide_id: 's1', groups: [makeGroup('g1')]}, {slide_id: 's2', groups: []}],
+    ai_mask_annotation: {
+      quality_status: 'needs_review', fallback_slide_ids: ['s1'],
+      review_issues: [{slide_id: 's1', severity: 'warning', message: '复核'}],
+    },
+  };
+  run(ctx, 'manifestData = fixture; manifestProjectId = "p1"; manifestVersion = "v1";');
+  ctx.state.canvasState.boxes = ctx.getSlideMaskBoxes(ctx.fixture.slides[0]);
+  const dialogs = [], writes = [], focused = [];
+  ctx.showCustomConfirm = (...params) => dialogs.push(params);
+  ctx.focusAiMaskIssue = issue => focused.push(issue.slide_id);
+  ctx.API = { async put(url) { writes.push(url); return {success: true, manifest_sha256: 'v2'}; } };
+  ctx.refreshCurrentProjectStatus = async () => {};
+  ctx.renderStep5Workspace = () => {};
+  const first = ctx.saveStep5Masks();
+  assert.match(dialogs[0][1], /第 2 页没有有效标注/);
+  assert.match(dialogs[0][1], /本地规则初标/);
+  assert.match(dialogs[0][1], /1 个问题/);
+  assert.equal(dialogs[0][4].cancel, '返回补标');
+  dialogs[0][3]();
+  assert.equal(await first, false);
+  assert.deepEqual(focused, ['s2']);
+  assert.equal(writes.length, 0);
+  ctx.fixture.slides[1].groups.push(makeGroup('g2'));
+  const second = ctx.saveStep5Masks();
+  assert.doesNotMatch(dialogs[1][1], /没有有效标注/);
+  assert.equal(dialogs[1][4].confirm, '已复核，继续');
+  dialogs[1][2]();
+  assert.equal(await second, true);
+  assert.equal(writes.length, 1);
+}
+
 async function testClearAndSemanticControls() {
   const ctx = makeContext();
   const clear = {}, semantic = { classList: { toggle() {} } }, confirm = { classList: { toggle() {} } };
@@ -277,6 +312,7 @@ async function testClearAndSemanticControls() {
   await testRetryFailedDraftBeforeNavigation();
   await testMaskConfirmationGuard();
   await testDraftOwnershipAcrossProjects();
+  await testMaskWarningAndEmptyHandoff();
   await testClearAndSemanticControls();
-  console.log('Middle Mask checks passed: 6');
+  console.log('Middle Mask checks passed: 7');
 })().catch(error => { console.error(error); process.exitCode = 1; });

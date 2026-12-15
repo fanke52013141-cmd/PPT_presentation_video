@@ -44,6 +44,7 @@ from artifact_registry import record_artifact
 from pipeline_lifecycle import project_artifact_lock, write_json_atomic
 from tts_artifacts import (
     artifact_paths as tts_artifact_paths,
+    artifact_status as tts_artifact_status,
     build_confirmation_payload as build_audio_confirmation_payload,
     confirmation_status as audio_confirmation_status,
     set_confirmation_runtime_resolver,
@@ -1308,15 +1309,14 @@ def confirm_tts_exclusive(
         return confirm_tts_audio(project_id, db=db, payload=payload)
 
 
-def get_tts_audio_status(project_id: str, db: Session):
-    project = project_or_404(db, project_id)
-    slide_ids = read_current_slide_ids_or_404(project)
-    slides = [slide_tts_artifact_status(project, slide_id) for slide_id in slide_ids]
-    live_tts_config = current_tts_cache_key(project)
+def inspect_tts_audio_tracks(project: Project, slide_ids: list[str]) -> tuple[list[dict], list[str], bool]:
+    """One read-only narration + voice check for status, presenter and MP3 export."""
+    slides = [tts_artifact_status(project.run_dir, sid) for sid in slide_ids]
+    live_tts_config = current_tts_cache_key(project) if any(row["complete"] for row in slides) else None
     if live_tts_config:
         for item in slides:
             if item.get("complete") and not _tts_artifact_matches_runtime(
-                slide_tts_artifact_paths(project, item["slide_id"]),
+                tts_artifact_paths(project.run_dir, item["slide_id"]),
                 live_tts_config,
             ):
                 item["complete"] = False
@@ -1324,10 +1324,17 @@ def get_tts_audio_status(project_id: str, db: Session):
                 item["voice_config_stale"] = True
                 item["missing_artifacts"] = list(item.get("missing_artifacts") or [])
                 item["missing_artifacts"].append("voice_config")
+    with _ACTIVE_TTS_LOCK:
+        active_slide_ids = sorted(sid for pid, sid in _ACTIVE_TTS_SLIDES if pid == str(project.id))
+    return slides, active_slide_ids, bool(live_tts_config)
+
+
+def get_tts_audio_status(project_id: str, db: Session):
+    project = project_or_404(db, project_id)
+    slide_ids = read_current_slide_ids_or_404(project)
+    slides, active_slide_ids, _ = inspect_tts_audio_tracks(project, slide_ids)
     missing = [item["slide_id"] for item in slides if not item["complete"]]
     confirmation = audio_confirmation_status(project.run_dir, slide_ids)
-    with _ACTIVE_TTS_LOCK:
-        active_slide_ids = sorted(sid for pid, sid in _ACTIVE_TTS_SLIDES if pid == str(project_id))
     return {
         "success": True,
         "slides": slides,

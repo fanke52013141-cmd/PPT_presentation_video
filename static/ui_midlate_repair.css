@@ -229,6 +229,19 @@ html body.workspace-open #workspace-main #step-panel-9 .dh-source-card #dh-uploa
 html body.workspace-open #workspace-main #step-panel-9 .dh-source-card #dh-upload-start:focus {
   border-color: var(--sb-primary) !important;
 }
+html body.workspace-open #workspace-main #step-panel-9 .dh-source-card #dh-upload-start[aria-invalid="true"] {
+  border-color: var(--sb-error, #b42318) !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 :is(#dh-upload-timing, #dh-lock-status, #dh-btn-apply-layout)[hidden] {
+  display: none !important;
+}
+html body.workspace-open #workspace-main #step-panel-9 #dh-upload-timing:not([hidden]) {
+  display: block;
+  margin-top: 8px;
+  font: 500 13px/19px var(--sb-font-body);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 html body.workspace-open #workspace-main #step-panel-9 #dh-preview-boundary-status:not([hidden]) {
   margin: 8px 0 0;
   font: 500 13px/19px var(--sb-font-body);

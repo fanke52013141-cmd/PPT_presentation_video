@@ -134,6 +134,8 @@ def cmd_project_update(args: argparse.Namespace) -> None:
     try:
         result = client.update_project(
             args.project,
+            config_package_id=args.config_package_id,
+            expected_config_hash=args.expected_config_hash,
             name=args.name,
             description=args.description,
             ai_mode=args.ai_mode,
@@ -694,6 +696,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_update = proj_sub.add_parser("update", help="Update project")
     p_update.add_argument("--project", required=True)
     p_update.add_argument("--name", default=None)
+    p_update.add_argument("--config-package-id", help="Apply this saved package separately, without generating")
+    p_update.add_argument("--expected-config-hash", help="Source package content_hash; also supply --expected-revision")
     p_update.add_argument("--description", default=None)
     p_update.add_argument("--ai-mode", default=None)
     p_update.add_argument("--expected-revision", type=int, default=None, help="Optimistic lock: expected project revision")

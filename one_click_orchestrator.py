@@ -51,7 +51,7 @@ from video_render_service import RENDER_STAGE_PROGRESS
 from one_click_annotation_stage import _run_auto_annotation_stage
 from project_config_runtime import get_config_value
 from project_execution_guard import project_execution_guard
-from project_storage import UnsafeProjectPath, safe_child, safe_identifier, video_file
+from project_storage import safe_child, safe_identifier
 from artifact_fingerprint import sha256_file, sha256_json
 from sqlalchemy import inspect as inspect_orm
 from sqlalchemy.exc import InvalidRequestError
@@ -836,7 +836,7 @@ def _exact_rendered_video(payload: Any, task_id: str) -> dict[str, Any] | None:
     if payload.get("status") != "success" or not isinstance(video, dict) or not str(video.get("url") or "").strip():
         return None
     if (video.get("preview_slide_id") or video.get("kind") not in {None, "full"}
-            or video.get("is_speed_variant") or video.get("artifact_state") in {"invalid", "stale"}):
+            or video.get("is_speed_variant") or video.get("artifact_state") not in {None, "current"}):
         return None
     if (payload.get("result_artifact_id") and video.get("artifact_id")
             and video["artifact_id"] != payload["result_artifact_id"]):
@@ -2537,40 +2537,103 @@ def _reconcile_render_status(project: Any, project_id: str, status: dict[str, An
     return status
 
 
-def _check_current_video_link(project: Any, status: dict[str, Any], video: dict[str, Any]) -> None:
-    """Hide a missing local download in this view without rewriting successful history."""
-    filename = video.get("filename")
-    if (not status.get("render_task_id") or not video.get("artifact_id") or not filename
-            or video.get("url") != f"/api/projects/{project.id}/videos/{filename}"):
+def _delivery_view(project_id: str, status: dict[str, Any]) -> None:
+    """Project current delivery onto a read-only run view, not its persisted history.
+
+    A separate Step 8 export may resolve the user's need without completing the
+    original operation. Never substitute that artifact into the run, or bypass
+    a pending manual pause / Agent review.
+    """
+    completed = status.get("status") == "completed"
+    failed_render = (
+        status.get("status") in {"paused", "failed"} and status.get("current_stage") == "render"
+        and _stage(status, "render").get("status") == "failed"
+        and not status.get("pending_video") and not status.get("paused_render_stamp")
+    )
+    if not (completed or failed_render):
         return
+    saved = status["video"] if isinstance(status.get("video"), dict) else {}
+    task_id = str(status.get("render_task_id") or "")
+    payload = {}
     try:
-        video_file(project.run_dir, filename).stat()
-    except FileNotFoundError:
-        message = "本次成片文件已移走或删除，请恢复原文件或重新生成"
-        status.update({"status": "paused", "current_stage": "render", "video": None, "message": message})
-        _stage(status, "render").update({"status": "failed", "blocking_errors": [message], "message": message})
-    except (OSError, UnsafeProjectPath):
-        # A temporary I/O error is not proof of deletion.
+        dependencies = get_one_click_dependencies()
+        db = dependencies.session_factory()
+        try:
+            if failed_render:
+                # Do not poll or resume a failed task. Its history is immutable.
+                from video_render_service import get_video_render_service
+                payload = get_video_render_service().list_videos(db, project_id)
+            else:
+                services = dependencies.pipeline_service_factory(db, project_id)
+                payload = services.render_video_status(task_id or None)
+        finally:
+            db.close()
+    except Exception:
+        logger.warning("Could not verify current delivery for %s", project_id, exc_info=True)
+    if not isinstance(payload, dict):
+        payload = {}
+    exact = _exact_rendered_video(payload, task_id)
+    if (completed and exact and exact.get("url") == saved.get("url")
+            and exact.get("artifact_id") == saved.get("artifact_id")
+            and (not exact.get("filename") or exact.get("artifact_state") == "current")):
+        status.update(video=exact, current_video=exact, delivery_state="current")
         return
+
+    # Only the publisher's current full outputs are eligible. A stale exact
+    # task, preview or speed variant cannot stand in for a current master.
+    other = next((item for item in payload.get("videos") or [] if (
+        isinstance(item, dict) and item.get("kind") == "full" and item.get("artifact_state") == "current"
+        and not item.get("preview_slide_id") and not item.get("is_speed_variant")
+        and item.get("url") and item.get("artifact_id") and item["artifact_id"] != saved.get("artifact_id")
+    )), None)
+    if other:
+        status.update(delivery_state="other_current", current_video=other, video=None)
+        status["message"] = "当前项目另有匹配成片，以下为上次一键生成记录。"
+        return
+    if not completed:
+        return
+
+    # Fail closed in this response only. Restoring the exact inputs or file
+    # makes the completed task deliverable again without a write or a rerun.
+    outcome = "unverified"
+    message = "暂时无法核实上次成片，请刷新状态或在作品输出中检查。"
+    if task_id and _matches_render_task(payload, task_id) and payload.get("status") == "success":
+        if not payload.get("video"):
+            outcome = "missing"
+            message = "本次成片文件已移走或删除，请恢复原文件或重新生成"
+        elif payload["video"].get("artifact_state") == "stale":
+            outcome = "stale"
+            message = "项目输入已变化，请重新生成；旧版仍可在作品输出中下载。"
+    status.update(status="paused", current_stage="render", video=None, current_video=None,
+                  delivery_state=outcome, message=message)
+    _stage(status, "render").update(status="failed", blocking_errors=[message], message=message)
 
 
 def get_one_click_status(project: Any) -> dict[str, Any]:
     project_id = str(project.id)
+    reconciled = False
     with project_execution_guard(project_id), _RUNNING_LOCK:
         status = _status_for_project(project, project_id)
-        if _registered_worker(project_id) is not None:
-            return {"success": True, "status": status}
-        if _needs_render_tracking(status):
-            status = _reconcile_render_status(project, project_id, status)
-        elif status.get("status") == "running":
-            status = _mark_recovery_paused(project, status, "本次后台任务已中断，可以智能继续", interrupted=True)
-        elif status.get("status") == "completed":
-            video = status.get("video")
-            if not isinstance(video, dict) or not video.get("url"):
+        if _registered_worker(project_id) is None:
+            if _needs_render_tracking(status):
+                reconciled = True
                 status = _reconcile_render_status(project, project_id, status)
-            else:
-                _check_current_video_link(project, status, video)
-        return {"success": True, "status": status}
+            elif status.get("status") == "running":
+                status = _mark_recovery_paused(project, status, "本次后台任务已中断，可以智能继续", interrupted=True)
+            elif status.get("status") == "completed":
+                video = status.get("video")
+                if not isinstance(video, dict) or not video.get("url"):
+                    reconciled = True
+                    status = _reconcile_render_status(project, project_id, status)
+    # Preserve the historical outcome before projecting current deliverability.
+    status["run_status"] = status.get("status", "idle")
+    # Reconciliation just validated this exact task. Don't poll it twice.
+    if reconciled and status.get("status") == "completed" and status.get("video"):
+        status.update(delivery_state="current", current_video=status["video"])
+    else:
+        # Fingerprints may involve many files. Don't hold the global worker lock.
+        _delivery_view(project_id, status)
+    return {"success": True, "status": status}
 
 
 def get_one_click_run(project: Any, run_id: str) -> dict[str, Any] | None:
@@ -2659,6 +2722,8 @@ def batch_one_click_status(
                 "status": status.get("status", ""),
                 "current_stage": status.get("current_stage", ""),
                 "manual_pause_module": status.get("manual_pause_module", ""),
+                "run_status": status["run_status"],
+                "delivery_state": status.get("delivery_state", ""),
                 "progress": _overall_progress(status),
                 "completed_at": status.get("completed_at", ""),
             }

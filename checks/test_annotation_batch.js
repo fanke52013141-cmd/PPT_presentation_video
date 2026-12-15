@@ -132,6 +132,38 @@ async function partialFailure() {
   for (const page of f.pages.values()) assert.equal(page.items.length, 2);
 }
 
+async function manualApplyResolvesOnlyTheConfirmedFailure() {
+  const f = fixture(2);
+  f.inject = op => op === 'align' ? {status: 'failed', error: 'alignment_worker_unavailable'} : undefined;
+  await f.start();
+  await f.finish();
+  assert.match(f.status.textContent, /第 1 页.*手动起笔/);
+  assert.doesNotMatch(f.status.textContent, /alignment_worker_unavailable/);
+  const {ws} = f;
+  const apply = {projectId: 'p', slideId: 's1', batch: ws.batch};
+  const result = {timeline_built: true, confirmed: 1, revision: ws.page.revision};
+  ws.summary.settings = {enabled: true};
+  ws.summary.readiness = {blocking: [{slide_id: 's1', reason: 'unconfirmed'}]};
+  const resolve = f.box.resolveAppliedAnnotationBatchPage;
+  resolve(apply, result);
+  assert.match(f.status.textContent, /0\/2/, 'do not override remaining server blocks');
+  ws.summary.readiness.blocking = [{slide_id: 's2', reason: 'unconfirmed'}];
+  resolve(apply, {...result, timeline_built: false});
+  resolve(apply, {...result, revision: result.revision - 1});
+  resolve({...apply, batch: {...ws.batch}}, result);
+  assert.match(f.status.textContent, /0\/2/, 'only the current batch and a new timeline may clear failures');
+  resolve(apply, result);
+  assert.match(f.status.textContent, /1\/2.*人工应用 1 页.*第 2 页/);
+  assert.equal(f.retry.hidden, false);
+  f.inject = null;
+  await f.retry.onclick();
+  await f.finish();
+  assert.deepEqual(f.posts.slice(3), [['align', ['s2']]], 'manual correction must not be retried');
+  assert.equal(f.retry.hidden, true);
+  assert.equal(f.status.dataset.taskState, 'done');
+  assert.match(f.status.textContent, /2\/2.*人工应用 1 页/);
+}
+
 async function pendingReviewIsNotSuccessOrAutomaticallyReplanned() {
   const f = fixture();
   f.inject = (op, id) => ({
@@ -278,7 +310,7 @@ async function boundedRequests() {
 }
 
 (async () => {
-  for (const test of [navigate, partialFailure, pendingReviewIsNotSuccessOrAutomaticallyReplanned, onlyFailedPagesRetryAfterNoopReviewAndBlocked, rejectedPlanBadgeAppearsAndClearsAtSameRevision, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
+  for (const test of [navigate, partialFailure, manualApplyResolvesOnlyTheConfirmedFailure, pendingReviewIsNotSuccessOrAutomaticallyReplanned, onlyFailedPagesRetryAfterNoopReviewAndBlocked, rejectedPlanBadgeAppearsAndClearsAtSameRevision, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
     try { await test(); console.log(test.name, 'passed'); }
     catch (error) { console.error(test.name, error); process.exitCode = 1; }
   }

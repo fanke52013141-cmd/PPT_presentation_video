@@ -7,6 +7,7 @@ Depends 默认值（invoke 直接调用时 FastAPI 不会解析依赖默认值�
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse, Response
@@ -216,7 +217,17 @@ def agent_subtitle_export_readiness(
 def agent_download_subtitles_srt(
     project_id: str,
     db: Session = Depends(get_db),
+    artifact_id: str | None = None,
 ) -> Response:
+    if artifact_id is not None:
+        content, filename = _video_call(
+            lambda: get_video_render_service().artifacts.video_subtitles(db, project_id, artifact_id),
+            project_id=project_id,
+        )
+        return Response(content=content, headers={
+            "Content-Type": "text/srt; charset=utf-8",
+            "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
+        })
     run_dir, slide_ids = _subtitle_context(db, project_id)
     try:
         export = build_subtitle_export(run_dir, slide_ids)

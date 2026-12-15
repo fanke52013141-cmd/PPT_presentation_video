@@ -8,21 +8,23 @@ for Mask stability; image backgrounds are stored as separate project assets.
 from __future__ import annotations
 
 import json
-import io
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from account_context import get_current_account_id
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy.orm import Session
 
+from ai_provider_service import open_validated_image, save_image_atomically
 from canvas_profile_service import get_project_canvas
+from config_import_transaction import FileRollback
 from database import Project, get_db
 from pipeline_lifecycle import project_artifact_lock, write_json_atomic
+from project_storage import safe_child
 
 router = APIRouter()
 CONFIG_NAME = "storyboard_background.json"
@@ -74,7 +76,7 @@ def _original_image_path(run_dir: Path) -> Path:
 
 
 def _image_url(project_id: Any) -> str:
-    return f"/api/projects/{project_id}/storyboard-background/image?t={int(time.time())}"
+    return f"/api/projects/{project_id}/storyboard-background/image?t={time.time_ns()}"
 
 
 def _read_config(run_dir: Path, project_id: Any | None = None) -> dict[str, Any]:
@@ -105,12 +107,8 @@ def _fit_image(data: bytes, size: tuple[int, int] = (1920, 1080), fit: str = "co
         resized = source.resize((nw, nh), Image.Resampling.LANCZOS)
         out.paste(resized, ((tw - nw) // 2, (th - nh) // 2))
         return out
-    scale = max(tw / sw, th / sh)
-    nw, nh = max(1, int(sw * scale)), max(1, int(sh * scale))
-    resized = source.resize((nw, nh), Image.Resampling.LANCZOS)
-    left = max(0, (nw - tw) // 2)
-    top = max(0, (nh - th) // 2)
-    return resized.crop((left, top, left + tw, top + th))
+    # Crop *before* upscaling; a tall, thin PNG must not allocate a giant intermediate.
+    return ImageOps.fit(source, size, method=Image.Resampling.LANCZOS)
 
 
 def _render_background_image(run_dir: Path, fit: str, canvas: dict[str, Any] | None = None) -> None:
@@ -125,7 +123,7 @@ def _render_background_image(run_dir: Path, fit: str, canvas: dict[str, Any] | N
     target = (int(canvas.get("width", 1920)), int(canvas.get("height", 1080))) if canvas else (1920, 1080)
     image = _fit_image(original.read_bytes(), target, fit)
     rendered.parent.mkdir(parents=True, exist_ok=True)
-    image.save(rendered, format="PNG")
+    save_image_atomically(image, str(rendered))
 
 
 def _prompt_block(config: dict[str, Any]) -> str:
@@ -156,8 +154,8 @@ def _patch_prompts(run_dir: Path, config: dict[str, Any]) -> int:
             if patched != text:
                 path.write_text(patched, encoding="utf-8")
                 count += 1
-        except Exception:
-            continue
+        except (OSError, UnicodeError) as exc:
+            raise OSError("无法保存分镜背景约束") from exc
     return count
 
 
@@ -175,7 +173,9 @@ def _patch_manifest(run_dir: Path, config: dict[str, Any]) -> bool:
     # The manifest is shared with Mask editing and reveal building. Keep the
     # complete read-modify-write operation under the shared project lock.
     with project_artifact_lock(run_dir):
-        manifest = _read_json(path, {})
+        manifest = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(manifest, dict):
+            raise ValueError("Mask 清单格式异常")
         before = json.dumps(manifest, ensure_ascii=False, sort_keys=True)
         canvas = manifest.setdefault("canvas", {})
         if config.get("mode") == "image":
@@ -190,14 +190,38 @@ def _patch_manifest(run_dir: Path, config: dict[str, Any]) -> bool:
             canvas.pop("background_image_fit", None)
         for slide in manifest.get("slides", []) or []:
             if isinstance(slide, dict):
-                slide.setdefault("canvas", {}).update(canvas)
+                slide_canvas = slide.setdefault("canvas", {})
+                if config.get("mode") != "image":
+                    slide_canvas.pop("background_image", None)
+                    slide_canvas.pop("background_image_fit", None)
+                slide_canvas.update(canvas)
         if json.dumps(manifest, ensure_ascii=False, sort_keys=True) == before:
             return False
         _write_json(path, manifest)
         return True
 
 
-def _apply(project: Any, payload: dict[str, Any]) -> dict[str, Any]:
+def _apply(project: Any, payload: dict[str, Any], original: Image.Image | None = None) -> dict[str, Any]:
+    """Publish image, fit, prompts and Mask canvas as one recoverable save."""
+    run_dir = _run_dir(project)
+    if payload.get("image_fit") is not None and payload["image_fit"] not in ("cover", "contain"):
+        raise HTTPException(422, "背景显示方式应为铺满画面或完整显示")
+    if payload.get("solid_color") is not None and not _normalize_color(payload["solid_color"], ""):
+        raise HTTPException(422, "请填写完整的 6 位背景颜色值")
+    with project_artifact_lock(run_dir), FileRollback() as rollback:
+        paths = [
+            _config_path(run_dir), _original_image_path(run_dir), _image_path(run_dir),
+            run_dir / "reveal_manifest.json", *(run_dir / "slides").glob("*/visual_prompt.md"),
+        ]
+        for path in paths:
+            rollback.capture(safe_child(run_dir, path))
+        rollback.begin_writes()
+        if original is not None:
+            save_image_atomically(original, str(_original_image_path(run_dir)))
+        return _publish_background(project, payload)
+
+
+def _publish_background(project: Any, payload: dict[str, Any]) -> dict[str, Any]:
     run_dir = _run_dir(project)
     current = _read_config(run_dir, getattr(project, "id", None))
     mode = _normalize_mode(payload.get("mode", current.get("mode")))
@@ -239,10 +263,11 @@ def get_background(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     project = _project_or_404(db, project_id)
-    return {
-        "success": True,
-        "background": _read_config(_run_dir(project), project.id),
-    }
+    with project_artifact_lock(project.run_dir):
+        return {
+            "success": True,
+            "background": _read_config(_run_dir(project), project.id),
+        }
 
 
 @router.put("/api/projects/{project_id}/storyboard-background")
@@ -266,6 +291,8 @@ async def upload_background(
     project_id: str,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    image_fit: Annotated[str | None, Form()] = None,
+    solid_color: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     project = _project_or_404(db, project_id)
     content_type = str(file.content_type or "").lower()
@@ -279,21 +306,17 @@ async def upload_background(
             status_code=413,
             detail="背景图片超过 12MB，请压缩后再上传",
         )
-    run_dir = _run_dir(project)
-    current = _read_config(run_dir, project.id)
     try:
-        original = Image.open(io.BytesIO(data)).convert("RGB")
-    except Exception as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=f"无法读取背景图片: {exc}",
-        ) from exc
-    _original_image_path(run_dir).parent.mkdir(parents=True, exist_ok=True)
-    original.save(_original_image_path(run_dir), format="PNG")
-    return {
-        "success": True,
-        "background": _apply(project, {**current, "mode": "image"}),
-    }
+        with open_validated_image(data) as image:
+            original = image.convert("RGB")
+    except (ValueError, OSError, SyntaxError) as exc:
+        raise HTTPException(400, "无法读取背景图片，请选择有效的 JPG、PNG 或 WEBP 文件。") from exc
+    settings = {"mode": "image"}
+    if image_fit is not None:
+        settings["image_fit"] = image_fit
+    if solid_color is not None:
+        settings["solid_color"] = solid_color
+    return {"success": True, "background": _apply(project, settings, original)}
 
 
 @router.get("/api/projects/{project_id}/storyboard-background/image")

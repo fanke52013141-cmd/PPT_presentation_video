@@ -475,9 +475,20 @@ async function loadStep10Data() {
     if (!active()) return;
     if (toggle) toggle.disabled = false;
     if (ANNOTATIONS_WS.slideIds.length) {
-      const firstBlocked = ANNOTATIONS_WS.summary?.readiness?.blocking?.[0]?.slide_id
+      const issue = ANNOTATIONS_WS.summary?.readiness?.blocking?.[0];
+      const firstBlocked = issue?.slide_id
         || ANNOTATIONS_WS.summary?.slides?.find(row => row.plan_review_issues?.length)?.slide_id;
       await selectAnnotationPage(Math.max(0, ANNOTATIONS_WS.slideIds.indexOf(firstBlocked)));
+      // Coming back from Output should land on the mark, not just its page.
+      // Do not steal a newer selection made during the page request.
+      const {page, summary} = ANNOTATIONS_WS;
+      if (active() && issue?.annotation_id && page.slide_id === firstBlocked
+          && !ANNOTATIONS_WS.selectedAnnotationId && !ANNOTATIONS_WS.switchingPage && !hasUnsavedAnnotationEdits()
+          && !annotationPrerequisitesBlocked()
+          && summary?.slides?.find(slide => slide.slide_id === firstBlocked)?.revision === page.revision
+          && page.items.some(item => item.annotation_id === issue.annotation_id && item.status?.content !== 'disabled')) {
+        selectAnnotationItem(issue.annotation_id);
+      }
     } else renderAnnotationMissingState();
   } catch (error) {
     if (!active()) return;
@@ -709,6 +720,7 @@ async function submitAnnotationConfirm(apply, acceptedReviewIds) {
   if (!enabled) {
     annotationApplyNotice('本页已确认，但未启用视频勾画。请检查项目开关后手动启用。');
   } else if (res.timeline_built) {
+    resolveAppliedAnnotationBatchPage(apply, res);
     showToast(`已应用本页 ${res.confirmed} 条批注。`);
   } else if (res.timeline_error) {
     annotationApplyNotice(`已确认本页 ${res.confirmed} 条标注，时间轴暂未生成（${annotationTimelineErrorText(res.timeline_error)}）。`);
@@ -726,7 +738,7 @@ async function confirmAnnotationPage() {
   const {projectId, page} = ANNOTATIONS_WS;
   const slideId = page.slide_id;
   if (!projectId || !slideId || annotationPrerequisitesBlocked()) return;
-  const apply = {projectId, page, slideId};
+  const apply = {projectId, page, slideId, batch: ANNOTATIONS_WS.batch};
   ANNOTATIONS_WS.applyToken = apply;
   ANNOTATIONS_WS.applying = true;
   updateAnnotationConfirmButton();
@@ -1279,7 +1291,8 @@ function renderAnnotationFlow(task) {
         ? (enabled ? '本页批注已应用。' : '本页已确认。')
         : skipped ? `预览和导出仅采用已确认批注，跳过 ${skipped} 条 AI 草稿。` : '草稿不会自动加入视频。';
     const omission = explanation && !busy && !pending ? `有 AI 建议未采用（${explanation}），请核对并按需补画。` : '';
-    confirmHint.textContent = omission + (omission && !items.length ? '' : status) + (enabled ? '' : '视频中尚未启用批注。');
+    const gate = sameRevision && blocked && !pending && !busy ? '请先处理本页批注，再生成 MP4。' : '';
+    confirmHint.textContent = omission + (omission && !items.length ? '' : status) + (enabled ? '' : '视频中尚未启用批注。') + gate;
   }
   ['annotation-btn-ai-plan', 'annotation-btn-ai-all'].forEach(id => {
     const button = document.getElementById(id);
@@ -2044,10 +2057,29 @@ function recordAnnotationBatch(batch, request, job) {
 }
 
 function annotationBatchLine(row) {
-  const result = row.blocked ? `需补充素材：${row.error}`
+  const result = row.applied ? '已人工应用'
+    : row.blocked ? `需补充素材：${row.error}`
+    : row.next === 'align' && row.error === 'alignment_worker_unavailable' ? '自动定位不可用，请试听后手动起笔'
     : row.error ? `${ANNOTATION_JOB_LABELS[row.next]}失败：${row.error}`
     : row.next ? `等待${ANNOTATION_JOB_LABELS[row.next]}` : row.review ? `待核对：${row.review}` : row.added ? `新增 ${row.added} 处，已定位` : '无新增，保留已有编辑';
   return `第 ${row.number} 页 · ${result}`;
+}
+
+// A user-confirmed, freshly built timeline resolves this page only. Do not
+// rewrite server job history, hide unrelated failures or replay AI over it.
+function resolveAppliedAnnotationBatchPage({batch, projectId, slideId}, result) {
+  const ws = ANNOTATIONS_WS;
+  if (!batch || batch !== ws.batch || projectId !== ws.projectId || batch.cancelled || ws.activeJob
+      || !result.timeline_built || !(result.confirmed > 0) || ws.page.slide_id !== slideId
+      || ws.page.revision !== result.revision || !ws.summary?.settings?.enabled) return;
+  const current = ws.summary.slides?.find(slide => slide.slide_id === slideId);
+  const blocking = ws.summary.readiness?.blocking;
+  if (current?.revision !== result.revision || !Array.isArray(blocking)
+      || blocking.some(issue => issue.slide_id === slideId) || current.plan_review_issues?.length) return;
+  const row = batch.pages.find(page => page.id === slideId);
+  if (!row || !(row.review || row.error)) return;
+  Object.assign(row, {applied: true, next: null, error: '', review: '', blocked: false});
+  finishAnnotationBatch(batch);
 }
 
 function renderAnnotationBatchDetails(batch, finished = false) {
@@ -2079,15 +2111,18 @@ function renderAnnotationBatchDetails(batch, finished = false) {
 function finishAnnotationBatch(batch, cancelled = false) {
   if (batch !== ANNOTATIONS_WS.batch || batch.projectId !== ANNOTATIONS_WS.projectId) return;
   if (cancelled) {
+    batch.cancelled = true;
     renderAnnotationBatchDetails(null);
     renderAnnotationJobProgress('auto', '', 'cancelled', 0);
     return;
   }
   const failed = batch.pages.filter(row => row.error);
   const review = batch.pages.filter(row => !row.error && row.review);
-  const empty = batch.pages.filter(row => !row.next && !row.added && !row.review && !row.error).length;
+  const manual = batch.pages.filter(row => row.applied).length;
+  const empty = batch.pages.filter(row => !row.applied && !row.next && !row.added && !row.review && !row.error).length;
   const done = batch.pages.length - failed.length - review.length;
-  const summary = [`AI 勾画完成 ${done}/${batch.pages.length} 页`, empty ? `${empty} 页无新增` : '',
+  const summary = [`${manual ? '' : 'AI '}勾画完成 ${done}/${batch.pages.length} 页`,
+    manual ? `已人工应用 ${manual} 页` : '', empty ? `${empty} 页无新增` : '',
     failed.length > 1 ? `${failed.length} 页未完成` : '',
     failed.length ? annotationBatchLine(failed[0]) : '',
     review.length > 1 ? `${review.length} 页待核对` : '',

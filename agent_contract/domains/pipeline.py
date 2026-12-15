@@ -36,6 +36,9 @@ class PipelineStatusResult(BaseModel):
     review_revision: int | None = None
     review_decision: str = ""
     candidate_video: dict[str, Any] | None = None
+    run_status: str = ""
+    delivery_state: str = ""
+    current_video: dict[str, Any] | None = None
 
 
 class PipelineResumeRequest(BaseModel):

@@ -132,3 +132,97 @@ def test_fractional_page_budget_matches_presenter_source_seek_and_srt(tmp_path):
     millis = round((seconds % 60) * 1000)
     timestamp = f"00:{int(seconds // 60):02}:{millis // 1000:02},{millis % 1000:03}"
     assert f"{timestamp} --> " in build_subtitle_export(tmp_path, ids).content
+
+
+@pytest.fixture
+def course_voice(tmp_path, monkeypatch):
+    """Two real local audio files; only the voice-profile lookup is synthetic."""
+    import digital_human_routes as routes
+    import tts_service
+    from checks.test_digital_human_impact import FakeProject, FakeSession
+
+    ids, files, output = setup_audio(tmp_path)
+    project = FakeProject(tmp_path)
+    runtime = {"voice_id": "demo", "speed": "1.0"}
+    monkeypatch.setattr(routes, "_project_or_404", lambda *_: project)
+    monkeypatch.setattr(tts_service, "current_tts_cache_key", lambda _: runtime)
+    for sid, audio in zip(ids, files):
+        folder = audio.parent
+        text = folder / "tts_text.txt"
+        text.write_text(sid + " 原始旁白", encoding="utf-8")
+        (folder / "tts_metadata.json").write_text(json.dumps({
+            "synthesis_input_sha256": service.sha256_file(text), "request": runtime,
+        }))
+        (folder / "subtitles.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nDemo\n")
+        (folder / "audio_timeline.json").write_text('{"audio_start_sec":0,"duration_sec":1.0,"segments":[]}')
+    return project, FakeSession(), runtime, files, output
+
+
+def test_export_rechecks_stale_text_voice_and_download_without_losing_previous_file(course_voice, monkeypatch):
+    from fastapi import HTTPException
+    import digital_human_routes as routes
+    import tts_service
+
+    project, db, runtime, files, output = course_voice
+    pid = project.id
+    # The independent MP3 export must not require an extra audio confirmation.
+    assert routes.export_full_audio(pid, {}, db)["success"]
+    assert routes.export_full_audio(pid, {}, db)["reused"]
+    assert routes.get_full_audio(pid, db).headers["cache-control"] == "no-store"
+    before = output.read_bytes(), output.stat().st_mtime_ns
+
+    def blocked(reason):
+        for action in (lambda: routes.export_full_audio(pid, {}, db),
+                       lambda: routes.export_full_audio(pid, {"align_to_video": False}, db),
+                       lambda: routes.get_full_audio(pid, db)):
+            with pytest.raises(HTTPException) as error:
+                action()
+            assert error.value.status_code == 409
+            assert reason in error.value.detail, error.value.detail
+        assert (output.read_bytes(), output.stat().st_mtime_ns) == before
+
+    first = files[0].with_name("tts_text.txt")
+    original = first.read_bytes()
+    first.write_text("报名取消，改于明年举行。", encoding="utf-8")
+    blocked("第 1 页")
+    config = routes.get_dh_config(pid, db)
+    assert config["audio_ready"] == {"slide_001": False, "slide_002": True}
+    assert config["audio_ready_count"] == 1 and "补齐音频" in config["audio_export_issue"]
+    first.write_bytes(original)
+    runtime["voice_id"] = "changed"
+    blocked("语音配置")
+    runtime["voice_id"] = "demo"
+    monkeypatch.setattr(tts_service, "_ACTIVE_TTS_SLIDES", {(pid, "slide_002")})
+    blocked("第 2 页正在生成")
+    tts_service._ACTIVE_TTS_SLIDES.clear()
+    assert routes.export_full_audio(pid, {}, db)["reused"], "unchanged after undo"
+    monkeypatch.setattr(tts_service, "current_tts_cache_key", lambda _: None)
+    blocked("无法核对")
+
+
+def test_inflight_voice_edit_blocks_publication_and_changed_timeline_blocks_download(course_voice, monkeypatch):
+    from fastapi import HTTPException
+    import digital_human_routes as routes
+
+    project, db, runtime, files, output = course_voice
+    assert routes.export_full_audio(project.id, {}, db)["success"]
+    old = output.read_bytes(), output.with_suffix(".source.json").read_bytes()
+    timeline = files[0].with_name("audio_timeline.json")
+    timeline.write_text('{"audio_start_sec":0.5,"duration_sec":1.5,"segments":[]}')
+    with pytest.raises(HTTPException) as error:
+        routes.get_full_audio(project.id, db)
+    assert error.value.status_code == 409 and "时间线" in error.value.detail
+    original_run = subprocess.run
+
+    def editing_runner(command, **kwargs):
+        result = original_run(command, **kwargs)
+        if Path(command[-1]).name == "full.mp3":
+            runtime["speed"] = "1.4"
+        return result
+
+    monkeypatch.setattr(routes.subprocess, "run", editing_runner)
+    with pytest.raises(HTTPException) as error:
+        routes.export_full_audio(project.id, {}, db)
+    assert error.value.status_code == 409 and "语音配置" in error.value.detail
+    assert (output.read_bytes(), output.with_suffix(".source.json").read_bytes()) == old
+    assert not list(output.parent.glob("audio-export-*"))

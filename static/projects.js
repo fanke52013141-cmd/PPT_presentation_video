@@ -70,7 +70,11 @@ async function loadCreationConfigs() {
 }
 
 /** Normalise a raw one-click status string to a badge descriptor. */
-function _badgeFromStatus(rawStatus) {
+function _badgeFromStatus(rawStatus, delivery) {
+  if (delivery === 'other_current') return { cls: 'badge-done', label: '已有成片' };
+  if (delivery === 'stale') return { cls: 'badge-paused', label: '需重新生成' };
+  if (delivery === 'missing') return { cls: 'badge-paused', label: '成片已移走' };
+  if (delivery === 'unverified') return { cls: 'badge-paused', label: '成片待核实' };
   switch (rawStatus) {
     case 'running':          return { cls: 'badge-running',   label: '进行中' };
     case 'waiting_for_user': return { cls: 'badge-waiting',   label: '等待操作' };
@@ -95,7 +99,7 @@ async function pollAutomationStatus() {
     document.querySelectorAll('[data-automation-badge]').forEach(el => {
       const pid = el.getAttribute('data-project-id');
       const info = map[pid];
-      const badge = info ? _badgeFromStatus(info.status) : null;
+      const badge = info ? _badgeFromStatus(info.status, info.delivery_state) : null;
       if (badge) {
         el.textContent = badge.label;
         el.className = `automation-badge ${badge.cls}`;
@@ -169,9 +173,9 @@ async function loadProjects() {
 
     // Automation badge from cached batch status.
     const autoInfo = _automationStatusMap[project.id];
-    const badge = autoInfo ? _badgeFromStatus(autoInfo.status) : null;
+    const badge = autoInfo ? _badgeFromStatus(autoInfo.status, autoInfo.delivery_state) : null;
     const showPauseBtn = autoInfo && autoInfo.status === 'running';
-    const showResumeBtn = autoInfo && (autoInfo.status === 'paused' || autoInfo.status === 'waiting_for_user');
+    const showResumeBtn = autoInfo && autoInfo.delivery_state !== 'other_current' && (autoInfo.status === 'paused' || autoInfo.status === 'waiting_for_user');
 
     const card = document.createElement('div');
     card.className = 'project-card soft-elevation';

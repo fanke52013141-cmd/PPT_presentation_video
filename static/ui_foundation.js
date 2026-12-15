@@ -90,6 +90,36 @@ function showInlineNotice(message) {
   notice.scrollIntoView({ block: 'nearest' });
 }
 
+// The same recovery actions apply to article, script and visualization generation.
+function textGenerationFailure(stage, error) {
+  let detail = String(error?.message || error || '').trim()
+    .replace(/^(?:文章|演讲稿|可视化|可视化方案|分镜)生成失败[：:]\s*/, '')
+    .replace(/系统设置/g, '模型设置');
+  if (/项目模型连接不可用/.test(detail)) detail = '当前项目的文本模型连接不可用，请更换连接。';
+  else if (/项目模型绑定/.test(detail)) detail = '请在创作配置中为此步骤绑定有效的文本模型。';
+  else if (/\b401\b|unauthorized|invalid[_ ]api[_ ]key|incorrect api key/i.test(detail)) {
+    detail = '文本模型鉴权失败，请检查 API 密钥。';
+  }
+  return stage + '生成失败：' + (detail || '请重试。');
+}
+
+function appendTextModelRecovery(status, detail) {
+  if (!status || !/未配置|模型设置|系统设置|模型绑定|模型连接|密钥|凭据|api[_ ]?key|\b401\b|unauthorized/i.test(detail)) return;
+  const actions = document.createElement('span');
+  actions.className = 'text-model-recovery';
+  const addAction = (label, open) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary compact-action-btn';
+    button.textContent = label;
+    button.addEventListener('click', open);
+    actions.appendChild(button);
+  };
+  addAction('去模型设置', () => window.openModelManagement({kind: 'text'}));
+  addAction('去创作配置', () => window.openCreationConfigManagement({tab: 'models'}));
+  status.append(' ', actions);
+}
+
 function presentCustomConfirm(title, message, onYes, onNo = null, labels = {}) {
   const modal = document.getElementById('modal-confirm');
   modal.returnFocus = document.activeElement;

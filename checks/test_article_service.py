@@ -413,3 +413,29 @@ def test_result_exposes_the_actual_generation_prompt_even_before_import(tmp_path
         "source":scope, "editable":editable, "system_content":configured or "Global prompt",
     }
     assert result["article_generation"]["system_content"] == service.read_project_article_generation_system_content(project)
+
+
+@pytest.mark.parametrize(
+    ("key", "model", "missing"),
+    [("", "sample", "API 密钥"), ("demo", "  ", "模型名称"), ("", "", "API 密钥、模型名称")],
+)
+def test_text_generation_requires_model_and_key_before_request(
+    monkeypatch, tmp_path, key, model, missing
+):
+    import storyboard_service
+
+    requests = []
+    settings = {"llm_api_key": key, "llm_model": model}
+    monkeypatch.setattr(service, "_dependencies", _dependencies(settings=settings, requests=requests))
+    monkeypatch.setattr(storyboard_service, "get_setting", settings.get)
+    project = SimpleNamespace(id=21, name="测试", run_dir=str(tmp_path))
+    with pytest.raises(HTTPException) as article:
+        service.generate_article_from_topic(project, {"topic": "合成测试"})
+    with pytest.raises(HTTPException) as script:
+        storyboard_service.configured_step2_llm()
+    for response in (article, script):
+        assert response.value.status_code == 400
+        assert missing in response.value.detail
+        assert "模型设置" in response.value.detail
+        assert "系统设置" not in response.value.detail
+    assert requests == []

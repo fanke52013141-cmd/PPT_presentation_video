@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import uuid
 from contextlib import contextmanager
 import time
 from pathlib import Path
 from typing import Any
+
+from artifact_fingerprint import sha256_file, sha256_json
+from config_import_transaction import FileRollback
+from pipeline_lifecycle import project_artifact_lock, write_json_atomic
+from project_storage import safe_child
 
 REFERENCE_DIRNAME = "style_references"
 REFERENCE_MANIFEST = "project_style_references.json"
@@ -32,8 +38,7 @@ def read_reference_json(path: Path, fallback: Any) -> Any:
 
 
 def _write_json(path: Path, value: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_json_atomic(path, value)
 
 
 def _run_dir(project: Any) -> Path:
@@ -170,6 +175,73 @@ def _write_normalized_manifest(project: Any, manifest: dict[str, Any]) -> None:
     companion["legacy_compatibility_only"] = True
     companion["preferred_state_file"] = f"planning/{STEP3_STYLE_STATE}"
     _write_json(companion_path, companion)
+
+
+def style_revision(project: Any) -> str:
+    """Bind an editor draft to the published style and reference manifest."""
+    with project_artifact_lock(project.run_dir):
+        return sha256_json({
+            "state": sha256_file(_step3_style_state_path(project)),
+            "references": sha256_file(_manifest_path(project)),
+        })
+
+
+@contextmanager
+def style_publication(project: Any, expected_revision: str | None = None):
+    """Serialize publishing the style + reference set; roll back even legacy filenames."""
+    root = _run_dir(project)
+    with project_artifact_lock(root), FileRollback() as rollback:
+        if expected_revision is not None and style_revision(project) != expected_revision:
+            raise StaleStyleDraft("图片风格已在其他窗口更新，请重新打开并核对。")
+        for path in (
+            _references_dir(project), _manifest_path(project), _step3_style_state_path(project),
+            root / "planning/project_profile_prompt_companion.json",
+        ):
+            if safe_child(root, path) != path:
+                raise ValueError("风格参考图目录异常")
+            rollback.capture(path)
+        rollback.begin_writes()
+        yield
+
+
+class StaleStyleDraft(ValueError):
+    """The current published style differs from the reviewed version."""
+
+
+def publish_uploaded_images(project: Any, staging: Path, images: list[dict], style: dict) -> None:
+    """Publish a fully validated, uniquely named batch under style_publication."""
+    old = _normalize_manifest(project, "")["images"]
+    refs_dir = _references_dir(project)
+    refs_dir.mkdir(parents=True, exist_ok=True)
+    for item in images:
+        filename = item["filename"]
+        shutil.copyfile(staging / filename, refs_dir / filename)
+    write_normalized_manifest(project, {
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "style_name": style.get("style_name") or "手动上传参考图",
+        "images": images,
+    })
+    for item in old:
+        path = _safe_reference_path(project, item["filename"])
+        if path is not None:
+            path.unlink(missing_ok=True)
+
+
+def retain_reference_indices(project: Any, project_id: str, indices: list[int]) -> None:
+    """Keep a subset of current references without re-encoding or re-uploading."""
+    manifest = _normalize_manifest(project, project_id)
+    current = {image["index"]: image for image in manifest["images"]}
+    if any(index not in current for index in indices):
+        raise StaleStyleDraft("参考图已变更，请重新打开并核对。")
+    if set(indices) == set(current):
+        return
+    manifest["images"] = [image for index, image in current.items() if index in indices]
+    manifest["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    _write_normalized_manifest(project, manifest)
+    for index in current.keys() - set(indices):
+        path = _safe_reference_path(project, current[index]["filename"])
+        if path is not None:
+            path.unlink(missing_ok=True)
 
 
 def _delete_reference(project: Any, project_id: str, index: int) -> dict[str, Any]:

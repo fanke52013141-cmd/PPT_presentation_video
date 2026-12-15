@@ -199,7 +199,8 @@ def test_preview_never_completes_or_replaces_the_whole_lesson(local_video):
     preview = _status(world, task)
     assert preview["kind"] == "preview" and preview["video"]["preview_slide_id"] == "s01"
     assert world.client.get(preview["video"]["url"]).text == "s01:B"
-    assert world.client.get(world.api + "/video").text == "full:A"
+    assert world.client.get(world.api + "/video").status_code == 409
+    assert world.client.get(full["video"]["url"]).text == "full:A"
     assert world.client.get(world.api + "/video/status").json()["video"]["filename"] == full["video"]["filename"]
     assert "output" in list_impacts(world.run_dir)[0]["affected"]
     assert not (world.run_dir / "out.mp4").exists()
@@ -274,7 +275,8 @@ def test_staging_and_failed_publication_never_leak_into_video_routes(local_video
     result = _status(world, task_id)
     assert result["status"] == "error" and result["video"] is None
     assert [item["filename"] for item in result["videos"]] == [old["video"]["filename"]]
-    assert world.client.get(world.api + "/video").text == "full:A"
+    assert world.client.get(world.api + "/video").status_code == 409
+    assert world.client.get(old["video"]["url"]).text == "full:A"
     assert not world.generated[-1].exists()
     assert len(list((world.run_dir / "videos").glob("*.mp4"))) == 1
     assert "output" in list_impacts(world.run_dir)[0]["affected"]
@@ -308,13 +310,17 @@ def test_final_status_and_named_download_share_freshness_and_legacy_fallback(loc
     legacy = world.run_dir / "out.mp4"
     legacy.write_text("legacy")
     assert world.client.get(world.api + "/video/status").json()["video"]["kind"] == "full"
-    assert world.client.get(world.api + "/video").text == "legacy"
+    assert world.client.get(world.api + "/video").status_code == 409
+    assert world.client.get(world.api + "/video/status").json()["video_url"] is None
+    assert world.client.get(world.api + "/videos/out.mp4").text == "legacy"
     result = _finish(world)
     assert world.client.get(world.api + "/video").text == "full:A"
     assert world.client.get(world.api + "/video/status").json()["video"]["filename"] == result["video"]["filename"]
     (world.run_dir / "planning/digital_human.json").write_text('{"enabled":true,"mode":"upload"}')
     status = world.client.get(world.api + "/video/status").json()
-    assert status["stale"] and status["video"]["is_stale"]
+    assert status["stale"] and status["video"]["is_stale"] and status["video_url"] is None
+    assert world.client.get(world.api + "/video").status_code == 409
+    assert world.client.get(status["video"]["url"]).text == "full:A"
 
 
 def test_video_history_uses_one_directory_enumeration_and_one_stat_per_candidate(local_video, monkeypatch):

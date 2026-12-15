@@ -122,7 +122,8 @@ html header.app-header #account-picker-menu .account-picker-option-copy strong {
   overflow-wrap: anywhere;
 }
 html header.app-header #btn-config-export { position: relative; }
-html header.app-header .home-config-export-warning {
+html header.app-header .app-header-actions { position: relative; }
+html header.app-header :is(.home-config-export-warning, #config-import-feedback) {
   display: none;
   position: absolute;
   z-index: 2000;
@@ -143,6 +144,12 @@ html header.app-header .home-config-export-warning {
   line-height: 1.45;
   pointer-events: none;
 }
+html header.app-header .app-header-actions #config-import-feedback {
+  display: block;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+html header.app-header #config-import-feedback[role="alert"] { color: var(--sb-danger, #a1342a); }
 @media (max-width: 520px) {
   html header.app-header .home-config-export-warning { inset-inline: 0 auto; }
 }

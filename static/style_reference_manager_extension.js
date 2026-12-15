@@ -9,9 +9,11 @@
     templates: [],
     templateDetails: new Map(),
     selectedTemplateId: 'handdrawn',
+    revision: null,
+    drafts: new Map(),
   };
 
-  // Multi-request actions (template → preview, reverse → upload) must not
+  // Multi-request actions (e.g. collecting named-template images) must not
   // continue in a different project if the user dismisses the editor.
   const stale = Symbol('closed style editor');
   async function scoped(request) {
@@ -105,7 +107,7 @@
             <div class="style-workbench-panel">
               <label class="style-panel-label" for="style-template-system-content">System Content</label>
               <textarea id="style-template-system-content" class="style-system-textarea" rows="8" readonly placeholder="待选模板"></textarea>
-              <div class="style-ref-output-head"><h4>效果预览（生图参考）</h4><div class="style-ref-actions"><button id="btn-style-panel-template-apply" class="secondary" type="button">应用模板</button><button id="btn-style-template-generate" class="style-ref-primary" type="button">生成 3 张预览图</button></div></div>
+              <div class="style-ref-output-head"><h4>效果预览（生图参考）</h4><div class="style-ref-actions"><button id="btn-style-template-generate" class="style-ref-primary" type="button">生成 3 张预览图</button></div></div>
               <div id="style-template-preview" class="style-ref-preview-grid" data-style-preview-list></div>
             </div>
           </section>
@@ -146,13 +148,12 @@
     modal.querySelector('#btn-style-ref-x').addEventListener('click', closeManager);
     modal.querySelector('#btn-style-ref-close').addEventListener('click', closeManager);
     modal.querySelectorAll('[data-style-tab]').forEach(button => button.addEventListener('click', () => setActiveTab(button.dataset.styleTab)));
-    modal.querySelector('#btn-style-panel-template-apply').addEventListener('click', () => applySelectedTemplate().catch(showError));
-    modal.querySelector('#btn-style-template-generate').addEventListener('click', event => generateTemplatePreviews(event.currentTarget).catch(showError));
+    modal.querySelector('#btn-style-template-generate').addEventListener('click', event => regenerateReferences(event.currentTarget).catch(showError));
     modal.querySelector('#btn-style-panel-template-save').addEventListener('click', () => saveNamedTemplate().catch(showError));
     modal.querySelector('#btn-style-panel-template-delete').addEventListener('click', () => deleteSelectedTemplate().catch(showError));
     modal.querySelector('#btn-style-panel-clear-system').addEventListener('click', () => { modal.querySelector('#style-panel-system-content').value = ''; });
-    modal.querySelector('#btn-style-panel-save-system').addEventListener('click', () => saveSystemContent().catch(showError));
-    modal.querySelector('#btn-style-ref-regenerate').addEventListener('click', event => generateManualPreviews(event.currentTarget).catch(showError));
+    modal.querySelector('#btn-style-panel-save-system').addEventListener('click', () => applyCurrentMode().catch(showError));
+    modal.querySelector('#btn-style-ref-regenerate').addEventListener('click', event => regenerateReferences(event.currentTarget).catch(showError));
     modal.querySelector('#style-panel-upload-files').addEventListener('change', () => uploadManualReferences().catch(showError));
     modal.querySelector('#btn-style-panel-upload-run').addEventListener('click', () => uploadManualReferences().catch(showError));
     modal.querySelector('#style-panel-reverse-files').addEventListener('change', () => {
@@ -399,11 +400,34 @@
     if (deletable) container.querySelectorAll('.style-ref-delete-one').forEach(button => button.addEventListener('click', () => deleteReference(Number(button.dataset.index)).catch(showError)));
   }
 
+  function draftKey() {
+    return STATE.activeTab === 'template' ? `template:${STATE.selectedTemplateId}` : STATE.activeTab;
+  }
+
+  function clearDrafts() {
+    for (const draft of STATE.drafts.values()) {
+      for (const image of draft.images) if (image.file) URL.revokeObjectURL(image.url);
+    }
+    STATE.drafts.clear();
+  }
+
+  function stageFiles(files, style = null) {
+    const key = draftKey();
+    for (const image of STATE.drafts.get(key)?.images || []) if (image.file) URL.revokeObjectURL(image.url);
+    STATE.drafts.set(key, {
+      style,
+      images: files.map((file, i) => ({file, index: i + 1, url: URL.createObjectURL(file)})),
+    });
+    renderCurrentReferences();
+    renderTemplateOutput();
+  }
+
   function renderCurrentReferences() {
-    const images = STATE.references?.images || [];
     ['style-ref-list', 'style-reverse-output-preview'].forEach(id => {
       const container = document.getElementById(id);
       if (!container) return;
+      const key = id === 'style-ref-list' ? 'manual' : 'reverse';
+      const images = STATE.drafts.get(key)?.images || STATE.references.images;
       container.innerHTML = referenceCardsHtml(images, true);
       bindPreviewActions(container, true);
     });
@@ -420,7 +444,8 @@
     if (textarea) textarea.value = detail.style?.system_content || '';
     const preview = document.getElementById('style-template-preview');
     if (preview) {
-      preview.innerHTML = referenceCardsHtml(detail.references?.images || [], false);
+      const draft = STATE.drafts.get(`template:${STATE.selectedTemplateId}`);
+      preview.innerHTML = referenceCardsHtml(draft?.images || detail.references?.images || [], false);
       bindPreviewActions(preview, false);
     }
   }
@@ -472,6 +497,7 @@
     const result = await apiGet(step3ImageStyleUrl(projectId));
     if (!result.style) throw new Error('图片风格读取失败');
     STATE.style = result.style || {};
+    STATE.revision = result.style_revision || null;
     const input = document.getElementById('style-panel-system-content');
     if (input) input.value = STATE.style.system_content || '';
     const reverse = document.getElementById('style-panel-reverse-result');
@@ -484,6 +510,7 @@
     const result = await apiGet(step3ImageStyleUrl(projectId, '/reference-images'));
     if (!result.references) throw new Error('参考图读取失败');
     STATE.references = result.references || { images: [] };
+    STATE.referenceRevision = result.style_revision || null;
     renderCurrentReferences();
   }
 
@@ -510,82 +537,65 @@
     renderTemplates();
   }
 
-  async function saveSystemContent() {
-    const projectId = activeProjectId();
-    if (!projectId) throw new Error('当前没有可识别的项目，请先进入项目工作区。');
-    const input = document.getElementById('style-panel-system-content');
-    const systemContent = String(input?.value || '').trim();
-    if (!systemContent) throw new Error('请先填写图片生成 System Content。');
-    const result = await apiPut(step3ImageStyleUrl(projectId), {
-      style: {
-        ...STATE.style,
-        source: 'manual_system_content',
-        style_name: String(document.getElementById('style-panel-template-name')?.value || '').trim() || STATE.style?.style_name || '手动 System Content',
-        style_summary: STATE.style?.style_summary || '由用户在 Step 3 图片风格面板手动维护。',
-        system_content: systemContent,
-        reference_image_count_target: 3,
-      },
-    });
-    STATE.style = result.style || {};
-    document.getElementById('style-panel-reverse-result').value = STATE.style.system_content || '';
-    renderTemplates();
-    return result;
+  function selectedDesign() {
+    const draft = STATE.drafts.get(draftKey());
+    let style = STATE.style;
+    let images = STATE.references.images;
+    if (STATE.activeTab === 'template') {
+      const selected = currentTemplateDetail();
+      style = selected.style;
+      images = selected.references?.images || [];
+    } else if (STATE.activeTab === 'manual') {
+      const systemContent = document.getElementById('style-panel-system-content').value.trim();
+      if (systemContent !== (STATE.style.system_content || '').trim()) {
+        style = {
+          ...STATE.style, source: 'manual_system_content',
+          style_name: document.getElementById('style-panel-template-name').value.trim() || STATE.style.style_name || '手动 System Content',
+          system_content: systemContent,
+        };
+      }
+    } else if (draft?.style) {
+      style = draft.style;
+    }
+    return {style, images: draft?.images || images, draft};
   }
 
   async function regenerateReferences(button) {
     const projectId = activeProjectId();
-    if (!projectId) throw new Error('当前没有可识别的项目。');
-    const original = button?.textContent || '生成3张预览图';
-    if (button) { button.disabled = true; button.textContent = '生成中...'; }
+    const session = editableEarlyDialog(ensureModal());
+    if (!projectId || !session || needsReverseRun()) return;
+    const {style} = selectedDesign();
+    if (!style?.system_content?.trim()) throw new Error('请先选择或填写图片风格。');
+    const original = button.textContent;
+    session.busy(true);
+    button.textContent = '生成中...';
     try {
-      const result = await apiPost(step3ImageStyleUrl(projectId, '/reference-images/generate'), { count: 3 });
-      STATE.references = result.references || { images: [] };
-      renderCurrentReferences();
-      renderTemplates();
-      toast(`已生成 ${(STATE.references.images || []).length} 张 ${projectCanvasLabel()}效果预览。`, 4000);
-      return result;
+      const result = await apiPost(step3ImageStyleUrl(projectId, '/reference-images/generate'),
+        {count: 3, preview_only: true, style});
+      if (!result.preview_only || !result.references?.images?.length) throw new Error('预览图生成失败，请重试。');
+      const files = result.references.images.map(item => {
+        const bytes = Uint8Array.from(atob(item.png_base64), ch => ch.charCodeAt(0));
+        return new File([bytes], `预览图-${item.index}.png`, {type: 'image/png'});
+      });
+      stageFiles(files, style);
+      toast(`已生成 ${files.length} 张预览图，应用后生效。`);
     } finally {
-      if (button) { button.disabled = false; button.textContent = original; }
+      session.busy(false);
+      if (session.current()) button.textContent = original;
     }
-  }
-
-  async function generateManualPreviews(button) {
-    const original = button?.textContent || '生成3张预览图';
-    if (button) { button.disabled = true; button.textContent = '保存 System Content...'; }
-    try {
-      await saveSystemContent();
-      if (button) button.textContent = '生成中...';
-      await regenerateReferences();
-    } finally {
-      if (button) { button.disabled = false; button.textContent = original; }
-    }
-  }
-
-  async function generateTemplatePreviews(button) {
-    if (STATE.selectedTemplateId !== 'current') await applySelectedTemplate(false);
-    await regenerateReferences(button);
-    STATE.selectedTemplateId = 'current';
-    renderTemplates();
   }
 
   async function uploadManualReferences() {
-    const projectId = activeProjectId();
     const input = document.getElementById('style-panel-upload-files');
-    const files = Array.from(input?.files || []);
-    if (!projectId) throw new Error('当前没有可识别的项目。');
-    if (!files.length) return;
-    if (files.length > 3) {
-      input.value = '';
-      throw new Error('最多只能上传 3 张参考图。');
-    }
-    const form = new FormData();
-    files.forEach(file => form.append('files', file));
-    const result = await apiPostForm(step3ImageStyleUrl(projectId, '/reference-images'), form);
-    STATE.references = result.references || { images: [] };
+    const files = Array.from(input.files || []);
     input.value = '';
-    renderCurrentReferences();
-    renderTemplates();
-    toast(`参考图已上传并统一处理为 ${projectCanvasLabel()}。`, 4000);
+    if (!editableEarlyDialog(ensureModal()) || !files.length || STATE.activeTab !== 'manual') return;
+    if (files.length > 3) throw new Error('最多只能上传 3 张参考图。');
+    if (files.some(file => !file.type.startsWith('image/') || !file.size || file.size > 12 * 1024 * 1024)) {
+      throw new Error('请选择有效的图片，每张不超过 12 MB。');
+    }
+    stageFiles(files);
+    toast(`已选择 ${files.length} 张参考图，应用后生效。`);
   }
 
   function renderInlineReversePreview() {
@@ -627,7 +637,7 @@
     const form = new FormData();
     files.forEach(file => form.append('files', file));
     form.append('requirement', document.getElementById('style-panel-reverse-requirement')?.value || '');
-    form.append('apply', 'true');
+    form.append('apply', 'false');
     const session = editableEarlyDialog(ensureModal());
     if (!session) return;
     session.busy(true);
@@ -635,25 +645,12 @@
     if (button) { button.disabled = true; button.textContent = '反推中...'; }
     try {
       const result = await apiPostForm(step3ImageStyleUrl(projectId, '/reverse'), form);
-      STATE.style = result.style || {};
-      document.getElementById('style-panel-system-content').value = STATE.style.system_content || '';
-      document.getElementById('style-panel-reverse-result').value = STATE.style.system_content || '';
-      if (button) button.textContent = '保存效果预览...';
-      const referenceForm = new FormData();
-      files.forEach(file => referenceForm.append('files', file));
-      const referenceResult = await apiPostForm(step3ImageStyleUrl(projectId, '/reference-images'), referenceForm);
-      STATE.references = referenceResult.references || { images: [] };
+      if (!result.style?.system_content?.trim()) throw new Error('未能反推出图片风格，请重新选择参考图。');
+      document.getElementById('style-panel-reverse-result').value = result.style.system_content;
+      stageFiles(files, result.style);
       STATE.reverseNeedsRun = false;
-      renderCurrentReferences();
-      STATE.selectedTemplateId = 'current';
-      renderTemplates();
-      const warnings = Array.isArray(STATE.style.warnings) ? STATE.style.warnings.filter(Boolean) : [];
-      toast(
-        warnings.length
-          ? `System Content 已反推。参考图存在不确定项：${warnings.join('；')}`
-          : 'System Content 已反推；上传图片已成为本次生成的实际参考图。',
-        warnings.length ? 7000 : 4500,
-      );
+      const warnings = Array.isArray(result.style.warnings) ? result.style.warnings.filter(Boolean) : [];
+      toast(warnings.length ? `请先核对：${warnings.join('；')}` : '已生成反推结果，应用后生效。', 4500);
       return result;
     } finally {
       session.busy(false);
@@ -661,22 +658,31 @@
     }
   }
 
-  async function applySelectedTemplate(showToast = true) {
-    const projectId = activeProjectId();
-    if (!projectId) throw new Error('当前没有可识别的项目。');
-    if (STATE.selectedTemplateId === 'current') {
-      if (showToast) toast('当前图片风格已在使用中。');
-      return;
+  async function publishDesign(projectId) {
+    const {style, images, draft} = selectedDesign();
+    if (STATE.revision !== STATE.referenceRevision) throw new Error('风格已变更，请重新打开并核对。');
+    if (STATE.activeTab === 'template' && !draft) {
+      if (STATE.selectedTemplateId === 'current') return;
+      const version = STATE.revision ? `?expected_style_revision=${encodeURIComponent(STATE.revision)}` : '';
+      return apiPost(step3ImageStyleUrl(projectId, `/templates/${encodeURIComponent(STATE.selectedTemplateId)}/apply${version}`), {});
     }
-    const result = await apiPost(step3ImageStyleUrl(projectId, `/templates/${encodeURIComponent(STATE.selectedTemplateId)}/apply`), {});
-    STATE.style = result.style || {};
-    STATE.references = result.references || { images: [] };
-    document.getElementById('style-panel-system-content').value = STATE.style.system_content || '';
-    document.getElementById('style-panel-reverse-result').value = STATE.style.system_content || '';
-    renderCurrentReferences();
-    renderTemplateOutput();
-    if (showToast) toast('模板的 System Content 与效果预览已应用。', 3500);
-    return result;
+    const hasStyle = Boolean(style?.system_content?.trim());
+    if (!hasStyle && (STATE.style.system_content || !draft)) {
+      throw new Error('请先填写图片生成 System Content。');
+    }
+    if (draft && images.some(item => item.file)) {
+      const form = new FormData();
+      if (hasStyle) form.append('style_json', JSON.stringify(style));
+      if (STATE.revision) form.append('expected_style_revision', STATE.revision);
+      for (const image of images) form.append('files', image.file);
+      return apiPostForm(step3ImageStyleUrl(projectId, '/reference-images'), form);
+    }
+    if (!draft && style === STATE.style) return;
+    return apiPut(step3ImageStyleUrl(projectId), {
+      ...(hasStyle ? {style} : {}),
+      expected_style_revision: STATE.revision,
+      ...(draft ? {retain_reference_indices: images.map(image => image.index)} : {}),
+    });
   }
 
   function needsReverseRun() {
@@ -692,20 +698,34 @@
     const projectId = activeProjectId();
     if (!projectId) throw new Error('当前没有可识别的项目。');
     const field = STATE.activeTab === 'manual' ? document.getElementById('style-panel-template-name') : null;
-    const selected = STATE.activeTab === 'template' ? currentTemplateDetail() : STATE;
-    if (!(selected.references?.images || []).length) throw new Error('请先生成或上传至少 1 张效果预览，再保存模板。');
+    const {style, images} = selectedDesign();
+    if (!images.length) throw new Error('请先生成或上传至少 1 张效果预览，再保存模板。');
+    if (!style?.system_content?.trim()) throw new Error('请先填写图片生成 System Content。');
     let name = String(field?.value || '').trim();
-    if (!name) name = String(await window.requestTextInput('保存图片风格模板', '模板名称', selected.style?.style_name || '') || '').trim();
-    // Cancel in the name dialog must not apply a template or save a manual edit.
+    if (!name) name = String(await window.requestTextInput('保存图片风格模板', '模板名称', style.style_name || '') || '').trim();
     if (!name || !session.current()) return;
-    if (STATE.activeTab === 'manual') await saveSystemContent();
-    if (STATE.activeTab === 'template' && STATE.selectedTemplateId !== 'current') await applySelectedTemplate(false);
-    const result = await apiPost(step3ImageStyleUrl(projectId, '/templates'), { name });
-    STATE.templates = result.templates || [];
-    if (field) field.value = '';
-    STATE.selectedTemplateId = result.template?.id || 'current';
-    await loadTemplates(STATE.selectedTemplateId);
-    toast('模板已保存，包含 System Content 与当前效果预览。', 4000);
+    // Saving a template is not applying it. Use the independent library endpoint.
+    session.busy(true);
+    try {
+      const form = new FormData();
+      form.append('name', name);
+      form.append('system_content', style.system_content);
+      form.append('style_summary', String(style.style_summary || '').slice(0, 500));
+      for (const image of images) {
+        if (image.file) form.append('files', image.file);
+        else {
+          if (!String(image.url).startsWith('/api/')) throw new Error('参考图链接无效，请重新选择。');
+          const blob = await scoped(() => window.API.getBinary(image.url));
+          form.append('files', blob, `参考图-${image.index}.png`);
+        }
+      }
+      const result = await apiPostForm('/api/image-style/project-templates/with-references', form);
+      if (field) field.value = '';
+      await loadTemplates(result.template?.id || 'current');
+      toast('模板已保存。项目风格未改变。', 4000);
+    } finally {
+      session.busy(false);
+    }
   }
 
   async function deleteSelectedTemplate(id = STATE.selectedTemplateId) {
@@ -721,24 +741,18 @@
   }
 
   async function deleteReference(index) {
-    const projectId = activeProjectId();
-    if (!projectId) throw new Error('当前没有可识别的项目。');
     const session = editableEarlyDialog(ensureModal());
-    if (!session || !await window.confirmAction('删除参考图', '将删除这张参考图，后续生成将不再使用它。', { danger: true })) return;
-    if (!session.current()) return;
-    const result = await apiDelete(step3ImageStyleUrl(projectId, `/reference-images/${index}`));
-    STATE.references = result.references || { images: [] };
+    if (!session || !await window.confirmAction('移除参考图', '应用后将不再使用这张参考图，取消设置可恢复。',
+      {confirm: '移除', danger: true}) || !session.current()) return;
+    const {draft, images} = selectedDesign();
+    const removed = images.find(item => item.index === index);
+    if (removed?.file) URL.revokeObjectURL(removed.url);
+    STATE.drafts.set(draftKey(), {...draft, images: images.filter(item => item.index !== index)});
     renderCurrentReferences();
-    renderTemplates();
   }
 
   async function deleteAllReferences() {
-    const projectId = activeProjectId();
-    if (!projectId) throw new Error('当前没有可识别的项目。');
-    const result = await apiDelete(step3ImageStyleUrl(projectId, '/reference-images'));
-    STATE.references = result.references || { images: [] };
-    renderCurrentReferences();
-    renderTemplates();
+    if (editableEarlyDialog(ensureModal())) stageFiles([], selectedDesign().style);
   }
 
   async function refreshPrompts() {
@@ -752,13 +766,16 @@
     const original = button?.textContent || '应用到本次生成';
     if (button) { button.disabled = true; button.textContent = '应用中...'; }
     try {
-      if (STATE.activeTab === 'template') await applySelectedTemplate(false);
-      if (STATE.activeTab === 'manual') await saveSystemContent();
-      if (STATE.activeTab === 'reverse' && !String(STATE.style?.system_content || '').trim()) throw new Error('请先完成图片反推。');
-      await refreshPrompts();
+      await publishDesign(activeProjectId());
       if (!session.current()) return;
       closeManager();
-      toast('图片风格已应用：System Content 与效果预览将用于本次图片生成。', 4500);
+      try {
+        await refreshPrompts();
+      } catch {
+        toast('风格已保存，页面提示词尚未刷新。请重新打开图片生成页。', 6000);
+        return;
+      }
+      toast('图片风格已应用到本次生成。', 3500);
     } finally {
       session.busy(false);
       if (session.current() && button) button.textContent = original;
@@ -769,6 +786,10 @@
     const projectId = activeProjectId();
     if (!projectId) throw new Error('请先进入项目工作区。');
     const modal = ensureModal();
+    clearDrafts();
+    for (const id of ['btn-style-template-generate', 'btn-style-ref-regenerate', 'btn-style-reverse-generate']) {
+      modal.querySelector('#' + id).textContent = '生成 3 张预览图';
+    }
     const session = beginEarlyDialog(modal, '.style-ref-workbench',
       '.style-ref-tab, #btn-style-panel-template-save, #btn-style-panel-reference-prompt, #btn-style-apply', openManager);
     modal.querySelector('#btn-style-apply').textContent = '应用到本次生成';
@@ -784,7 +805,8 @@
     try {
       await Promise.all([loadSystemContent(), loadReferences()]);
       if (!session.current()) return;
-      await loadTemplates();
+      if (STATE.revision !== STATE.referenceRevision) throw new Error('图片风格已变更');
+      await loadTemplates(STATE.style.system_content || STATE.references.images.length ? 'current' : undefined);
       if (!session.current()) return;
       setActiveTab(STATE.activeTab);
       session.ready();
@@ -795,7 +817,12 @@
 
   function closeManager() {
     const modal = document.getElementById('modal-style-reference-manager');
-    if (modal) modal.style.display = 'none';
+    clearDrafts();
+    if (modal) {
+      modal.querySelector('#style-panel-reverse-files').value = '';
+      renderInlineReversePreview();
+      modal.style.display = 'none';
+    }
   }
 
   let booted = false;

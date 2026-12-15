@@ -652,6 +652,7 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-narration-re
     z-index: 2;
   }
 }
+#step-panel-10 .annotation-review-column .annotation-item-editor > .annotation-actions + details { margin-top: 8px; }
 #step-panel-10 .annotation-review-column .annotation-item-editor > details > :not(summary) { margin-top: 8px; }
 #step-panel-10 .annotation-review-column .annotation-item-editor select { min-width: 0; }
 #step-panel-10 .annotation-review-column .annotation-item-editor small { font-size: 12px; color: var(--annotation-muted); }

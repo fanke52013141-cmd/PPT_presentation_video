@@ -37,7 +37,9 @@ def test_speed_variant_uses_existing_ui_contract_and_registers_when_published(lo
     assert adjusted.read_bytes() == b"speed-video"
     metadata = json.loads(Path(str(adjusted) + ".render.json").read_text())
     assert metadata["output_sha256"] and metadata["source_filename"] == source.name
-    assert world.client.get(world.api + "/video").content == b"source-video"
+    assert world.client.get(world.api + "/video").status_code == 409  # unverified legacy source
+    assert world.client.get(world.api + f"/videos/{source.name}").content == b"source-video"
+    assert not variant["subtitle_available"]  # never borrow another publication's captions
     assert world.client.get(variant["url"]).content == b"speed-video"
     with SessionLocal() as db:
         assert db.get(ArtifactRecord, variant["artifact_id"]).filename == adjusted.name

@@ -439,8 +439,11 @@ async function main() {
     await page.waitForFunction(() => document.getElementById('modal-storyboard-background')?.dataset.projectId === 'project-B');
     await page.locator('#btn-storyboard-bg-save:enabled').waitFor();
     await page.locator('#btn-storyboard-bg-save').click();
-    await page.waitForFunction(() => window.backgroundWrites.length === 2);
-    assert.equal(await page.evaluate(() => window.backgroundWrites.every(call => call.url.includes('/project-B/'))), true);
+    await page.locator('#modal-storyboard-background').waitFor({state:'hidden'});
+    const backgroundWrites = await page.evaluate(() => window.backgroundWrites);
+    assert.equal(backgroundWrites.length, 1, 'background fields are saved in one request');
+    assert.equal(backgroundWrites[0].url, '/api/projects/project-B/storyboard-background');
+    assert.deepEqual(Object.keys(backgroundWrites[0].body).sort(), ['image_fit', 'mode', 'solid_color']);
     await page.evaluate(() => {
       API.put = window.backgroundOriginalPut;
       state.currentProject = { id: 'fixture-project', ai_mode: 'manual', current_step: 3, step_status: {} };

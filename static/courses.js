@@ -4,7 +4,7 @@
  * 功能：
  * - 递归渲染三级树结构（课程卡片 / 章节行 / 视频行）
  * - 折叠/展开（记忆到 localStorage）
- * - 快速新建（自动聚焦重命名，Enter确认/Esc默认名）
+ * - 新建课程和章节（先命名，Enter 确认、Esc 取消）
  * - 双击节点重命名
  * - 拖拽排序 + 跨层级移动
  * - 独立视频项目（独立项目也用卡片样式，通过图标区分）
@@ -169,6 +169,7 @@ const CourseTree = (() => {
       if (revision !== treeRevision) return;
       treeData = updated;
       render();
+      return true;
     } catch (e) {
       if (revision !== treeRevision) return;
       console.error('CourseTree load error:', e);
@@ -190,6 +191,7 @@ const CourseTree = (() => {
         panel.append(retry);
         container.replaceChildren(panel);
       }
+      return false;
     }
   }
 
@@ -1371,33 +1373,48 @@ const CourseTree = (() => {
     }
   }
 
-  // ===== 快速新建（自动聚焦重命名）=====
-
-  async function createCourseQuick() {
+  // 先在本地确认名称，避免 Esc 或关闭弹窗后留下空课程/章节。
+  let creatingLibraryNode = false;
+  async function createLibraryNode(courseId = null) {
+    if (creatingLibraryNode) return;
+    const owner = currentLibraryAccount();
+    const kind = courseId ? '章节' : '课程';
+    const type = courseId ? 'chapter' : 'course';
+    creatingLibraryNode = true;
     try {
-      const course = await API.post('/api/courses', {});
-      if (!course || !course.id) return;
-      expandedNodes.add(`course-${course.id}`);
+      const name = await requestTextInput(`新建${kind}`, `${kind}名称`);
+      if (!name || owner !== currentLibraryAccount()) return;
+      const url = courseId ? `/api/courses/${courseId}/chapters` : '/api/courses';
+      const result = await API.post(url, { name }, { silent: true });
+      if (owner !== currentLibraryAccount()) return;
+      if (!result?.id) throw new Error('未收到创建结果');
+      if (courseId) expandedNodes.add(`course-${courseId}`);
+      expandedNodes.add(`${type}-${result.id}`);
       saveExpanded();
       await load();
-      setTimeout(() => startRenameCourse(course.id, true), 100);
-    } catch (e) {
-      showToast('新建课程失败');
+      if (owner === currentLibraryAccount() && document.activeElement === document.body) {
+        document.querySelector(`[data-${type}-name="${result.id}"]`)?.focus();
+      }
+    } catch (error) {
+      if (owner !== currentLibraryAccount()) return;
+      // A lost response may already have committed the POST. Never resend blindly.
+      if (!error.status || error.status >= 500) {
+        showToast(`无法确认新建${kind}的结果，请先检查列表再重试。`);
+        await load();
+      } else {
+        showToast(`新建${kind}失败：${error.message}`);
+      }
+    } finally {
+      creatingLibraryNode = false;
     }
   }
 
-  async function createChapterQuick(courseId) {
-    try {
-      const chapter = await API.post(`/api/courses/${courseId}/chapters`, {});
-      if (!chapter || !chapter.id) return;
-      expandedNodes.add(`course-${courseId}`);
-      expandedNodes.add(`chapter-${chapter.id}`);
-      saveExpanded();
-      await load();
-      setTimeout(() => startRenameChapter(chapter.id, true), 100);
-    } catch (e) {
-      showToast('新建章节失败');
-    }
+  function createCourseQuick() {
+    return createLibraryNode();
+  }
+
+  function createChapterQuick(courseId) {
+    return createLibraryNode(courseId);
   }
 
   // 新建视频到课程/章节：不再直接创建，而是记录目标父级，然后打开新建弹窗
@@ -1426,19 +1443,19 @@ const CourseTree = (() => {
 
   // ===== 内联重命名 =====
 
-  function startRenameCourse(courseId, isNew = false) {
+  function startRenameCourse(courseId) {
     const nameEl = document.querySelector(`[data-course-name="${courseId}"]`);
     if (!nameEl) return;
-    startInlineRename(nameEl, courseId, 'course', isNew);
+    startInlineRename(nameEl, courseId, 'course');
   }
 
-  function startRenameChapter(chapterId, isNew = false) {
+  function startRenameChapter(chapterId) {
     const nameEl = document.querySelector(`[data-chapter-name="${chapterId}"]`);
     if (!nameEl) return;
-    startInlineRename(nameEl, chapterId, 'chapter', isNew);
+    startInlineRename(nameEl, chapterId, 'chapter');
   }
 
-  function startInlineRename(nameEl, id, type, isNew) {
+  function startInlineRename(nameEl, id, type) {
     const oldText = nameEl.textContent;
     const fontSize = window.getComputedStyle(nameEl).fontSize;
 
@@ -1457,7 +1474,7 @@ const CourseTree = (() => {
       renameHost?.classList.remove('is-inline-renaming');
       if (restoreFocus) nameEl.focus();
     };
-    nameEl.innerHTML = `<input type="text" class="inline-rename-input${isNew ? ' is-new-entity' : ''}" value="${escHtml(oldText)}" style="font-size:${fontSize};" />`;
+    nameEl.innerHTML = `<input type="text" class="inline-rename-input" value="${escHtml(oldText)}" style="font-size:${fontSize};" />`;
     const input = nameEl.querySelector('input');
     if (!input) return;
     const hint = document.createElement('span');
@@ -1510,8 +1527,9 @@ const CourseTree = (() => {
 
     input.addEventListener('blur', commit);
     input.addEventListener('keydown', (e) => {
+      e.stopPropagation(); // 编辑时空格、输入法确认不应触发外层筛选。
       if (e.isComposing) return;
-      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); input.blur(); }
+      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
     });
   }

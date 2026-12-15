@@ -219,6 +219,14 @@ def build_subtitle_export(run_dir: str | Path, slide_ids: list[str]) -> Subtitle
             slide_id=slide_id,
         )
 
+    return SubtitleExport(
+        content=_serialize_srt(rendered_cues),
+        slide_count=len(ordered_ids),
+        cue_count=len(rendered_cues),
+    )
+
+
+def _serialize_srt(cues: list[SubtitleCue]) -> str:
     blocks = [
         "\n".join(
             (
@@ -227,13 +235,26 @@ def build_subtitle_export(run_dir: str | Path, slide_ids: list[str]) -> Subtitle
                 cue.text,
             )
         )
-        for index, cue in enumerate(rendered_cues, start=1)
+        for index, cue in enumerate(cues, start=1)
     ]
-    return SubtitleExport(
-        content="\n\n".join(blocks) + "\n",
-        slide_count=len(ordered_ids),
-        cue_count=len(rendered_cues),
-    )
+    return "\n\n".join(blocks) + "\n"
+
+
+def retime_video_subtitles(content: str, *, playback_rate: float, duration_sec: float) -> str:
+    """Map absolute cue times once to encoded MP4 time; never stretch into tail padding."""
+    if (not math.isfinite(playback_rate) or not 0.5 <= playback_rate <= 2
+            or not math.isfinite(duration_sec) or duration_sec <= 0):
+        raise SubtitleExportError("无法核实成片的时长或倍速。")
+    limit = math.floor(duration_sec * 1000)
+    result: list[SubtitleCue] = []
+    for cue in parse_srt(content, slide_id="MP4"):
+        start = round(cue.start_ms / playback_rate)
+        end = min(limit, max(start + 1, round(cue.end_ms / playback_rate)))
+        if start < end:
+            result.append(SubtitleCue(start, end, cue.text))
+    if not result:
+        raise SubtitleExportError("成片时长内没有可用字幕。")
+    return _serialize_srt(result)
 
 
 def subtitle_export_readiness(run_dir: str | Path, slide_ids: list[str]) -> dict[str, Any]:
@@ -244,7 +265,7 @@ def subtitle_export_readiness(run_dir: str | Path, slide_ids: list[str]) -> dict
         return {"ready": False, "message": str(exc)}
     return {
         "ready": True,
-        "message": f"{result.slide_count} 页字幕已按最终视频时间轴合并，可下载 SRT。",
+        "message": f"{result.slide_count} 页字幕已按当前项目的 1× 原速时间轴合并。",
         "slide_count": result.slide_count,
         "cue_count": result.cue_count,
     }

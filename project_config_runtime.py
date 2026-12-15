@@ -381,6 +381,17 @@ def validate_project_step_output(project: Any, step: str, output: Any) -> None:
         raise ProjectConfigContractError(str(exc)) from exc
 
 
+def text_model_configuration_error(api_key: Any, model: Any) -> str:
+    """The legacy fallback must be as usable as a saved text-model binding."""
+    missing = [
+        label for label, value in (("API 密钥", api_key), ("模型名称", model))
+        if not str(value or "").strip()
+    ]
+    if not missing:
+        return ""
+    return f"文本模型未配置{'、'.join(missing)}。请在「模型设置」中补齐，并在「创作配置」中绑定。"
+
+
 def resolve_project_model_binding(
     project: Any,
     binding_name: str,

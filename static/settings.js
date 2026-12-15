@@ -288,6 +288,20 @@ async function exportGlobalSettings() {
   );
 }
 
+// Keep only the last import result, scoped to this action. Older timers must
+// never dismiss a newer success/error or an unrelated operation's notice.
+function setConfigImportFeedback(message = '', failed = false) {
+  document.getElementById('config-import-feedback')?.remove();
+  const actions = document.querySelector('.app-header-actions');
+  if (!message || !actions) return;
+  const notice = document.createElement('span');
+  notice.id = 'config-import-feedback';
+  notice.setAttribute('role', failed ? 'alert' : 'status');
+  actions.appendChild(notice);
+  notice.textContent = message;
+  setTimeout(() => notice.remove(), failed ? 9000 : 5000);
+}
+
 async function importGlobalSettings(file) {
   // [配置包压缩包 20260908] 服务端按字节嗅探容器类型：ZIP 配置包和旧版 JSON
   // 配置包都直接上传原始字节，前端不再自行解析 JSON。
@@ -295,22 +309,31 @@ async function importGlobalSettings(file) {
     '导入整体配置？',
     `所选文件：${file.name || '未命名文件'}\n\n可能覆盖现有模型、密钥和创作配置；不修改项目内容。`,
     () => withConfigTransfer('btn-config-import', '导入中…', async () => {
+      setConfigImportFeedback();
+      let imported;
       try {
         const bytes = await file.arrayBuffer();
-        await API.post('/api/config/import-zip', bytes);
+        imported = await API.post('/api/config/import-zip', bytes, { silent: true });
+        if (!imported?.success) throw new Error(imported?.message || '未收到有效的导入结果。');
       } catch (error) {
-        showToast(`导入失败：${error.message}`, 6000);
+        const problem = error.status && error.status < 500
+          ? '导入失败：' + error.message
+          : '未确认导入结果，请检查配置再重试。';
+        setConfigImportFeedback(problem, true);
         return;
       }
       // Import can replace account-scoped models and packages even if the
       // current ID didn't change. Invalidate old drafts before reloading lists.
       try {
         const reloaded = await window.loadAccounts?.({ resetConfigs: true });
-        await Promise.all([loadSettings(), window.loadProjects?.()]);
-        if (reloaded === false) throw new Error('账号列表未更新');
-        showToast('配置已导入并重新加载。', 5000);
+        const [, projectsLoaded] = await Promise.all([loadSettings(), window.loadProjects?.()]);
+        if (reloaded === false || projectsLoaded === false) throw new Error('账号或项目列表未更新');
+        const missing = Number(imported.missing_model_credentials);
+        setConfigImportFeedback(missing > 0
+          ? '配置已导入。请在模型设置中补齐 ' + missing + ' 项凭据。'
+          : '配置已导入并重新加载。', missing > 0);
       } catch (_) {
-        showToast('配置已导入，但刷新失败。请重新加载页面，无需再次导入。', 6000);
+        setConfigImportFeedback('配置已导入，但刷新失败。请重新加载页面，无需再次导入。', true);
       }
     }),
     null,

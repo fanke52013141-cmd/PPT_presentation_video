@@ -47,11 +47,8 @@
     }, {once: true});
   }
 
-  window.attachVideoTools=function(host, adapter){
-    if(!host) return;
-    if(host.querySelector(':scope > .shared-video-tools')) return;
-    const tools=document.createElement('div');tools.className='shared-video-tools';
-    tools.innerHTML = `
+  // Both playback surfaces share these controls; export speed remains independent.
+  const playbackFields = `
       <label class="player-rate-control">倍速
         <select aria-label="播放倍速">
           <option value="0.5">0.5×</option><option value="1" selected>1×</option>
@@ -62,7 +59,22 @@
         <select aria-label="音量增强">
           <option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option>
         </select>
-      </label>
+      </label>`;
+  function bindPlaybackFields(container, adapter, notice) {
+    const [rate, volume] = container.querySelectorAll('select');
+    rate.addEventListener('change', () => adapter.rate(Number(rate.value)));
+    volume.addEventListener('change', () => {
+      notice('');
+      amplify(adapter.media(), Number(volume.value))
+        .catch(() => notice('音量增强不可用，请检查浏览器的音频权限。'));
+    });
+  }
+
+  window.attachVideoTools=function(host, adapter){
+    if(!host) return;
+    if(host.querySelector(':scope > .shared-video-tools')) return;
+    const tools=document.createElement('div');tools.className='shared-video-tools';
+    tools.innerHTML = playbackFields + `
       <button type="button">全屏</button><button type="button">画中画</button>`;
     const feedback = document.createElement('span');
     feedback.className = 'player-tool-feedback';
@@ -73,12 +85,7 @@
       feedback.textContent = text || '';
       feedback.hidden = !text;
     };
-    const selects=tools.querySelectorAll('select');
-    selects[0].onchange=()=>adapter.rate(Number(selects[0].value));
-    selects[1].onchange=()=> {
-      notice('');
-      amplify(adapter.media(),Number(selects[1].value)).catch(() => notice('音量增强不可用，请检查浏览器的音频权限。'));
-    };
+    bindPlaybackFields(tools, adapter, notice);
     const buttons=tools.querySelectorAll('button');
     const syncFullscreen = () => {
       const current = host.ownerDocument;
@@ -124,6 +131,7 @@
   function attachOutputPlaybackSettings(host, adapter) {
     const settings = document.createElement('details');
     settings.className = 'output-playback-settings';
+    settings.setAttribute('data-select-menu-scope', '');
     settings.innerHTML = `
       <summary aria-label="播放设置" title="播放设置">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -132,33 +140,18 @@
           <circle cx="15" cy="17" r="2.5" fill="var(--sb-surface, white)"/>
         </svg>
       </summary>
-      <div class="output-playback-options">
-        <label>倍速
-          <select data-select-menu-native="true" aria-label="播放倍速">
-            <option value="0.5">0.5×</option><option value="1" selected>1×</option>
-            <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
-          </select>
-        </label>
-        <label>音量增强
-          <select data-select-menu-native="true" aria-label="音量增强">
-            <option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option>
-          </select>
-        </label>
+      <div class="output-playback-options" data-select-menu-compact>
+        ${playbackFields}
         <span role="status"></span>
       </div>`;
-    const [rate, volume] = settings.querySelectorAll('select');
     const feedback = settings.querySelector('[role="status"]');
-    rate.addEventListener('change', () => adapter.rate(Number(rate.value)));
-    volume.addEventListener('change', async () => {
-      feedback.textContent = '';
-      try {
-        await amplify(adapter.media(), Number(volume.value));
-      } catch {
-        feedback.textContent = '音量增强不可用，请检查浏览器权限。';
-      }
-    });
+    bindPlaybackFields(settings, adapter, text => { feedback.textContent = text; });
     settings.addEventListener('focusout', event => {
-      if (!settings.contains(event.relatedTarget)) settings.open = false;
+      if (settings.contains(event.relatedTarget)) return;
+      // Closing a list can briefly clear focus before its trigger gets it back.
+      queueMicrotask(() => {
+        if (!settings.contains(settings.ownerDocument.activeElement)) settings.open = false;
+      });
     });
     settings.addEventListener('keydown', event => {
       if (event.key === 'Escape' && settings.open) {
@@ -167,6 +160,7 @@
       }
     });
     host.append(settings);
+    window.refreshPptSelectMenus?.();
   }
 
   const outputObserved = new WeakSet();

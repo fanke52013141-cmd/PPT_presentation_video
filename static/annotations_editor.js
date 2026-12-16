@@ -203,6 +203,7 @@ function annotationFreehandGroupActive() {
 }
 
 function setAnnotationDrawMode(mode) {
+  if (mode) window.AnnotationTimeline?.setCanvasPanning?.(false);
   if (ANNOTATIONS_ED.repair && mode !== ANNOTATIONS_ED.drawMode) cancelAnnotationRepair();
   if (mode !== 'freehand' && !ANNOTATIONS_ED.finishing && ANNOTATIONS_ED.freehandStrokes.length && !finishAnnotationFreehand()) return;
   if (mode !== 'freehand') ANNOTATIONS_ED.groupId = null;
@@ -698,19 +699,40 @@ function renderAnnotationItemEditor() {
   if (editor.dataset) editor.dataset.owner = item.annotation_id;
   const opacityPercent = AnnotationsCore.opacityToPercent(style.opacity);
   const isDisabled = item.status?.content === 'disabled';
-  // Only one action owns the page's existing audio clock. Surface it beside
-  // the review when there is no trustworthy word or manual calibration.
-  const manualRecovery = !isDisabled && !item.__deferredAdd && !ANNOTATIONS_ED.repair
-    && (timing.calibration_stale || (timing.trigger_mode === 'anchor_start' && !audioCue));
-  const useCurrentTime = '<button type="button" id="annotation-use-audio-time" class="secondary compact-action-btn">以当前音频位置起笔</button>';
+  const canUseCurrentTime = !isDisabled && !item.__deferredAdd && !ANNOTATIONS_ED.repair;
+  const useCurrentTime = `<button type="button" id="annotation-use-audio-time" class="secondary compact-action-btn"${canUseCurrentTime ? '' : ' disabled'}>以当前音频位置起笔</button>`;
   editor.style.display = 'block';
   editor.innerHTML = `
     ${ANNOTATIONS_ED.repair ? '<button type="button" id="annotation-cancel-repair" class="secondary compact-action-btn">取消重画</button>' : ''}
-    ${manualRecovery ? `<div class="annotation-actions">${useCurrentTime}</div>` : ''}
-    <details${wasOpen ? ' open' : ''}><summary>更多设置</summary>
+    <div class="annotation-quick-edit">
+      <div class="annotation-actions annotation-audio-actions">
+        <button type="button" id="annotation-listen-phrase" class="secondary compact-action-btn"${audioCue ? '' : ' disabled'}>试听关联词</button>
+        ${useCurrentTime}
+      </div>
+      <div class="annotation-actions">
+        <button type="button" id="annotation-repair-region" class="secondary compact-action-btn"${isDisabled ? ' disabled' : ''}>换位置</button>
+        <button type="button" id="annotation-repair-freehand" class="secondary compact-action-btn"${isDisabled ? ' disabled' : ''}>重画笔迹</button>
+      </div>
+      <div class="annotation-actions">
+        <label class="annotation-field">样式
+          <select id="annotation-edit-style-type">
+            <option value="ellipse"${style.type === 'ellipse' ? ' selected' : ''}>手写圈</option>
+            <option value="underline"${style.type === 'underline' ? ' selected' : ''}>横线</option>
+            <option value="highlighter"${style.type === 'highlighter' ? ' selected' : ''}>荧光笔</option>
+          </select>
+        </label>
+        <label class="annotation-field">颜色
+          <input type="color" id="annotation-edit-style-color" value="${escHtml(style.color || '#F46A38')}">
+        </label>
+      </div>
+    </div>
+    <details${wasOpen ? ' open' : ''}><summary>逐帧校准与笔迹参数</summary>
+    <p class="annotation-manual-hint">用于重新关联讲稿、精确微调时间和笔迹参数。日常修改请直接使用上方操作。</p>
     <div class="annotation-actions">
-      <button type="button" id="annotation-repair-region" class="secondary compact-action-btn"${isDisabled ? ' disabled' : ''}>重新框选范围</button>
-      <button type="button" id="annotation-repair-freehand" class="secondary compact-action-btn"${isDisabled ? ' disabled' : ''}>重画笔迹</button>
+      <button type="button" data-annotation-audio-frame="-1" class="secondary compact-action-btn">前一帧</button>
+      <button type="button" data-annotation-audio-frame="1" class="secondary compact-action-btn">后一帧</button>
+      <button type="button" id="annotation-audio-loop" class="secondary compact-action-btn">循环试听前后 1 秒</button>
+      <button type="button" id="annotation-restore-auto" class="secondary compact-action-btn"${item.anchor ? '' : ' disabled'}>恢复讲稿定位</button>
     </div>
     <div${onTrack && !item.anchor && !timing.calibration_stale ? ' hidden' : ''}>
     <label class="annotation-field">出现方式
@@ -728,33 +750,15 @@ function renderAnnotationItemEditor() {
       <span>试听定位起笔点</span>
       <small>所选短语：${escHtml(item.anchor?.quote || '未关联讲稿')}。请定位第一个字开始发音的位置。</small>
       <small id="annotation-audio-cue" aria-live="polite">${audioCue ? `自动参考 ${audioCue.start.toFixed(3)} 秒（请试听核对）` : '没有可靠的自动参考，可手动试听定位。'}</small>
-      <button type="button" id="annotation-listen-phrase" class="secondary compact-action-btn"${audioCue ? '' : ' disabled'}>试听所选短语</button>
-      ${manualRecovery ? '' : useCurrentTime}
-      <div class="annotation-actions">
-        <button type="button" data-annotation-audio-frame="-1" class="secondary compact-action-btn">前一帧</button>
-        <button type="button" data-annotation-audio-frame="1" class="secondary compact-action-btn">后一帧</button>
-        <button type="button" id="annotation-audio-loop" class="secondary compact-action-btn">循环试听前后 1 秒</button>
-        <button type="button" id="annotation-restore-auto" class="secondary compact-action-btn"${item.anchor ? '' : ' disabled'}>恢复讲稿定位</button>
-      </div>
-      <small>听到关联内容时暂停并设置；之后用同步预览检查。</small>
+      <small>需要精确定位时，可逐帧微调或恢复 AI 的讲稿定位；日常直接使用上方「以当前音频位置起笔」。</small>
     </div>
     </div>
-    <label class="annotation-field">关联画面内容组
+    <label class="annotation-field">关联画面内容组（高级）
       <select id="annotation-edit-mask-group">
         <option value="">自动按目标区域检查</option>
         ${(ANNOTATIONS_WS.page.mask_groups || []).map(group => `<option value="${escHtml(group.id)}"${item.target?.mask_group_ids?.includes(group.id) ? ' selected' : ''}>${escHtml(group.label)}</option>`).join('')}
       </select>
       <small>手绘线条未接触内容时，可指定对应内容组检查出现时机。</small>
-    </label>
-    <label class="annotation-field">样式
-      <select id="annotation-edit-style-type">
-        <option value="ellipse"${style.type === 'ellipse' ? ' selected' : ''}>手写圈</option>
-        <option value="underline"${style.type === 'underline' ? ' selected' : ''}>横线</option>
-        <option value="highlighter"${style.type === 'highlighter' ? ' selected' : ''}>荧光笔</option>
-      </select>
-    </label>
-    <label class="annotation-field">颜色
-      <input type="color" id="annotation-edit-style-color" value="${escHtml(style.color || '#F46A38')}">
     </label>
     <label class="annotation-field">笔迹浓度 <span id="annotation-edit-opacity-value">${opacityPercent}%</span>
       <input type="range" id="annotation-edit-style-opacity" min="0" max="100" step="5" value="${opacityPercent}">

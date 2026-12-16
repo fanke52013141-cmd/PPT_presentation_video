@@ -63,6 +63,15 @@ async function handle(route) {
     if (range) headers['content-range'] = `bytes ${start}-${wave.length - 1}/${wave.length}`;
     return route.fulfill({status: range ? 206 : 200, body: wave.subarray(start), contentType: 'audio/wav', headers});
   }
+  if (cfg.bulk && endpoint === '/annotations') return json({
+    settings: {revision:1, enabled:true}, readiness:{blocking:[]},
+    slides: slides.map((row,i) => ({...row, counts:{draft:i < 3 && !cfg.applied ? 1 : 0, needs_review:i===2 ? 1 : 0}})),
+  });
+  if (cfg.bulk && endpoint.endsWith('/confirm')) {
+    cfg.applied = true;
+    cfg.confirmBody = req.postDataJSON();
+    return json({revision:2,confirmed:1,timeline_built:true});
+  }
   if (endpoint === '/annotations' && cfg.annotationError) return fail(503, '服务繁忙');
   if (endpoint === '/annotations' && cfg.annotationBlocked) return json({
     settings: {revision: 1, enabled: true}, slides, readiness: {can_render: false, blocking: [
@@ -79,7 +88,10 @@ async function handle(route) {
       return fail(cfg.saveError, {issues: [{path: 'style', message: '请检查批注样式'}], current_revision: 2});
     }
     return json({
-      revision: 1, image: {hash: cfg.noImage ? null : 'hash'}, narration: {beats}, items: marks,
+      revision: 1, image: {hash: cfg.noImage ? null : 'hash'}, narration: {beats}, items: cfg.bulk ? [
+        {...marks[1], protection:{source:endpoint.endsWith('s2')?'manual':'ai'},
+          status:{content:cfg.applied?'confirmed':'draft', spatial:'valid',temporal:'manual'}}
+      ] : marks,
       mask_groups: [{id: 'm1', label: '标题'}], audio_start_sec: 0, audio_content_duration_sec: 6,
       slide_duration_sec: 6, narration_cues: beats.map((b, i) => ({
         start_sec: i * 2, end_sec: i * 2 + 1.8, text: b.spoken_text, beat_id: b.beat_id, words: [],
@@ -184,16 +196,44 @@ async function run() {
     assert(await at('#annotation-btn-ai-plan').isDisabled());
     assert(!await at('#annotation-btn-goto-narration').isVisible());
 
+    await enter(10, {bulk:true});
+    await at('#annotation-apply-ready:enabled').click();
+    await page.getByRole('button', {name:'批量应用',exact:true}).click();
+    await at('#annotation-apply-ready').waitFor({state:'hidden'});
+    assert.deepEqual(current.confirmBody, {expected_revision:1,accepted_review:[]});
+    assert.deepEqual(writes.filter(([,url]) => url.endsWith('/confirm')), [['POST','/annotations/slides/s1/confirm']]);
     await enter(10, {saveError: 422});
     await at('#annotation-btn-ai-plan:enabled').waitFor();
+    const checkPageTabs = async () => {
+      const tabs = page.locator('#annotation-thumb-strip .annotation-page-tab');
+      assert.deepEqual(await tabs.allTextContents(), pages.map((_, i) => `第 ${i + 1} 页`));
+      assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
+        pages.map((_, i) => `切换到第 ${i + 1} 页`));
+    };
+    await checkPageTabs();
     await at('#annotation-review-pending').click();
+    assert(await at('#annotation-edit-style-color').isVisible());
+    const frame = at('#annotation-canvas-frame');
+    const normal = await frame.boundingBox();
+    await at('#annotation-expand').click();
+    await page.waitForFunction(width => document.getElementById('annotation-canvas-frame').getBoundingClientRect().width > width, normal.width);
+    await at('#annotation-pan').click();
+    const viewport = await at('#annotation-canvas-viewport').boundingBox();
+    const beforePan = await frame.boundingBox();
+    await page.mouse.move(viewport.x + 175, viewport.y + 155);
+    await page.mouse.down();
+    await page.mouse.move(viewport.x + 90, viewport.y + 80, {steps:5});
+    await page.mouse.up();
+    const afterPan = await frame.boundingBox();
+    assert(afterPan.x < beforePan.x && afterPan.y < beforePan.y);
+    await at('#annotation-expand').click();
     await at('#annotation-item-editor summary').click();
     const pad = at('#annotation-edit-style-padding');
     assert.equal(await pad.inputValue(), '0');
     for (const id of ['new-style', 'range-mode', 'edit-trigger-mode', 'edit-mask-group', 'edit-style-type']) {
       await menu('#annotation-' + id);
     }
-    await at('.annotation-ai-pane summary').click();
+    assert(await at('#annotation-btn-ai-all').isVisible());
     await menu('#annotation-ai-emphasis');
     await pad.fill('12');
     await pad.blur();
@@ -309,6 +349,7 @@ async function run() {
     await at('#step8-annotation-repair').click();
     await at('[data-slide-id="s12"].annotation-page-tab[aria-current=page]').waitFor();
     await at('.annotation-review-row[data-annotation-id="a1"][aria-pressed=true]').waitFor();
+    await checkPageTabs();
     assert.match(await at('#annotation-confirm-hint').innerText(), /再生成 MP4/);
     await enter(8, {statusError: true});
     await at('#step8-video-list a[download]').waitFor();

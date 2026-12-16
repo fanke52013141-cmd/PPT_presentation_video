@@ -1,6 +1,6 @@
 # 当前 Agent 契约接入
 
-本页描述已实现的 API 5.4.0 接入方式，URL 命名空间仍为 `/api/agent/v1`。能力清单与测试覆盖见 `capability-matrix.md`、`feature-coverage.md`。升级后请重新读取能力详情及其 `contract_revision`，不要用旧指纹盲目重放写操作。
+本页描述已实现的 API 5.5.0 接入方式，URL 命名空间仍为 `/api/agent/v1`。能力清单与测试覆盖见 `capability-matrix.md`、`feature-coverage.md`。升级后请重新读取能力详情及其 `contract_revision`，不要用旧指纹盲目重放写操作。
 
 ## 批注、自动制作与导出（自 5.3 起）
 

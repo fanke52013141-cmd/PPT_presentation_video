@@ -14,7 +14,10 @@ from __future__ import annotations
 from annotation_contracts import EMPHASIS_LIMITS
 
 import logging
-from annotation_precision import normalize_compare_text as _normalize_compare_text
+from annotation_precision import (
+    normalize_compare_text as _normalize_compare_text,
+    values_equivalent as _values_equivalent,
+)
 from artifact_fingerprint import sha256_json
 from runtime_support import is_timeout_exception
 from dataclasses import dataclass, replace
@@ -419,7 +422,12 @@ class AnnotationPlanner:
             granularity = "line" if any(candidate_map[t].get("granularity") == "line" for t in token_ids) else "char"
             screen_quote = "".join(str(candidate_map[t].get("text") or "") for t in token_ids)
             uncertain_ocr = any(marker in screen_quote for marker in ("▣", "�", "\ufffc"))
-            mismatched_text = _normalize_compare_text(screen_quote) != _normalize_compare_text(quote)
+            # OCR commonly renders a value compactly while narration says it
+            # aloud.  Admit only the narrow value forms validated in
+            # annotation_precision.  All other textual differences, including
+            # percentage points, signs and units, remain explicit review work.
+            mismatched_text = (_normalize_compare_text(screen_quote) != _normalize_compare_text(quote)
+                               and not _values_equivalent(quote, screen_quote))
             from annotation_target_resolver import candidate_review_issues
             review_issues = candidate_review_issues([candidate_map[t] for t in token_ids])
             if ambiguous:
@@ -497,7 +505,9 @@ class AnnotationPlanner:
             )
         items.sort(key=lambda item: item.recommendation["priority"] if item.recommendation else 3)
         if len(items) > max_suggestions:
-            issues.append(Issue("suggestions", "limit_exceeded", f"建议超过当前密度上限 {max_suggestions} 条，已截取优先项"))
+            # Density is a deliberate presentation choice. The retained highest
+            # priority suggestions are valid, so truncation must not turn the
+            # page into a review item or block automatic application.
             items = items[:max_suggestions]
         # On dense slides reserve persistent ink for the two highest priorities.
         # This list contains new AI suggestions only, before merging manual edits.

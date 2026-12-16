@@ -230,3 +230,248 @@ html body.workspace-open #workspace-main #step-panel-10 #annotation-thumb-strip 
 }
 
 @media print { #annotation-review-pins { display: none !important; } }
+
+/* Keep frequent actions in reach, with a quieter secondary tools area. */
+html body.workspace-open #workspace-main #step-panel-10 .annotation-header-actions {
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+}
+#step-panel-10 .annotation-header-actions .annotation-tool-style {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+}
+html body.workspace-open #workspace-main #step-panel-10 #annotation-btn-ai-all:not(:disabled) {
+  background: #ffe066 !important; border-color: #ffe066 !important; color: #24241e !important;
+}
+#step-panel-10 #annotation-inspector .annotation-quick-edit {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 10px;
+}
+#step-panel-10 #annotation-inspector .annotation-quick-edit label {
+  display: inline-flex; align-items: center; gap: 6px; width: auto; margin: 0;
+}
+#step-panel-10 #annotation-inspector .annotation-quick-edit input[type=color] {
+  width: 34px; height: 28px; padding: 2px; cursor: pointer;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-reference-tools > details.card {
+  border: 0 !important;
+  border-bottom: 1px solid var(--annotation-card-line) !important;
+  padding: 10px 12px !important;
+  border-radius: 0 !important;
+}
+#step-panel-10 .annotation-reference-tools {
+  border: 1px solid var(--annotation-card-line);
+  border-bottom: none;
+  border-radius: 14px;
+  overflow: clip;
+  min-width: 0;
+}
+#step-panel-10 .annotation-reference-tools summary {
+  display:flex;
+  justify-content: space-between;
+  align-items: center;
+  list-style: none;
+  font-weight: 500;
+}
+#step-panel-10 .annotation-reference-tools summary::after {
+  content: "＋";
+  font-size: 15px;
+  color: var(--annotation-muted);
+}
+#step-panel-10 .annotation-reference-tools details[open] summary::after {content: "−"}
+#step-panel-10 .annotation-reference-tools details[open] summary {margin-bottom: 10px}
+#step-panel-10 #annotation-inspector .annotation-inspector-tools {
+  border-top: 1px solid var(--annotation-card-line);
+  padding-top: 10px;
+}
+#step-panel-10 #annotation-inspector .annotation-item-editor {
+  border: none;
+  margin-top: 0;
+  padding-top: 0;
+}
+#step-panel-10 #annotation-inspector #annotation-confirm-hint:not(:empty) {
+  padding: 8px 10px;
+  background: var(--annotation-paper);
+  border-radius: 8px;
+}
+#step-panel-10 #annotation-project-review .annotation-review-title {
+  white-space: normal;
+}
+#step-panel-10 #annotation-range-new:not(:disabled) {
+  font-weight: 600;
+  color: var(--annotation-focus) !important;
+}
+#step-panel-10 .annotation-header-actions .annotation-tool-style {
+  padding-inline-end: 10px;
+  border-inline-end: 1px solid var(--annotation-card-line);
+}
+#step-panel-10 .annotation-review-column summary {
+  font-size: 12px; color: #56564d; cursor: pointer;
+}
+#step-panel-10 #annotation-next-action:empty { display:none }
+#step-panel-10 #annotation-review-list { max-height: 148px; overflow-y:auto }
+@media (min-width: 941px) {
+  html body.workspace-open #workspace-main #step-panel-10 :is(.annotation-canvas-pane, .annotation-timeline) {
+    padding: 8px !important;
+  }
+  #step-panel-10 .annotation-canvas-viewport { padding: 5px }
+}
+#step-panel-10 #annotation-project-review {
+  border: 1px solid var(--annotation-card-line);
+  border-radius: 14px;
+  background: white;
+  padding: 10px 12px;
+  min-width: 0;
+}
+#step-panel-10 #annotation-project-review .annotation-review-list {
+  display: grid; gap: 4px; max-height: 112px; overflow-y: auto; margin-top: 6px;
+}
+#step-panel-10 #annotation-project-review button.annotation-review-row {
+  display:flex; align-items:center; gap:8px; text-align:left; width:100%;
+  padding:6px 8px; background:#faf9f4; color:var(--annotation-ink);
+  border-radius:8px; border:1px solid transparent; font-size:12px; height:auto;
+}
+#step-panel-10 #annotation-project-review button.annotation-review-row:hover { border-color:var(--annotation-focus) }
+#step-panel-10 #annotation-project-review .annotation-review-number { font-weight:700; color:var(--annotation-focus) }
+#step-panel-10 #annotation-apply-ready:not([hidden]) { width:100%; margin-top:10px }
+#step-panel-10 #annotation-apply-ready[hidden] { display:none !important }
+#step-panel-10 #annotation-inspector .annotation-quick-edit .annotation-field {
+  flex-direction: row !important;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+#step-panel-10 #annotation-inspector .annotation-quick-edit .annotation-actions {
+  margin:0;
+  gap: 6px;
+}
+@media (min-width:941px) and (max-width:1180px) {
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-drawing-toolbar :is(.annotation-tools-group,.annotation-history-tools),
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-drawing-toolbar {gap:3px !important}
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-drawing-toolbar button.compact-action-btn {
+    padding-inline:4px !important; min-width:0 !important;
+  }
+  #step-panel-10 #annotation-canvas-title { position:absolute; clip-path:inset(100%); }
+}
+#step-panel-10 #annotation-inspector .annotation-quick-edit .ppt-select-menu {
+  width: auto !important;
+}
+#step-panel-10 #annotation-project-review .annotation-review-number {
+  flex: 0 0 auto;
+}
+html body.workspace-open #workspace-main #step-panel-10 #annotation-project-review button.annotation-review-row {
+  justify-content: flex-start !important;
+  height: auto !important;
+  white-space: normal !important;
+  padding: 6px 8px !important;
+}
+@media (min-width:941px) and (max-width:1180px) {
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-header-actions {
+    gap: 4px !important;
+    justify-content: flex-start !important;
+  }
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-header-actions button {
+    padding-inline: 6px !important;
+  }
+  #step-panel-10 .annotation-header-actions .annotation-tool-style {
+    padding-inline-end: 4px;
+  }
+}
+#step-panel-10 #annotation-review-accept[hidden], #step-panel-10 #annotation-pan[hidden] {display:none !important}
+#step-panel-10 #annotation-review-accept:not([hidden]) {
+  flex: 1 0 100%; background: var(--annotation-selection) !important;
+}
+#step-panel-10 #annotation-canvas-viewport.annotation-canvas-expanded {
+  display:block; overflow:hidden; height:clamp(240px, 45dvh, 600px); padding:0;
+}
+#step-panel-10 #annotation-canvas-viewport.annotation-canvas-expanded #annotation-canvas-frame {
+  max-width:none !important; width:max(145%, calc(82dvh * var(--project-aspect-ratio-scale, 1.777778))) !important;
+  margin:0 !important;
+}
+#step-panel-10 .annotation-canvas-panning {touch-action:none; cursor:grab}
+#step-panel-10 .annotation-canvas-panning:active {cursor:grabbing}
+#step-panel-10 .annotation-canvas-panning #annotation-canvas-frame {pointer-events:none}
+
+/* Stitch workbench layout. Shared navigation and workflow components retain their existing styles. */
+#step-panel-10 {
+  --annotation-card-line: #e5e1d5;
+  --annotation-ink: #0f172a;
+  --annotation-muted: #475569;
+  --annotation-paper: #f7f5ee;
+  --annotation-selection: #fef9c3;
+}
+#step-panel-10 .annotation-ai-group,
+#step-panel-10 .annotation-pagination {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--annotation-paper);
+  border: 1px solid var(--annotation-card-line);
+  border-radius: 8px;
+}
+#step-panel-10 .annotation-pagination[hidden] { display: none; }
+#step-panel-10 .annotation-pagination {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#step-panel-10 .annotation-pagination button {
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--annotation-ink);
+  padding: 0 6px;
+  font-size: 18px;
+}
+#step-panel-10 .annotation-pagination button:disabled { opacity: .35; }
+html body.workspace-open #workspace-main #step-panel-10 .annotation-page-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 8px;
+  align-items: center;
+}
+#step-panel-10 .annotation-page-status { grid-column: 1 / -1; }
+#step-panel-10 .annotation-page-status:not(:has(span:not([style*="display: none"]), button:not([hidden]))) { display: none; }
+html body.workspace-open #workspace-main #step-panel-10 #annotation-thumb-strip {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  justify-content: flex-start !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: thin;
+  min-width: 0;
+}
+#step-panel-10 #annotation-thumb-strip .annotation-page-tab { flex: 0 0 auto; }
+html body.workspace-open #workspace-main #step-panel-10 :is(.annotation-canvas-pane, .annotation-timeline, .annotation-inspector) {
+  border-radius: 12px !important;
+}
+#step-panel-10 #annotation-inspector .annotation-quick-edit { display: grid; }
+#step-panel-10 #annotation-inspector .annotation-quick-edit .annotation-audio-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+}
+#step-panel-10 #annotation-inspector .annotation-quick-edit button { white-space: normal; }
+#step-panel-10 .annotation-inspector:has(#annotation-review[hidden]) .annotation-inspector-empty {
+  background: var(--annotation-paper);
+  border-radius: 8px;
+  padding: 12px;
+}
+#annotation-sync-preview .annotation-video-header { border-bottom: 1px solid #e5e1d5; }
+#annotation-sync-preview .annotation-video-screen { border-radius: 12px; }
+#annotation-sync-preview .annotation-video-inspector { border-radius: 8px; }
+@media (min-width: 1181px) {
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-columns {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 348px) !important;
+  }
+}
+@media (max-width: 1180px) {
+  html body.workspace-open #workspace-main #step-panel-10 .annotation-columns {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  #step-panel-10 .annotation-main-column { position: static; }
+}
+
+html body.workspace-open #workspace-main #step-panel-10 .annotation-ai-group > button {
+  width: auto !important;
+  min-height: 28px !important;
+  flex: 0 0 auto !important;
+}

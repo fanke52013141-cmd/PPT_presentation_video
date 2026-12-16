@@ -91,6 +91,27 @@ function fixture(count = 3) {
   return f;
 }
 
+async function applyEligibleOnly() {
+  const f = fixture(5);
+  const summary = {settings:{enabled:true,revision:0},slides:f.ids.map(slide_id => ({
+    slide_id, revision:1, counts:{draft:1,needs_review:0}
+  }))};
+  summary.slides[1].counts.needs_review = 1;
+  summary.slides[2].plan_review_issues = ['ambiguous_target'];
+  f.box.showCustomConfirm = async () => true;
+  f.run('flushAnnotationsSave = reloadAnnotationsSummary = selectAnnotationPage = async () => {}');
+  const writes = [];
+  f.box.API.get = async url => url.endsWith('/annotations') ? summary : {
+    revision:url.endsWith('s4') ? 2 : 1,
+    items:[{protection:{source:'ai',modified_fields:url.endsWith('s5') ? ['style'] : []},
+      status:{content:'draft',spatial:'valid'}}]
+  };
+  f.box.API.post = async (url,body) => writes.push([url,body.expected_revision,body.accepted_review.length]);
+  await f.run('applyReadyAnnotationPages()');
+  assert.deepEqual(writes,[['/api/projects/p/annotations/slides/s1/confirm',1,0]]);
+  assert.equal(f.node('step-panel-10').inert,false);
+}
+
 async function navigate() {
   const f = fixture();
   await f.start();
@@ -206,7 +227,7 @@ async function onlyFailedPagesRetryAfterNoopReviewAndBlocked() {
   assert.equal(f.retry.hidden, true, 'missing inputs and review cannot be solved by retry');
 }
 
-async function rejectedPlanBadgeAppearsAndClearsAtSameRevision() {
+async function rejectedPlanReviewAppearsAndClearsAtSameRevision() {
   const f = fixture(2);
   for (const page of f.pages.values()) {
     page.items = [];
@@ -214,23 +235,39 @@ async function rejectedPlanBadgeAppearsAndClearsAtSameRevision() {
     page.ai_suggestion_snapshot = {review_issues: ['ambiguous_target']};
   }
   f.go(0);
-  const tabs = f.ids.map(slideId => ({dataset: {slideId}, badge: {},
-    querySelector() { return this.badge; },
-    setAttribute(name, value) { this[name] = value; },
-  }));
-  f.node('annotation-thumb-strip').querySelectorAll = () => tabs;
   await f.box.window.refreshAutomaticAnnotationPage({project_id:'p'});
   assert.equal(f.ws.page.revision, 0);
   assert.equal(f.ws.page.items.length, 0);
-  for (const tab of tabs) {
-    assert.equal(tab.badge.textContent, '建议待核');
-    assert.equal(tab.badge.hidden, false);
-    assert.match(tab['aria-label'], /未落笔/);
-  }
+  assert.match(f.node('annotation-confirm-hint').textContent, /有 AI 建议未采用/);
   for (const page of f.pages.values()) delete page.ai_suggestion_snapshot;
   await f.box.window.refreshAutomaticAnnotationPage({project_id:'p'});
   assert.equal(f.ws.page.aiSnapshot, null);
-  for (const tab of tabs) assert.equal(tab.badge.hidden, true);
+  assert.doesNotMatch(f.node('annotation-confirm-hint').textContent, /有 AI 建议未采用/);
+}
+
+function crossPageReviewQueueMergesPageCauses() {
+  const f = fixture(4);
+  f.ws.summary = {
+    slides: [
+      {slide_id: 's1', counts: {needs_review: 2}, plan_review_issues: ['ambiguous_target']},
+      {slide_id: 's2', counts: {needs_review: 1}},
+      {slide_id: 's3', counts: {needs_review: 0}},
+      {slide_id: 's4', counts: {draft: 1, needs_review: 0}},
+    ],
+    readiness: {blocking: [
+      {slide_id: 's2', annotation_id: 'manual-s2', reason: 'unconfirmed'},
+      {slide_id: 's2', reason: 'unconfirmed'},
+      {slide_id: 's3', reason: 'missing_inputs'},
+      {slide_id: 's4', reason: 'unconfirmed'},
+    ]},
+  };
+  const rows = JSON.parse(f.run('JSON.stringify(annotationProjectReviewEntries().map(row => ({slideId: row.slideId, annotationId: row.annotationId, reasons: [...row.reasons,], blocking: row.blocking})))'));
+  assert.deepEqual(rows.map(row => row.slideId), ['s2', 's3', 's1'], 'blocking pages come first in page order');
+  assert.equal(rows[0].annotationId, 'manual-s2', 'a targeted readiness failure keeps its mark target');
+  assert.deepEqual(rows[0].reasons, ['有勾画尚未确认', '本页有 1 处需要核对']);
+  assert.deepEqual(rows[1].reasons, ['缺少图片或讲稿']);
+  assert.deepEqual(rows[2].reasons, ['本页有 2 处需要核对', '画面有重复内容，无法确定位置']);
+  assert.ok(!rows.some(row => row.slideId === 's4'), 'batchable AI drafts stay out of the manual review queue');
 }
 
 async function mixedStages() {
@@ -310,7 +347,7 @@ async function boundedRequests() {
 }
 
 (async () => {
-  for (const test of [navigate, partialFailure, manualApplyResolvesOnlyTheConfirmedFailure, pendingReviewIsNotSuccessOrAutomaticallyReplanned, onlyFailedPagesRetryAfterNoopReviewAndBlocked, rejectedPlanBadgeAppearsAndClearsAtSameRevision, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
+  for (const test of [applyEligibleOnly, navigate, partialFailure, manualApplyResolvesOnlyTheConfirmedFailure, pendingReviewIsNotSuccessOrAutomaticallyReplanned, onlyFailedPagesRetryAfterNoopReviewAndBlocked, rejectedPlanReviewAppearsAndClearsAtSameRevision, crossPageReviewQueueMergesPageCauses, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
     try { await test(); console.log(test.name, 'passed'); }
     catch (error) { console.error(test.name, error); process.exitCode = 1; }
   }

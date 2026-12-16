@@ -10,6 +10,9 @@ from checks.agent.test_full_workflow_mocked import api, invoke  # noqa: F401
 
 
 @pytest.mark.parametrize(("narration", "screen", "selection", "safe"), [
+    ("最终是百分之二十五", "25%", "25%", True),
+    ("最终是百分之二十五", "25个百分点", "25个百分点", False),
+    ("最终是五百元", "5000元", "5000元", False),
     ("最终是7.5分", "75分", "75分", False),
     ("最终是−12分", "12分", "12分", False),
     ("最终是82%", "82分", "82分", False),

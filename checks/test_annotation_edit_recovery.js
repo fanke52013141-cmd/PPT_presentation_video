@@ -54,8 +54,8 @@ function regionItem(id, overrides = {}) {
   };
 }
 
-// The same clock and click handler are exposed outside the collapsed editor
-// when an AI suggestion has no usable word timing.
+// The selected-stroke controls keep the common repair actions outside the
+// advanced panel, even after a manual timing adjustment has been saved.
 {
   setupProject('manual-recovery', 's1');
   const originalNode = sandbox.document.getElementById;
@@ -71,7 +71,11 @@ function regionItem(id, overrides = {}) {
     timing: {trigger_mode: 'anchor_start', draw_duration_sec: .6, hold_mode: 'slide_end'}})];
   WS.selectedAnnotationId = 'ai1';
   run('renderAnnotationItemEditor()');
-  assert.match(editor.innerHTML.split('<details')[0], /以当前音频位置起笔/);
+  const quickEdit = editor.innerHTML.split('<details')[0];
+  assert.match(quickEdit, /annotation-quick-edit/);
+  assert.match(quickEdit, /以当前音频位置起笔/);
+  assert.match(quickEdit, /id="annotation-edit-style-type"/);
+  assert.match(quickEdit, /id="annotation-edit-style-color"/);
   assert.equal(editor.innerHTML.match(/id="annotation-use-audio-time"/g).length, 1);
   WS.page.clockStale = true;
   useTime();
@@ -80,7 +84,7 @@ function regionItem(id, overrides = {}) {
   useTime();
   assert.equal(WS.page.items[0].timing.manual_start_sec, 1.75);
   assert.equal(WS.page.items[0].timing.time_reference, 'audio');
-  assert.doesNotMatch(editor.innerHTML.split('<details')[0], /以当前音频位置起笔/);
+  assert.match(editor.innerHTML.split('<details')[0], /以当前音频位置起笔/);
   assert.equal(WS.pendingOps.length, 1);
   sandbox.document.getElementById = originalNode;
 }
@@ -278,21 +282,6 @@ function regionItem(id, overrides = {}) {
   assert.equal(sandbox.__calls.put.length, before + 1);
   assert.equal(WS.summary.settings.enabled, true);
   console.log('enable is contingent on a successful page confirmation');
-}
-
-// A stale summary must not overwrite the saved badge for an inactive page.
-{
-  setupProject('pCounts', 'slide_001', 3);
-  WS.page.items = [regionItem('ann_001'), regionItem('ann_002', {status:{content:'draft', spatial:'needs_review'}})];
-  run("cacheAnnotationPageSummary('pCounts','slide_001',3,ANNOTATIONS_WS.page.items)");
-  WS.page.slide_id = 'slide_002';
-  sandbox.__staleCount = {revision:2, counts:{total:0, disabled:0}};
-  assert.equal(run("annotationSavedPageCounts('slide_001',__staleCount).total"), 2);
-  assert.equal(run("annotationSavedPageCounts('slide_001',__staleCount).needs_review"), 1);
-  run("cacheAnnotationPageSummary('pCounts','slide_001',2,[])");
-  assert.equal(run("annotationSavedPageCounts('slide_001',__staleCount).total"), 2);
-  sandbox.__staleCount = {revision:4, counts:{total:3, disabled:1, needs_review:2}};
-  assert.equal(run("annotationSavedPageCounts('slide_001',__staleCount).needs_review"), 2);
 }
 
 // 换图后的旧批注不得进入确认，即使它的 spatial 状态还没有回刷。

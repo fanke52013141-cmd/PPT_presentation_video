@@ -19,14 +19,14 @@
   <link rel="stylesheet" href="sunny_butter.css?v=20261214.87">
   <link rel="stylesheet" href="ui_polish_home.css?v=20261213.54">
   <link rel="stylesheet" href="ui_polish_workspace.css?v=20261215.02">
-  <link rel="stylesheet" href="annotation_timeline.css?v=20261215.12">
+  <link rel="stylesheet" href="annotation_timeline.css?v=20261216.3">
   <link rel="stylesheet" href="ui_home_repair.css?v=20261215.12">
   <link rel="stylesheet" href="dialog_shell.css?v=20261214.87">
   <link rel="stylesheet" href="ui_early_repair.css?v=20261215.12">
   <link rel="stylesheet" href="ui_midlate_repair.css?v=20261215.12">
   <link rel="stylesheet" href="ui_component_contract.css?v=20261215.01">
   <link rel="stylesheet" href="image_review.css?v=20261214.87">
-  <link rel="stylesheet" href="annotation_review.css?v=20261214.81">
+  <link rel="stylesheet" href="annotation_review.css?v=20261216.4">
 </head>
 <body>
 
@@ -483,7 +483,17 @@
             <div class="annotation-header workflow-header workflow-header--titlebar">
               <h2 class="highlight-title workflow-title">勾画标注</h2>
               <div class="annotation-header-actions workflow-toolbar">
+                <div class="annotation-ai-group" role="group" aria-label="AI 勾画">
+                <button id="annotation-btn-ai-all" class="secondary compact-action-btn" type="button">AI 勾画全部</button>
                 <button id="annotation-btn-ai-plan" class="secondary compact-action-btn" type="button">AI 勾画本页</button>
+                </div>
+                <label class="annotation-tool-style">重点密度
+                  <select id="annotation-ai-emphasis">
+                    <option value="weak">少量</option>
+                    <option value="moderate" selected>标准</option>
+                    <option value="strong">较多</option>
+                  </select>
+                </label>
                 <label class="annotation-enable-toggle">
                   <input type="checkbox" id="annotation-enabled-toggle">
                   <span class="annotation-switch-slider" aria-hidden="true"></span>
@@ -495,6 +505,11 @@
             </div>
 
             <div class="annotation-page-bar">
+              <div class="annotation-pagination" id="annotation-pagination" hidden>
+                <button id="annotation-page-prev" type="button" aria-label="上一页">‹</button>
+                <span id="annotation-page-position"></span>
+                <button id="annotation-page-next" type="button" aria-label="下一页">›</button>
+              </div>
               <nav id="annotation-thumb-strip" class="annotation-thumb-strip" aria-label="切换批注页面"></nav>
               <div class="annotation-page-status">
                 <span id="annotation-save-status" class="annotation-save-status" role="status" style="display:none;"></span>
@@ -543,10 +558,11 @@
                       <div class="annotation-history-tools" aria-label="画布操作" role="group">
                         <button id="annotation-btn-undo" class="secondary compact-action-btn" type="button">撤销</button>
                         <button id="annotation-btn-redo" class="secondary compact-action-btn" type="button">重做</button>
+                        <button id="annotation-expand" type="button" aria-pressed="false" class="secondary compact-action-btn">放大画面</button>
                         <button id="annotation-btn-preview" class="secondary compact-action-btn" type="button">同步预览</button>
                       </div>
                     </div>
-                    <div class="annotation-canvas-viewport">
+                    <div class="annotation-canvas-viewport" id="annotation-canvas-viewport">
                       <div class="annotation-canvas-frame" id="annotation-canvas-frame">
                         <img id="annotation-canvas-image" alt="当前幻灯片">
                         <svg id="annotation-canvas-overlay" class="annotation-canvas-overlay" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -570,7 +586,7 @@
                         <button id="annotation-zoom-fit" class="secondary compact-action-btn" type="button" disabled>适合本页</button>
                         <button id="annotation-zoom-in" class="secondary compact-action-btn" type="button" aria-label="放大时间轴" disabled>＋</button>
                       </div>
-                      <button id="annotation-range-new" class="secondary compact-action-btn" type="button" disabled>＋ 新批注</button>
+                      <button id="annotation-range-new" class="secondary compact-action-btn" type="button" disabled>＋ 补画</button>
                     </div>
                     <div id="annotation-cue-current"></div>
                     <audio preload="metadata" aria-label="本页旁白音频"></audio>
@@ -617,11 +633,13 @@
                 <div class="annotation-review-column">
                   <section id="annotation-inspector" class="annotation-inspector card" aria-labelledby="annotation-inspector-title">
                     <div class="annotation-inspector-header">
-                      <h3 id="annotation-inspector-title" class="annotation-section-title">勾画检查</h3>
+                      <h3 id="annotation-inspector-title" class="annotation-section-title">本页批注</h3>
                       <small id="annotation-result-count" class="annotation-result-count"></small>
                     </div>
+                    <p id="annotation-next-action" class="annotation-next-action"></p>
+                    <div id="annotation-stage-feedback" class="annotation-stage-feedback" role="status" hidden></div>
                     <div id="annotation-review"></div>
-                    <p class="annotation-inspector-empty">点击时间轴上的批注或画面里的笔迹，即可调整。</p>
+                    <p class="annotation-inspector-empty">点选笔迹可调整位置、时间和样式。</p>
                     <div class="annotation-inspector-tools">
                       <label class="annotation-tool-style">保留
                         <select id="annotation-range-mode" disabled>
@@ -633,40 +651,33 @@
                       <button id="annotation-range-delete" class="secondary compact-action-btn" type="button" disabled>忽略此笔</button>
                     </div>
                     <div id="annotation-item-editor" class="annotation-item-editor" style="display:none;"></div>
+                    <button type="button" class="secondary compact-action-btn" hidden id="annotation-apply-ready">批量应用 AI 批注</button>
                     <p id="annotation-confirm-hint" class="annotation-confirm-hint" aria-live="polite">检查后应用本页批注。</p>
                   </section>
 
+                  <div class="annotation-reference-tools">
                   <details class="annotation-ai-pane card" aria-labelledby="annotation-ai-title">
-                    <summary id="annotation-ai-title">更多识别与批量工具</summary>
-                    <p id="annotation-next-action" class="annotation-next-action"></p>
+                    <summary id="annotation-ai-title">重新识别文字或定位语音</summary>
                     <div class="annotation-auto-actions">
-                      <button id="annotation-btn-ai-all" class="secondary compact-action-btn" type="button">AI 勾画所有页面</button>
-                      <label class="annotation-tool-style">重点密度
-                        <select id="annotation-ai-emphasis">
-                          <option value="weak">少量</option>
-                          <option value="moderate" selected>标准</option>
-                          <option value="strong">较多</option>
-                        </select>
-                      </label>
                       <button id="annotation-btn-detect" class="secondary compact-action-btn" type="button">识别文字</button>
                       <button id="annotation-btn-align" class="secondary compact-action-btn" type="button">定位音频文字</button>
                     </div>
-                    <div id="annotation-stage-feedback" class="annotation-stage-feedback" role="status" hidden></div>
                   </details>
 
                   <details class="annotation-list-pane card">
-                    <summary>所有勾画详情</summary>
+                    <summary>全部笔迹与已忽略项</summary>
                     <div id="annotation-items" class="annotation-items"></div>
                   </details>
 
                   <details class="annotation-narration-pane card" aria-labelledby="annotation-link-title">
-                    <summary id="annotation-link-title">关联讲稿与文字</summary>
+                    <summary id="annotation-link-title">关联旁白与画面文字</summary>
                     <p class="annotation-manual-hint">先选讲稿中的词句，再选择绑定到当前标注，或为新标注点选画面文字。</p>
                     <div class="annotation-narration-readerbar"><div class="annotation-pane-title">本页讲稿</div><div id="annotation-narration-actions"></div></div>
                     <div id="annotation-narration-beats" class="annotation-narration-beats"></div>
                     <div class="annotation-pane-title annotation-candidate-title">文字候选</div>
                     <div id="annotation-candidates" class="annotation-candidates"></div>
                   </details>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2047,11 +2058,11 @@
   <script src="narration_audio.js?v=20261215.12"></script>
   <script src="annotation_playback.js?v=20261019.1"></script>
   <script src="annotations_core.js?v=20261021.1"></script>
-  <script src="annotations_workspace.js?v=20261215.12"></script>
+  <script src="annotations_workspace.js?v=20261216.4"></script>
   <script src="annotation_audio_calibration.js?v=20261213.1"></script>
-  <script src="annotations_editor.js?v=20261215.12"></script>
-  <script src="annotation_timeline_editor.js?v=20261215.12"></script>
-  <script src="annotation_review.js?v=20261213.3"></script>
+  <script src="annotations_editor.js?v=20261216.4"></script>
+  <script src="annotation_timeline_editor.js?v=20261216.3"></script>
+  <script src="annotation_review.js?v=20261216.3"></script>
   <script src="annotation_preview.js?v=20261215.12"></script>
   <script src="video_controls.js?v=20261215.02"></script>
   <script src="output_render.js?v=20261215.12"></script>

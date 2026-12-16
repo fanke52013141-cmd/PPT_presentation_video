@@ -298,7 +298,7 @@ def test_plan_sorts_by_priority_and_applies_density_limit(tmp_path):
     planner, _ = _planner(store, {"suggestions": suggestions})
     items, _snapshot, issues = _run(planner, tmp_path, emphasis="moderate")
     assert [item.anchor.quote for item in items] == ["30日", "9月30日"]
-    assert any(issue.code == "limit_exceeded" for issue in issues)
+    assert issues == []
 
 
 def test_llm_failure_raises_planning_error(tmp_path):
@@ -634,7 +634,8 @@ def test_builtin_prompt_migrates_to_v2_4_and_preserves_custom(version):
     prompt, source = store.effective_system_prompt("run")
     assert source == "project"
     assert prompt == BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
-    assert "PromptVersion: annotation_plan_v2.4" in prompt
+    assert "PromptVersion: annotation_plan_v2.5" in prompt
+    assert "不能为凑满密度" in prompt
     assert "occurrence" in prompt and "−12" in prompt
 
     store.save_override("run", "用户自定义规则：只勾画核心数字", expected_revision=1, now_iso="t1")

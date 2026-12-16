@@ -280,7 +280,10 @@ window.AnnotationTimeline = (() => {
       hint('离页尾太近，请将播放头往前移，给笔迹留出绘制和展示时间。', true);
       return;
     }
+    pause();
+    setCanvasPanning(false);
     newRange(start, end, true);
+    if (session.placeholder) hint('直接在画面上画，松手即保存。也可以选「框选」圈住文字。');
   }
 
   function canLeave() {
@@ -359,6 +362,88 @@ window.AnnotationTimeline = (() => {
     scroll.scrollLeft = at * track.clientWidth - anchor;
     ruler();
     paint();
+  }
+
+  // The drawing surface is intentionally kept independent from the audio
+  // timeline.  A large slide can therefore be inspected and panned without
+  // altering a time selection or the canvas coordinate system.
+  function canvasPanLimits() {
+    const viewport = document.getElementById('annotation-canvas-viewport');
+    const frame = document.getElementById('annotation-canvas-frame');
+    if (!viewport || !frame) return {x: 0, y: 0};
+    return {
+      x: Math.max(0, frame.offsetWidth - viewport.clientWidth),
+      y: Math.max(0, frame.offsetHeight - viewport.clientHeight),
+    };
+  }
+
+  function applyCanvasPan() {
+    const frame = document.getElementById('annotation-canvas-frame');
+    if (!frame || !session) return;
+    const limits = canvasPanLimits();
+    session.canvasPan.x = Math.max(-limits.x, Math.min(0, session.canvasPan.x));
+    session.canvasPan.y = Math.max(-limits.y, Math.min(0, session.canvasPan.y));
+    frame.style.transform = `translate(${session.canvasPan.x}px, ${session.canvasPan.y}px)`;
+  }
+
+  function setCanvasExpanded(expanded) {
+    const viewport = document.getElementById('annotation-canvas-viewport');
+    const frame = document.getElementById('annotation-canvas-frame');
+    const expand = el('expand');
+    const pan = el('pan');
+    if (!viewport || !frame || !session) return;
+    frame.style.transform = '';
+    session.canvasExpanded = expanded;
+    session.canvasPanning = false;
+    session.canvasPan = {x: 0, y: 0};
+    viewport.classList.toggle('annotation-canvas-expanded', expanded);
+    viewport.classList.remove('annotation-canvas-panning');
+    expand?.setAttribute('aria-pressed', String(expanded));
+    if (expand) expand.textContent = expanded ? '恢复大小' : '放大画面';
+    if (pan) {
+      pan.hidden = !expanded;
+      pan.setAttribute('aria-pressed', 'false');
+      pan.textContent = '移动画面';
+    }
+    // Wait for the expanded dimensions before reading the available travel.
+    if (expanded) requestAnimationFrame(applyCanvasPan);
+  }
+
+  function setCanvasPanning(active) {
+    const viewport = document.getElementById('annotation-canvas-viewport');
+    const pan = el('pan');
+    if (!viewport || !session?.canvasExpanded) return;
+    if (active && !canLeave()) return;
+    if (active && ANNOTATIONS_ED.drawMode) setAnnotationDrawMode(null);
+    session.canvasPanning = active;
+    viewport.classList.toggle('annotation-canvas-panning', active);
+    pan?.setAttribute('aria-pressed', String(active));
+    if (pan) pan.textContent = active ? '停止移动' : '移动画面';
+  }
+
+  function startCanvasPan(event) {
+    const viewport = document.getElementById('annotation-canvas-viewport');
+    if (!session?.canvasExpanded || !session.canvasPanning || event.button !== 0
+      || ANNOTATIONS_ED.drawMode || !viewport?.contains(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    viewport.setPointerCapture?.(event.pointerId);
+    session.canvasDrag = {id: event.pointerId, x: event.clientX, y: event.clientY,
+      originX: session.canvasPan.x, originY: session.canvasPan.y};
+  }
+
+  function moveCanvasPan(event) {
+    const drag = session?.canvasDrag;
+    if (!drag || drag.id !== event.pointerId) return;
+    event.preventDefault();
+    session.canvasPan.x = drag.originX + event.clientX - drag.x;
+    session.canvasPan.y = drag.originY + event.clientY - drag.y;
+    applyCanvasPan();
+  }
+
+  function stopCanvasPan(event) {
+    if (!session?.canvasDrag || session.canvasDrag.id !== event.pointerId) return;
+    session.canvasDrag = null;
   }
 
   function validInterval(o) {
@@ -777,6 +862,7 @@ window.AnnotationTimeline = (() => {
 
   function dispose() {
     if (!session) return;
+    if (session.canvasExpanded) setCanvasExpanded(false);
     session.abort.abort();
     session.resize?.disconnect();
     session.waveCleanup?.();
@@ -790,8 +876,28 @@ window.AnnotationTimeline = (() => {
     dispose();
     const audio = el('range').querySelector('audio');
     const s = session = {page: ANNOTATIONS_WS.page, audio, duration:0, missing:false, abort:new AbortController(),
-      cues:[], words:[], zoom:1};
+      cues:[], words:[], zoom:1, canvasExpanded:false, canvasPanning:false, canvasPan:{x:0,y:0}};
     const listen = (node, type, fn) => node?.addEventListener(type, fn, {signal:s.abort.signal});
+    const expand = el('expand');
+    let pan = el('pan');
+    if (!pan && expand?.parentNode) {
+      pan = document.createElement('button');
+      pan.id = 'annotation-pan';
+      pan.type = 'button';
+      pan.hidden = true;
+      pan.className = 'secondary compact-action-btn';
+      pan.textContent = '移动画面';
+      pan.setAttribute('aria-pressed', 'false');
+      expand.after(pan);
+    }
+    listen(expand, 'click', () => setCanvasExpanded(!s.canvasExpanded));
+    listen(pan, 'click', () => setCanvasPanning(!s.canvasPanning));
+    const canvasViewport = document.getElementById('annotation-canvas-viewport');
+    canvasViewport?.addEventListener('pointerdown', startCanvasPan, {capture:true, signal:s.abort.signal});
+    listen(canvasViewport, 'pointermove', moveCanvasPan);
+    listen(canvasViewport, 'pointerup', stopCanvasPan);
+    listen(canvasViewport, 'pointercancel', stopCanvasPan);
+    listen(canvasViewport, 'lostpointercapture', stopCanvasPan);
     const mode = el('range-mode');
     if (!mode.querySelector('option[value="beat_end"]')) {
       // Read-only cue mode: a speech-bound mark does not persist until the
@@ -810,6 +916,7 @@ window.AnnotationTimeline = (() => {
         ruler(); paintClips();
         revealTime(audio.currentTime);
       }
+      if (current() && session === s && s.canvasExpanded && !s.canvasDrag) applyCanvasPan();
     });
     s.resize.observe(el('track-scroll'));
     const ready = () => {
@@ -920,7 +1027,7 @@ window.AnnotationTimeline = (() => {
   }
 
   return {render, range, rangeOf, problem, apply, dispose, canLeave, hasUnsaved, clearDraft, preset,
-    pause, seek, audition, nudge, currentTime: () => current() ? session.audio.currentTime : 0,
+    setCanvasPanning, pause, seek, audition, nudge, currentTime: () => current() ? session.audio.currentTime : 0,
     error: message => hint(message, true),
     remap: map => {
       if (!session) return;

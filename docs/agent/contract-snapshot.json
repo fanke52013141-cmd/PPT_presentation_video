@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "5.4.0",
+  "agent_api_version": "5.5.0",
   "capabilities": [
     {
       "behavior_version": "8",
@@ -14934,7 +14934,7 @@
       "version": "1.2"
     },
     {
-      "behavior_version": "3",
+      "behavior_version": "4",
       "bindings": {
         "project_id": "path",
         "slide_id": "query"
@@ -14944,7 +14944,7 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "1fe0f9348106cb29c06e0f61",
+      "contract_revision": "80cc8e706d4a3628019b33d4",
       "description": "Read annotation prompts with an optional slide filter.",
       "destructive": false,
       "domain": "annotation",
@@ -15182,7 +15182,7 @@
       "version": "1.4"
     },
     {
-      "behavior_version": "13",
+      "behavior_version": "14",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -15192,8 +15192,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "4a370dbc12ff3ba037f56d5a",
-      "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing.",
+      "contract_revision": "551080bd2ce269d77a722b6a",
+      "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; planning prioritizes teaching points and does not flag normal density trimming for review. Explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.jobs.submit",
@@ -20652,5 +20652,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "74c4c7dccecf592b"
+  "contract_hash": "6c04f2b66dd04bee"
 }

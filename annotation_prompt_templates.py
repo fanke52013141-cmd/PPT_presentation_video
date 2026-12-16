@@ -146,7 +146,7 @@ _V2_3_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = """PromptVersion: annotation_plan_
 - 不跨卡片/跨视觉组拼接,正文语块不勾画 group_role=title。
 - 每条建议必须且仅包含 beat_id、range、quote、target_lines、category、priority、style、reason、ambiguous 这 9 个字段；顶层只允许 schema_version 和 suggestions；不输出注释。"""
 
-BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
+_V2_4_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
     _V2_3_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
     .replace("PromptVersion: annotation_plan_v2.3", "PromptVersion: annotation_plan_v2.4", 1)
     .replace(
@@ -157,7 +157,19 @@ BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
     )
 )
 
+BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT = (
+    _V2_4_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
+    .replace("PromptVersion: annotation_plan_v2.4", "PromptVersion: annotation_plan_v2.5", 1)
+    .replace("重点定义(按优先级):",
+             "先判断听众需要记住的结论、限制或操作。相同结论只选最能说明它的一处；"
+             "没有新增教学信息时允许空建议，不能为凑满密度重复勾画。\n重点定义(按优先级):")
+    .replace("画面文字与讲稿表述有轻微差异时,",
+             "同一事件、唯一目标、单位和数值都明确时，纯书写差异（百分之二十五与25%、下午五点与17:00）"
+             "可标 ambiguous=false，分别保留原文。其他画面文字与讲稿表述有轻微差异时,")
+)
+
 _KNOWN_PREVIOUS_BUILTIN_PROMPTS = {
+    _V2_4_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
     _PREVIOUS_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
     _V2_1_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),
     _V2_2_BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT.strip(),

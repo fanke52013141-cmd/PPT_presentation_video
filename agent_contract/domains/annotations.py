@@ -125,7 +125,7 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.patch_text_layout",
     ),
     AgentCapability(
-        id="annotation.prompts.get", version="1.1", behavior_version="3",
+        id="annotation.prompts.get", version="1.1", behavior_version="4",
         status=CapabilityStatus.stable,
         description="Read annotation prompts with an optional slide filter.",
         request_model=AnnotationPromptsGetRequest, response_model=BaseModel,
@@ -161,11 +161,12 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.4", behavior_version="13",
+        id="annotation.jobs.submit", version="1.4", behavior_version="14",
         status=CapabilityStatus.stable,
         description=(
             "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; "
-            "explicit scopes must be nonempty and unique. Replaying request_key requires the same body; "
+            "planning prioritizes teaching points and does not flag normal density trimming for review. "
+            "Explicit scopes must be nonempty and unique. Replaying request_key requires the same body; "
             "a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing."
         ),
         request_model=FreeFormRequest, response_model=AnnotationJobResult,

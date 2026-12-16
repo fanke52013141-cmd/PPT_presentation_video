@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('static/annotations_workspace.js', 'utf8');
-const flow = source.slice(source.indexOf('function renderAnnotationFlow('), source.indexOf('function renderAnnotationItems('));
+const flow = source.slice(source.indexOf('function annotationReviewIssueLabel('), source.indexOf('function renderAnnotationItems('));
 const nodes = new Map();
 function node(phase) { return {dataset:{annotationPhase:String(phase)},classList:{toggle(name,on){this[name]=on;}},setAttribute(name,value){this[name]=value;},removeAttribute(name){delete this[name];}}; }
 const phases=[1,2,3].map(node);

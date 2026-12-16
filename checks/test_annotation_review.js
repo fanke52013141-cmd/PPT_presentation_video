@@ -176,7 +176,15 @@ async function run() {
     assert.equal(await get('review-pending').textContent(), '待核对 2');
     await get('review-pending').click();
     assert.deepEqual(await pins.allTextContents(), ['03', '04']);
-    assert.deepEqual(writes, [], 'stale trigger warnings do not edit confirmed records');
+    await get('review-accept').click();
+    assert.equal(await get('review-pending').textContent(), '待核对 1');
+    assert.equal(await current(), 'old');
+    await p.evaluate(() => {
+      ANNOTATIONS_WS.page.items[2].style.width = 11;
+      renderAnnotationItems();
+    });
+    assert.equal(await get('review-pending').textContent(), '待核对 2');
+    assert.deepEqual(writes, [], 'review decisions are local until page confirmation');
     await p.evaluate(() => {
       ANNOTATIONS_WS.page = {...ANNOTATIONS_WS.page, slide_id:'s2', items:[]};
       ANNOTATIONS_WS.selectedAnnotationId = null;

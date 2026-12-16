@@ -211,3 +211,12 @@ def test_http_plan_and_confirmation_gate(client, project, monkeypatch, screen, s
         confirm = client.post(f"{base}/slides/slide_001/confirm", json={"expected_revision": page["revision"]})
         assert confirm.status_code == 422 and confirm.json()["detail"]["code"] == "review_required"
     assert not (folder / "annotation_timeline.json").exists()
+
+
+def test_spoken_values_require_exact_units_and_unambiguous_notation():
+    from annotation_precision import values_equivalent
+    for a, b in [("下午五点", "17:00"), ("百分之二十五", "25%"), ("一千五百元", "1500元")]:
+        assert values_equivalent(a, b)
+    for a, b in [("百分之二十五", "25个百分点"), ("五点", "05:00"), ("一百二元", "102元"),
+                 ("二五元", "5元"), ("五百元", "500美元"), ("下午五点", "05:00"), ("1 2元", "12元")]:
+        assert not values_equivalent(a, b)

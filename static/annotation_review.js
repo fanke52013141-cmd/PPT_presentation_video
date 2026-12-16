@@ -8,6 +8,28 @@ window.AnnotationReview = (() => {
   const selected = () => ANNOTATIONS_WS.selectedAnnotationId;
   const serial = index => String(index + 1).padStart(2, '0');
   let owner, pendingOnly = false;
+  // Human acknowledgement is deliberately local until the page confirmation
+  // succeeds. The fingerprint makes a later position/time/style edit require
+  // another explicit look before it can be sent as accepted_review.
+  const reviewed = new Map();
+
+  function reviewFingerprint(item) {
+    return JSON.stringify([item?.target, item?.anchor, item?.style, item?.timing,
+      item?.status?.spatial, item?.status?.temporal, item?.review_issues]);
+  }
+
+  function isReviewed(item) {
+    return reviewed.get(item?.annotation_id) === reviewFingerprint(item);
+  }
+
+  function reviewItems() {
+    return items().filter(item => enabled(item) && reasonsFor(item).length);
+  }
+
+  function readyToConfirm() {
+    const unresolved = reviewItems();
+    return unresolved.length > 0 && unresolved.every(isReviewed);
+  }
 
   // Keep the original list order even with disabled entries and when filtered.
   function numberFor(id) {
@@ -89,17 +111,28 @@ window.AnnotationReview = (() => {
   }
 
   function navigate(direction) {
-    const list = items().filter(item => enabled(item) && (!pendingOnly || reasonsFor(item).length));
+    const list = items().filter(item => enabled(item) && (!pendingOnly || (!isReviewed(item) && reasonsFor(item).length)));
     if (!list.length) return;
     const at = list.findIndex(item => item.annotation_id === selected());
     const next = at === -1 ? (direction > 0 ? 0 : list.length - 1) : (at + list.length + direction) % list.length;
     select(list[next].annotation_id);
   }
 
+  function acceptAndContinue() {
+    const item = items().find(entry => entry.annotation_id === selected());
+    if (!item || !reasonsFor(item).length || window.AnnotationTimeline?.canLeave?.() === false) return;
+    reviewed.set(item.annotation_id, reviewFingerprint(item));
+    const pending = reviewItems().filter(entry => !isReviewed(entry));
+    const next = pending.find(entry => entry.annotation_id !== item.annotation_id) || pending[0];
+    if (next) select(next.annotation_id);
+    render();
+    window.updateAnnotationConfirmButton?.();
+  }
+
   function filter(value) {
     if (value === pendingOnly) return;
     if (value) {
-      const first = items().find(item => reasonsFor(item).length);
+      const first = items().find(item => !isReviewed(item) && reasonsFor(item).length);
       if (!first) return;
       if (!reasonsFor(items().find(item => item.annotation_id === selected())).length) {
         select(first.annotation_id);
@@ -121,6 +154,7 @@ window.AnnotationReview = (() => {
         <button type="button" id="annotation-review-next" class="secondary compact-action-btn" title="下一处" aria-label="下一处">
           <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg>
         </button>
+        <button type="button" id="annotation-review-accept" class="secondary compact-action-btn">确认这处并继续</button>
       </div>
       <div id="annotation-review-list" role="group" aria-label="逐笔检查"></div>
       <div id="annotation-review-status" class="annotation-sr-only" role="status"></div>`;
@@ -128,6 +162,7 @@ window.AnnotationReview = (() => {
     el('review-pending').onclick = () => filter(true);
     el('review-prev').onclick = () => navigate(-1);
     el('review-next').onclick = () => navigate(1);
+    el('review-accept').onclick = acceptAndContinue;
     for (const host of [pins, el('review-list')]) {
       host.addEventListener('click', event => select(event.target.closest('button')?.dataset.annotationId));
     }
@@ -239,7 +274,8 @@ window.AnnotationReview = (() => {
     if (!root || !pins) return;
     if (!el('review-list')) mount(root, pins);
     const list = el('review-list');
-    const rows = items().map((item, index) => ({item, number:serial(index), reasons:reasonsFor(item)})).filter(row => enabled(row.item));
+    if (owner !== ANNOTATIONS_WS.page) reviewed.clear();
+    const rows = items().map((item, index) => ({item, number:serial(index), reasons:isReviewed(item) ? [] : reasonsFor(item)})).filter(row => enabled(row.item));
     const needs = rows.filter(row => row.reasons.length);
     const current = rows.find(row => row.item.annotation_id === selected());
     if (owner !== ANNOTATIONS_WS.page || !needs.length || (selected() && !current?.reasons.length)) pendingOnly = false;
@@ -254,6 +290,11 @@ window.AnnotationReview = (() => {
     pending.setAttribute('aria-pressed', String(pendingOnly));
     pending.disabled = !needs.length;
     el('review-prev').disabled = el('review-next').disabled = visible.length < 2 && !!current;
+    const accept = el('review-accept');
+    const selectedReview = current?.item && current.reasons.length ? current.item : null;
+    accept.hidden = !selectedReview || isReviewed(selectedReview);
+    accept.disabled = !selectedReview;
+    accept.textContent = needs.length > 1 ? '确认这处并继续' : '确认这一处';
 
     const active = document.activeElement;
     const focusHost = [list, pins].find(host => host.contains(active));
@@ -283,5 +324,6 @@ window.AnnotationReview = (() => {
     }
   }
 
-  return {render, select, numberFor, reasonsFor, onSelect};
+  return {render, select, numberFor, reasonsFor, onSelect, readyToConfirm,
+    acceptedIds: () => reviewItems().filter(isReviewed).map(item => item.annotation_id)};
 })();

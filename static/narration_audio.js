@@ -345,10 +345,23 @@ function installStep6WorkspaceFeedback() {
   }
 }
 
-function setStep6NextState(reason = '') {
+function setStep6NextState(reason = '', target = null) {
   window.DigitalHumanPanel?.setNarrationReadiness?.(reason);
   const status = document.getElementById('step6-next-status');
-  if (status) { status.textContent = reason; status.hidden = !reason; }
+  if (status) {
+    status.textContent = reason;
+    status.hidden = !reason;
+    if (reason && target?.id && typeof focusWorkspaceHandoffPage === 'function') {
+      const jump = document.createElement?.('button');
+      if (jump && typeof status.append === 'function') {
+        jump.type = 'button';
+        jump.className = 'secondary compact-action-btn';
+        jump.textContent = `定位第 ${target.number} 页`;
+        jump.onclick = () => focusWorkspaceHandoffPage(6, target.id);
+        status.append(' ', jump);
+      }
+    }
+  }
   const next = document.getElementById('step6-btn-audio-confirm-next');
   if (next) {
     next.dataset.inputBlocked = reason ? 'true' : 'false';
@@ -373,7 +386,9 @@ function showStep6AudioReadiness(audioStatus) {
     const location = unmet.length ? '第 ' + unmet.slice(0, 4).join('、')
       + (unmet.length > 4 ? ' 等 ' + unmet.length : '') + ' 页' : '部分页面';
     const reason = audioStatus?.voice_config_stale ? '语音配置已变更' : '音频未就绪';
-    setStep6NextState(location + reason + '。请点击「补齐音频」后再试听或导出。');
+    const first = unmet[0];
+    setStep6NextState(location + reason + '。请点击「补齐音频」后再试听或导出。',
+      first ? { id: narrationData.slides[first - 1]?.slide_id, number: first } : null);
   } else {
     setStep6NextState('');
   }

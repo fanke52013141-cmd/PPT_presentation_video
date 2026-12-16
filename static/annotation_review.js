@@ -8,18 +8,41 @@ window.AnnotationReview = (() => {
   const selected = () => ANNOTATIONS_WS.selectedAnnotationId;
   const serial = index => String(index + 1).padStart(2, '0');
   let owner, pendingOnly = false;
-  // Human acknowledgement is deliberately local until the page confirmation
-  // succeeds. The fingerprint makes a later position/time/style edit require
-  // another explicit look before it can be sent as accepted_review.
-  const reviewed = new Map();
+  // Acknowledgements are not saved annotations. Keep them per page for this
+  // browser session only, and never carry them onto changed ink or media.
+  const reviewedPages = new Map();
+  const reviewKey = () => JSON.stringify([ANNOTATIONS_WS.projectId, ANNOTATIONS_WS.page.slide_id]);
 
   function reviewFingerprint(item) {
-    return JSON.stringify([item?.target, item?.anchor, item?.style, item?.timing,
-      item?.status?.spatial, item?.status?.temporal, item?.review_issues]);
+    const { imageHash, audio_hash, narration } = ANNOTATIONS_WS.page;
+    const beat = narration?.beats?.find(row => row.beat_id === item?.anchor?.beat_id);
+    const cue = item?.anchor && typeof annotationListeningCue === 'function'
+      ? annotationListeningCue(item) : null;
+    return JSON.stringify([imageHash, audio_hash, beat?.spoken_text, cue?.start, cue?.end,
+      item?.target, item?.anchor, item?.style, item?.timing, item?.status, item?.review_issues]);
   }
 
   function isReviewed(item) {
-    return reviewed.get(item?.annotation_id) === reviewFingerprint(item);
+    return reviewedPages.get(reviewKey())?.get(item?.annotation_id) === reviewFingerprint(item);
+  }
+
+  function storeReviewStamp(item) {
+    const key = reviewKey();
+    const current = reviewedPages.get(key) || new Map();
+    current.set(item.annotation_id, reviewFingerprint(item));
+    reviewedPages.delete(key);
+    reviewedPages.set(key, current);
+    if (reviewedPages.size > 64) reviewedPages.delete(reviewedPages.keys().next().value);
+  }
+
+  function discardChangedReviewStamps() {
+    const stamps = reviewedPages.get(reviewKey());
+    if (!stamps) return;
+    const byId = new Map(items().map(item => [item.annotation_id, item]));
+    for (const [id, stamp] of stamps) {
+      const item = byId.get(id);
+      if (!item || reviewFingerprint(item) !== stamp) stamps.delete(id);
+    }
   }
 
   function reviewItems() {
@@ -105,6 +128,7 @@ window.AnnotationReview = (() => {
     const item = items().find(entry => entry.annotation_id === id);
     if (!item) return;
     const timeline = window.AnnotationTimeline;
+    timeline?.revealCanvasItem?.(item);
     const range = timeline?.rangeOf?.(item);
     if (Number.isFinite(range?.start)) timeline.seek?.(range.start);
     else timeline?.pause();
@@ -121,12 +145,16 @@ window.AnnotationReview = (() => {
   function acceptAndContinue() {
     const item = items().find(entry => entry.annotation_id === selected());
     if (!item || !reasonsFor(item).length || window.AnnotationTimeline?.canLeave?.() === false) return;
-    reviewed.set(item.annotation_id, reviewFingerprint(item));
+    storeReviewStamp(item);
     const pending = reviewItems().filter(entry => !isReviewed(entry));
     const next = pending.find(entry => entry.annotation_id !== item.annotation_id) || pending[0];
     if (next) select(next.annotation_id);
     render();
     window.updateAnnotationConfirmButton?.();
+    if (!next) {
+      const apply = el('btn-confirm-page');
+      (apply && !apply.disabled ? apply : el('review-all'))?.focus({preventScroll:true});
+    }
   }
 
   function filter(value) {
@@ -250,7 +278,7 @@ window.AnnotationReview = (() => {
     const title = describe(item);
     const range = window.AnnotationTimeline?.rangeOf?.(item);
     const start = Number.isFinite(range?.start) ? range.start.toFixed(2) + ' 秒' : '待定位';
-    const reason = reasons.join('；');
+    const reason = reasons.join('；') || (isReviewed(item) && reasonsFor(item).length ? '已核对，待应用' : '');
     button.title = [number, title, start, reason].filter(Boolean).join(' · ');
     button.setAttribute('aria-label', button.title);
     if (pin) button.textContent = number;
@@ -274,7 +302,7 @@ window.AnnotationReview = (() => {
     if (!root || !pins) return;
     if (!el('review-list')) mount(root, pins);
     const list = el('review-list');
-    if (owner !== ANNOTATIONS_WS.page) reviewed.clear();
+    discardChangedReviewStamps();
     const rows = items().map((item, index) => ({item, number:serial(index), reasons:isReviewed(item) ? [] : reasonsFor(item)})).filter(row => enabled(row.item));
     const needs = rows.filter(row => row.reasons.length);
     const current = rows.find(row => row.item.annotation_id === selected());

@@ -203,11 +203,11 @@ function annotationFreehandGroupActive() {
 }
 
 function setAnnotationDrawMode(mode) {
-  if (mode) window.AnnotationTimeline?.setCanvasPanning?.(false);
   if (ANNOTATIONS_ED.repair && mode !== ANNOTATIONS_ED.drawMode) cancelAnnotationRepair();
   if (mode !== 'freehand' && !ANNOTATIONS_ED.finishing && ANNOTATIONS_ED.freehandStrokes.length && !finishAnnotationFreehand()) return;
   if (mode !== 'freehand') ANNOTATIONS_ED.groupId = null;
   if (mode && window.AnnotationTimeline?.active() && !window.AnnotationTimeline.ready()) return;
+  window.AnnotationTimeline?.setCanvasPanning?.(false);
   const selectButton = document.getElementById('annotation-btn-select');
   if (selectButton) selectButton.classList.toggle('active', !mode);
   ANNOTATIONS_ED.drawMode = mode === 'region' || mode === 'freehand' ? mode : null;

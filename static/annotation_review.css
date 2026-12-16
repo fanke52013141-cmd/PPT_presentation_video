@@ -378,12 +378,24 @@ html body.workspace-open #workspace-main #step-panel-10 #annotation-project-revi
 #step-panel-10 #annotation-review-accept:not([hidden]) {
   flex: 1 0 100%; background: var(--annotation-selection) !important;
 }
+/* The theme's reduced-motion shim still applies a tiny transition to every
+   element. Geometry and hit testing must use the same frame during pan/zoom. */
+#step-panel-10 :is(#annotation-canvas-viewport, #annotation-canvas-frame) {
+  transition: none !important;
+}
 #step-panel-10 #annotation-canvas-viewport.annotation-canvas-expanded {
-  display:block; overflow:hidden; height:clamp(240px, 45dvh, 600px); padding:0;
+  overflow: hidden;
+  overflow: clip;
 }
 #step-panel-10 #annotation-canvas-viewport.annotation-canvas-expanded #annotation-canvas-frame {
-  max-width:none !important; width:max(145%, calc(82dvh * var(--project-aspect-ratio-scale, 1.777778))) !important;
-  margin:0 !important;
+  position: absolute;
+  inset: 0 auto auto 0;
+  max-width: none !important;
+  width: calc(var(--annotation-canvas-zoom, 1) * min(
+    calc(100% - 2 * var(--annotation-canvas-inset)),
+    calc(var(--annotation-canvas-available-height) * var(--project-aspect-ratio-scale, 1.777778))
+  )) !important;
+  margin: 0 !important;
 }
 #step-panel-10 .annotation-canvas-panning {touch-action:none; cursor:grab}
 #step-panel-10 .annotation-canvas-panning:active {cursor:grabbing}
@@ -429,8 +441,17 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-page-bar {
   gap: 6px 8px;
   align-items: center;
 }
-#step-panel-10 .annotation-page-status { grid-column: 1 / -1; }
-#step-panel-10 .annotation-page-status:not(:has(span:not([style*="display: none"]), button:not([hidden]))) { display: none; }
+/* Pending → saving → saved should not shift the drawing surface under
+   a pointer. Keep a state lane; scroll within it for long validation copy. */
+#step-panel-10 .annotation-page-status {
+  grid-column: 1 / -1;
+  min-height: 28px;
+  max-height: 28px;
+  align-content: start;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
 html body.workspace-open #workspace-main #step-panel-10 #annotation-thumb-strip {
   display: flex !important;
   flex-wrap: nowrap !important;
@@ -458,20 +479,42 @@ html body.workspace-open #workspace-main #step-panel-10 :is(.annotation-canvas-p
 #annotation-sync-preview .annotation-video-header { border-bottom: 1px solid #e5e1d5; }
 #annotation-sync-preview .annotation-video-screen { border-radius: 12px; }
 #annotation-sync-preview .annotation-video-inspector { border-radius: 8px; }
-@media (min-width: 1181px) {
+#step-panel-10 #annotation-workspace-body {
+  container: annotation-editor / inline-size;
+}
+html body.workspace-open #workspace-main #step-panel-10 .annotation-columns {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+@container annotation-editor (min-width: 720px) {
   html body.workspace-open #workspace-main #step-panel-10 .annotation-columns {
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 348px) !important;
+    grid-template-columns: minmax(0, 1fr) minmax(252px, min(31%, 348px)) !important;
   }
 }
-@media (max-width: 1180px) {
-  html body.workspace-open #workspace-main #step-panel-10 .annotation-columns {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
+@container annotation-editor (max-width: 719px) {
   #step-panel-10 .annotation-main-column { position: static; }
+  #step-panel-10 #annotation-inspector #annotation-review-list { max-height: 120px; }
+  #step-panel-10 #annotation-inspector .annotation-review-nav { gap: 4px; }
 }
 
 html body.workspace-open #workspace-main #step-panel-10 .annotation-ai-group > button {
   width: auto !important;
   min-height: 28px !important;
   flex: 0 0 auto !important;
+}
+
+#step-panel-10 #annotation-canvas-navigation[hidden] { display: none !important; }
+#step-panel-10 #annotation-canvas-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin: 0 0 6px;
+}
+#step-panel-10 #annotation-canvas-zoom-level {
+  min-width: 42px;
+  color: var(--annotation-muted);
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }

@@ -178,20 +178,22 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-drawing-tool
   flex: 0 1 auto;
 }
 #step-panel-10 .annotation-history-tools { margin-inline-start: auto; }
-#step-panel-10 .annotation-canvas-viewport {
+#step-panel-10 #annotation-canvas-viewport {
+  --annotation-canvas-available-height: clamp(148px, calc(100dvh - 500px), 500px);
+  --annotation-canvas-inset: 6px;
+  box-sizing: border-box;
+  position: relative;
   display: grid;
-  justify-items: center;
+  place-items: center;
   min-width: 0;
-  padding: 10px;
+  height: calc(var(--annotation-canvas-available-height) + 2 * var(--annotation-canvas-inset) + 2px);
+  padding: var(--annotation-canvas-inset);
   border: 1px solid var(--annotation-card-line);
   border-radius: 12px;
   background: var(--annotation-paper);
 }
 body.workspace-open #step-panel-10 .annotation-canvas-frame {
-  /* Cap height in short desktop windows without changing the drawn geometry.
-     In portrait projects width contracts proportionally, keeping the entire slide. */
-  --annotation-canvas-height: clamp(184px, calc(100dvh - 542px), 535px);
-  width: min(100%, calc(var(--annotation-canvas-height) * var(--project-aspect-ratio-scale, 1.777778)));
+  width: min(100%, calc(var(--annotation-canvas-available-height) * var(--project-aspect-ratio-scale, 1.777778)));
   margin: 0;
   border: 0;
   border-radius: 8px;
@@ -652,10 +654,10 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-narration-re
     z-index: 2;
   }
 }
-#step-panel-10 .annotation-review-column .annotation-item-editor > .annotation-actions + details { margin-top: 8px; }
-#step-panel-10 .annotation-review-column .annotation-item-editor > details > :not(summary) { margin-top: 8px; }
-#step-panel-10 .annotation-review-column .annotation-item-editor select { min-width: 0; }
-#step-panel-10 .annotation-review-column .annotation-item-editor small { font-size: 12px; color: var(--annotation-muted); }
+#step-panel-10 #annotation-inspector .annotation-item-editor > .annotation-actions + details { margin-top: 8px; }
+#step-panel-10 #annotation-inspector .annotation-item-editor > details > :not(summary) { margin-top: 8px; }
+#step-panel-10 #annotation-inspector .annotation-item-editor select { min-width: 0; }
+#step-panel-10 #annotation-inspector .annotation-item-editor small { font-size: 12px; color: var(--annotation-muted); }
 #step-panel-10 .annotation-narration-pane .annotation-candidate-title { margin-top: 12px !important; }
 #step-panel-10 .annotation-next-action { margin-block-start: 6px; }
 #step-panel-10 .annotation-auto-actions { margin: 8px 0 0; }
@@ -693,12 +695,6 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-auto-actions
   /* Do not alter any other step's shell or its legacy breakpoints. */
   html:has(> body.workspace-open #step-panel-10[style*="display: block"]),
   html body.workspace-open:has(#step-panel-10[style*="display: block"]) { min-width: 0; }
-  html body.workspace-open #workspace-main #step-panel-10 .annotation-columns {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-  body.workspace-open #step-panel-10 .annotation-canvas-frame {
-    --annotation-canvas-height: clamp(184px, calc(100dvh - 438px), 430px);
-  }
 }
 
 /* Fit the transport, playback clock and zoom bar on one row at laptop
@@ -727,9 +723,6 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-auto-actions
 @media (min-width: 941px) and (max-height: 700px) {
   /* Finishing a stroke adds another tool; preserve room for the editable range
      and feedback instead of spilling them below a short desktop viewport. */
-  body.workspace-open #step-panel-10 .annotation-canvas-frame.freehand-mode {
-    --annotation-canvas-height: clamp(166px, calc(100dvh - 488px), 242px);
-  }
   html body.workspace-open #workspace-main #step-panel-10 .annotation-main-column:has(.annotation-canvas-frame.freehand-mode) #annotation-range {
     gap: 6px;
     padding-block: 9px !important;
@@ -753,7 +746,10 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-auto-actions
   #step-panel-10 .annotation-enable-toggle .annotation-switch-slider { width: 34px; }
   html body.workspace-open #step-panel-10 .annotation-enable-toggle input:checked + .annotation-switch-slider::before { transform: translateX(12px) !important; }
   html body.workspace-open #workspace-main #step-panel-10 .annotation-header .annotation-header-actions button { padding-inline: 8px !important; }
-  #step-panel-10 .annotation-canvas-viewport { padding: 5px; }
+  #step-panel-10 #annotation-canvas-viewport {
+    --annotation-canvas-inset: 5px;
+    --annotation-canvas-available-height: clamp(148px, 27dvh, 235px);
+  }
   #step-panel-10 .annotation-history-tools { margin-inline-start: 0; }
   #step-panel-10 .annotation-page-status { justify-content: flex-start; }
   #step-panel-10 .annotation-timeline-header { gap: 5px; }
@@ -773,7 +769,7 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-auto-actions
   #step-panel-10 :is(button, summary, .annotation-switch-slider, .annotation-switch-slider::before) { transition: none !important; }
 }
 
-@media (min-width: 621px) and (max-width: 940px) {
+@media (min-width: 621px) and (max-width: 1100px) {
   html body.workspace-open:has(#step-panel-10[style*="display: block"]) #page-workspace > .sidebar {
     flex-basis: 172px !important;
     width: 172px !important;

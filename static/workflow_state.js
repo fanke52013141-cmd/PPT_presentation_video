@@ -114,7 +114,7 @@ function projectFlowContext(project = state.currentProject) {
   const annotationStatus = { completed: 'confirmed', in_progress: 'editing', pending_reconfirmation: 'stale' };
   return {
     audioConfirmed: project?.audio_confirmed === true,
-    digitalHumanEnabled: inWorkspace && window.__dhEnabled === true,
+    digitalHumanState: inWorkspace ? window.DigitalHumanPanel?.getRailState?.(project.id) : null,
     // Only the current workspace owns these live optional-module flags.
     annotationsEnabled: inWorkspace && window.__annotationsEnabled === true,
     annotationModuleState: inWorkspace ? (window.__annotationModuleState || 'not_started')

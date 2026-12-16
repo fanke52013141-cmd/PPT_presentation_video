@@ -403,3 +403,28 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-header .work
   transition: none !important;
   animation: none !important;
 }
+
+/* Cross-step correction and recovery use the same compact inline treatment. */
+.workspace-open .workspace-inline-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--stroke, #e6e2d7);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  color: var(--text, #27251f);
+  font-size: 13px;
+}
+.workspace-open :is(.step6-slide-row, .step3-image-card)[tabindex="-1"] {
+  scroll-margin-block-start: 96px;
+}
+
+.workspace-open :is(#step-panel-3, #step-panel-6) #workspace-repair-return {
+  position: sticky;
+  inset-block-start: 56px;
+  z-index: 7;
+}

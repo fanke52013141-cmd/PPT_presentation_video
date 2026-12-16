@@ -116,9 +116,10 @@
     const item = getFlowItem(step);
     if (!item) return 'pending';
 
-    // 数字人讲解:启用即完成;未启用始终 pending(不阻塞任何步骤)。
+    // Presentation is optional; an enabled switch alone is not an asset.
     if (item.optional) {
-      return context.digitalHumanEnabled === true ? 'completed' : 'pending';
+      return ({ ready: 'completed', stale: 'pending_reconfirmation',
+        running: 'in_progress' })[context.digitalHumanState] || 'pending';
     }
     // 勾画标注(模块六):决策态驱动,与 enabled 解耦。
     if (item.isDecisionModule) {

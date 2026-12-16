@@ -1,8 +1,8 @@
 // DOM startup and page-level event registration.
 // Load this after every core workflow module so all handlers exist before DOMContentLoaded.
 
-function navigateToStepForReview(step) {
-  return navigateToStep(step);
+function navigateToStepForReview(step, options) {
+  return navigateToStep(step, options);
 }
 
 // 首次加载初始化
@@ -279,7 +279,7 @@ function initGlobalEvents() {
   document.getElementById('step6-btn-save-and-tts')?.addEventListener('click', () => saveNarrationAndRunTTS());
   document.getElementById('step6-btn-audio-confirm-next')?.addEventListener('click', async () => {
     const confirmed = await confirmStep7Audio();
-    if (confirmed) navigateToStep(10);
+    if (confirmed) navigateToStep(10, workspaceRepairReturnTarget(10) || {});
   });
   document.getElementById('step10-btn-next')?.addEventListener('click', () => {
     navigateToStep(window.PPTFlow.nextAfterAnnotations(document.documentElement.dataset.pptEdition));
@@ -293,7 +293,7 @@ function initGlobalEvents() {
   // ================= 步骤 8 事件 =================
   document.getElementById('step8-btn-render')?.addEventListener('click', () => runStep8Render());
   document.getElementById('step8-btn-pptx')?.addEventListener('click', () => runStep8PptxExport());
-  document.getElementById('step8-btn-open-digital-human')?.addEventListener('click', () => navigateToStep(9));
+  document.getElementById('step8-btn-open-digital-human')?.addEventListener('click', () => openWorkspaceRepair(9));
   document.getElementById('btn-storyboard-rules-cancel')?.addEventListener('click', () => closeStoryboardRulesModal());
   document.getElementById('btn-step2-prompts-save')?.addEventListener('click', () => saveStep2Prompts());
   document.getElementById('btn-step2-prompt-template-load')?.addEventListener('click', () => loadSelectedStep2PromptTemplate());
@@ -353,8 +353,8 @@ function initAnnotationWorkspaceEvents() {
     window.setAnnotationsEnabled?.(enabledToggle.checked);
   });
 
-  document.getElementById('annotation-btn-goto-images')?.addEventListener('click', () => navigateToStepForReview(3));
-  document.getElementById('annotation-btn-goto-narration')?.addEventListener('click', () => navigateToStepForReview(6));
+  document.getElementById('annotation-btn-goto-images')?.addEventListener('click', () => openWorkspaceRepair(3, window.getAnnotationHandoffTarget?.()));
+  document.getElementById('annotation-btn-goto-narration')?.addEventListener('click', () => openWorkspaceRepair(6, window.getAnnotationHandoffTarget?.()));
 
   document.getElementById('annotation-btn-region')?.addEventListener('click', () => {
     const active = document.getElementById('annotation-btn-region').classList.contains('active');

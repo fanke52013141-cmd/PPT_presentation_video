@@ -36,7 +36,8 @@ async function tick() {
 
 (async () => {
   ws.projectId = 'p';
-  ws.page = {slide_id: 's', items: []};
+  ws.page = {slide_id: 's', items: [], imageHash:'visual', narration:{beats:[{}]}};
+  ws.slideIds = ['s'];
   ws.activeJob = {projectId: 'p', slideId: 's', jobId: 'job', operation: 'plan', startedAt: Date.now() - 6000};
   box.API.get = async () => { throw new Error('offline'); };
   run('pollAnnotationJob("job", "plan", "p", "s")');

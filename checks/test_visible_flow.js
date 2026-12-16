@@ -14,7 +14,10 @@ assert.equal(flow.getDownstreamEditImpact(8, 9, { 8: 'completed' }), null);
 assert.equal(flow.getDownstreamEditImpact(3, 8, {}), null);
 
 // 可选步骤 9（数字人讲解）：启用即完成，未启用始终 pending
-assert.equal(flow.getVisibleStepState(9, {}, { digitalHumanEnabled: true }), 'completed');
+assert.equal(flow.getVisibleStepState(9, {}, { digitalHumanEnabled: true }), 'pending');
+assert.equal(flow.getVisibleStepState(9, {}, { digitalHumanState: 'ready' }), 'completed');
+assert.equal(flow.getVisibleStepState(9, {}, { digitalHumanState: 'stale' }), 'pending_reconfirmation');
+assert.equal(flow.getVisibleStepState(9, {}, { digitalHumanState: 'running' }), 'in_progress');
 assert.equal(flow.getVisibleStepState(9, {}, { digitalHumanEnabled: false }), 'pending');
 assert.equal(flow.getVisibleStepState(9, {}, {}), 'pending');
 

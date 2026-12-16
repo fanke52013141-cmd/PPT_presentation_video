@@ -93,7 +93,7 @@ function createSandbox() {
     addEventListener: () => {},
     classList: { toggle: () => {}, add: () => {}, remove: () => {} },
   });
-  const document = { getElementById: () => nodeStub(), createElement: () => nodeStub() };
+  const document = { getElementById: () => nodeStub(), createElement: () => nodeStub(), querySelectorAll: () => [] };
   const windowObj = {};
   const base = {
     console,
@@ -368,13 +368,15 @@ function await0() { return new Promise(resolve => setImmediate(resolve)); }
   // ------------------------------------------------------------ R4-005: 切页保留未保存草稿
   {
     setupProject('pSwitch', 'slide_001');
+    WS.slideIds = ['slide_001', 'slide_002'];
     sandbox.__api.patch = async () => { throw Object.assign(new Error('offline'), { status: 0 }); };
     sandbox.__api.get = async url => {
       if (url.endsWith('/text-layout')) throw Object.assign(new Error('offline'), { status: 0 });
       return { revision: 0, items: [] };
     };
     g(`ANNOTATIONS_WS.pendingOps.push(AnnotationsCore.buildAddOperation({ target: AnnotationsCore.buildRegionTarget([[100, 200], [400, 200], [400, 260], [100, 260]]) }))`);
-    await run('selectAnnotationPage(0)').catch(() => {});
+    await run('selectAnnotationPage(1)');
+    assert.equal(WS.page.slide_id, 'slide_002');
     // selectAnnotationPage 的内部 flush 失败后,残留操作应暂存在原页草稿
     assert.equal(WS.draftOps['pSwitch::slide_001']?.length >= 1, true, '切页时未保存操作归属原页草稿,不静默丢弃');
     console.log('R4-005 page-switch draft ok');

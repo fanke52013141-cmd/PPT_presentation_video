@@ -31,6 +31,10 @@
   var dhConfigReadSequence = 0;
   var dhConfigWriteRevision = 0;
   var dhPreviewSequence = 0;
+  let railStatus = null;
+  let railRefreshTimer = null;
+  let railReadSequence = 0;
+  const presenterRunning = new Set(['submitting', 'queued', 'processing', 'waiting_external', 'publishing', 'submission_unknown']);
 
   function projectId() {
     return state.currentProject?.id || null;
@@ -81,6 +85,9 @@
   }
 
   function resetProjectState() {
+    railStatus = null;
+    ++railReadSequence;
+    clearTimeout(railRefreshTimer);
     dhState = initialState();
     dhConfigReadSequence++;
     dhConfigWriteRevision++;
@@ -163,11 +170,10 @@
           }
         });
       }
-      if (typeof window.__dhMarkEnabled === "function") {
-        window.__dhMarkEnabled(!!dhState.config.enabled);
-      }
+      publishRailStatus(context, presenterOutputStatus(res));
     } catch (e) {
       if (!ownsCurrentConfig()) return;
+      publishRailStatus(context, { state: 'unknown' });
       setConfigReadFailure(true);
       console.error("[DH] loadConfig failed:", e);
     }
@@ -301,7 +307,10 @@
       const res = await API.put(context.api + "/config", payload, { silent: true });
       if (ownsCurrentWrite()) {
         showToast("数字人讲解设置已保存");
-        if ("enabled" in payload) window.__dhMarkEnabled?.(payload.enabled);
+        if (payload.enabled === false) publishRailStatus(context, { state: 'off' });
+        else if ("enabled" in payload || "mode" in payload) {
+          publishRailStatus(context, { state: 'unknown' });
+        }
       }
       const errors = persistence.get(context.pid)?.errors;
       // Supersede errors only after the switch was accepted. A failed switch
@@ -989,6 +998,7 @@
       if (context.owns()) markSlideStatus(slideId, "failed");
     } finally {
       delete polling[jobId];
+      if (context.owns()) void refreshRailStatus();
     }
   }
 
@@ -1338,85 +1348,99 @@
     }
   }
 
-  var dhPanel = {
+  function presenterOutputStatus(res) {
+    const config = res?.config || {};
+    const readiness = res?.output_readiness;
+    const enabled = readiness?.enabled ?? (config.enabled === true);
+    if (!enabled) {
+      return { state: 'off', enabled: false, canRender: true, message: '本次 MP4 不包含数字人。' };
+    }
+    const mode = config.mode || 'latentsync';
+    const full = res?.slides?.full;
+    const sourceReady = typeof readiness?.ready === 'boolean' ? readiness.ready
+      : mode === 'upload' ? !!res?.upload_video_exists : !!(full?.video_exists && !full.video_stale);
+    if (sourceReady) {
+      return { state: 'ready', enabled: true, canRender: true,
+        message: '数字人素材已就绪，本次生成 MP4 将包含数字人。',
+        whenOutputReadyMessage: '数字人素材已就绪，本次生成 MP4 将包含数字人。' };
+    }
+    const issues = readiness?.issues || [];
+    if (issues.includes('presenter_config_invalid')) {
+      return { state: 'unknown', enabled: true, canRender: false,
+        message: readiness.message || '数字人设置无法读取，请检查后重试。' };
+    }
+    const stale = full?.video_stale || full?.status === 'stale_audio'
+      || issues.some(issue => issue === 'presenter_source_stale' || issue === 'presenter_audio_stale');
+    const running = mode !== 'upload' && presenterRunning.has(full?.status);
+    const sourceLabel = mode === 'upload' ? '已上传的数字人视频' : '已生成的整段数字人视频';
+    return {
+      state: running ? 'running' : stale ? 'stale' : 'waiting', enabled: true, canRender: false,
+      message: running ? '数字人视频正在生成，完成后可继续导出。'
+        : readiness?.message || (stale ? '数字人素材或旁白已变化，请重新生成数字人视频。'
+          : '数字人已启用，但' + sourceLabel + '未就绪；请先完成数字人视频准备。'),
+    };
+  }
+
+  function publishRailStatus(context, status) {
+    if (!context.owns()) return;
+    if (railStatus?.projectId === context.pid && railStatus.state === status.state) return;
+    railStatus = { projectId: context.pid, state: status.state };
+    // Updating presenter state must never change the actual selected step.
+    if (typeof updateStepperUI === 'function') updateStepperUI(state.currentStep, state.currentProject.step_status);
+  }
+
+  async function getPresenterOutputStatus() {
+    const context = projectContext();
+    const request = ++railReadSequence;
+    if (!context.owns()) return { state: 'off', enabled: false, canRender: true, message: '未选择项目。' };
+    try {
+      await waitForPendingPersistence(context);
+      if (!context.owns()) throw new Error('项目已切换，请重新检查数字人设置。');
+      const res = await API.get(context.api + '/config', { silent: true });
+      if (!context.owns()) throw new Error('项目已切换，请重新检查数字人设置。');
+      if (res?.success === false || !res?.config) throw new Error('未能读取数字人配置');
+      const status = presenterOutputStatus(res);
+      if (request === railReadSequence) publishRailStatus(context, status);
+      return status;
+    } catch (error) {
+      if (request === railReadSequence) publishRailStatus(context, { state: 'unknown' });
+      throw error;
+    }
+  }
+
+  async function refreshRailStatus() {
+    if (!document.getElementById('step-panel-9')) return;
+    await getPresenterOutputStatus().catch(() => {});
+  }
+
+  document.addEventListener('ppt:project-write', event => {
+    const { projectId, path } = event.detail || {};
+    if (projectId !== state.currentProject?.id || !(/^(steps\/(?:6|7)\/|digital-human(?:\/|$)|creation-config(?:\/|$))/.test(path))) return;
+    clearTimeout(railRefreshTimer);
+    const entry = workspaceEntryGeneration;
+    railRefreshTimer = setTimeout(() => {
+      if (entry === workspaceEntryGeneration && state.currentProject?.id === projectId) void refreshRailStatus();
+    }, 200);
+  });
+
+  const dhPanel = {
     loadStep9Data: async function () {
       await Promise.all([loadHealth(), loadConfig(), loadPreviewSlide()]);
     },
-    navigateToStep: null,  // 下方赋值（需要先保存 originalNavigate）
-    markEnabled: function (enabled) {
-      window.__dhEnabled = !!enabled;
-      _dhSyncStepper();
-    },
-    // 调试用：受控地暴露内部状态快照（只读）
-    getStateSnapshot: function () {
-      return JSON.parse(JSON.stringify(dhState));
-    },
+    navigateToStep: (...args) => window.navigateToStep?.(...args),
+    getRailState: pid => railStatus?.projectId === pid ? railStatus.state : 'unknown',
+    refreshRailStatus,
+    getStateSnapshot: () => JSON.parse(JSON.stringify(dhState)),
     resetProjectState,
     syncAudioExportState,
     setNarrationReadiness: function (reason) {
-      dhState.audioExportIssue = reason || "";
+      dhState.audioExportIssue = reason || '';
       syncAudioExportState();
     },
     waitForPendingPersistence: () => waitForPendingPersistence(),
-    getOutputStatus: async function () {
-      const context = projectContext();
-      if (!context.owns()) return { enabled: false, canRender: true, message: "未选择项目。" };
-      await waitForPendingPersistence(context);
-      if (!context.owns()) throw new Error("项目已切换，请重新检查数字人设置。");
-      var res = await API.get(context.api + "/config", { silent: true });
-      if (!context.owns()) throw new Error("项目已切换，请重新检查数字人设置。");
-      var config = (res && res.config) || {};
-      var enabled = config.enabled === true;
-      const readiness = res?.output_readiness;
-      if (readiness && !readiness.ready) {
-        return { enabled: readiness.enabled, canRender: false, message: readiness.message };
-      }
-      var mode = config.mode || "latentsync";
-      var full = res && res.slides && res.slides.full;
-      var sourceReady = mode === "upload"
-        ? !!(res && res.upload_video_exists)
-        : !!(full && full.video_exists && !full.video_stale);
-      var sourceLabel = mode === "upload" ? "已上传的数字人视频" : "已生成的整段数字人视频";
-      if (!enabled) {
-        return { enabled: false, canRender: true, message: "数字人未启用；本次生成 MP4 不包含数字人。" };
-      }
-      if (!sourceReady) {
-        return {
-          enabled: true,
-          canRender: false,
-          message: "数字人已启用，但" + sourceLabel + "未就绪；请先完成数字人视频准备。",
-        };
-      }
-      // 已有整段视频后由主进程本地 FFmpeg 合成，两种模式均无需 :9001。
-      return {
-        enabled: true,
-        canRender: true,
-        message: "数字人素材已就绪。满足视频输出条件后，成片将包含数字人。",
-        whenOutputReadyMessage: "数字人素材已就绪，本次生成 MP4 将包含数字人。",
-      };
-    },
+    getOutputStatus: async function () { return getPresenterOutputStatus(); },
   };
 
   window.DigitalHumanPanel = dhPanel;
-  // 向后兼容别名
   window.loadStep9Data = dhPanel.loadStep9Data;
-
-  var originalNavigate = window.navigateToStep;
-  var _dhWrappedNavigate = function (step) {
-    if (Number(step) === 9) {
-      scheduleRefresh();
-    }
-    return originalNavigate ? originalNavigate.apply(this, arguments) : undefined;
-  };
-  window.navigateToStep = _dhWrappedNavigate;
-  dhPanel.navigateToStep = _dhWrappedNavigate;
-
-  // 可选步骤完成态同步：启用/关闭数字人时刷新左侧步骤条
-  var _dhSyncStepper = function () {
-    if (typeof window.refreshCurrentProjectStatus === "function") {
-      try { window.refreshCurrentProjectStatus(9); } catch (e) {}
-    }
-  };
-  window.__dhMarkEnabled = dhPanel.markEnabled;
-  window.__dhMarkEnabled(window.__dhEnabled === true);
 })();

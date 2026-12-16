@@ -19,14 +19,14 @@
   <link rel="stylesheet" href="sunny_butter.css?v=20261214.87">
   <link rel="stylesheet" href="ui_polish_home.css?v=20261213.54">
   <link rel="stylesheet" href="ui_polish_workspace.css?v=20261215.02">
-  <link rel="stylesheet" href="annotation_timeline.css?v=20261216.3">
+  <link rel="stylesheet" href="annotation_timeline.css?v=20261216.6">
   <link rel="stylesheet" href="ui_home_repair.css?v=20261215.12">
   <link rel="stylesheet" href="dialog_shell.css?v=20261214.87">
   <link rel="stylesheet" href="ui_early_repair.css?v=20261215.12">
-  <link rel="stylesheet" href="ui_midlate_repair.css?v=20261215.12">
+  <link rel="stylesheet" href="ui_midlate_repair.css?v=20261216.6">
   <link rel="stylesheet" href="ui_component_contract.css?v=20261215.01">
   <link rel="stylesheet" href="image_review.css?v=20261214.87">
-  <link rel="stylesheet" href="annotation_review.css?v=20261216.4">
+  <link rel="stylesheet" href="annotation_review.css?v=20261216.7">
 </head>
 <body>
 
@@ -561,6 +561,12 @@
                         <button id="annotation-expand" type="button" aria-pressed="false" class="secondary compact-action-btn">放大画面</button>
                         <button id="annotation-btn-preview" class="secondary compact-action-btn" type="button">同步预览</button>
                       </div>
+                    </div>
+                    <div id="annotation-canvas-navigation" role="group" aria-label="画面缩放与定位" hidden>
+                      <button id="annotation-canvas-less" class="secondary compact-action-btn" type="button" aria-label="缩小画面">−</button>
+                      <output id="annotation-canvas-zoom-level" aria-label="画面缩放比例">100%</output>
+                      <button id="annotation-canvas-more" class="secondary compact-action-btn" type="button" aria-label="放大一级">＋</button>
+                      <button id="annotation-canvas-locate" class="secondary compact-action-btn" type="button" disabled>定位本笔</button>
                     </div>
                     <div class="annotation-canvas-viewport" id="annotation-canvas-viewport">
                       <div class="annotation-canvas-frame" id="annotation-canvas-frame">
@@ -2006,8 +2012,8 @@
   <div id="toast-container" aria-live="polite" aria-atomic="false"></div>
 
   <!-- 主业务 JavaScript 脚本 -->
-  <script src="flow.js?v=20261009.9"></script>
-  <script src="workflow_state.js?v=20260928.1"></script>
+  <script src="flow.js?v=20261216.6"></script>
+  <script src="workflow_state.js?v=20261216.6"></script>
   <script src="ui_foundation.js?v=20261215.12"></script>
   <script src="api_client.js?v=20261215.12"></script>
   <script src="artifact_repair.js?v=20261005.1"></script>
@@ -2055,25 +2061,25 @@
   <script src="mask_workspace.js?v=20261215.12"></script>
   <script src="mask_editor.js?v=20261215.12"></script>
   <script src="subtitle_settings.js?v=20261214.81"></script>
-  <script src="narration_audio.js?v=20261215.12"></script>
+  <script src="narration_audio.js?v=20261216.6"></script>
   <script src="annotation_playback.js?v=20261019.1"></script>
   <script src="annotations_core.js?v=20261021.1"></script>
-  <script src="annotations_workspace.js?v=20261216.4"></script>
+  <script src="annotations_workspace.js?v=20261216.6"></script>
   <script src="annotation_audio_calibration.js?v=20261213.1"></script>
-  <script src="annotations_editor.js?v=20261216.4"></script>
-  <script src="annotation_timeline_editor.js?v=20261216.3"></script>
-  <script src="annotation_review.js?v=20261216.3"></script>
+  <script src="annotations_editor.js?v=20261216.6"></script>
+  <script src="annotation_timeline_editor.js?v=20261216.6"></script>
+  <script src="annotation_review.js?v=20261216.6"></script>
   <script src="annotation_preview.js?v=20261215.12"></script>
   <script src="video_controls.js?v=20261215.02"></script>
-  <script src="output_render.js?v=20261215.12"></script>
+  <script src="output_render.js?v=20261216.6"></script>
   <script src="account_management.js?v=20261214.87"></script>
-  <script src="workspace_navigation.js?v=20261214.81"></script>
+  <script src="workspace_navigation.js?v=20261216.6"></script>
   <script src="generation_controls.js?v=20261215.12"></script>
-  <script src="event_bindings.js?v=20261215.12"></script>
+  <script src="event_bindings.js?v=20261216.6"></script>
   <script src="project_profile_extension.js?v=20261214.87"></script>
   <script src="storyboard_background_extension.js?v=20261215.12"></script>
   <script src="style_reference_manager_extension.js?v=20261215.12"></script>
-  <script data-portable-remove="presenter-script" src="digital_human_panel.js?v=20261215.12"></script>
+  <script data-portable-remove="presenter-script" src="digital_human_panel.js?v=20261216.6"></script>
   <script src="ai_mask_extension.js?v=20261215.12"></script>
   <script src="one_click_extension.js?v=20261215.12"></script>
 </body>

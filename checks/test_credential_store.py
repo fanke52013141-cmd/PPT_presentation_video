@@ -88,13 +88,19 @@ def test_invalid_secret_shape_does_not_persist(configured: MemoryStore) -> None:
 
 def test_reusable_startup_uses_empty_versioned_store_when_file_is_missing(tmp_path) -> None:
     """A fresh install must be able to open model settings before saving a key."""
+    import creation_config_service
+    import model_connection_service
     from reusable_config_startup import configure_reusable_config_routes
 
     class App:
         def include_router(self, _router: Any) -> None:
             return None
 
+    # Startup replaces three process-wide stores. Restore all of them even if
+    # setup fails; otherwise later API tests silently write to the no-op store.
     previous = service._dependencies
+    previous_creation = creation_config_service._dependencies
+    previous_models = model_connection_service._dependencies
     try:
         configure_reusable_config_routes(
             App(),
@@ -107,3 +113,5 @@ def test_reusable_startup_uses_empty_versioned_store_when_file_is_missing(tmp_pa
         assert service.list_credentials() == []
     finally:
         service._dependencies = previous
+        creation_config_service._dependencies = previous_creation
+        model_connection_service._dependencies = previous_models

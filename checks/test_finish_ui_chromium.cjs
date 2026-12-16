@@ -46,7 +46,10 @@ async function handle(route) {
   const endpoint = pathname.replace('/api/projects/fixture', '');
   const cfg = current;
   if (req.method() !== 'GET') writes.push([req.method(), endpoint]);
-  if (pathname === '/api/projects/fixture') return json(project);
+  if (pathname === '/api/projects/fixture') {
+    if (cfg.projectError) return fail(503, '项目服务暂不可用');
+    return json(project);
+  }
   if (pathname === '/api/accounts/current') return json({account: {id: 'default', name: '本地'}});
   if (pathname === '/api/accounts') return json({accounts: [{id: 'default', name: '本地'}]});
   if (pathname === '/api/courses/tree') return json({courses: [], standalone_projects: [project]});
@@ -56,7 +59,17 @@ async function handle(route) {
   const slides = cfg.empty ? [] : pages;
   if (endpoint === '/steps/2/result') return json({success: true, contract: {slides}});
   if (endpoint === '/steps/3/images') return json({success: true, images: []});
-  if (endpoint.endsWith('/image')) return route.fulfill({contentType: 'image/svg+xml', body: picture});
+  if (endpoint === '/steps/6/result' && cfg.narration) return json({
+    success: true, narration_sha256: 'fixture',
+    beats: {slides: pages.map(row => ({ slide_id: row.slide_id, beats: [{ id: 'b0', spoken_text: '课堂讲稿' }] }))},
+  });
+  if (endpoint.endsWith('/image')) {
+    const width = cfg.portrait ? 1080 : 1920, height = cfg.portrait ? 1920 : 1080;
+    const canvas = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height +
+      '"><rect width="100%" height="100%" fill="#fff"/><text x="' + width*.79 + '" y="' +
+      height*.89 + '" font-size="48">最后期限</text></svg>';
+    return route.fulfill({contentType:'image/svg+xml', body:cfg.canvasAudit ? canvas : picture});
+  }
   if (endpoint.endsWith('/audio')) {
     const range = req.headers().range, start = Number(range?.match(/bytes=(\d+)-/)?.[1] || 0);
     const headers = {'accept-ranges': 'bytes'};
@@ -80,18 +93,25 @@ async function handle(route) {
   });
   if (endpoint === '/annotations') return json({
     settings: {revision: 1, enabled: true}, slides,
-    readiness: {can_render: true, skipped_ai_drafts: 1, skipped_by_slide: {s1: 1}},
+    readiness: cfg.noOmission ? { can_render: true, blocking: [] }
+      : {can_render: true, skipped_ai_drafts: 1, skipped_by_slide: {s1: 1}},
   });
   if (endpoint.endsWith('/text-layout')) return json({layout_revision: 1, candidates: []});
   if (/^\/annotations\/slides\/s\d+$/.test(endpoint)) {
     if (req.method() === 'PATCH' && cfg.saveError) {
       return fail(cfg.saveError, {issues: [{path: 'style', message: '请检查批注样式'}], current_revision: 2});
     }
+    const width = cfg.portrait ? 1080 : 1920, height = cfg.portrait ? 1920 : 1080;
+    const canvasMarks = marks.map((item, i) => {
+      if (i !== 1 || !cfg.canvasAudit) return item;
+      const x = width*.79, y = height*.85, right = width*.98, bottom = height*.91;
+      return {...item, target:{...item.target, polygons:[[[x,y],[right,y],[right,bottom],[x,bottom]]]}};
+    });
     return json({
       revision: 1, image: {hash: cfg.noImage ? null : 'hash'}, narration: {beats}, items: cfg.bulk ? [
         {...marks[1], protection:{source:endpoint.endsWith('s2')?'manual':'ai'},
           status:{content:cfg.applied?'confirmed':'draft', spatial:'valid',temporal:'manual'}}
-      ] : marks,
+      ] : canvasMarks,
       mask_groups: [{id: 'm1', label: '标题'}], audio_start_sec: 0, audio_content_duration_sec: 6,
       slide_duration_sec: 6, narration_cues: beats.map((b, i) => ({
         start_sec: i * 2, end_sec: i * 2 + 1.8, text: b.spoken_text, beat_id: b.beat_id, words: [],
@@ -119,7 +139,10 @@ async function handle(route) {
       audio_ready_count: slides.length, total_slides: slides.length});
   }
   if (endpoint === '/digital-human/health') return json({latentsync_ready: true});
-  if (endpoint === '/steps/7/audio-status') return json({complete: true, audio_confirmed: true});
+  if (endpoint === '/steps/7/audio-status') return json(cfg.audioMissing
+    ? {complete: false, audio_confirmed: false,
+      slides: pages.map(row => ({ slide_id: row.slide_id, complete: row.slide_id !== 's12' }))}
+    : {complete: true, audio_confirmed: true});
   if (endpoint === '/subtitles/readiness') return json({ready: true, message: '可下载'});
   if (endpoint === '/exports/pptx/readiness') return cfg.pptError ? fail(503, '暂不可用') :
     json({ready: !cfg.blocked, issues: cfg.blocked ? [{message: '第 2 页图片未确认'}] : []});
@@ -160,6 +183,8 @@ async function run() {
     const enter = async (step, scenario = {}) => {
       current = {presenter: {enabled: step === 9, mode: 'latentsync', avatar_id: 'demo'}, ...scenario};
       project.current_step = step;
+      if (current.portrait) project.canvas = {width:1080,height:1920,orientation:'portrait'};
+      else delete project.canvas;
       await page.goto('http://studio.test/index.html');
       await page.getByText(name, {exact: true}).first().click();
       await at('#page-workspace:not([inert]) #step-panel-' + step).waitFor();
@@ -179,6 +204,95 @@ async function run() {
       await options.waitFor({state: 'hidden'});
       if (!chooseEnd) assert(await trigger.evaluate(el => el === document.activeElement), selector + ' lost focus');
     };
+
+    async function auditAnnotationCanvas(width, height, portrait = false) {
+      await page.setViewportSize({width,height});
+      await enter(10, {canvasAudit:true, portrait});
+      await at('#annotation-btn-ai-plan:enabled').waitFor();
+      const canvas = at('#annotation-canvas-frame');
+      const viewport = at('#annotation-canvas-viewport');
+      const state = () => page.evaluate(() => {
+        const v = document.getElementById('annotation-canvas-viewport');
+        const frame = document.getElementById('annotation-canvas-frame');
+        const f = frame.getBoundingClientRect(), style = getComputedStyle(frame);
+        const box = v.getBoundingClientRect(), x = box.x + v.clientLeft, y = box.y + v.clientTop;
+        return {left:x, right:x+v.clientWidth, top:y, bottom:y+v.clientHeight,
+          frame:[f.x,f.y,f.width,f.height], transform:[frame.style.transform,style.transform,style.position,style.left,frame.offsetLeft,frame.offsetTop], inspectorTop:document.getElementById('annotation-inspector').getBoundingClientRect().y,
+          narrow:document.getElementById('annotation-inspector').parentElement.classList.contains('annotation-main-column')};
+      });
+      await page.waitForFunction(isNarrow => document.getElementById('annotation-inspector').parentElement
+        .classList.contains('annotation-main-column') === isNarrow, width === 390);
+      assert(await at('#annotation-review-pending').isVisible());
+      await at('#annotation-review-pending').click();
+      await at('#annotation-review-accept:enabled').waitFor();
+      assert((await canvas.boundingBox()).y > 0, 'reviewing must leave the slide in view');
+      const fit = await state();
+      assert(fit.inspectorTop < height, 'the inspector is present in the first screen');
+      assert(fit.frame[2] <= fit.right-fit.left+2 && fit.frame[3] <= fit.bottom-fit.top+2);
+      assert.strictEqual(await page.locator('#annotation-thumb-strip [tabindex="0"]').count(), 1);
+      const evidence = process.env.PPT_STUDIO_UI_EVIDENCE_DIR;
+      if (evidence) await page.screenshot({path:path.join(evidence, 'annotation-'+width+(portrait?'p':'')+'-fit.png')});
+      for (const surface of [viewport, canvas]) {
+        assert.equal(await surface.evaluate(el => getComputedStyle(el).transitionProperty), 'none',
+          'the drawing surface must have final geometry on the first rendered frame');
+      }
+      await at('#annotation-expand').click();
+      await page.waitForFunction(previous => {
+        const frame = document.getElementById('annotation-canvas-frame').getBoundingClientRect();
+        const viewport = document.getElementById('annotation-canvas-viewport').getBoundingClientRect();
+        const hasZoom = Math.abs(frame.width - previous[2]*2) <= 2 && Math.abs(frame.height - previous[3]*2) <= 2;
+        return hasZoom && frame.x+frame.width*.87 >= viewport.left && frame.x+frame.width*.87 <= viewport.right
+          && frame.y+frame.height*.88 >= viewport.top && frame.y+frame.height*.88 <= viewport.bottom;
+      }, fit.frame);
+      const zoomed = await state();
+      assert(Math.abs(zoomed.frame[2] - fit.frame[2]*2) <= 2 && Math.abs(zoomed.frame[3] - fit.frame[3]*2) <= 2,
+        'both canvas dimensions must double relative to fit: ' + JSON.stringify({fit,zoomed}));
+      const [x,y,w,h] = zoomed.frame;
+      if (evidence) await page.screenshot({path:path.join(evidence, 'annotation-'+width+(portrait?'p':'')+'-zoom.png')});
+      assert(x+w*.87 >= zoomed.left && x+w*.87 <= zoomed.right && y+h*.88 >= zoomed.top &&
+        y+h*.88 <= zoomed.bottom, 'selected bottom-right mark should be in view when zoomed: ' + JSON.stringify(zoomed));
+      await at('#annotation-canvas-more').click();
+      assert.equal(await at('#annotation-canvas-zoom-level').innerText(),'300%');
+      await at('#annotation-pan').click();
+      assert.equal(await at('#annotation-btn-select').getAttribute('aria-pressed'),'false');
+      async function panTo(xSign, ySign) {
+        for (let count=0; count<15; count++) {
+          await at('#annotation-pan').press('Shift+Arrow'+xSign);
+          await at('#annotation-pan').press('Shift+Arrow'+ySign);
+        }
+        return state();
+      }
+      const upperLeft = await panTo('Left','Up');
+      const leftEdge = (lo, hi, size) => lo + Math.max(0, hi-lo-size)/2;
+      const rightEdge = (lo, hi, size) => hi - Math.max(0, hi-lo-size)/2;
+      assert(Math.abs(upperLeft.frame[0] - leftEdge(upperLeft.left,upperLeft.right,upperLeft.frame[2])) <= 2 &&
+        Math.abs(upperLeft.frame[1] - leftEdge(upperLeft.top,upperLeft.bottom,upperLeft.frame[3])) <= 2,
+        'the upper-left content must be reachable without blank overpan');
+      const lowerRight = await panTo('Right','Down');
+      const [fx,fy,fw,fh] = lowerRight.frame;
+      assert(Math.abs(fx+fw - rightEdge(lowerRight.left,lowerRight.right,fw)) <= 2 &&
+        Math.abs(fy+fh - rightEdge(lowerRight.top,lowerRight.bottom,fh)) <= 2,
+        'the lower-right content must be reachable without blank overpan');
+      await at('#annotation-btn-select').click();
+      assert.equal(await at('#annotation-pan').getAttribute('aria-pressed'),'false');
+      assert.equal(await canvas.evaluate(node => getComputedStyle(node).pointerEvents),'auto');
+      await at('#annotation-expand').click();
+      if (width !== 390) {
+        await at('#annotation-review-accept').press('Enter');
+        await at('#annotation-btn-confirm-page:focus').waitFor();
+        await at('#annotation-thumb-strip [aria-current="page"]').press('End');
+        await at('#annotation-thumb-strip [data-slide-id="s24"]:focus').waitFor();
+        assert.equal(await at('#annotation-thumb-strip [aria-current="page"]').getAttribute('data-slide-id'),'s1');
+        await page.keyboard.press('Enter');
+        await at('#annotation-thumb-strip [data-slide-id="s24"][aria-current="page"]:focus').waitFor();
+      }
+      assert.equal(await viewport.evaluate(node => node.scrollLeft),0);
+    }
+
+    await auditAnnotationCanvas(1024, 768);
+    await auditAnnotationCanvas(1366, 768, true);
+    await auditAnnotationCanvas(390, 844);
+    await page.setViewportSize({width:1366, height:768});
 
     await enter(10, {runtimeOff: true});
     await at('#annotation-btn-check-page').waitFor();
@@ -435,8 +549,64 @@ async function run() {
     assert(await speed.isEnabled());
     await at('.step8-speed-select').selectOption({value: '1'}, {force: true});
     assert(await speed.isDisabled());
+    // Real clicks: an unavailable metadata read leaves the original panel,
+    // selected step and focused task intact. Retry routes to the intended step.
+    await enter(10);
+    await at('#annotation-btn-ai-plan:enabled').waitFor();
+    current.projectError = true;
+    await at('#step10-btn-next').click();
+    await at('#workspace-navigation-error').waitFor();
+    assert(await at('#step-panel-10').isVisible());
+    assert(await at('.step-item[data-step="10"][aria-current=step]').isVisible());
+    assert(!await at('#step-panel-9').isVisible());
+    current.projectError = false;
+    await page.getByRole('button', {name:'重试打开', exact:true}).click();
+    await at('#step-panel-9').waitFor();
+    await at('.step-item[data-step="9"][aria-current=step]').waitFor();
+    assert(!await at('#workspace-navigation-error').isVisible());
+
+    // A stale presenter is not complete and does not block independent exports.
+    await enter(9, {full: {status:'done', video_exists:true, video_stale:true}});
+    await at('.step-item[data-step="9"][aria-label$="待更新"]').waitFor();
+    await at('#step9-btn-skip').click();
+    await at('#step8-presenter-repair').waitFor();
+    assert(await at('#step8-btn-render').isDisabled());
+    assert(await at('#step8-btn-pptx').isEnabled());
+    assert(await at('#step8-btn-download-srt').isEnabled());
+    await at('#step8-presenter-repair').click();
+    await at('#workspace-repair-return').waitFor();
+    await at('label.dh-enable-toggle').click();
+    await at('.step-item[data-step="9"][aria-label$="不使用"]').waitFor();
+    await page.getByRole('button', {name:'返回作品输出并检查', exact:true}).click();
+    await at('#step8-btn-render:enabled').waitFor();
+
+    // An exact repair action carries a stable id; SRT/PPTX remain independent.
+    await enter(8, {audioMissing: true, narration: true});
+    await at('#step8-audio-repair').waitFor();
+    assert.match(await at('#step8-audio-repair').innerText(), /第 12 页/);
+    assert(await at('#step8-btn-pptx').isEnabled());
+    assert(await at('#step8-btn-download-srt').isEnabled());
+    await at('#step8-audio-repair').click();
+    await at('.step6-slide-row[data-slide-id="s12"]:focus').waitFor();
+    await page.getByRole('button', {name:'返回作品输出并检查', exact:true}).click();
+    await at('#step8-audio-repair').waitFor();
+
+    // Safe-to-skip AI drafts require an explicit render choice, not a
+    // settings mutation. A changed decision must be shown before submitting.
+    await enter(8);
+    await at('#step8-btn-render:enabled').waitFor();
+    assert.equal((await at('#step8-btn-render').innerText()).trim(), '仅使用已确认批注生成 MP4');
+    assert.match(await at('#step8-annotation-note').innerText(), /草稿仍会保留/);
+    const previousWrites = writes.length;
+    current.noOmission = true;
+    await at('#step8-btn-render').click();
+    await at('#step8-render-feedback:visible').waitFor();
+    assert.match(await at('#step8-render-feedback').innerText(), /勾画状态已更新/);
+    assert.equal((await at('#step8-btn-render').innerText()).trim(), '生成 MP4');
+    assert.equal(writes.length, previousWrites, 'changed annotation use must not start rendering or mutate settings');
+
     assert.deepEqual(errors, []);
-    console.log('Finish UI: annotation recovery, presenter states, export actions and keyboard menus passed.');
+    console.log('Finish UI: annotation recovery, presenter states, export actions, repair handoffs and keyboard menus passed.');
   } finally {
     await browser.close();
   }

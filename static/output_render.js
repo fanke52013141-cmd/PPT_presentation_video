@@ -35,6 +35,7 @@ function ensureStep8OutputFeedback() {
   };
   ensureStatus('step8-render-feedback', 'midlate-context-status', panel.querySelector('.step8-header'), 'after');
   ensureStatus('step8-render-gate', 'midlate-context-status', panel.querySelector('.step8-header'), 'after');
+  ensureStatus('step8-output-content', 'midlate-context-status', panel.querySelector('#step8-annotation-note'), 'before');
   ensureStatus('step8-srt-feedback', 'midlate-context-status',
     panel.querySelector('[aria-labelledby="step8-srt-title"] .step8-section-heading > div'));
   const pptx = panel.querySelector('#step8-pptx-result-box');
@@ -44,7 +45,8 @@ function ensureStep8OutputFeedback() {
   const loading = panel.querySelector('#step8-pptx-loading');
   const list = panel.querySelector('#step8-pptx-list');
   if (pptx && loading && list && loading.parentElement !== pptx) pptx.insertBefore(loading, list);
-  panel.querySelector('#step8-btn-render')?.setAttribute('aria-describedby', 'step8-render-gate step8-render-feedback');
+  panel.querySelector('#step8-btn-render')?.setAttribute('aria-describedby',
+    'step8-render-gate step8-output-content step8-annotation-note step8-render-feedback');
   panel.querySelector('#step8-btn-download-srt')?.setAttribute('aria-describedby', 'step8-srt-feedback');
   panel.querySelector('#step8-btn-pptx')?.setAttribute('aria-describedby', 'step8-pptx-feedback step8-pptx-error');
 }
@@ -125,7 +127,7 @@ async function refreshStep8DigitalHumanStatus(
     return status;
   } catch (error) {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return null;
-    const failureMessage = '数字人状态读取失败，无法确认本次 MP4 是否包含数字人；请刷新后重试。';
+    const failureMessage = '暂时无法确认本次 MP4 是否包含数字人，请重新检查。';
     message.innerText = failureMessage;
     box.classList.add('is-blocked');
     return { enabled: true, canRender: false, unknown: true, message: failureMessage };
@@ -257,6 +259,12 @@ async function refreshStep8AnnotationNote(projectId, sessionVersion) {
   const summary = await API.get(`/api/projects/${projectId}/annotations`, {silent: true}).catch(() => null);
   if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
   if (note) note.hidden = true;
+  const renderButton = document.getElementById('step8-btn-render');
+  if (renderButton) {
+    renderButton.dataset.annotationExportSignature = '';
+    renderButton.dataset.annotationExportMode = 'unknown';
+    renderButton.textContent = '生成 MP4';
+  }
   const readiness = summary?.readiness;
   if (typeof readiness?.can_render !== 'boolean') {
     return {message: '暂时无法核实勾画状态，生成 MP4 前请重新检查。', retry: true};
@@ -268,9 +276,11 @@ async function refreshStep8AnnotationNote(projectId, sessionVersion) {
     const labels = new Map((summary.slides || []).map((slide, index) => [slide.slide_id, index + 1]));
     const pages = [...new Set(issues.map(issue => labels.get(issue.slide_id)).filter(Boolean))];
     const pageLabel = pages.length ? `第 ${pages.slice(0, 4).join('、')}${pages.length > 4 ? ' 等 ' + pages.length : ''} 页` : '';
-    const reason = issues[0]?.reason;
+    const first = issues[0] || {};
+    const reason = first.reason;
+    const target = { page: labels.get(first.slide_id), slideId: first.slide_id, annotationId: first.annotation_id };
     if (pages.length > 1 && issues.some(issue => issue.reason !== reason)) {
-      return {message: pageLabel + '勾画未就绪，请逐页核对。', page: pages[0]};
+      return { ...target, message: pageLabel + '勾画未就绪，请逐页核对。' };
     }
     if (reason === 'auto_pending') return {message: `${pageLabel}正在自动勾画，完成后请重新检查。`, retry: true};
     const message = ({
@@ -281,34 +291,89 @@ async function refreshStep8AnnotationNote(projectId, sessionVersion) {
       timeline_inputs_stale: '批注素材已更新，请重新核对并应用。',
       timeline_missing: '批注还没有生效，请重新应用。',
     })[reason] || '勾画未就绪，请检查后再生成 MP4。';
-    return {message: pageLabel + message, page: pages[0]};
+    return { ...target, message: pageLabel + message };
   }
-  if (!note || summary.settings?.enabled !== true) return;
-  const count = summary.readiness.skipped_ai_drafts;
-  const omitted = summary.slides?.filter(row => row.plan_review_issues?.length).length;
+  const enabled = summary.settings?.enabled === true;
+  if (renderButton) renderButton.dataset.annotationExportMode = enabled ? 'include_confirmed' : 'off';
+  if (!note || !enabled) return;
+  const count = Number(readiness.skipped_ai_drafts) || 0;
+  const omittedRows = (summary.slides || []).filter(row => row.plan_review_issues?.length);
+  const omitted = omittedRows.length;
   if (!count && !omitted) return;
-  const drafts = count ? `将跳过 ${count} 条 AI 草稿。` : '';
+  const drafts = count ? `将跳过 ${count} 条 AI 草稿，草稿仍会保留。` : '';
   const rejected = omitted ? `有 ${omitted} 页的 AI 建议未通过检查，已排除。` : '';
-  note.textContent = `MP4 只包含已确认批注。${drafts}${rejected}可返回第 6 步核对并补画或应用。`;
+  note.textContent = `MP4 只包含已确认批注。${drafts}${rejected}`;
   note.hidden = false;
+  const skipped = readiness.skipped_by_slide || {};
+  if (renderButton) {
+    renderButton.textContent = '仅使用已确认批注生成 MP4';
+    renderButton.dataset.annotationExportSignature = JSON.stringify([
+      summary.settings?.revision, count, Object.entries(skipped).sort(),
+      (summary.slides || []).filter(row => skipped[row.slide_id] || row.plan_review_issues?.length)
+        .map(row => [row.slide_id, row.revision, row.plan_review_issues]),
+    ]);
+  }
+  const repair = document.createElement?.('button');
+  if (repair) {
+    const slideId = summary.slides?.find(row => skipped[row.slide_id])?.slide_id
+      || omittedRows[0]?.slide_id;
+    repair.type = 'button';
+    repair.id = 'step8-annotation-review-omissions';
+    repair.className = 'secondary compact-action-btn';
+    repair.textContent = '去核对批注';
+    repair.onclick = () => {
+      if (isCurrentWorkspaceProject(projectId, sessionVersion)) return openWorkspaceRepair(10, { slideId });
+    };
+    note.append(' ', repair);
+  }
 }
 
-function setStep8AnnotationGate(block, projectId, sessionVersion) {
-  setStep8RenderGate(block.message);
+function appendStep8GateAction(id, label, onClick, projectId, sessionVersion) {
   const gate = document.getElementById('step8-render-gate');
   if (!gate) return;
   const action = document.createElement('button');
   action.type = 'button';
-  action.id = 'step8-annotation-repair';
+  action.id = id;
   action.className = 'secondary compact-action-btn';
-  action.textContent = block.retry ? '重新检查' : block.page ? `去第 ${block.page} 页核对` : '前往勾画标注';
+  action.textContent = label;
   action.onclick = () => {
-    if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-    // Step 6 reads the latest summary on entry and selects the first blocker,
-    // including after a page reorder or a fix made in another window.
-    return block.retry ? loadStep8Data() : navigateToStepForReview(10);
+    if (isCurrentWorkspaceProject(projectId, sessionVersion)) return onClick();
   };
   gate.append(' ', action);
+}
+
+function setStep8AnnotationGate(block, projectId, sessionVersion) {
+  setStep8RenderGate(block.message);
+  appendStep8GateAction('step8-annotation-repair',
+    block.retry ? '重新检查' : block.page ? `去第 ${block.page} 页核对` : '前往勾画标注',
+    block.retry ? () => loadStep8Data()
+      : () => openWorkspaceRepair(10, { slideId: block.slideId, annotationId: block.annotationId }),
+    projectId, sessionVersion);
+}
+
+function setStep8AudioGate(audio, projectId, sessionVersion) {
+  if (!audio) {
+    setStep8RenderGate('暂时无法读取音频状态，请重新检查。');
+    appendStep8GateAction('step8-audio-retry', '重新检查', () => loadStep8Data(), projectId, sessionVersion);
+    return true;
+  }
+  if (audio.complete === true && audio.audio_confirmed === true) return false;
+  const pages = (audio.slides || []).filter(slide => !slide.complete || slide.stale || slide.voice_config_stale);
+  const positions = pages.map(slide => step8PageLabels.get(slide.slide_id)).filter(Boolean);
+  const label = positions.length ? ('第 ' + positions.slice(0, 4).join('、')
+    + (positions.length > 4 ? ' 等 ' + positions.length : '') + ' 页') : '部分页面';
+  setStep8RenderGate(audio.complete === true ? '请试听并确认音频，再生成 MP4。'
+    : label + '音频未就绪，请生成或更新音频。');
+  appendStep8GateAction('step8-audio-repair', positions[0] ? `去第 ${positions[0]} 页处理` : '前往旁白与音频',
+    () => openWorkspaceRepair(6, { slideId: pages[0]?.slide_id }), projectId, sessionVersion);
+  return true;
+}
+
+function setStep8PresenterGate(presenter, projectId, sessionVersion) {
+  setStep8RenderGate(presenter.message || '数字人素材未就绪');
+  const retry = presenter.unknown;
+  appendStep8GateAction('step8-presenter-repair', retry ? '重新检查' : '前往数字人讲解',
+    retry ? () => loadStep8Data() : () => openWorkspaceRepair(9), projectId, sessionVersion);
 }
 
 async function loadStep8Data() {
@@ -336,6 +401,7 @@ async function loadStep8Data() {
   if (pptx) { pptx.disabled = true; pptx.title = '正在检查导出条件…'; }
   if (srt) { srt.disabled = true; srt.title = '正在检查字幕…'; }
   setStep8Feedback('step8-render-feedback', '');
+  setStep8Feedback('step8-output-content', '');
   setStep8Feedback('step8-pptx-feedback', '');
   setStep8Feedback('step8-srt-feedback', '');
   const annotationNote = document.getElementById('step8-annotation-note');
@@ -386,27 +452,19 @@ async function loadStep8Data() {
     audioComplete: audioReadiness?.complete === true,
     audioConfirmed: audioReadiness?.audio_confirmed === true,
   };
-  let inputsReady = false;
-  if (!audioReadiness) {
-    setStep8RenderGate('未能读取音频状态，请重新打开作品输出后再试。');
-  } else if (!step8RenderReadiness.audioComplete) {
-    const pages = (audioReadiness.slides || []).map((slide, index) => slide.complete ? null : index + 1).filter(Boolean);
-    const label = pages.length ? ('第 ' + pages.slice(0, 4).join('、')
-      + (pages.length > 4 ? ' 等 ' + pages.length : '') + ' 页') : '部分页面';
-    setStep8RenderGate(label + '音频未就绪。请到第 5 步生成或更新音频，再生成 MP4。');
-  } else if (!step8RenderReadiness.audioConfirmed) {
-    setStep8RenderGate('请到第 5 步试听并确认音频，再生成 MP4。');
-  } else if (annotationBlock) {
+  const audioBlocked = setStep8AudioGate(audioReadiness, projectId, sessionVersion);
+  const presenterBlocked = presenterReadiness?.enabled && !presenterReadiness.canRender;
+  const inputsReady = !audioBlocked && !annotationBlock && !presenterBlocked;
+  if (!audioBlocked && annotationBlock) {
     setStep8AnnotationGate(annotationBlock, projectId, sessionVersion);
-  } else if (presenterReadiness?.enabled && !presenterReadiness.canRender) {
-    setStep8RenderGate(presenterReadiness.message);
-  } else {
-    inputsReady = true;
+  } else if (!audioBlocked && presenterBlocked) {
+    setStep8PresenterGate(presenterReadiness, projectId, sessionVersion);
+  } else if (inputsReady) {
     setStep8RenderGate('正在检查视频任务状态…');
-    const presenterMessage = document.getElementById('step8-digital-human-message');
-    if (presenterMessage && presenterReadiness?.whenOutputReadyMessage) {
-      presenterMessage.textContent = presenterReadiness.whenOutputReadyMessage;
-    }
+    const annotations = document.getElementById('step8-btn-render')?.dataset.annotationExportMode;
+    const annotationLabel = annotations === 'include_confirmed' ? '仅使用已确认的勾画' : '不含勾画';
+    const presenterLabel = presenterReadiness?.enabled ? '含数字人' : '不含数字人';
+    setStep8Feedback('step8-output-content', `成片内容：画面与旁白 · ${annotationLabel} · ${presenterLabel}`);
   }
   try {
     // 先检查是否有进行中的渲染任务（页面刷新后恢复轮询）
@@ -414,7 +472,11 @@ async function loadStep8Data() {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     // A failed status check must not hide existing files or allow duplicate submissions.
     if (!statusRes?.success) {
-      if (inputsReady) setStep8RenderGate('无法读取视频任务状态，请重新打开作品输出后再试，避免重复生成。');
+      if (inputsReady) {
+        setStep8RenderGate('无法读取视频任务状态，请重新检查，避免重复生成。');
+        appendStep8GateAction('step8-render-retry-read', '重新检查',
+          () => loadStep8Data(), projectId, sessionVersion);
+      }
     } else if (inputsReady) {
       setStep8RenderGate('');
     }
@@ -538,6 +600,8 @@ async function runStep8Render() {
   const renderBtn = document.getElementById('step8-btn-render');
   if (renderBtn?.disabled) return;
   setStep8Feedback('step8-render-feedback', '');
+  const expectedAnnotationExport = renderBtn?.dataset.annotationExportSignature || '';
+  const expectedAnnotationMode = renderBtn?.dataset.annotationExportMode || '';
   if (renderBtn) renderBtn.disabled = true;
   let keepRenderButtonDisabled = false;
   try {
@@ -546,19 +610,24 @@ async function runStep8Render() {
       await panel.waitForPendingPersistence();
       if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     }
-    const [digitalHumanStatus, annotationBlock] = await Promise.all([
+    const [digitalHumanStatus, annotationBlock, audioStatus] = await Promise.all([
       refreshStep8DigitalHumanStatus(projectId, sessionVersion),
       refreshStep8AnnotationNote(projectId, sessionVersion),
+      API.get(`/api/projects/${projectId}/steps/7/audio-status`, { silent: true }).catch(() => null),
     ]);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
+    if (setStep8AudioGate(audioStatus, projectId, sessionVersion)) return;
     if (annotationBlock) {
       setStep8AnnotationGate(annotationBlock, projectId, sessionVersion);
       return;
     }
     if (digitalHumanStatus?.enabled && !digitalHumanStatus.canRender) {
-      setStep8RenderGate(digitalHumanStatus.message);
-      setStep8OutputError('数字人素材未就绪', digitalHumanStatus.message);
-      showToast(`❌ ${digitalHumanStatus.message}`, 7000);
+      setStep8PresenterGate(digitalHumanStatus, projectId, sessionVersion);
+      return;
+    }
+    if ((renderBtn?.dataset.annotationExportSignature || '') !== expectedAnnotationExport
+        || (renderBtn?.dataset.annotationExportMode || '') !== expectedAnnotationMode) {
+      setStep8Feedback('step8-render-feedback', '勾画状态已更新，请查看本次成片内容，再点一次生成。');
       return;
     }
     keepRenderButtonDisabled = true;
@@ -599,6 +668,10 @@ async function runStep8Render() {
   } catch(e) {
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
     console.error('Step 8 render start failed:', e);
+    if ([400, 409].includes(e?.status)) {
+      await loadStep8Data();
+      if (!isCurrentWorkspaceProject(projectId, sessionVersion) || renderBtn?.dataset.inputBlocked === 'true') return;
+    }
     const message = renderFailureText(e?.message);
     setStep8OutputError('视频渲染失败', message, { showLog: true });
     document.getElementById('step8-loading').style.display = 'none';

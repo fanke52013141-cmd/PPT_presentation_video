@@ -8,6 +8,10 @@
 let workspaceNavigationVersion = 0;
 let workspaceTransitionIntent = 0;
 let workspaceEntryGeneration = 0;
+let workspaceStepRequest = 0;
+// A repair link carries stable page identity and a return path only within
+// the active project. It never stores edits and never starts an export.
+let workspaceRepair = null;
 
 function notifyWorkspaceLifecycle(type, project, generateVideo = false) {
   if (project?.id) document.dispatchEvent(new CustomEvent(`ppt:workspace-${type}`, {
@@ -53,6 +57,10 @@ async function flushProjectPendingEdits({ allowDiscard = false, skipStep2 = fals
 }
 
 function resetProjectScopedAsyncUi() {
+  ++workspaceStepRequest;
+  workspaceRepair = null;
+  document.getElementById('workspace-navigation-error')?.remove?.();
+  document.getElementById('workspace-repair-return')?.remove?.();
   clearTimeout(state.step2AutoSaveTimer);
   state.step2AutoSaveTimer = null;
   clearTimeout(state.step6AutoSaveTimer);
@@ -190,7 +198,7 @@ async function enterWorkspace(projectId, { generateVideo = false } = {}) {
     if (!ownsEntry()) return false;
     if (entryVersion === workspaceNavigationVersion) {
       updateStepperUI(visibleStep, project.step_status);
-      await navigateToStep(visibleStep, { initial: true });
+      if (!(await navigateToStep(visibleStep, { initial: true }))) return false;
     }
   } catch (error) {
     if (!ownsEntry()) return false;
@@ -370,11 +378,18 @@ function updateStepperUI(currentStep, stepStatus) {
     }
 
     const status = getVisibleStepState(step, stepStatus, context);
-    const stateLabel = status === 'completed' ? '已完成'
-      : (step === activeStep || step === stepperRunningStep || status === 'in_progress') ? '进行中' : '待完成';
+    const presenterLabel = step === 9 ? ({
+      off: '不使用', ready: '已完成', stale: '待更新', waiting: '待准备',
+      running: '生成中', unknown: '状态待确认',
+    })[context.digitalHumanState] : '';
+    const stateLabel = step === stepperRunningStep ? '进行中' : presenterLabel
+      || (status === 'completed' ? '已完成'
+        : status === 'pending_reconfirmation' ? '待重新确认'
+        : (step === activeStep || status === 'in_progress') ? '进行中' : '待完成');
     const stepLabel = item.querySelector('.step-label')?.textContent?.trim() || `步骤${step}`;
-    item.dataset.state = stateLabel === '已完成' ? 'completed'
-      : stateLabel === '进行中' ? 'in-progress' : 'pending';
+    item.dataset.state = status === 'completed' ? 'completed'
+      : status === 'pending_reconfirmation' ? 'needs-review'
+      : status === 'in_progress' || stateLabel === '进行中' ? 'in-progress' : 'pending';
     item.setAttribute('aria-label', `${stepLabel}，${stateLabel}`);
     item.title = `${stepLabel}，${stateLabel}`;
     const unavailable = step === 9 && !document.getElementById('step-panel-9');
@@ -413,54 +428,171 @@ async function refreshCurrentProjectStatus(activeStep = state.currentStep) {
   updateStepperUI(normalizeVisibleStep(activeStep), project.step_status);
 }
 
-// 步骤面板切换
-async function navigateToStep(step, { initial = false } = {}) {
-  step = normalizeVisibleStep(step);
-  const priorVersion = workspaceNavigationVersion;
-  const projectId = state.currentProject?.id;
-  const reloadStep2 = step === 2 && normalizeVisibleStep(state.currentStep) === 2;
-  if (!initial && (!(await guardArticleNavigation()) || !(await guardAnnotationNavigation())
-      || !(await flushProjectPendingEdits({ skipStep2: reloadStep2 })))) return false;
-  if (!isCurrentWorkspaceProject(projectId, priorVersion)) return false;
-  const navigationVersion = ++workspaceNavigationVersion;
-  // 目标面板不存在时就近兜底：数字人未启用时没有 step-panel-9，回退到
-  // 作品输出；其余异常目标保持当前面板，避免所有面板被隐藏后工作区空白。
-  if (!document.getElementById(`step-panel-${step}`)) {
-    const fallback = step === 9 ? 8 : normalizeVisibleStep(state.currentStep);
-    if (!document.getElementById(`step-panel-${fallback}`)) return;
-    step = fallback;
-  }
-  if (step !== 6 && typeof pauseNarrationAudio === 'function') pauseNarrationAudio();
-  if (step !== 10) {
-    document.querySelector('#annotation-range audio')?.pause();
-    window.stopAnnotationSyncPreview?.();
-  }
-  state.currentStep = step;
-  if (state.currentProject) applyProjectAiMode(state.currentProject.ai_mode || 'auto');
-  
-  // 隐藏所有面板
-  document.querySelectorAll('.step-panel').forEach(panel => panel.style.display = 'none');
-  
-  // 显示指定步骤面板
-  const panel = document.getElementById(`step-panel-${step}`);
-  if (panel) panel.style.display = 'block';
-  
-  // 刷新左侧步骤条高亮，若当前步骤有改动则进行同步
-  if (state.currentProject && state.currentProject.current_step !== step) {
-    // 更新数据库步骤与后处理状态
-    const res = await API.get(`/api/projects/${state.currentProject.id}`);
-    if (navigationVersion !== workspaceNavigationVersion) return;
-    state.currentProject = res;
-    syncProjectCanvasCssVars(res);
-  }
-  if (navigationVersion !== workspaceNavigationVersion || !state.currentProject) return;
-  updateStepperUI(step, state.currentProject.step_status);
-  
-  // 针对特定步骤加载结果数据
-  await loadStepData(step);
+// Cross-step repair links add an explicit return button. Follow a
+// nested correction (Output → Annotation → Narration → Annotation → Output)
+// without changing the ordinary sidebar navigation.
+function openWorkspaceRepair(step, target = {}) {
+  return navigateToStep(step, {
+    ...target,
+    returnTo: {
+      projectId: state.currentProject?.id,
+      step: normalizeVisibleStep(state.currentStep),
+      ...(normalizeVisibleStep(state.currentStep) === 10 ? window.getAnnotationHandoffTarget?.() : {}),
+      returnTo: workspaceRepair?.returnTo,
+    },
+  });
 }
 
-async function loadStepData(step) {
+function workspaceRepairReturnTarget(step) {
+  const target = workspaceRepair?.returnTo;
+  return target?.projectId === state.currentProject?.id && target?.step === step ? target : null;
+}
+
+function focusWorkspaceHandoffPage(step, slideId) {
+  if (!slideId) return false;
+  const selector = step === 6 ? '.step6-slide-row[data-slide-id]'
+    : step === 3 ? '.step3-image-card[data-slide-id]' : '';
+  if (!selector) return false;
+  const page = [...document.querySelectorAll(selector)].find(node => node.dataset.slideId === slideId);
+  if (!page) return false;
+  page.tabIndex = -1;
+  page.focus({ preventScroll: true });
+  page.scrollIntoView({ block: 'start' });
+  return true;
+}
+
+function workspaceInlineAction(id, panel, message, label, action) {
+  if (!panel || typeof document.createElement !== 'function') return;
+  document.getElementById(id)?.remove?.();
+  const row = document.createElement('div');
+  row.id = id;
+  row.className = 'workspace-inline-action';
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  status.textContent = message;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary compact-action-btn';
+  button.textContent = label;
+  button.onclick = action;
+  row.append(status, button);
+  const header = panel.querySelector('.workflow-header, .step8-header');
+  if (header) header.after(row);
+  else panel.prepend(row);
+  return row;
+}
+
+function renderWorkspaceRepairReturn(panel, step, options) {
+  document.getElementById('workspace-repair-return')?.remove?.();
+  const missing = (step === 3 || step === 6) && options.slideId
+    && !focusWorkspaceHandoffPage(step, options.slideId);
+  const target = workspaceRepair?.returnTo;
+  if (!target || target.projectId !== state.currentProject?.id) return;
+  const name = visibleStepLabel(target.step);
+  workspaceInlineAction('workspace-repair-return', panel,
+    missing ? '未找到原页面，可能尚未同步或已移除。' : '完成调整后，返回原步骤复核。',
+    target.step === 8 ? '返回作品输出并检查' : '返回' + name,
+    () => navigateToStep(target.step, target));
+}
+
+function showWorkspaceStep(step, project) {
+  state.currentStep = step;
+  state.currentProject = project;
+  syncProjectCanvasCssVars(project);
+  applyProjectAiMode(project.ai_mode || 'auto');
+  document.querySelectorAll('.step-panel').forEach(panel => panel.style.display = 'none');
+  const panel = document.getElementById(`step-panel-${step}`);
+  if (panel) panel.style.display = 'block';
+  updateStepperUI(step, project.step_status);
+  return panel;
+}
+
+// Refresh metadata before switching; never leave the rail on one step and
+// content on another. A later click/close must supersede an earlier request.
+async function navigateToStep(step, options = {}) {
+  const { initial = false } = options;
+  step = normalizeVisibleStep(step);
+  const request = ++workspaceStepRequest;
+  const priorVersion = workspaceNavigationVersion;
+  const entry = workspaceEntryGeneration;
+  const projectId = state.currentProject?.id;
+  const fromStep = normalizeVisibleStep(state.currentStep);
+  const priorRepair = workspaceRepair;
+  const reloadStep2 = step === 2 && fromStep === 2;
+  let ownedVersion = priorVersion;
+  const owns = () => request === workspaceStepRequest && entry === workspaceEntryGeneration
+    && isCurrentWorkspaceProject(projectId, ownedVersion);
+  let panel = document.getElementById(`step-panel-${step}`);
+  if (!panel) {
+    step = step === 9 ? 8 : fromStep;
+    panel = document.getElementById(`step-panel-${step}`);
+    if (!panel) return false;
+  }
+  const fromPanel = document.getElementById(`step-panel-${fromStep}`);
+  let previous = state.currentProject;
+  let moved = false;
+  let project;
+  try {
+    if (!initial && (!(await guardArticleNavigation()) || !(await guardAnnotationNavigation())
+        || !(await flushProjectPendingEdits({ skipStep2: reloadStep2 })))) return false;
+    if (!owns()) return false;
+    document.getElementById('workspace-navigation-error')?.remove?.();
+    // The currently visible editor remains untouched if this request fails.
+    project = state.currentProject;
+    if (project.current_step !== step) {
+      project = await API.get(`/api/projects/${encodeURIComponent(projectId)}`, { silent: true, timeoutMs: 8000 });
+      if (!owns()) return false;
+      if (project?.id !== projectId) throw new Error('项目状态不可用');
+      // A user can type while the above refresh is in flight.
+      if (!initial && (!(await guardArticleNavigation()) || !(await guardAnnotationNavigation())
+          || !(await flushProjectPendingEdits({ skipStep2: reloadStep2 })))) return false;
+      if (!owns()) return false;
+    }
+    previous = state.currentProject;
+    ownedVersion = ++workspaceNavigationVersion;
+    if (step !== 6 && typeof pauseNarrationAudio === 'function') pauseNarrationAudio();
+    if (step !== 10) {
+      document.querySelector('#annotation-range audio')?.pause();
+      window.stopAnnotationSyncPreview?.();
+    }
+    showWorkspaceStep(step, project);
+    moved = true;
+    await loadStepData(step, options, owns);
+    if (!owns()) return false;
+    workspaceRepair = options.returnTo?.projectId === projectId ? { returnTo: options.returnTo } : null;
+    renderWorkspaceRepairReturn(panel, step, options);
+    // Step 7 and Step 8 already read this state as part of their own loaders.
+    if (step !== 9 && step !== 8) void window.DigitalHumanPanel?.refreshRailStatus?.();
+    return true;
+  } catch (error) {
+    if (!owns()) return false;
+    console.warn('Workspace step could not load:', error);
+    let errorPanel = panel;
+    if (!initial) {
+      if (moved) {
+        // Disown any unfinished reads from the failed destination before
+        // restoring the prior view and exposing the retry.
+        ownedVersion = ++workspaceNavigationVersion;
+        showWorkspaceStep(fromStep, previous);
+      }
+      workspaceRepair = priorRepair;
+      errorPanel = fromPanel || panel;
+    } else if (!moved && project?.id === projectId) {
+      showWorkspaceStep(step, project);
+    }
+    const label = visibleStepLabel(step);
+    const errorRow = workspaceInlineAction('workspace-navigation-error', errorPanel,
+      initial ? `暂时无法加载${label}，请重试。` : `暂时打不开${label}，已保留当前页面。`,
+      '重试打开', async () => {
+        const okay = await navigateToStep(step, options);
+        if (okay && initial) notifyWorkspaceLifecycle('opened', state.currentProject);
+      });
+    if (!errorRow) showToast(`无法打开${label}，请重试。`);
+    return false;
+  }
+}
+
+async function loadStepData(step, options = {}, owns = () => true) {
   switch (step) {
     case 1:
       await loadStep1Data();
@@ -476,7 +608,7 @@ async function loadStepData(step) {
       break;
     case 6:
       await loadStep6Data();
-      await loadStep7Data();
+      if (owns()) await loadStep7Data();
       break;
     case 8:
       await loadStep8Data();
@@ -488,9 +620,8 @@ async function loadStepData(step) {
       break;
     case 10:
       if (typeof window.loadStep10Data === 'function') {
-        await window.loadStep10Data();
+        await window.loadStep10Data(options);
       }
       break;
   }
 }
-

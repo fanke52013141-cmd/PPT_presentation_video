@@ -7,7 +7,12 @@ const nodes = new Map();
 function node(phase) { return {dataset:{annotationPhase:String(phase)},classList:{toggle(name,on){this[name]=on;}},setAttribute(name,value){this[name]=value;},removeAttribute(name){delete this[name];}}; }
 const phases=[1,2,3].map(node);
 ['annotation-result-count','annotation-next-action','annotation-confirm-hint','annotation-btn-ai-plan','annotation-btn-ai-all','annotation-btn-preview','annotation-stage-feedback','annotation-btn-confirm-page'].forEach(id=>nodes.set(id,node(0)));
-const context = {ANNOTATIONS_WS:{page:{items:[]},activeJob:null},document:{getElementById:id=>nodes.get(id),querySelectorAll:()=>phases}};
+const context = {ANNOTATIONS_WS:{page:{items:[]},slideIds:['slide_2'],activeJob:null},
+  document:{getElementById:id=>nodes.get(id),querySelectorAll:()=>phases},
+  annotationPrerequisitesBlocked:() => false, renderAnnotationBatchApplication(){},
+  updateAnnotationConfirmButton(unavailable) {
+    nodes.get('annotation-btn-confirm-page').disabled = unavailable || !context.ANNOTATIONS_WS.page.items.length;
+  }};
 vm.createContext(context);vm.runInContext(flow,context);
 context.renderAnnotationFlow();
 assert.equal(phases[0]['aria-current'],'step');

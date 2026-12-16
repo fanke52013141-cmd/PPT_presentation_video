@@ -328,9 +328,27 @@ def test_workflow_connector_stops_at_step_six_and_step2_errors_are_visible():
     assert "repeating-linear-gradient" in css
     assert "height: calc((64px + 0.35rem) * 5)" in css
     assert "step2-generation-status" in html
-    assert "setStep2GenerationStatus" in storyboard
-    assert "setStep2GenerationStatus(`演讲稿生成失败" in storyboard
-    assert "setStep2GenerationStatus(`可视化生成失败" in storyboard
+    # Both catches use the shared formatter; check the phase, original error
+    # and visible status, not obsolete inline template strings.
+    foundation = (ROOT / "static" / "ui_foundation.js").read_text(encoding="utf-8")
+    formatter = foundation.split("function textGenerationFailure(stage, error) {", 1)[1].split("\n}", 1)[0]
+    assert "error?.message || error" in formatter
+    assert "return stage + '生成失败：' + (detail || '请重试。')" in formatter
+    status = storyboard.split("function setStep2GenerationStatus(", 1)[1].split("\n}", 1)[0]
+    assert "document.getElementById('step2-generation-status')" in status
+    assert "status.textContent = message" in status
+    assert "status.style.display = message ? 'block' : 'none'" in status
+    for phase, label, handler in (
+        ("script", "演讲稿", "generateStep2ScriptPlan"),
+        ("visual", "可视化", "generateStep2VisualPlan"),
+    ):
+        source = storyboard.split(f"async function {handler}(", 1)[1].split("\n}", 1)[0]
+        failure = source.split("catch (error)", 1)[1].split("finally", 1)[0]
+        assert f"setStep2TaskPhase('{phase}', 'error')" in failure
+        feedback = next(line.strip() for line in failure.splitlines() if "setStep2GenerationStatus(" in line)
+        assert feedback.startswith(f"setStep2GenerationStatus(textGenerationFailure('{label}', error)")
+        assert feedback.endswith(f", 'error', '{phase}');")
+        assert "appendTextModelRecovery(" in failure
 
 
 def test_step2_timeout_is_logged_and_returned_as_actionable_error(monkeypatch, tmp_path):

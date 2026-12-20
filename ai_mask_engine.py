@@ -578,6 +578,10 @@ def _annotate_project(
                 item["vision_total_tokens"] = int(usage.get("total_tokens", 0) or 0)
             raw = _merge_match_results(raw_vision, item["fallback"])
         except Exception as exc:
+            import generation_control
+
+            if isinstance(exc, (generation_governor.GovernorCancelled, generation_control.GenerationStopped)):
+                raise
             # 额度排队超时与普通失败都必须可区分：同样保留确定性回退，
             # 但超时页单独标记并汇总到运行级结果，供调用方明确决策。
             quota_timeout = isinstance(exc, generation_governor.GovernorTimeout)

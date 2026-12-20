@@ -365,16 +365,10 @@ def confirmed_output_page(slide_dir, page, *, scope=None):
     """
     from dataclasses import replace
 
-    if not page or not any(i.status.content == "confirmed" for i in page.items):
+    if not page:
         return page, 0
     drafts = [i for i in page.items if i.status.content == "draft"]
-    if not drafts or any(
-        i.protection.source != "ai" or i.protection.locked or i.protection.modified_fields
-        or i.status.spatial == "stale" or i.status.temporal in {"stale", "failed"}
-        or i.timing.calibration_stale or i.confirmed_inputs or not i.inputs.image_hash
-        or not i.inputs.narration_hash
-        for i in drafts
-    ):
+    if not drafts:
         return page, 0
     from annotation_auto_state import read_scope, stale_plan_ids
 
@@ -383,6 +377,24 @@ def confirmed_output_page(slide_dir, page, *, scope=None):
     if scope is None:
         scope = read_scope(run_dir)
     row = scope.get("pages", {}).get(page.slide_id)
+    if (
+        scope.get("phase") == "applied"
+        and isinstance(row, dict)
+        and row.get("state") == "auto_skipped"
+    ):
+        # Explicit opt-in via confirm_clean_skip_review: project unconfirmed
+        # drafts out of rendered output while preserving them in the editor.
+        return replace(page, items=tuple(i for i in page.items if i.status.content != "draft")), len(drafts)
+    if not any(i.status.content == "confirmed" for i in page.items):
+        return page, 0
+    if any(
+        i.protection.source != "ai" or i.protection.locked or i.protection.modified_fields
+        or i.status.spatial == "stale" or i.status.temporal in {"stale", "failed"}
+        or i.timing.calibration_stale or i.confirmed_inputs or not i.inputs.image_hash
+        or not i.inputs.narration_hash
+        for i in drafts
+    ):
+        return page, 0
     if row is not None and (scope.get("phase") != "applied"
                             or row.get("state") != "confirmed" or row.get("partial_plan")):
         return page, 0

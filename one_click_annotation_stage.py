@@ -9,16 +9,37 @@ from typing import Any
 logger = logging.getLogger("PPTStudio.OneClick")
 
 
+class AnnotationPausedByUser(RuntimeError):
+    """Raised when the user requests pause while an annotation job is running."""
+
+
+def _default_poll_timeout_sec() -> float:
+    try:
+        import generation_governor
+
+        return max(600.0, float(generation_governor.get_generation_governor().max_wait_sec))
+    except Exception:
+        return 1800.0
+
+
 def _poll_annotation_job_until_terminal(
     ann_service: Any,
     db: Any,
     project_id: str,
     job_id: str,
     *,
-    timeout_sec: float = 600.0,
+    timeout_sec: float | None = None,
+    pause_requested: Any = None,
 ) -> dict[str, Any]:
-    deadline = time.monotonic() + timeout_sec
+    effective_timeout = _default_poll_timeout_sec() if timeout_sec is None else float(timeout_sec)
+    deadline = time.monotonic() + effective_timeout
     while True:
+        if callable(pause_requested) and pause_requested():
+            try:
+                ann_service.cancel_job(db, project_id, job_id)
+            except Exception:
+                pass
+            raise AnnotationPausedByUser("用户已请求暂停，已取消当前勾画标注任务")
         job = ann_service.get_job(db, project_id, job_id)
         state = str(job.get("status") or "").strip().lower()
         if state == "succeeded" or (state == "failed" and (job.get("result") or {}).get("slides")):
@@ -40,6 +61,7 @@ def _run_auto_annotation_stage(
     *,
     enabled: bool,
     review_policy: str | None = None,
+    pause_requested: Any = None,
 ) -> str:
     """Execute or record skip decision for visible Step 6 (internal Step 10)."""
     from project_config_runtime import get_config_value
@@ -125,7 +147,10 @@ def _run_auto_annotation_stage(
         submitted = ann_service.submit_job(db, project_id, {
             "operation": operation, "slide_ids": subset,
         }, **internal)
-        job = _poll_annotation_job_until_terminal(ann_service, db, project_id, str(submitted["job_id"]))
+        job = _poll_annotation_job_until_terminal(
+            ann_service, db, project_id, str(submitted["job_id"]),
+            pause_requested=pause_requested,
+        )
         return {row["slide_id"]: row for row in (job.get("result") or {}).get("slides", [])}
 
     def problem(sid, reason, message):
@@ -237,7 +262,14 @@ def _run_auto_annotation_stage(
             })
 
     skip_review_errors = policy == "confirm_clean_skip_review" and bool(errors)
-    should_apply = (not errors) or (skip_review_errors and bool(confirmed))
+    if skip_review_errors:
+        # Mark skipped pages explicitly as auto_skipped so render readiness and
+        # confirmed_output_page cleanly skip their drafts while keeping them in
+        # the editor for optional later review.
+        for sid, row in list(rows.items()):
+            if isinstance(row, dict) and row.get("state") in {"review", "failed"}:
+                rows[sid] = {**row, "state": "auto_skipped"}
+    should_apply = (not errors) or skip_review_errors
     if guard:
         finish_attempt(run_dir, guard, rows, apply if should_apply else None)
     elif should_apply:

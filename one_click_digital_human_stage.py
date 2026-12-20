@@ -23,6 +23,9 @@ logger = logging.getLogger("PPTStudio.OneClick")
 _DH_POLL_INTERVAL_SEC = 2.0
 _DH_POLL_TIMEOUT_SEC = 3600.0
 _DH_POLL_TRANSIENT_503_MAX = 5
+_DH_SUBMIT_MAX_WAIT_SEC = 1800.0
+_DH_SUBMIT_RETRY_BASE_SEC = 5.0
+_DH_SUBMIT_RETRY_MAX_SEC = 30.0
 
 
 def _config_file(run_dir: str | Path) -> Path:
@@ -145,10 +148,33 @@ def _run_digital_human_stage(
         raise RuntimeError("用户已请求暂停，数字人生成将在下次继续时执行")
 
     report(0.25, "正在提交整课数字人生成任务")
-    try:
-        submitted = dh_routes.generate_dh_full(project_id, {}, db=db)
-    except HTTPException as exc:
-        raise RuntimeError(f"提交数字人生成任务失败：{_http_error_detail(exc)}") from exc
+    submit_deadline = time.monotonic() + _DH_SUBMIT_MAX_WAIT_SEC
+    submit_attempt = 0
+    while True:
+        if pause_requested is not None and pause_requested():
+            raise RuntimeError("用户已请求暂停，数字人生成将在下次继续时执行")
+        try:
+            submitted = dh_routes.generate_dh_full(project_id, {}, db=db)
+            break
+        except HTTPException as exc:
+            if exc.status_code in {429, 503} and time.monotonic() < submit_deadline:
+                submit_attempt += 1
+                delay = min(_DH_SUBMIT_RETRY_MAX_SEC, _DH_SUBMIT_RETRY_BASE_SEC * submit_attempt)
+                report(
+                    0.25,
+                    f"数字人服务繁忙（HTTP {exc.status_code}），{int(delay)} 秒后自动排队重试（第 {submit_attempt} 次）",
+                )
+                remaining = max(0.0, submit_deadline - time.monotonic())
+                sleep_total = min(delay, remaining)
+                slept = 0.0
+                while slept < sleep_total:
+                    if pause_requested is not None and pause_requested():
+                        raise RuntimeError("用户已请求暂停，数字人生成将在下次继续时执行")
+                    step = min(0.5, sleep_total - slept)
+                    time.sleep(step)
+                    slept += step
+                continue
+            raise RuntimeError(f"提交数字人生成任务失败：{_http_error_detail(exc)}") from exc
 
     job_id = str(
         submitted.get("job_id")

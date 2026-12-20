@@ -28,16 +28,27 @@ def annotation_readiness(store, settings, run_dir, slide_ids, canvas):
         page = store.read_page(run_dir, sid, canvas=canvas)
         active = [i for i in page.items if i.status.content != "disabled"] if page else []
         row = scope_rows.get(sid)
+        auto_skipped = (
+            scope.get("phase") == "applied"
+            and isinstance(row, dict)
+            and row.get("state") == "auto_skipped"
+        )
         if row is not None:
             targets.append({"slide_id": sid, "state": row.get("state", "pending"),
                             "reason": row.get("reason", "")})
             if (scope.get("phase") == "processing"
                     and scope.get("settings_revision") == (settings.revision if settings else 0)):
                 blocking.append({"slide_id": sid, "reason": "auto_pending"})
-            elif not active and not (page and page.revision) and not current_empty(run_dir, sid, row):
+            elif (not auto_skipped and not active and not (page and page.revision)
+                  and not current_empty(run_dir, sid, row)):
                 blocking.append({"slide_id": sid, "reason": row.get("reason") or "auto_not_completed"})
         if not active:
             continue
+        if auto_skipped:
+            draft_count = sum(1 for i in active if i.status.content == "draft")
+            if draft_count == len(active):
+                skipped[sid] = draft_count
+                continue
         directory = store.page_path(run_dir, sid).parent
         stale = stale_spatial_issues(active, file_hash(directory / "visual_draft.png"))
         if stale:
@@ -59,7 +70,7 @@ def annotation_readiness(store, settings, run_dir, slide_ids, canvas):
             except AnnotationBuildError as exc:
                 blocking.extend({"slide_id": sid, **issue} for issue in exc.issues)
     empty_success = (scope.get("phase") == "applied" and all(
-        row["state"] in {"empty", "manual_skip"} for row in targets))
+        row["state"] in {"empty", "manual_skip", "auto_skipped"} for row in targets))
     if targets and not enabled and not blocking and not empty_success:
         # No explicit opt-out and no successful project-level apply yet.
         blocking.append({"slide_id": targets[0]["slide_id"], "reason": "auto_not_applied"})

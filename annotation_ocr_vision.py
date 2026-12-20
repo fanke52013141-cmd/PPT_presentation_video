@@ -102,6 +102,15 @@ def recognize_text_lines(image_bytes: bytes, *, runtime: VisionRuntime | None = 
         content = response.choices[0].message.content or ""
         lines = parse_lines(json.loads(clean_json_markdown(content)), width, height)
     except Exception as exc:
+        import generation_governor
+
+        if isinstance(exc, (generation_governor.GovernorTimeout, generation_governor.GovernorCancelled)):
+            raise BaiduOcrError(
+                "vision_ocr_timeout",
+                f"视觉模型文字定位排队超时 ({type(exc).__name__})",
+                "rate_limit",
+                True,
+            ) from exc
         raise BaiduOcrError(
             "vision_ocr_failed", f"视觉模型文字定位失败 ({type(exc).__name__})", "engine", False,
         ) from exc

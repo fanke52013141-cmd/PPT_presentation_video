@@ -789,22 +789,44 @@ def _request_object_batch(
     # One match record per object plus Chinese reasons can exceed the legacy
     # flat 12000 budget on dense batches and truncate mid-string.
     max_tokens = min(24000, 12000 + 600 * len(batch))
+    from ai_mask_grounding import _VLM_TRANSIENT_MAX_ATTEMPTS, _is_transient_vlm_error, _vlm_retry_delay
+    import time as _time
+
+    def _create_batch(*, use_json_format: bool) -> Any:
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "temperature": float(settings["llm_temperature"]),
+            "max_tokens": max_tokens,
+            "timeout": base_module.AI_MASK_VISION_TIMEOUT_SEC,
+            "messages": messages,
+            **vendor_options,
+        }
+        if use_json_format:
+            kwargs["response_format"] = {"type": "json_object"}
+        for attempt in range(_VLM_TRANSIENT_MAX_ATTEMPTS):
+            try:
+                # 每次 VL 请求都是一次真实上游调用：逐请求申请网关全局额度 + 进程槽，
+                # 结束即释放；429/5xx 瞬时故障在释放槽位后退避重试，避免静默降级。
+                with governed_llm_request(base_url):
+                    return client.chat.completions.create(**kwargs)
+            except Exception as exc:
+                if _is_transient_vlm_error(exc) and attempt + 1 < _VLM_TRANSIENT_MAX_ATTEMPTS:
+                    _time.sleep(_vlm_retry_delay(exc, attempt))
+                    continue
+                raise
+
     try:
-        # 每次 VL 请求都是一次真实上游调用：逐请求申请项目槽 + 网关全局额度，
-        # 结束即释放；额度排队超时按 GovernorTimeout 上抛，由调用方明确标记。
-        with governed_llm_request(base_url):
-            response = client.chat.completions.create(model=model, temperature=float(settings["llm_temperature"]), max_tokens=max_tokens, timeout=base_module.AI_MASK_VISION_TIMEOUT_SEC, response_format={"type": "json_object"}, messages=messages, **vendor_options)
+        response = _create_batch(use_json_format=True)
     except Exception as exc:
         import generation_governor
-        if isinstance(exc, generation_governor.GovernorTimeout) or base_module._is_timeout(capabilities, exc):
+        if isinstance(exc, (generation_governor.GovernorTimeout, generation_governor.GovernorCancelled)) or base_module._is_timeout(capabilities, exc):
             raise
         # 只有明确的格式不兼容才去掉 response_format 重试；限流/认证/超时
         # 原样上抛，避免把额度问题伪装成参数问题多打一次请求。
         from llm_concurrency import is_llm_format_incompatibility
         if not is_llm_format_incompatibility(exc):
             raise
-        with governed_llm_request(base_url):
-            response = client.chat.completions.create(model=model, temperature=float(settings["llm_temperature"]), max_tokens=max_tokens, timeout=base_module.AI_MASK_VISION_TIMEOUT_SEC, messages=messages, **vendor_options)
+        response = _create_batch(use_json_format=False)
     content = str(response.choices[0].message.content or "").strip()
     cleaned = capabilities.clean_json_markdown(content)
     try:
@@ -812,8 +834,7 @@ def _request_object_batch(
     except json.JSONDecodeError:
         # A truncated or malformed completion is usually transient; one fresh
         # retry recovers the batch without degrading to the deterministic prior.
-        with governed_llm_request(base_url):
-            response = client.chat.completions.create(model=model, temperature=float(settings["llm_temperature"]), max_tokens=max_tokens, timeout=base_module.AI_MASK_VISION_TIMEOUT_SEC, messages=messages, **vendor_options)
+        response = _create_batch(use_json_format=False)
         content = str(response.choices[0].message.content or "").strip()
         cleaned = capabilities.clean_json_markdown(content)
         value = json.loads(cleaned)

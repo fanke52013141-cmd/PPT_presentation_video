@@ -59,7 +59,49 @@ def _finish_slide_results(store, job_id, results):
 
 _MAX_CONCURRENT_JOBS = 2
 _JOB_SEMAPHORE = threading.BoundedSemaphore(_MAX_CONCURRENT_JOBS)
-_OCR_RETRY_DELAYS = (1.0, 2.0)
+_OCR_RETRY_DELAYS = (1.0, 2.0, 4.0, 8.0)
+
+
+class _BaiduOcrRateGate:
+    """Process-wide QPS pacing + concurrency cap for Baidu OCR (standard tier = 2 QPS)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._next_allowed_at = 0.0
+        self._sem = threading.BoundedSemaphore(2)
+
+    @staticmethod
+    def _min_interval_sec() -> float:
+        import os
+
+        raw = os.environ.get("PPT_STUDIO_BAIDU_OCR_QPS", "").strip()
+        try:
+            qps = float(raw) if raw else 2.0
+        except ValueError:
+            qps = 2.0
+        qps = max(0.5, min(20.0, qps))
+        return 1.0 / qps
+
+    def wait_and_enter(self, cancel_event: threading.Event) -> bool:
+        while not self._sem.acquire(timeout=0.2):
+            if cancel_event.is_set():
+                return False
+        interval = self._min_interval_sec()
+        with self._lock:
+            now = time.monotonic()
+            scheduled = max(now, self._next_allowed_at)
+            self._next_allowed_at = scheduled + interval
+            delay = scheduled - now
+        if delay > 0 and cancel_event.wait(delay):
+            self._sem.release()
+            return False
+        return True
+
+    def exit(self) -> None:
+        self._sem.release()
+
+
+_BAIDU_OCR_GATE = _BaiduOcrRateGate()
 
 
 @dataclass(frozen=True)
@@ -248,10 +290,21 @@ class AnnotationJobManager:
 
         if available and getattr(config, "api_key", None) == "":
             return recognize_fallback()
+        use_baidu_gate = (
+            getattr(self._deps.recognize, "__module__", "") == "annotation_ocr_baidu"
+            and bool(getattr(config, "api_key", ""))
+        )
         for attempt in range(len(_OCR_RETRY_DELAYS) + 1):
             if cancel_event.is_set():
                 raise ValueError("cancelled")
             try:
+                if use_baidu_gate:
+                    if not _BAIDU_OCR_GATE.wait_and_enter(cancel_event):
+                        raise ValueError("cancelled")
+                    try:
+                        return self._deps.recognize(image_bytes, config)
+                    finally:
+                        _BAIDU_OCR_GATE.exit()
                 return self._deps.recognize(image_bytes, config)
             except BaiduOcrError as exc:
                 if not exc.retryable or attempt == len(_OCR_RETRY_DELAYS):

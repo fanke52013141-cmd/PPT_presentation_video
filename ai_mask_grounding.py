@@ -384,6 +384,35 @@ def _extract_usage(response: Any) -> dict[str, int]:
     }
 
 
+_VLM_TRANSIENT_MAX_ATTEMPTS = 3
+_VLM_RETRY_BASE_DELAY_SEC = 2.0
+
+
+def _is_transient_vlm_error(exc: BaseException) -> bool:
+    import generation_governor
+
+    if isinstance(exc, (generation_governor.GovernorTimeout, generation_governor.GovernorCancelled)):
+        return False
+    if generation_governor.is_rate_limit_error(exc):
+        return True
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and status in {429, 500, 502, 503, 504}:
+        return True
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(marker in text for marker in (
+        "502", "503", "504", "bad gateway", "service unavailable",
+        "gateway timeout", "overloaded", "internal server error",
+    ))
+
+
+def _vlm_retry_delay(exc: BaseException, attempt: int) -> float:
+    import generation_governor
+
+    if generation_governor.is_rate_limit_error(exc):
+        return generation_governor.rate_limit_delay_seconds(exc, attempt)
+    return min(20.0, _VLM_RETRY_BASE_DELAY_SEC * (2 ** max(0, attempt)))
+
+
 def _call_grounding_once(
     capabilities: Any,
     client: Any,
@@ -411,51 +440,46 @@ def _call_grounding_once(
         for k in total_usage:
             total_usage[k] += u[k]
 
+    def _create_with_retries(*, use_json_format: bool) -> Any:
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "timeout": timeout_sec,
+            "messages": messages,
+            **vendor_options,
+        }
+        if use_json_format:
+            kwargs["response_format"] = {"type": "json_object"}
+        for attempt in range(_VLM_TRANSIENT_MAX_ATTEMPTS):
+            try:
+                with governed_llm_request(base_url):
+                    resp = client.chat.completions.create(**kwargs)
+                _accumulate(resp)
+                return resp
+            except Exception as exc:
+                if _is_transient_vlm_error(exc) and attempt + 1 < _VLM_TRANSIENT_MAX_ATTEMPTS:
+                    time.sleep(_vlm_retry_delay(exc, attempt))
+                    continue
+                raise
+
     try:
-        with governed_llm_request(base_url):
-            response = client.chat.completions.create(
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=timeout_sec,
-                response_format={"type": "json_object"},
-                messages=messages,
-                **vendor_options,
-            )
-        _accumulate(response)
+        response = _create_with_retries(use_json_format=True)
     except Exception as exc:
         import generation_governor
 
-        if isinstance(exc, generation_governor.GovernorTimeout):
+        if isinstance(exc, (generation_governor.GovernorTimeout, generation_governor.GovernorCancelled)):
             raise
         if not is_llm_format_incompatibility(exc):
             raise
-        with governed_llm_request(base_url):
-            response = client.chat.completions.create(
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=timeout_sec,
-                messages=messages,
-                **vendor_options,
-            )
-        _accumulate(response)
+        response = _create_with_retries(use_json_format=False)
 
     content = str(response.choices[0].message.content or "").strip()
     cleaned = capabilities.clean_json_markdown(content)
     try:
         value = json.loads(cleaned)
     except json.JSONDecodeError:
-        with governed_llm_request(base_url):
-            response = client.chat.completions.create(
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                timeout=timeout_sec,
-                messages=messages,
-                **vendor_options,
-            )
-        _accumulate(response)
+        response = _create_with_retries(use_json_format=False)
         content = str(response.choices[0].message.content or "").strip()
         cleaned = capabilities.clean_json_markdown(content)
         value = json.loads(cleaned)

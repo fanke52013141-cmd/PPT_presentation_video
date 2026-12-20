@@ -2198,6 +2198,7 @@ def _generate_slide_image_impl(
     while True:
         attempts += 1
         info: Optional[image_generation_errors.ImageGenerationErrorInfo] = None
+        attempt_wait_before = generation_governor.thread_wait_seconds()
         try:
             response = None
             if use_reference_images and not is_toapis:
@@ -2265,6 +2266,15 @@ def _generate_slide_image_impl(
                     used_reference_paths = list(reference_paths)
                     reference_status = "used"
 
+            # Credit pure governor queue wait back onto page_deadline so a slide
+            # that waited patiently behind peers still keeps its full download
+            # and retry budget once its turn arrives.
+            attempt_queue_waited = max(
+                0.0, generation_governor.thread_wait_seconds() - attempt_wait_before
+            )
+            if attempt_queue_waited > 0.0:
+                page_deadline += min(attempt_queue_waited, _IMAGE_QUEUE_WAIT_CAP_SEC)
+
             img_bytes = _extract_image_bytes_with_bounded_retries(
                 response,
                 policy=retry_policy,
@@ -2289,6 +2299,11 @@ def _generate_slide_image_impl(
             # 绝不绕过额度强行发送。
             info = classify_image_error(exc)
         except Exception as exc:
+            attempt_queue_waited = max(
+                0.0, generation_governor.thread_wait_seconds() - attempt_wait_before
+            )
+            if attempt_queue_waited > 0.0:
+                page_deadline += min(attempt_queue_waited, _IMAGE_QUEUE_WAIT_CAP_SEC)
             info = classify_image_error(exc)
 
         selected_audit = None

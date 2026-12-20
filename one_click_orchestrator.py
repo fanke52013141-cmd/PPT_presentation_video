@@ -48,7 +48,10 @@ from pipeline_state import current_step_after_completion
 from one_click_run_store import run_path as _run_status_path, read_run as _read_run, list_run_ids as _list_run_ids
 from tts_provider_service import normalize_tts_provider
 from video_render_service import RENDER_STAGE_PROGRESS
-from one_click_annotation_stage import _run_auto_annotation_stage
+from one_click_annotation_stage import (
+    AnnotationPausedByUser,
+    _run_auto_annotation_stage,
+)
 from one_click_digital_human_stage import (
     _run_digital_human_stage,
     digital_human_stage_enabled as _digital_human_stage_enabled,
@@ -2305,13 +2308,19 @@ def _run_pipeline(
                 if auto_annotation
                 else "检查勾画标注开关（未启用，直接跳过）",
             )
-            annotation_msg = _run_auto_annotation_stage(
-                project,
-                db,
-                project_id,
-                _slide_ids(project),
-                enabled=auto_annotation,
-            )
+            try:
+                annotation_msg = _run_auto_annotation_stage(
+                    project,
+                    db,
+                    project_id,
+                    _slide_ids(project),
+                    enabled=auto_annotation,
+                    pause_requested=lambda: project_id in _PAUSE_REQUESTS,
+                )
+            except AnnotationPausedByUser:
+                if _pause_at_stage_boundary(project, status, project_id):
+                    return
+                raise
             _finish_stage(project, status, "annotation", annotation_msg)
             if _pause_at_stage_boundary(project, status, project_id):
                 return

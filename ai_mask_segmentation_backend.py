@@ -584,19 +584,37 @@ def _decode_mask(content: bytes, expected_size: tuple[int, int]) -> np.ndarray:
     return array >= 128
 
 
+_SAM_ENDPOINT_LOCKS_GUARD = threading.Lock()
+_SAM_ENDPOINT_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _sam_endpoint_lock(base_url: str) -> threading.Lock:
+    key = str(base_url or "").strip().rstrip("/").lower() or "default"
+    with _SAM_ENDPOINT_LOCKS_GUARD:
+        lock = _SAM_ENDPOINT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _SAM_ENDPOINT_LOCKS[key] = lock
+        return lock
+
+
 def _execute_workflow_mask(
     base_url: str,
     workflow: dict[str, Any],
     expected_size: tuple[int, int],
     timeout: float,
 ) -> np.ndarray:
-    with _make_client(base_url, timeout=30.0) as client:
-        prompt_id = _submit(client, workflow)
-        entry = _poll(client, prompt_id, timeout)
-        info = _output_info(entry)
-        if info is None:
-            raise RuntimeError("工作流完成但未找到 SaveImage 输出")
-        content = _download_mask(client, info)
+    # Serialize local GPU segmentation per ComfyUI endpoint so queued slides
+    # wait cleanly on the client side instead of burning POLL_TIMEOUT inside
+    # ComfyUI's server queue under multi-slide / multi-project concurrency.
+    with _sam_endpoint_lock(base_url):
+        with _make_client(base_url, timeout=30.0) as client:
+            prompt_id = _submit(client, workflow)
+            entry = _poll(client, prompt_id, timeout)
+            info = _output_info(entry)
+            if info is None:
+                raise RuntimeError("工作流完成但未找到 SaveImage 输出")
+            content = _download_mask(client, info)
     return _decode_mask(content, expected_size)
 
 

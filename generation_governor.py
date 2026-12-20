@@ -98,6 +98,19 @@ _RATE_LIMIT_MARKERS = (
 )
 
 
+_THREAD_WAIT_LOCAL = threading.local()
+
+
+def thread_wait_seconds() -> float:
+    """Cumulative seconds the current thread has spent waiting in governor queues."""
+    return float(getattr(_THREAD_WAIT_LOCAL, "wait_seconds", 0.0))
+
+
+def _record_thread_wait(seconds: float) -> None:
+    if seconds > 0.0:
+        _THREAD_WAIT_LOCAL.wait_seconds = thread_wait_seconds() + seconds
+
+
 class GovernorTimeout(RuntimeError):
     """排队等待超过上限。
 
@@ -445,7 +458,9 @@ class GenerationGovernor:
                             state.tokens -= safe_cost
                         state.active += 1 if want_slot else 0
                         state.passed += 1
-                        state.waited_sec_total += now - started_at
+                        waited = now - started_at
+                        state.waited_sec_total += waited
+                        _record_thread_wait(waited)
                         return
                     if on_wait is not None and now - last_wait_report >= 2.0:
                         last_wait_report = now
@@ -558,6 +573,15 @@ class GenerationGovernor:
         finally:
             self._release_slot(state)
 
+    def _existing_or_default_state(self, resource: str, base_url: Any) -> _KeyState:
+        """Look up an existing bucket without clobbering provider-specific overrides."""
+        key = (str(resource), gateway_scope(base_url))
+        with self._guard:
+            existing = self._states.get(key)
+            if existing is not None:
+                return existing
+        return self._state(resource, base_url)
+
     # ------------------------------------------------------------------
     # AIMD 反馈
     # ------------------------------------------------------------------
@@ -581,7 +605,7 @@ class GenerationGovernor:
                 except (TypeError, ValueError):
                     pass
             return rate_limit_delay_seconds(error, attempt)
-        state = self._state(resource, base_url)
+        state = self._existing_or_default_state(resource, base_url)
         with state.condition:
             state.rate_limit_events += 1
             state.consecutive_successes = 0
@@ -607,7 +631,7 @@ class GenerationGovernor:
         """登记一次成功；连续成功后把并发上限逐格抬回配置值（AIMD 回升）。"""
         if not self.enabled:
             return
-        state = self._state(resource, base_url)
+        state = self._existing_or_default_state(resource, base_url)
         raised_to: Optional[int] = None
         with state.condition:
             state.consecutive_successes += 1

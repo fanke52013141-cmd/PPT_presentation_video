@@ -53,11 +53,18 @@ class _LlmConcurrencyGate:
         self._active = 0
 
     @contextmanager
-    def slot(self) -> Iterator[None]:
+    def slot(self, *, cancel_check: Optional[Callable[[], bool]] = None) -> Iterator[None]:
         limit = max(1, _resolve_limit())
         with self._condition:
             while self._active >= limit:
-                self._condition.wait()
+                if cancel_check is not None and cancel_check():
+                    raise generation_governor.GovernorCancelled("已按请求取消 LLM 排队等待")
+                limit = max(1, _resolve_limit())
+                if self._active < limit:
+                    break
+                self._condition.wait(timeout=0.25 if cancel_check is not None else None)
+            if cancel_check is not None and cancel_check():
+                raise generation_governor.GovernorCancelled("已按请求取消 LLM 排队等待")
             self._active += 1
         try:
             yield
@@ -71,9 +78,9 @@ _GATE = _LlmConcurrencyGate()
 
 
 @contextmanager
-def llm_request_slot() -> Iterator[None]:
+def llm_request_slot(*, cancel_check: Optional[Callable[[], bool]] = None) -> Iterator[None]:
     """Hold one shared LLM request slot; callers queue while the gate is full."""
-    with _GATE.slot():
+    with _GATE.slot(cancel_check=cancel_check):
         yield
 
 
@@ -93,19 +100,35 @@ def with_llm_request_slot(func):
 
 
 @contextmanager
-def governed_llm_request(base_url: Any = "") -> Iterator[None]:
-    """按**一次真实请求**同时申请项目并发槽与网关全局额度。
+def governed_llm_request(
+    base_url: Any = "",
+    *,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> Iterator[None]:
+    """按**一次真实请求**同时申请网关全局额度与进程内并发槽。
 
+    - 先申请网关全局额度，再占进程并发槽，避免某一慢网关/限流网关排队时
+      占满全进程槽位导致其他独立网关被队头阻塞；
     - 每次真实上游请求（含格式回退重试、JSON 修复请求）单独调用一次；
-    - 请求结束即释放两层许可，排队/解析阶段不占用额度；
-    - 排队等待受治理器全局 ``max_wait`` 约束，超时抛
-      :class:`generation_governor.GovernorTimeout`（上游忙，可恢复）。
+    - 命中 429 限流时自动向治理器汇报 AIMD 降速，成功后自动汇报 AIMD 回升；
+    - 排队等待受治理器全局 ``max_wait`` 约束，支持 ``cancel_check`` 随时退出。
     """
     governor = generation_governor.get_generation_governor()
-    with llm_request_slot(), governor.request(
-        generation_governor.RESOURCE_LLM, base_url
-    ):
-        yield
+    with governor.request(
+        generation_governor.RESOURCE_LLM,
+        base_url,
+        cancel_check=cancel_check,
+    ), llm_request_slot(cancel_check=cancel_check):
+        try:
+            yield
+        except Exception as exc:
+            if generation_governor.is_rate_limit_error(exc):
+                governor.record_rate_limit(
+                    generation_governor.RESOURCE_LLM,
+                    base_url,
+                    error=exc,
+                )
+            raise
         governor.note_success(generation_governor.RESOURCE_LLM, base_url)
 
 

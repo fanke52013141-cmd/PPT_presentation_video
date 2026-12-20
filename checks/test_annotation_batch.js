@@ -112,6 +112,65 @@ async function applyEligibleOnly() {
   assert.equal(f.node('step-panel-10').inert,false);
 }
 
+async function batchSyncsDriftedSettingsAndReportsMidConfirmConflict() {
+  const f = fixture(2);
+  f.ws.settingsRevision = 0;
+  const summary = {settings:{enabled:true,revision:2},slides:[
+    {slide_id:'s1',revision:1,counts:{draft:1,needs_review:0,batch_eligible_draft:1,manual_draft:0}},
+    {slide_id:'s2',revision:1,counts:{draft:1,needs_review:0,batch_eligible_draft:0,manual_draft:1}},
+  ]};
+  // T04: manual draft page is excluded from batch candidates and stays in review queue.
+  f.ws.summary = {...summary, readiness:{blocking:[
+    {slide_id:'s1',annotation_id:'a1',reason:'unconfirmed'},
+    {slide_id:'s2',annotation_id:'m1',reason:'unconfirmed'},
+  ]}};
+  const reviewRows = JSON.parse(f.run('JSON.stringify(annotationProjectReviewEntries().map(r => r.slideId))'));
+  assert.deepEqual(reviewRows, ['s2'], 'manual draft must stay visible in review queue');
+  // T02a: drifted local settingsRevision (0 vs server 2) syncs before confirm instead of silently returning.
+  f.box.showCustomConfirm = async () => true;
+  f.run('flushAnnotationsSave = reloadAnnotationsSummary = selectAnnotationPage = async () => {}');
+  const writes = [];
+  f.box.API.get = async url => url.endsWith('/annotations') ? summary : {
+    revision:1,
+    items:[{protection:{source:'ai',modified_fields:[]},status:{content:'draft',spatial:'valid'}}],
+  };
+  f.box.API.post = async (url,body) => { writes.push([url,body.expected_revision]); return {timeline_built:true}; };
+  await f.run('applyReadyAnnotationPages()');
+  assert.equal(f.ws.settingsRevision, 2);
+  assert.deepEqual(writes, [['/api/projects/p/annotations/slides/s1/confirm', 1]]);
+
+  // T02b: settings changing *while* confirm modal is open notifies user and reloads summary.
+  let reloaded = 0;
+  f.run('reloadAnnotationsSummary = async () => { reloadedCount = (reloadedCount || 0) + 1; return null; }');
+  f.box.reloadedCount = 0;
+  f.box.showCustomConfirm = async () => { f.ws.settingsRevision = 99; return true; };
+  await f.run('applyReadyAnnotationPages()');
+  assert.match(f.node('annotation-confirm-hint').textContent, /批注设置已更新/);
+  assert.equal(f.box.reloadedCount, 1);
+}
+
+async function unknownConfirmWithHealthySummaryKeepsNeedsRefresh() {
+  const f = fixture(2);
+  const summary = {settings:{enabled:true,revision:1},slides:[
+    {slide_id:'s1',revision:1,counts:{draft:1,needs_review:0,batch_eligible_draft:1,manual_draft:0}},
+    {slide_id:'s2',revision:1,counts:{draft:1,needs_review:0,batch_eligible_draft:1,manual_draft:0}},
+  ]};
+  f.ws.settingsRevision = 1;
+  f.box.showCustomConfirm = async () => true;
+  f.run('flushAnnotationsSave = selectAnnotationPage = async () => {}');
+  f.run('reloadAnnotationsSummary = async () => ({settings:{enabled:true,revision:1},slides:[]})');
+  f.box.API.get = async url => url.endsWith('/annotations') ? summary : {
+    revision:1,
+    items:[{protection:{source:'ai',modified_fields:[]},status:{content:'draft',spatial:'valid'}}],
+  };
+  f.box.API.post = async () => { const err = new Error('timeout'); err.status = 504; throw err; };
+  await f.run('applyReadyAnnotationPages()');
+  const state = JSON.parse(f.run('JSON.stringify({needsRefresh: ANNOTATION_APPLY_RESULTS.get("p").needsRefresh, refreshBlocked: ANNOTATION_APPLY_RESULTS.get("p").refreshBlocked, text: annotationBatchResultText(ANNOTATION_APPLY_RESULTS.get("p"))})'));
+  assert.equal(state.needsRefresh, true, 'unknown write must keep needsRefresh=true even when GET summary succeeds');
+  assert.equal(state.refreshBlocked, false);
+  assert.match(state.text, /请刷新核实结果/);
+}
+
 async function navigate() {
   const f = fixture();
   await f.start();
@@ -347,7 +406,7 @@ async function boundedRequests() {
 }
 
 (async () => {
-  for (const test of [applyEligibleOnly, navigate, partialFailure, manualApplyResolvesOnlyTheConfirmedFailure, pendingReviewIsNotSuccessOrAutomaticallyReplanned, onlyFailedPagesRetryAfterNoopReviewAndBlocked, rejectedPlanReviewAppearsAndClearsAtSameRevision, crossPageReviewQueueMergesPageCauses, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
+  for (const test of [applyEligibleOnly, batchSyncsDriftedSettingsAndReportsMidConfirmConflict, unknownConfirmWithHealthySummaryKeepsNeedsRefresh, navigate, partialFailure, manualApplyResolvesOnlyTheConfirmedFailure, pendingReviewIsNotSuccessOrAutomaticallyReplanned, onlyFailedPagesRetryAfterNoopReviewAndBlocked, rejectedPlanReviewAppearsAndClearsAtSameRevision, crossPageReviewQueueMergesPageCauses, mixedStages, cancelOrReset, preserveDraft, boundedRequests]) {
     try { await test(); console.log(test.name, 'passed'); }
     catch (error) { console.error(test.name, error); process.exitCode = 1; }
   }

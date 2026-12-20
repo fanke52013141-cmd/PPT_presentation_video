@@ -215,8 +215,25 @@ def test_http_plan_and_confirmation_gate(client, project, monkeypatch, screen, s
 
 def test_spoken_values_require_exact_units_and_unambiguous_notation():
     from annotation_precision import values_equivalent
-    for a, b in [("下午五点", "17:00"), ("百分之二十五", "25%"), ("一千五百元", "1500元")]:
+    for a, b in [
+        ("下午五点", "17:00"), ("百分之二十五", "25%"), ("一千五百元", "1500元"),
+        ("0.14万元", "1400元"), ("0.07万元", "700元"), ("0.57万元", "5700元"),
+        ("一万五千元", "15000元"), ("两万人民币", "20000元"), ("一万美元", "10000美元"),
+        ("上午八点零五分", "08:05"), ("下午三点零五分", "15:05"),
+    ]:
         assert values_equivalent(a, b)
-    for a, b in [("百分之二十五", "25个百分点"), ("五点", "05:00"), ("一百二元", "102元"),
-                 ("二五元", "5元"), ("五百元", "500美元"), ("下午五点", "05:00"), ("1 2元", "12元")]:
+    for a, b in [
+        ("百分之二十五", "25个百分点"), ("五点", "05:00"), ("一百二元", "102元"),
+        ("二五元", "5元"), ("五百元", "500美元"), ("下午五点", "05:00"), ("1 2元", "12元"),
+        ("晚上一点", "13:00"), ("晚上两点", "14:00"), ("下午十一点", "23:00"), ("一万五元", "15000元"),
+    ]:
         assert not values_equivalent(a, b)
+
+
+def test_value_equivalence_golden_benchmark_gate():
+    from checks.eval_annotation_precision_bench import evaluate
+    result = evaluate()
+    assert result["total"] >= 120
+    assert result["overall"]["fp"] == 0, result["false_positives"]
+    assert result["overall"]["recall"] >= 0.98, result["false_negatives"]
+    assert result["passed"] is True

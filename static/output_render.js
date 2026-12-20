@@ -376,6 +376,13 @@ function setStep8PresenterGate(presenter, projectId, sessionVersion) {
     retry ? () => loadStep8Data() : () => openWorkspaceRepair(9), projectId, sessionVersion);
 }
 
+function updateStep8OutputContentSummary(presenterReadiness) {
+  const annotations = document.getElementById('step8-btn-render')?.dataset.annotationExportMode;
+  const annotationLabel = annotations === 'include_confirmed' ? '仅使用已确认的勾画' : '不含勾画';
+  const presenterLabel = presenterReadiness?.enabled ? '含数字人' : '不含数字人';
+  setStep8Feedback('step8-output-content', `成片内容：画面与旁白 · ${annotationLabel} · ${presenterLabel}`);
+}
+
 async function loadStep8Data() {
   const projectId = state.currentProject?.id;
   const sessionVersion = workspaceNavigationVersion;
@@ -461,10 +468,7 @@ async function loadStep8Data() {
     setStep8PresenterGate(presenterReadiness, projectId, sessionVersion);
   } else if (inputsReady) {
     setStep8RenderGate('正在检查视频任务状态…');
-    const annotations = document.getElementById('step8-btn-render')?.dataset.annotationExportMode;
-    const annotationLabel = annotations === 'include_confirmed' ? '仅使用已确认的勾画' : '不含勾画';
-    const presenterLabel = presenterReadiness?.enabled ? '含数字人' : '不含数字人';
-    setStep8Feedback('step8-output-content', `成片内容：画面与旁白 · ${annotationLabel} · ${presenterLabel}`);
+    updateStep8OutputContentSummary(presenterReadiness);
   }
   try {
     // 先检查是否有进行中的渲染任务（页面刷新后恢复轮询）
@@ -616,15 +620,21 @@ async function runStep8Render() {
       API.get(`/api/projects/${projectId}/steps/7/audio-status`, { silent: true }).catch(() => null),
     ]);
     if (!isCurrentWorkspaceProject(projectId, sessionVersion)) return;
-    if (setStep8AudioGate(audioStatus, projectId, sessionVersion)) return;
+    if (setStep8AudioGate(audioStatus, projectId, sessionVersion)) {
+      setStep8Feedback('step8-output-content', '');
+      return;
+    }
     if (annotationBlock) {
+      setStep8Feedback('step8-output-content', '');
       setStep8AnnotationGate(annotationBlock, projectId, sessionVersion);
       return;
     }
     if (digitalHumanStatus?.enabled && !digitalHumanStatus.canRender) {
+      setStep8Feedback('step8-output-content', '');
       setStep8PresenterGate(digitalHumanStatus, projectId, sessionVersion);
       return;
     }
+    updateStep8OutputContentSummary(digitalHumanStatus);
     if ((renderBtn?.dataset.annotationExportSignature || '') !== expectedAnnotationExport
         || (renderBtn?.dataset.annotationExportMode || '') !== expectedAnnotationMode) {
       setStep8Feedback('step8-render-feedback', '勾画状态已更新，请查看本次成片内容，再点一次生成。');

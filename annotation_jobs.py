@@ -423,7 +423,9 @@ class AnnotationJobManager:
         return job, created
 
     def _run_alignment(self, job_id, project_id, slide_ids, cancel_event, *, auto_guard=None):
-        from annotation_build import file_hash
+        from annotation_alignment_worker import run_alignment, run_alignment_batch
+        from annotation_build import file_hash, read_json
+        from annotation_job_store import _sanitize_error
         from pipeline_lifecycle import write_json_atomic
         from project_storage import slide_dir
         store = self._deps.job_store
@@ -434,18 +436,7 @@ class AnnotationJobManager:
         results = []
         changed_slides = []
 
-        def align_one(slide_id):
-            project = self._project(project_id)
-            directory = Path(slide_dir(run_dir, slide_id))
-            with self._deps.lock_for(project):
-                if not current_attempt(run_dir, auto_guard, slide_id):
-                    return {"slide_id": slide_id, "status": "stale_input"}
-                hashes = {name: file_hash(directory / name) for name in ("voice.mp3", "narration_beats.json")}
-                beats = self._read_beats(run_dir, slide_id)
-            result = self._deps.align_audio(directory, beats, cancel_event)
-            if cancel_event.is_set() or result is None:
-                cancel_event.set()
-                return None
+        def publish_result(slide_id, project, directory, hashes, result):
             with self._deps.lock_for(project):
                 if cancel_event.is_set():
                     return None
@@ -453,7 +444,6 @@ class AnnotationJobManager:
                     return {"slide_id": slide_id, "status": "stale_input"}
                 if any(file_hash(directory / name) != value for name, value in hashes.items()):
                     raise RuntimeError("stale_input: 音频或讲稿已修改，请重新定位")
-                from annotation_build import read_json
                 previous = read_json(directory / "word_alignment.json", optional=True)
                 if previous != result:
                     write_json_atomic(directory / "word_alignment.json", result)
@@ -474,18 +464,78 @@ class AnnotationJobManager:
                         pass
             return {"slide_id": slide_id, "status": "aligned", "tokens": len(result.get("tokens", []))}
 
-        for index, slide_id in enumerate(slide_ids):
-            if cancel_event.is_set():
-                break
-            try:
-                row = align_one(slide_id)
-            except Exception as exc:
-                from annotation_job_store import _sanitize_error
-                row = {"slide_id": slide_id, "status": "failed", "error": _sanitize_error(exc)[:300]}
-            if row is None or cancel_event.is_set():
-                break
-            results.append(row)
-            store.update_progress(job_id, int(95 * (index + 1) / len(slide_ids)), stage="align")
+        def align_one(slide_id):
+            project = self._project(project_id)
+            directory = Path(slide_dir(run_dir, slide_id))
+            with self._deps.lock_for(project):
+                if not current_attempt(run_dir, auto_guard, slide_id):
+                    return {"slide_id": slide_id, "status": "stale_input"}
+                hashes = {name: file_hash(directory / name) for name in ("voice.mp3", "narration_beats.json")}
+                beats = self._read_beats(run_dir, slide_id)
+            result = self._deps.align_audio(directory, beats, cancel_event)
+            if cancel_event.is_set() or result is None:
+                cancel_event.set()
+                return None
+            return publish_result(slide_id, project, directory, hashes, result)
+
+        if self._deps.align_audio is run_alignment and len(slide_ids) > 1:
+            project = self._project(project_id)
+            by_slide: Dict[str, Dict[str, Any]] = {}
+            snapshots: Dict[str, Tuple[Path, Dict[str, Any]]] = {}
+            batch_entries: List[Tuple[str, Path, Any]] = []
+            completed = 0
+
+            def record(slide_id: str, row: Dict[str, Any]) -> None:
+                nonlocal completed
+                by_slide[slide_id] = row
+                completed += 1
+                store.update_progress(job_id, int(95 * completed / len(slide_ids)), stage="align")
+
+            for slide_id in slide_ids:
+                if cancel_event.is_set():
+                    break
+                directory = Path(slide_dir(run_dir, slide_id))
+                try:
+                    with self._deps.lock_for(project):
+                        if not current_attempt(run_dir, auto_guard, slide_id):
+                            record(slide_id, {"slide_id": slide_id, "status": "stale_input"})
+                            continue
+                        hashes = {name: file_hash(directory / name) for name in ("voice.mp3", "narration_beats.json")}
+                        beats = self._read_beats(run_dir, slide_id)
+                    snapshots[slide_id] = (directory, hashes)
+                    batch_entries.append((slide_id, directory, beats))
+                except Exception as exc:
+                    record(slide_id, {"slide_id": slide_id, "status": "failed", "error": _sanitize_error(exc)[:300]})
+
+            def on_batch_slide(slide_id: str, payload, error):
+                if cancel_event.is_set():
+                    return
+                if error is not None or payload is None:
+                    record(slide_id, {"slide_id": slide_id, "status": "failed", "error": _sanitize_error(error or "音频定位失败")[:300]})
+                    return
+                directory, hashes = snapshots[slide_id]
+                try:
+                    row = publish_result(slide_id, project, directory, hashes, payload)
+                except Exception as exc:
+                    row = {"slide_id": slide_id, "status": "failed", "error": _sanitize_error(exc)[:300]}
+                if row is not None:
+                    record(slide_id, row)
+
+            if batch_entries and not cancel_event.is_set():
+                run_alignment_batch(batch_entries, cancel_event, on_result=on_batch_slide)
+            results = [by_slide[sid] for sid in slide_ids if sid in by_slide]
+        else:
+            for index, slide_id in enumerate(slide_ids):
+                if cancel_event.is_set():
+                    break
+                try:
+                    row = align_one(slide_id)
+                except Exception as exc:
+                    row = {"slide_id": slide_id, "status": "failed", "error": _sanitize_error(exc)[:300]}
+                if row is None or cancel_event.is_set():
+                    break
+                results.append(row)
+                store.update_progress(job_id, int(95 * (index + 1) / len(slide_ids)), stage="align")
         if changed_slides:
             from database import Project
             from invalidation_service import annotation_content_changed

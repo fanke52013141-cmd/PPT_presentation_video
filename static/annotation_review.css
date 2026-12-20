@@ -374,7 +374,7 @@ html body.workspace-open #workspace-main #step-panel-10 #annotation-project-revi
     padding-inline-end: 4px;
   }
 }
-#step-panel-10 #annotation-review-accept[hidden], #step-panel-10 #annotation-pan[hidden] {display:none !important}
+#step-panel-10 #annotation-review-accept[hidden], #step-panel-10 #annotation-pan[hidden], #step-panel-10 #annotation-apply-refresh[hidden] {display:none !important}
 #step-panel-10 #annotation-review-accept:not([hidden]) {
   flex: 1 0 100%; background: var(--annotation-selection) !important;
 }
@@ -446,7 +446,7 @@ html body.workspace-open #workspace-main #step-panel-10 .annotation-page-bar {
 #step-panel-10 .annotation-page-status {
   grid-column: 1 / -1;
   min-height: 28px;
-  max-height: 28px;
+  max-height: 76px;
   align-content: start;
   overflow: auto;
   overscroll-behavior: contain;

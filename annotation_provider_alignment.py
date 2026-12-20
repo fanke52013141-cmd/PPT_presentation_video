@@ -44,7 +44,12 @@ def provider_word_alignment(timeline, transcript, mapping, *, audio_hash, narrat
                 text = _spoken(pronunciation) if isinstance(pronunciation, str) else ''
                 actual = ''.join(c for c, _ in expected[cursor:cursor + len(text)])
                 if not text or text != actual:
-                    return None
+                    from annotation_alignment_worker import normalized_transcript
+                    norm_word, _ = normalized_transcript([{'id': '_', 'spoken_text': word['word']}])
+                    text = _spoken(norm_word)
+                    actual = ''.join(c for c, _ in expected[cursor:cursor + len(text)])
+                    if not text or text != actual:
+                        return None
             try:
                 start, end = word['time_begin'] / 1000, word['time_end'] / 1000
                 if (isinstance(word['time_begin'], bool) or isinstance(word['time_end'], bool)

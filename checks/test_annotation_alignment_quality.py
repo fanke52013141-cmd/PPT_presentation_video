@@ -62,3 +62,30 @@ def test_percentage_expansion_survives_punctuation_removal():
     assert text == '增长百分之二十结束 '
     assert all(entry['range'] == [2, 5] for entry in mapping[2:7])
     assert mapping[7]['range'] == [6, 7]
+
+
+def test_expanded_currency_decimal_percent_and_symbols_preserve_ranges_and_cues():
+    from annotation_alignment import _cue_words
+    from scripts.align_annotation_audio import map_tokens
+    from checks.eval_annotation_alignment_bench import qwen_tokenize
+
+    sentence = '预算¥1280与增长12.5%，温度36.5℃，通过C++与A/B测试。'
+    text, mapping = normalized_transcript([{'beat_id': 'b', 'spoken_text': sentence}])
+    assert '1280元' in text
+    assert '百分之12点5' in text
+    assert '36点5摄氏度' in text
+    assert 'a b测试' in text
+    assert '¥' not in text and '℃' not in text and '+' not in text
+    words = qwen_tokenize(text)
+    items = [{'text': w, 'start': round(0.1 + i * 0.12, 3), 'end': round(0.1 + (i + 1) * 0.12, 3)}
+             for i, w in enumerate(words)]
+    tokens = map_tokens(text, mapping, items, [], 10.0)
+    assert tokens
+    cues = _cue_words(sentence, tokens, 10.0)
+    cue_texts = [c['text'] for c in cues]
+    assert '¥1280' in cue_texts
+    assert '12.5%' in cue_texts
+    assert '36.5℃' in cue_texts
+    # Mismatched expansion text is still strictly rejected by _cue_words.
+    bad_tokens = [{**tokens[0], 'text': '错'}] + tokens[1:]
+    assert _cue_words(sentence, bad_tokens, 10.0) == []

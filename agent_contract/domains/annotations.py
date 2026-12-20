@@ -67,18 +67,18 @@ class AnnotationSummaryResult(BaseModel):
 
 CAPABILITIES = [
     AgentCapability(
-        id="annotation.summary.get", version="1.1", behavior_version="6",
+        id="annotation.summary.get", version="1.1", behavior_version="7",
         status=CapabilityStatus.stable,
-        description="Read project annotation settings and per-slide counters, including slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.",
+        description="Read project annotation settings and per-slide counters, including slides[].counts.batch_eligible_draft, slides[].counts.manual_draft, slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.",
         request_model=BaseModel, response_model=AnnotationSummaryResult,
         agent_api_method="GET", agent_api_path="/api/agent/v1/projects/{project_id}/annotations",
         mcp_tool_name="ppt_annotation_summary_get", cli_command="annotation summary",
         service_ref="annotation_service.AnnotationService.get_summary",
     ),
     AgentCapability(
-        id="annotation.settings.update", version="1.1", behavior_version="2",
+        id="annotation.settings.update", version="1.1", behavior_version="3",
         status=CapabilityStatus.stable,
-        description="Update annotation settings with expected_revision. Explicit opt-out wins over package automation, preserving drafts.",
+        description="Update annotation settings with expected_revision. Explicit opt-out (decision=no_annotations) wins over package automation while preserving drafts; defaults-only updates (such as emphasis) keep decision=none and are not treated as an opt-out.",
         request_model=FreeFormRequest, response_model=BaseModel,
         agent_api_method="PUT", agent_api_path="/api/agent/v1/projects/{project_id}/annotations/settings",
         mcp_tool_name="ppt_annotation_settings_update", cli_command="annotation settings --set",
@@ -161,11 +161,12 @@ CAPABILITIES = [
         service_ref="annotation_service.AnnotationService.confirm_slide",
     ),
     AgentCapability(
-        id="annotation.jobs.submit", version="1.4", behavior_version="14",
+        id="annotation.jobs.submit", version="1.4", behavior_version="15",
         status=CapabilityStatus.stable,
         description=(
             "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; "
-            "planning prioritizes teaching points and does not flag normal density trimming for review. "
+            "planning prioritizes teaching points, uses exact decimal and strict clock-period equivalence checks, and does not flag normal density trimming for review; "
+            "alignment normalizes percentages, decimals, currencies, clock times, years, and unit symbols safely for Qwen tokenization and batches multi-slide alignment in one isolated worker load. "
             "Explicit scopes must be nonempty and unique. Replaying request_key requires the same body; "
             "a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing."
         ),

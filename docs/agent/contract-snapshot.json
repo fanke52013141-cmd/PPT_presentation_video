@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "5.5.0",
+  "agent_api_version": "5.6.0",
   "capabilities": [
     {
       "behavior_version": "8",
@@ -14429,7 +14429,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "6",
+      "behavior_version": "7",
       "bindings": {
         "project_id": "path"
       },
@@ -14438,8 +14438,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "7d63f5d1d803764ed0ef9089",
-      "description": "Read project annotation settings and per-slide counters, including slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.",
+      "contract_revision": "5d8634182a1e9cb31e528647",
+      "description": "Read project annotation settings and per-slide counters, including slides[].counts.batch_eligible_draft, slides[].counts.manual_draft, slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.summary.get",
@@ -14509,7 +14509,7 @@
       "version": "1.1"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -14519,8 +14519,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "27dd9504272ffad04538b0f6",
-      "description": "Update annotation settings with expected_revision. Explicit opt-out wins over package automation, preserving drafts.",
+      "contract_revision": "03ebe7d7fc5753d0da4e303a",
+      "description": "Update annotation settings with expected_revision. Explicit opt-out (decision=no_annotations) wins over package automation while preserving drafts; defaults-only updates (such as emphasis) keep decision=none and are not treated as an opt-out.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.settings.update",
@@ -15182,7 +15182,7 @@
       "version": "1.4"
     },
     {
-      "behavior_version": "14",
+      "behavior_version": "15",
       "bindings": {
         "payload": "body",
         "project_id": "path"
@@ -15192,8 +15192,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "551080bd2ce269d77a722b6a",
-      "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; planning prioritizes teaching points and does not flag normal density trimming for review. Explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing.",
+      "contract_revision": "b22084786de691fab52dda33",
+      "description": "Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; planning prioritizes teaching points, uses exact decimal and strict clock-period equivalence checks, and does not flag normal density trimming for review; alignment normalizes percentages, decimals, currencies, clock times, years, and unit symbols safely for Qwen tokenization and batches multi-slide alignment in one isolated worker load. Explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing.",
       "destructive": false,
       "domain": "annotation",
       "id": "annotation.jobs.submit",
@@ -20652,5 +20652,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "6c04f2b66dd04bee"
+  "contract_hash": "0ad619ec06467439"
 }

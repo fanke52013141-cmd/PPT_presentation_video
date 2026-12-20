@@ -488,8 +488,9 @@ def _cue_words(text, tokens, duration):
             return []  # two different words claim the same source character
         heard = _spoken_signature("".join(t["text"] for t in measured))
         if heard != _spoken_signature(quote):
-            # Only accept an expansion supported by the aligner, e.g. 20% → 百分之二十.
-            if not heard or "%" not in quote:
+            # Only accept an expansion produced by the aligner (e.g. 20% → 百分之二十,
+            # ¥1280 → 1280元, 3.14 → 3点14, 08:30 → 8点30, 36.5℃ → 36点5摄氏度).
+            if not heard:
                 return []
             from annotation_alignment_worker import normalized_transcript
             expected, _ = normalized_transcript([{"id": measured[0]["beat_id"], "spoken_text": quote}])

@@ -71,3 +71,85 @@ def test_worker_cache_invalidates_old_engine_and_reuses_new_engine(tmp_path, mon
     (tmp_path/'voice.mp3').write_bytes(b'changed')
     worker.run_alignment(tmp_path,beats,threading.Event())
     assert len(calls) == 2
+
+
+def test_alignment_transcript_golden_benchmark_gate():
+    import json
+    from pathlib import Path
+    from checks.eval_annotation_alignment_bench import FIXTURE, evaluate
+
+    cases = json.loads(Path(FIXTURE).read_text(encoding='utf-8'))
+    report = evaluate(cases)
+    assert report['overall']['qwen_crashes'] == 0, report['qwen_crashes']
+    assert report['overall']['corrupt_readings'] == 0, report['corrupt_readings']
+    assert report['overall']['anchor_resolved'] == report['overall']['total'], report['anchor_failures']
+    assert report['overall']['cue_words_ok'] == report['overall']['total'], report['cue_failures']
+    assert report['passed'] is True
+
+
+def test_batch_worker_reuses_one_process_isolates_failures_and_caches(tmp_path, monkeypatch):
+    import io
+    import json
+    import threading
+    from pathlib import Path
+    import annotation_alignment_worker as worker
+
+    monkeypatch.setattr(worker, 'ANNOTATION_WORKER_PYTHON', __file__)
+    s1, s2, s3 = tmp_path / 's1', tmp_path / 's2', tmp_path / 's3'
+    for sd, body in [(s1, b'a1'), (s2, b'a2'), (s3, b'a3')]:
+        sd.mkdir()
+        (sd / 'voice.mp3').write_bytes(body)
+        (sd / 'narration_beats.json').write_text('{}', encoding='utf-8')
+    # Pre-seed s1 cache so only s2 and s3 enter the batch worker.
+    _, req1 = worker._prepare_slide_alignment(s1, [{'beat_id': 'b1', 'spoken_text': '第一页'}])
+    cached = {'cache_key': req1['cache_key'], 'tokens': [{'beat_id': 'b1', 'range': [0, 1], 'start': 0.1, 'end': 0.2}]}
+    (s1 / 'word_alignment.json').write_text(json.dumps(cached), encoding='utf-8')
+
+    spawn_calls = []
+
+    class FakeProc:
+        def __init__(self, cmd, env):
+            assert env['HF_HUB_OFFLINE'] == '1'
+            batch_in = Path(cmd[cmd.index('--batch-input') + 1])
+            out_dir = Path(cmd[cmd.index('--batch-output-dir') + 1])
+            data = json.loads(batch_in.read_text(encoding='utf-8'))
+            spawn_calls.append([item['slide_id'] for item in data['items']])
+            lines = []
+            for item in data['items']:
+                idx = item['index']
+                if item['slide_id'] == 's2':
+                    (out_dir / f'{idx}.json').write_text(json.dumps({'error': '单页失败'}), encoding='utf-8')
+                    lines.append(json.dumps({'index': idx, 'slide_id': 's2', 'ok': False}) + '\n')
+                else:
+                    payload = {'cache_key': item['cache_key'], 'tokens': [{'beat_id': 'b3', 'range': [0, 1], 'start': 0.2, 'end': 0.4}]}
+                    (out_dir / f'{idx}.json').write_text(json.dumps(payload), encoding='utf-8')
+                    lines.append(json.dumps({'index': idx, 'slide_id': 's3', 'ok': True}) + '\n')
+            self.stdout = io.StringIO(''.join(lines))
+            self.stderr = io.StringIO('')
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(worker, '_spawn_batch_worker', lambda cmd, env: FakeProc(cmd, env))
+    seen = []
+    outcomes = worker.run_alignment_batch(
+        [
+            ('s1', s1, [{'beat_id': 'b1', 'spoken_text': '第一页'}]),
+            ('s2', s2, [{'beat_id': 'b2', 'spoken_text': '预算¥1280'}]),
+            ('s3', s3, [{'beat_id': 'b3', 'spoken_text': '增长12.5%'}]),
+        ],
+        threading.Event(),
+        on_result=lambda sid, payload, err: seen.append((sid, payload is not None, err)),
+    )
+    assert spawn_calls == [['s2', 's3']]
+    assert outcomes['s1'] == (cached, None)
+    assert outcomes['s2'][0] is None and '单页失败' in outcomes['s2'][1]
+    assert outcomes['s3'][0]['tokens'][0]['beat_id'] == 'b3' and outcomes['s3'][1] is None
+    assert seen == [('s1', True, None), ('s2', False, '单页失败'), ('s3', True, None)]

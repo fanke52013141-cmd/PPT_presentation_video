@@ -176,9 +176,46 @@ async function run() {
     assert.equal(await get('review-pending').textContent(), '待核对 2');
     await get('review-pending').click();
     assert.deepEqual(await pins.allTextContents(), ['03', '04']);
+    // T05: hard-blocked items (stale temporal/spatial) cannot be accepted with "确认这一处".
+    assert.equal(await get('review-accept').isVisible(), false, 'hard-blocked stale item must hide accept button');
+    // Switch to two reviewable AI drafts (needs_review with valid timing) to verify T05 + T06.
+    await p.evaluate(() => {
+      ANNOTATIONS_WS.page.narration = {beats:[{beat_id:'b', spoken_text:'报名截止缴费截止'}]};
+      ANNOTATIONS_WS.page.audio_locator = {
+        ai: {beat_id:'b', quote:'报名截止', range:[0,4], start:4.4, end:5.1},
+        ai2: {beat_id:'b', quote:'缴费截止', range:[4,8], start:5.5, end:6.2},
+      };
+      ANNOTATIONS_WS.page.items[2] = {
+        ...ANNOTATIONS_WS.page.items[2],
+        anchor:{beat_id:'b', quote:'报名截止', range:[0,4]},
+        status:{content:'draft', spatial:'needs_review', temporal:'word_aligned'},
+        review_issues:[{code:'ambiguous', message:'请核对位置'}],
+      };
+      ANNOTATIONS_WS.page.items[3] = {
+        annotation_id:'ai2',
+        status:{content:'draft', spatial:'needs_review', temporal:'word_aligned'},
+        target:{kind:'text', quote:'缴费截止', polygons:[[[260,300],[460,300],[460,360],[260,360]]]},
+        anchor:{beat_id:'b', quote:'缴费截止', range:[4,8]},
+        style:{type:'ellipse', color:'#d9480f', opacity:0.9, width:5, padding:4},
+        timing:{trigger_mode:'anchor_start', offset_sec:0, draw_duration_sec:0.6, hold_mode:'slide_end', exit_duration_sec:0},
+        review_issues:[{code:'ambiguous', message:'请核对第二处'}],
+      };
+      ANNOTATIONS_WS.selectedAnnotationId = 'ai';
+      renderAnnotationItems();
+    });
+    assert.equal(await get('review-pending').textContent(), '待核对 2');
+    assert.equal(await get('review-accept').isVisible(), true);
     await get('review-accept').click();
     assert.equal(await get('review-pending').textContent(), '待核对 1');
-    assert.equal(await current(), 'old');
+    assert.equal(await current(), 'ai2');
+    // T06: re-selecting an already-reviewed item and clicking "待核对" must activate pending filter on ai2.
+    await get('review-all').click();
+    await rows.nth(1).click();
+    assert.equal(await current(), 'ai');
+    await get('review-pending').click();
+    assert.equal(await get('review-pending').getAttribute('aria-pressed'), 'true');
+    assert.equal(await current(), 'ai2');
+    // Editing the reviewed item invalidates its local review stamp.
     await p.evaluate(() => {
       ANNOTATIONS_WS.page.items[2].style.width = 11;
       renderAnnotationItems();

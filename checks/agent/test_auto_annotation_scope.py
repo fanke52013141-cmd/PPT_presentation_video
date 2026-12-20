@@ -217,3 +217,79 @@ def test_corrupt_scope_fails_closed_without_disclosing_paths_or_mutating_pages(a
     assert "勾画记录损坏" in response.text
     assert str(root) not in response.text and "do-not-return" not in response.text
     assert not calls and path.read_bytes() == damaged
+
+
+def test_changing_emphasis_while_disabled_does_not_mark_explicit_opt_out(api, monkeypatch):
+    from annotation_auto_state import explicitly_off, needs_auto_planning
+
+    pid, root, ids, calls, flags, run = _setup(monkeypatch)
+    flags["timeout"].clear()
+    response = api.put(
+        f"/api/projects/{pid}/annotations/settings",
+        json={"expected_revision": 0, "enabled": False, "defaults": {"emphasis": "strong"}},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["revision"] == 1 and body["enabled"] is False and body["decision"] == "none"
+    saved = json.loads((root / "planning/annotation_settings.json").read_text(encoding="utf-8"))
+    assert explicitly_off(saved) is False
+    assert needs_auto_planning(root, ids, enabled=True) is True
+    # Legacy pre-decision settings files without a `decision` key remain opt-out.
+    assert explicitly_off({"schema_version": 1, "revision": 1, "enabled": False}) is True
+    assert "2/2" in run()
+    assert sorted(calls) == ids
+
+
+def test_summary_counts_distinguish_batch_eligible_and_manual_drafts(api, monkeypatch):
+    pid, root, ids, _calls, flags, _run = _setup(monkeypatch)
+    flags["timeout"].clear()
+    # Slide 1: manual draft -> manual_draft=1, batch_eligible_draft=0.
+    r1 = api.patch(
+        f"/api/projects/{pid}/annotations/slides/{ids[0]}",
+        json={"expected_revision": 0, "operations": [{"op": "add", "item": MANUAL_REGION_ITEM}]},
+    )
+    assert r1.status_code == 200, r1.text
+    # Slide 2: untouched AI draft written cleanly via plan -> batch_eligible_draft=1, manual_draft=0.
+    from annotation_service import get_annotation_service
+    from annotation_auto_state import draft_version
+    from annotation_contracts import AnnotationItem, AnnotationPage
+    from annotation_build import file_hash
+    from project_storage import slide_file
+    svc = get_annotation_service()
+    image_hash = file_hash(slide_file(str(root), ids[1], "visual_draft.png"))
+    narration_hash = file_hash(slide_file(str(root), ids[1], "narration_beats.json"))
+    raw = {
+        "annotation_id": "ann_001",
+        "target": MANUAL_REGION_ITEM["target"],
+        "anchor": None,
+        "style": MANUAL_REGION_ITEM["style"],
+        "timing": MANUAL_REGION_ITEM["timing"],
+        "status": {"content": "draft", "spatial": "valid", "temporal": "manual"},
+        "protection": {"source": "ai", "modified_fields": [], "locked": False},
+        "inputs": {"image_hash": image_hash, "narration_hash": narration_hash, "audio_hash": None},
+    }
+    issues = []
+    ai_item = AnnotationItem.from_payload(raw, issues, canvas=(1920, 1080))
+    assert ai_item is not None and not issues
+    svc._store.write_page(
+        str(root), ids[1],
+        AnnotationPage(
+            slide_id=ids[1], revision=1, items=(ai_item,),
+            ai_suggestion_snapshot={"draft_versions": {"ann_001": draft_version(str(root), ids[1])}},
+            updated_at="t1",
+        ),
+        canvas=(1920, 1080),
+    )
+    summary = invoke(api, "annotation.summary.get", {"project_id": pid}).json()
+    by_id = {row["slide_id"]: row["counts"] for row in summary["slides"]}
+    assert by_id[ids[0]]["manual_draft"] == 1 and by_id[ids[0]]["batch_eligible_draft"] == 0
+    assert by_id[ids[1]]["manual_draft"] == 0 and by_id[ids[1]]["batch_eligible_draft"] == 1
+    # Modifying an AI draft moves it from batch_eligible_draft to manual_draft.
+    r2 = api.patch(
+        f"/api/projects/{pid}/annotations/slides/{ids[1]}",
+        json={"expected_revision": 1, "operations": [{"op": "update", "annotation_id": "ann_001", "patch": {"protection": {"locked": True}}}]},
+    )
+    assert r2.status_code == 200, r2.text
+    summary2 = invoke(api, "annotation.summary.get", {"project_id": pid}).json()
+    by_id2 = {row["slide_id"]: row["counts"] for row in summary2["slides"]}
+    assert by_id2[ids[1]]["manual_draft"] == 1 and by_id2[ids[1]]["batch_eligible_draft"] == 0

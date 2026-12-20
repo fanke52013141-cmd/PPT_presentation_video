@@ -189,6 +189,7 @@ def test_summary_defaults_and_readiness_unused(client, project):
     assert body["readiness"]["can_render"] is True
     assert body["slides"] == [{"slide_id": "slide_001", "revision": 0, "counts": {
         "total": 0, "draft": 0, "confirmed": 0, "disabled": 0, "needs_review": 0,
+        "batch_eligible_draft": 0, "manual_draft": 0,
     }}]
 
 

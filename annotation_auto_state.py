@@ -40,10 +40,15 @@ def _read(path):
 
 
 def explicitly_off(settings):
-    # Before decisions were set on every toggle, "disabled / none" with
-    # an existing settings file could be the user's only opt-out signal.
-    return settings.get("decision") == "no_annotations" or (
-        settings.get("enabled") is False and bool(settings.get("revision")))
+    if not isinstance(settings, dict):
+        return False
+    if settings.get("decision") == "no_annotations":
+        return True
+    # Legacy settings files written before `decision` existed used
+    # `enabled=False` with a persisted revision as the only opt-out signal.
+    # Modern defaults-only writes (e.g. emphasis) explicitly persist
+    # `decision="none"` and must never be mistaken for an opt-out.
+    return "decision" not in settings and settings.get("enabled") is False and bool(settings.get("revision"))
 
 
 def read_scope(run_dir):
@@ -111,6 +116,25 @@ def review_item_ids(run_dir, page, image_hash):
         ))
     ))
     return review
+
+
+def draft_eligibility_counts(run_dir, page, image_hash, *, review_ids=None):
+    """Distinguish untouched AI drafts eligible for batch apply from manual/edited drafts."""
+    if not page:
+        return {"batch_eligible_draft": 0, "manual_draft": 0}
+    blocked = review_item_ids(run_dir, page, image_hash) if review_ids is None else review_ids
+    eligible = 0
+    manual = 0
+    for item in page.items:
+        if item.status.content != "draft":
+            continue
+        if item.protection.source != "ai" or item.protection.locked or item.protection.modified_fields:
+            manual += 1
+            continue
+        if (item.annotation_id not in blocked and item.status.spatial == "valid"
+                and not item.review_issues and not item.timing.calibration_stale):
+            eligible += 1
+    return {"batch_eligible_draft": eligible, "manual_draft": manual}
 
 
 def planning_inputs(run_dir, slide_id):

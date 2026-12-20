@@ -45,7 +45,13 @@ from annotation_contracts import (
 from annotation_store import AnnotationStore, AnnotationStoreError
 from annotation_job_store import AnnotationRequestConflict
 from annotation_job_outcome import annotation_job_outcome
-from annotation_auto_state import plan_review_codes, planning_prompt_hash, review_item_ids, stale_plan_ids
+from annotation_auto_state import (
+    draft_eligibility_counts,
+    plan_review_codes,
+    planning_prompt_hash,
+    review_item_ids,
+    stale_plan_ids,
+)
 from annotation_prompt_templates import BUILTIN_ANNOTATION_PLAN_SYSTEM_PROMPT
 from database import Project
 from project_storage import project_run_dir as validated_project_run_dir, slide_file
@@ -199,8 +205,13 @@ class AnnotationService:
             pages.append(page)
             counts = page_item_counts(page)
             counts["needs_review"] = 0
+            counts["batch_eligible_draft"] = 0
+            counts["manual_draft"] = 0
             if page and counts["total"] > counts["disabled"]:
-                counts["needs_review"] = len(review_item_ids(run_dir, page, self._image_hash(project, slide_id)))
+                image_hash = self._image_hash(project, slide_id)
+                review_ids = review_item_ids(run_dir, page, image_hash)
+                counts["needs_review"] = len(review_ids)
+                counts.update(draft_eligibility_counts(run_dir, page, image_hash, review_ids=review_ids))
             revision = page.revision if page else 0
             codes = plan_review_codes(run_dir, slide_id, revision)
             slides.append({"slide_id": slide_id, "revision": revision, "counts": counts,

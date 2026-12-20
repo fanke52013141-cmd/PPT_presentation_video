@@ -35,12 +35,39 @@ def map_tokens(text, mapping, items, repaired, duration):
         for beat, bounds in failed)]
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--input', required=True, type=Path)
-    parser.add_argument('--output', required=True, type=Path)
-    args = parser.parse_args()
-    data = json.loads(args.input.read_text(encoding='utf-8'))
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    tmp = path.with_suffix(path.suffix + '.tmp')
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+    tmp.replace(path)
+
+
+def _align_one(model, normalize_audios, item: dict, model_name: str, model_revision: str) -> dict:
+    audio = normalize_audios(item['audio'])[0]
+    result = model.align(audio=(audio, 16000), text=item['text'], language='Chinese')[0]
+    items = [{'text': entry.text, 'start': entry.start_time, 'end': entry.end_time} for entry in result.items]
+    tokens = map_tokens(item['text'], item['mapping'], items, model.aligner_processor.repaired, len(audio) / 16000)
+    if not tokens:
+        raise ValueError('未测得有效时间，请人工试听校准')
+    return {
+        'schema_version': 1,
+        'time_reference': 'audio',
+        'tokens': tokens,
+        'cache_key': item['cache_key'],
+        'audio_hash': item['cache_key']['audio_hash'],
+        'narration_hash': item['cache_key']['narration_hash'],
+        'engine': {
+            'engine_version': item['cache_key']['engine_version'],
+            'model': model_name,
+            'model_revision': model_revision,
+        },
+        'diagnostics': {
+            'raw_timestamp_ms': model.aligner_processor.raw,
+            'repaired_indices': model.aligner_processor.repaired,
+        },
+    }
+
+
+def _load_model(model_name: str, model_revision: str, models_dir: str):
     import torch
     from huggingface_hub import snapshot_download
     from qwen_asr import Qwen3ForcedAligner
@@ -57,24 +84,48 @@ def main():
 
     torch.set_num_threads(2)
     torch.set_num_interop_threads(1)
-    model_path = snapshot_download(data['model'], revision=data['model_revision'],
-                                   cache_dir=data['models_dir'], local_files_only=True)
+    model_path = snapshot_download(model_name, revision=model_revision,
+                                   cache_dir=models_dir, local_files_only=True)
     model = Qwen3ForcedAligner.from_pretrained(model_path, dtype=torch.bfloat16,
         device_map='cpu', local_files_only=True, low_cpu_mem_usage=True, attn_implementation='sdpa')
     model.aligner_processor = AuditedProcessor()
-    audio = normalize_audios(data['audio'])[0]
-    result = model.align(audio=(audio, 16000), text=data['text'], language='Chinese')[0]
-    items = [{'text': item.text, 'start': item.start_time, 'end': item.end_time} for item in result.items]
-    tokens = map_tokens(data['text'], data['mapping'], items, model.aligner_processor.repaired, len(audio) / 16000)
-    if not tokens:
-        raise ValueError('未测得有效时间，请人工试听校准')
-    payload = {'schema_version': 1, 'time_reference': 'audio', 'tokens': tokens,
-        'cache_key': data['cache_key'], 'audio_hash': data['cache_key']['audio_hash'],
-        'narration_hash': data['cache_key']['narration_hash'],
-        'engine': {'engine_version': data['cache_key']['engine_version'], 'model': data['model'],
-                   'model_revision': data['model_revision']},
-        'diagnostics': {'raw_timestamp_ms': model.aligner_processor.raw,
-                        'repaired_indices': model.aligner_processor.repaired}}
+    return model, normalize_audios
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--input', type=Path)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--batch-input', type=Path)
+    parser.add_argument('--batch-output-dir', type=Path)
+    parser.add_argument('--cancel-file', type=Path)
+    args = parser.parse_args()
+
+    if args.batch_input:
+        if not args.batch_output_dir:
+            raise SystemExit('--batch-output-dir is required with --batch-input')
+        data = json.loads(args.batch_input.read_text(encoding='utf-8'))
+        args.batch_output_dir.mkdir(parents=True, exist_ok=True)
+        model, normalize_audios = _load_model(data['model'], data['model_revision'], data['models_dir'])
+        for entry in data.get('items') or []:
+            if args.cancel_file and args.cancel_file.exists():
+                break
+            idx = int(entry['index'])
+            out_path = args.batch_output_dir / f'{idx}.json'
+            try:
+                payload = _align_one(model, normalize_audios, entry, data['model'], data['model_revision'])
+                _write_json_atomic(out_path, payload)
+                print(json.dumps({'index': idx, 'slide_id': entry.get('slide_id'), 'ok': True}, ensure_ascii=False), flush=True)
+            except Exception as exc:
+                _write_json_atomic(out_path, {'error': str(exc)})
+                print(json.dumps({'index': idx, 'slide_id': entry.get('slide_id'), 'ok': False}, ensure_ascii=False), flush=True)
+        return
+
+    if not args.input or not args.output:
+        raise SystemExit('--input and --output are required')
+    data = json.loads(args.input.read_text(encoding='utf-8'))
+    model, normalize_audios = _load_model(data['model'], data['model_revision'], data['models_dir'])
+    payload = _align_one(model, normalize_audios, data, data['model'], data['model_revision'])
     args.output.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
 
 

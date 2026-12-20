@@ -49,9 +49,18 @@ window.AnnotationReview = (() => {
     return items().filter(item => enabled(item) && reasonsFor(item).length);
   }
 
+  function blockingItems() {
+    return items().filter(item => enabled(item) && blockingReasons(item).length);
+  }
+
+  function canAccept(item) {
+    return Boolean(item && enabled(item) && !blockingReasons(item).length && reviewableReasons(item).length);
+  }
+
   function readyToConfirm() {
-    const unresolved = reviewItems();
-    return unresolved.length > 0 && unresolved.every(isReviewed);
+    if (blockingItems().length) return false;
+    const reviewable = items().filter(canAccept);
+    return reviewable.length > 0 && reviewable.every(isReviewed);
   }
 
   // Keep the original list order even with disabled entries and when filtered.
@@ -69,22 +78,13 @@ window.AnnotationReview = (() => {
     small_text_target: '文字较小，请核对边界',
   };
 
-  function reasonsFor(item) {
+  function blockingReasons(item) {
     if (!item || !enabled(item)) return [];
-    const {status = {}, timing = {}, target = {}} = item;
+    const {status = {}, timing = {}} = item;
     const reasons = [];
     const imageHash = ANNOTATIONS_WS.page.imageHash;
     if (status.spatial === 'stale' || (imageHash && item.inputs?.image_hash && item.inputs.image_hash !== imageHash)) {
       reasons.push('画面已变，请换位置或重画');
-    } else if (status.content !== 'confirmed') {
-      // Accepted OCR warnings can stay on a confirmed item. Do not count
-      // them as new problems until an edit invalidates that confirmation.
-      for (const issue of item.review_issues || []) {
-        const label = Object.hasOwn(issueLabels, issue?.code) && issueLabels[issue.code];
-        reasons.push(label || (typeof issue?.message === 'string' && issue.message.trim()) || '请核对勾画范围');
-      }
-      if (target.granularity === 'line') reasons.push('仅识别到整行，请核对范围');
-      if (status.spatial === 'needs_review' && !reasons.length) reasons.push('请核对勾画范围');
     }
     if (timing.calibration_stale) {
       reasons.push('旁白已变，请重新试听并定位');
@@ -103,6 +103,31 @@ window.AnnotationReview = (() => {
       }
     }
     return [...new Set(reasons)];
+  }
+
+  function reviewableReasons(item) {
+    if (!item || !enabled(item)) return [];
+    const {status = {}, target = {}} = item;
+    const imageHash = ANNOTATIONS_WS.page.imageHash;
+    if (status.spatial === 'stale' || (imageHash && item.inputs?.image_hash && item.inputs.image_hash !== imageHash)) {
+      return [];
+    }
+    if (status.content === 'confirmed') return [];
+    const reasons = [];
+    // Accepted OCR warnings can stay on a confirmed item. Do not count
+    // them as new problems until an edit invalidates that confirmation.
+    for (const issue of item.review_issues || []) {
+      const label = Object.hasOwn(issueLabels, issue?.code) && issueLabels[issue.code];
+      reasons.push(label || (typeof issue?.message === 'string' && issue.message.trim()) || '请核对勾画范围');
+    }
+    if (target.granularity === 'line') reasons.push('仅识别到整行，请核对范围');
+    if (status.spatial === 'needs_review' && !reasons.length) reasons.push('请核对勾画范围');
+    return [...new Set(reasons)];
+  }
+
+  function reasonsFor(item) {
+    if (!item || !enabled(item)) return [];
+    return [...new Set([...blockingReasons(item), ...reviewableReasons(item)])];
   }
 
   function describe(item) {
@@ -135,7 +160,7 @@ window.AnnotationReview = (() => {
   }
 
   function navigate(direction) {
-    const list = items().filter(item => enabled(item) && (!pendingOnly || (!isReviewed(item) && reasonsFor(item).length)));
+    const list = items().filter(item => enabled(item) && (!pendingOnly || (!(canAccept(item) && isReviewed(item)) && reasonsFor(item).length)));
     if (!list.length) return;
     const at = list.findIndex(item => item.annotation_id === selected());
     const next = at === -1 ? (direction > 0 ? 0 : list.length - 1) : (at + list.length + direction) % list.length;
@@ -144,9 +169,9 @@ window.AnnotationReview = (() => {
 
   function acceptAndContinue() {
     const item = items().find(entry => entry.annotation_id === selected());
-    if (!item || !reasonsFor(item).length || window.AnnotationTimeline?.canLeave?.() === false) return;
+    if (!canAccept(item) || window.AnnotationTimeline?.canLeave?.() === false) return;
     storeReviewStamp(item);
-    const pending = reviewItems().filter(entry => !isReviewed(entry));
+    const pending = reviewItems().filter(entry => !(canAccept(entry) && isReviewed(entry)));
     const next = pending.find(entry => entry.annotation_id !== item.annotation_id) || pending[0];
     if (next) select(next.annotation_id);
     render();
@@ -160,9 +185,12 @@ window.AnnotationReview = (() => {
   function filter(value) {
     if (value === pendingOnly) return;
     if (value) {
-      const first = items().find(item => !isReviewed(item) && reasonsFor(item).length);
+      const first = items().find(item => reasonsFor(item).length && !(canAccept(item) && isReviewed(item)));
       if (!first) return;
-      if (!reasonsFor(items().find(item => item.annotation_id === selected())).length) {
+      const currentItem = items().find(item => item.annotation_id === selected());
+      const currentPending = Boolean(currentItem && reasonsFor(currentItem).length
+        && !(canAccept(currentItem) && isReviewed(currentItem)));
+      if (!currentPending) {
         select(first.annotation_id);
         if (selected() !== first.annotation_id) return; // Existing leave gate blocked the change.
       }
@@ -278,7 +306,7 @@ window.AnnotationReview = (() => {
     const title = describe(item);
     const range = window.AnnotationTimeline?.rangeOf?.(item);
     const start = Number.isFinite(range?.start) ? range.start.toFixed(2) + ' 秒' : '待定位';
-    const reason = reasons.join('；') || (isReviewed(item) && reasonsFor(item).length ? '已核对，待应用' : '');
+    const reason = reasons.join('；') || (canAccept(item) && isReviewed(item) ? '已核对，待应用' : '');
     button.title = [number, title, start, reason].filter(Boolean).join(' · ');
     button.setAttribute('aria-label', button.title);
     if (pin) button.textContent = number;
@@ -303,7 +331,7 @@ window.AnnotationReview = (() => {
     if (!el('review-list')) mount(root, pins);
     const list = el('review-list');
     discardChangedReviewStamps();
-    const rows = items().map((item, index) => ({item, number:serial(index), reasons:isReviewed(item) ? [] : reasonsFor(item)})).filter(row => enabled(row.item));
+    const rows = items().map((item, index) => ({item, number:serial(index), reasons:canAccept(item) && isReviewed(item) ? [] : reasonsFor(item)})).filter(row => enabled(row.item));
     const needs = rows.filter(row => row.reasons.length);
     const current = rows.find(row => row.item.annotation_id === selected());
     if (owner !== ANNOTATIONS_WS.page || !needs.length || (selected() && !current?.reasons.length)) pendingOnly = false;
@@ -319,8 +347,8 @@ window.AnnotationReview = (() => {
     pending.disabled = !needs.length;
     el('review-prev').disabled = el('review-next').disabled = visible.length < 2 && !!current;
     const accept = el('review-accept');
-    const selectedReview = current?.item && current.reasons.length ? current.item : null;
-    accept.hidden = !selectedReview || isReviewed(selectedReview);
+    const selectedReview = current?.item && canAccept(current.item) && !isReviewed(current.item) ? current.item : null;
+    accept.hidden = !selectedReview;
     accept.disabled = !selectedReview;
     accept.textContent = needs.length > 1 ? '确认这处并继续' : '确认这一处';
 
@@ -352,6 +380,6 @@ window.AnnotationReview = (() => {
     }
   }
 
-  return {render, select, numberFor, reasonsFor, onSelect, readyToConfirm,
-    acceptedIds: () => reviewItems().filter(isReviewed).map(item => item.annotation_id)};
+  return {render, select, numberFor, reasonsFor, blockingReasons, reviewableReasons, blockingItems, canAccept, onSelect, readyToConfirm,
+    acceptedIds: () => items().filter(item => canAccept(item) && isReviewed(item)).map(item => item.annotation_id)};
 })();

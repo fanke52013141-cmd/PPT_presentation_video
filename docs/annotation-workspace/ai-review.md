@@ -18,4 +18,4 @@
 
 ## Agent 集成
 
-API 5.5.0 的 annotation.jobs.submit 沿用原请求和结果结构。按重点密度保留优先项不会单独触发核对。调用方仍须按 page_outcomes、review_slide_ids 和 retry_slide_ids 区分需复核与可重试的页面，并使用当前契约修订和页面版本。批量应用复用现有逐页确认能力，不新增业务路由。
+API 5.6.0 的 annotation.jobs.submit 沿用原请求和结果结构。按重点密度保留优先项不会单独触发核对。调用方仍须按 page_outcomes、review_slide_ids 和 retry_slide_ids 区分需复核与可重试的页面，并使用当前契约修订和页面版本。批量应用复用现有逐页确认能力，不新增业务路由。

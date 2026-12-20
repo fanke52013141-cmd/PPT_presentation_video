@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 5.5.0
-- **Contract Hash**: `6c04f2b66dd04bee`
+- **Agent API Version**: 5.6.0
+- **Contract Hash**: `0ad619ec06467439`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -448,8 +448,8 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_mask_result_update` — Save the final Step 5 manifest against its exact revision; build_assets=true rebuilds Reveal assets before rendering.
 - `ppt_mask_preview_build` — Build the exact single-slide mask preview and its report.
 - `ppt_mask_smart_selection` — Generate an exact single-object mask from positive/negative points, optional bbox, and/or concept text prompt via SAM 3.1 / SAM 2 backend; returns 503 when no segmentation backend is available.
-- `ppt_annotation_summary_get` — Read project annotation settings and per-slide counters, including slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.
-- `ppt_annotation_settings_update` — Update annotation settings with expected_revision. Explicit opt-out wins over package automation, preserving drafts.
+- `ppt_annotation_summary_get` — Read project annotation settings and per-slide counters, including slides[].counts.batch_eligible_draft, slides[].counts.manual_draft, slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.
+- `ppt_annotation_settings_update` — Update annotation settings with expected_revision. Explicit opt-out (decision=no_annotations) wins over package automation while preserving drafts; defaults-only updates (such as emphasis) keep decision=none and are not treated as an opt-out.
 - `ppt_annotation_slide_get` — Read revision, verified narration cues and unresolved planning issues in ai_suggestion_snapshot.review_issues. Drafts may require review because of numeric, targeting, or stale input checks. Newly fitted AI marks may include geometry_mode.
 - `ppt_annotation_slide_patch` — Apply an annotation patch with revision-conflict handling. An explicit manual audio interval sets timing.manual_start_sec and optional timing.manual_end_sec together, with draw_duration_sec equal to their difference and hold_mode=slide_end (no offset or exit). Repositioning after an image change requires current expected_image_hash on the update operation.
 - `ppt_annotation_text_layout_get` — Read one slide's OCR text layout used for annotation anchoring.
@@ -458,7 +458,7 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_annotation_prompts_update` — Update annotation prompts.
 - `ppt_annotation_slide_prepare` — Prepare one slide without modifying confirmed audio. Eligible mixed pages preview the confirmed subset by default; include_ai_drafts requests editor proofing. Stale targets return structured reasons.
 - `ppt_annotation_slide_confirm` — Confirm annotations against current revision, image and preview inputs. Missing, ambiguous or stale AI drafts cannot be automatically accepted; manual review remains explicit.
-- `ppt_annotation_jobs_submit` — Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; planning prioritizes teaching points and does not flag normal density trimming for review. Explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing.
+- `ppt_annotation_jobs_submit` — Submit an OCR, planning, alignment, or annotation prepare job. Omitting slide_ids selects the project; planning prioritizes teaching points, uses exact decimal and strict clock-period equivalence checks, and does not flag normal density trimming for review; alignment normalizes percentages, decimals, currencies, clock times, years, and unit symbols safely for Qwen tokenization and batches multi-slide alignment in one isolated worker load. Explicit scopes must be nonempty and unique. Replaying request_key requires the same body; a changed body returns 409. Submit only failed pages with a new key after inspection; resolve ambiguous targets separately. Preview accepts include_ai_drafts for editor proofing.
 - `ppt_annotation_jobs_get` — Read one scoped job. Check outcome and page_outcomes; retry_slide_ids and review_slide_ids distinguish failed work from unresolved suggestions that need review.
 - `ppt_annotation_jobs_cancel` — Request cancellation of one annotation job at a safe boundary.
 - `ppt_annotation_preview_export` — Export a slide annotation preview using confirmed, validated ink only. Reuse the configured local render browser; an unavailable render environment returns 503 without fetching another browser. Returns a download token plus omitted draft count when nonzero.

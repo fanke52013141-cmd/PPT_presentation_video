@@ -38,7 +38,7 @@ function fixture() {
       audio_start_sec:0, audio_content_duration_sec:6, slide_duration_sec:6, items:[]}];
   }));
   const writes = [], jobs = new Map(), calls = [];
-  const config = {noSlides:false, runtimeOff:false, brokenPage:null, holdOCR:false, loseConfirm:false, breakSummary:false};
+  const config = {noSlides:false, runtimeOff:false, brokenPage:null, holdOCR:false, loseConfirm:false, breakSummary:false, keepSummaryHealthyOnLose:false, missingAudioSlide:null};
   const count= (p,key) => p.items.filter(item => key==='needs_review' ? item.status.content !== 'confirmed'
     && item.status.spatial === 'needs_review' : item.status.content === key).length;
   const summary = () => {
@@ -66,6 +66,13 @@ function fixture() {
     if (pathname === '/api/runtime/diagnostics') return json({annotation_runtime:{
       version:'annotation_batch_bcd_v1',ready:!config.runtimeOff}});
     if (endpoint === '/steps/2/result') return json({success:true,contract:{slides:ids.map(slide_id=>({slide_id}))}});
+    if (endpoint === '/steps/3/images') return json({success:true,images:ids.map(slide_id=>({slide_id,exists:true}))});
+    if (endpoint === '/steps/6/result') return json({success:true,narration_sha256:'nar-1',beats:{slides:ids.map((slide_id,idx)=>({slide_id,beats:[{beat_id:'b1',spoken_text:slideText[idx],tts_text:slideText[idx]}]}))}});
+    if (endpoint === '/steps/7/audio-status') return json({success:true,complete:true,audio_confirmed:true,slides:ids.map(slide_id=>({slide_id,complete:true,stale:false}))});
+    if (endpoint === '/steps/8/render-status') return json({success:true,status:'idle',videos:[]});
+    if (endpoint === '/steps/8/pptx-status') return json({success:true,ready:true,files:[]});
+    if (endpoint === '/steps/8/subtitles-status') return json({success:true,ready:true});
+    if (endpoint === '/videos') return json({success:true,videos:[]});
     if (endpoint === '/annotations') return config.breakSummary ? err(503,'汇总暂不可用') : json(summary());
     if (endpoint === '/annotations/settings') {
       const {expected_revision,enabled,decision}=request.postDataJSON();
@@ -86,7 +93,7 @@ function fixture() {
         page.revision++;
         if (config.loseConfirm) {
           config.loseConfirm=false;
-          config.breakSummary=true;
+          if (!config.keepSummaryHealthyOnLose) config.breakSummary=true;
           return err(503,'确认结果未送达');
         }
         return json({slide_id:id,revision:page.revision,confirmed:page.items.length,timeline_built:true});
@@ -121,6 +128,7 @@ function fixture() {
     if (endpoint.endsWith('/image')) return route.fulfill({contentType:'image/svg+xml',body:
       '<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080"><rect width="100%" height="100%" fill="#fff"/></svg>'});
     if (endpoint.endsWith('/audio')) {
+      if (config.missingAudioSlide && endpoint.includes('/' + config.missingAudioSlide + '/')) return err(404,'音频不存在');
       const range=request.headers().range, start=Number(range?.match(/bytes=(\d+)-/)?.[1] || 0);
       const headers={'accept-ranges':'bytes'};
       if (range) headers['content-range']=`bytes ${start}-${wave.length-1}/${wave.length}`;
@@ -136,7 +144,12 @@ async function run() {
     executablePath:process.env.PPT_STUDIO_TEST_BROWSER || chromium.executablePath(),
     args:['--disable-background-networking']});
   try {
-    for (const test of [generationSurvivesLeaving, batchAndAtomicPage, keepPartialReview, unknownConfirmRequiresRefresh, explicitDecisionWhileDisabled, unavailable]) {
+    for (const test of [
+      generationSurvivesLeaving, batchAndAtomicPage, keepPartialReview,
+      unknownConfirmRequiresRefresh, unknownConfirmHealthySummaryStillShowsRefresh,
+      explicitDecisionWhileDisabled, manualTabClearsContinueAndNarrowWideLayoutOrder,
+      timelineMissingAudioUsesRepairHandoff, step8UpdatesOutputContentOnAnnotationDrift, unavailable,
+    ]) {
       const page=await browser.newPage({viewport:{width:1366,height:768},locale:'zh-CN',reducedMotion:'reduce'});
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));
@@ -279,5 +292,111 @@ async function unavailable(page,f,at,mount) {
   f.config.runtimeOff=false;
   await at('#annotation-btn-check-page').click();
   await at('#annotation-btn-ai-all:enabled').waitFor();
+}
+
+async function unknownConfirmHealthySummaryStillShowsRefresh(page,f,at,mount) {
+  f.data.get('s1').items=[mark('a1',slideText[0],1)];
+  f.data.get('s2').items=[mark('a2',slideText[1],2)];
+  f.config.loseConfirm=true;
+  f.config.keepSummaryHealthyOnLose=true;
+  await mount();
+  await at('#annotation-apply-ready:enabled').click();
+  await page.getByRole('button',{name:'批量应用',exact:true}).click();
+  await at('#annotation-apply-summary [role=status]').getByText(/请刷新核实结果/).waitFor();
+  assert.equal(await at('#annotation-apply-refresh').isVisible(),true,'refresh button must remain visible while needsRefresh=true');
+  await at('#annotation-apply-refresh').click();
+  await page.waitForFunction(()=>!document.getElementById('annotation-apply-summary')?.textContent.includes('请刷新核实结果'));
+  assert.equal(await at('#annotation-apply-refresh').isVisible(),false);
+}
+
+async function manualTabClearsContinueAndNarrowWideLayoutOrder(page,f,at,mount) {
+  f.data.get('s1').items=[mark('a1',slideText[0],1,'ai',true)];
+  f.data.get('s2').items=[mark('a2',slideText[1],2,'ai',true)];
+  // T08a: start narrow (<720px), mount with #annotation-project-review created while narrow, then widen.
+  await page.setViewportSize({width:680,height:768});
+  await mount();
+  await at('#annotation-project-review').waitFor();
+  const narrowPlacement = await page.evaluate(() => {
+    const pr = document.getElementById('annotation-project-review');
+    const ins = document.getElementById('annotation-inspector');
+    const main = document.querySelector('#annotation-workspace-body .annotation-main-column');
+    return {prInMain: pr.parentElement === main, insInMain: ins.parentElement === main, prBeforeIns: pr.nextElementSibling === ins};
+  });
+  assert.deepEqual(narrowPlacement, {prInMain:true, insInMain:true, prBeforeIns:true});
+
+  // Widen -> both cards must move into .annotation-review-column in order [project-review, inspector].
+  await page.setViewportSize({width:1366,height:768});
+  await page.waitForFunction(() => {
+    const rail = document.querySelector('#annotation-workspace-body .annotation-review-column');
+    const pr = document.getElementById('annotation-project-review');
+    const ins = document.getElementById('annotation-inspector');
+    return pr?.parentElement === rail && ins?.parentElement === rail && pr.nextElementSibling === ins;
+  });
+
+  // T08b: wide -> narrow -> wide must not flip their order either.
+  await page.setViewportSize({width:680,height:768});
+  await page.waitForFunction(() => document.getElementById('annotation-inspector')?.parentElement?.classList.contains('annotation-main-column'));
+  await page.setViewportSize({width:1366,height:768});
+  await page.waitForFunction(() => {
+    const rail = document.querySelector('#annotation-workspace-body .annotation-review-column');
+    const pr = document.getElementById('annotation-project-review');
+    const ins = document.getElementById('annotation-inspector');
+    return pr?.parentElement === rail && ins?.parentElement === rail && pr.nextElementSibling === ins;
+  });
+
+  // T07: opening via project-review sets continueReview; manually switching tabs clears it.
+  await at('#annotation-project-review button[aria-label^="打开第 1 页"]').click();
+  await at('#annotation-btn-confirm-page').getByText('请先逐处核对').waitFor();
+  await at('.annotation-page-tab[data-slide-id="s2"]').click();
+  await at('.annotation-page-tab[aria-current=page][data-slide-id="s2"]').waitFor();
+  await at('.annotation-page-tab[data-slide-id="s1"]').click();
+  await at('.annotation-page-tab[aria-current=page][data-slide-id="s1"]').waitFor();
+  await at('#annotation-btn-confirm-page:enabled').waitFor();
+  assert.equal(await at('#annotation-btn-confirm-page').textContent(), '应用本页批注');
+
+  // T09: at 1024x650, wrapped action buttons inside .annotation-page-status must not be vertically clipped.
+  await page.setViewportSize({width:1024,height:650});
+  const clipReport = await page.evaluate(() => {
+    renderAnnotationSaveStatus('invalid', '内容被拒绝：选区和讲稿时间存在冲突，需要重试或丢弃');
+    ANNOTATIONS_WS.pageLoadFailure = {slideId:'s2', number:2, message:'第 2 页加载失败，当前仍在第 1 页。'};
+    renderAnnotationPageLoadFailure();
+    const host = document.querySelector('#step-panel-10 .annotation-page-status');
+    const hostBox = host.getBoundingClientRect();
+    const buttons = [...host.querySelectorAll('button')].filter(b => !b.hidden && b.getClientRects().length);
+    return {
+      count: buttons.length,
+      clipped: buttons.filter(b => b.getBoundingClientRect().bottom > hostBox.bottom + 1).map(b => b.textContent),
+    };
+  });
+  assert.ok(clipReport.count >= 3, 'expected retry, discard, and page-reload buttons');
+  assert.deepEqual(clipReport.clipped, [], 'action buttons in .annotation-page-status must not be clipped');
+}
+
+async function timelineMissingAudioUsesRepairHandoff(page,f,at,mount) {
+  f.config.missingAudioSlide = 's2';
+  await mount();
+  await at('.annotation-page-tab[data-slide-id="s2"]').click();
+  await at('#annotation-range-goto-narration:visible').click();
+  await at('#step-panel-6').waitFor();
+  await at('#workspace-repair-return').waitFor();
+  assert.match(await at('#workspace-repair-return').innerText(), /返回勾画标注/);
+  const focusedSlide = await page.evaluate(() => document.activeElement?.dataset?.slideId || '');
+  assert.equal(focusedSlide, 's2', 'must hand off and focus slide s2 in narration step');
+}
+
+async function step8UpdatesOutputContentOnAnnotationDrift(page,f,at,mount) {
+  f.settings.enabled = false;
+  f.settings.decision = 'no_annotations';
+  await mount();
+  await at('.step-item[data-step="8"]').click();
+  await at('#step-panel-8').waitFor();
+  await at('#step8-output-content').getByText(/不含勾画/).waitFor();
+  // Background/another tab enables annotations before user clicks render.
+  f.settings.enabled = true;
+  f.settings.decision = 'none';
+  f.settings.revision++;
+  await at('#step8-btn-render:enabled').click();
+  await at('#step8-render-feedback').getByText(/勾画状态已更新/).waitFor();
+  await at('#step8-output-content').getByText(/仅使用已确认的勾画/).waitFor();
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

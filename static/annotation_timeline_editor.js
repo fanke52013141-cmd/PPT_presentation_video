@@ -523,8 +523,8 @@ window.AnnotationTimeline = (() => {
     applyCanvasPan();
   }
 
-  // Move the existing inspector, rather than painting a duplicate. This keeps
-  // visual order, assistive-technology order, inputs and review state aligned.
+  // Move the existing review cards together, rather than painting duplicates.
+  // This keeps visual order, assistive-technology order, inputs and state aligned.
   function layoutAnnotationInspector() {
     const workbench = el('workspace-body');
     const inspector = el('inspector');
@@ -533,14 +533,19 @@ window.AnnotationTimeline = (() => {
     if (!workbench?.clientWidth || !inspector || !timeline || !rail) return;
     const narrow = workbench.getBoundingClientRect().width < 720;
     const parent = narrow ? timeline.parentElement : rail;
-    if (inspector.parentElement === parent) return;
-    const focus = inspector.contains(document.activeElement) ? document.activeElement : null;
-    const before = narrow ? timeline : rail.firstElementChild;
-    if (typeof parent.moveBefore === 'function') parent.moveBefore(inspector, before);
-    else {
-      parent.insertBefore(inspector, before);
-      focus?.focus({preventScroll:true});
+    const projectReview = el('project-review');
+    const anchor = narrow ? timeline : rail.querySelector('.annotation-reference-tools');
+    const nodes = [projectReview, inspector].filter(Boolean);
+    const ordered = nodes.every(node => node.parentElement === parent)
+      && (!projectReview || projectReview.nextElementSibling === inspector)
+      && (anchor ? inspector.nextElementSibling === anchor : true);
+    if (ordered) return;
+    const focus = nodes.some(node => node.contains(document.activeElement)) ? document.activeElement : null;
+    for (const node of nodes) {
+      if (typeof parent.moveBefore === 'function') parent.moveBefore(node, anchor);
+      else parent.insertBefore(node, anchor);
     }
+    if (focus && document.activeElement !== focus) focus.focus({preventScroll:true});
   }
 
   function validInterval(o) {
@@ -1047,7 +1052,8 @@ window.AnnotationTimeline = (() => {
     });
     for (const event of ['play','pause','seeked','ended','timeupdate']) listen(audio,event,updateClock);
     listen(el('range-new'),'click',preset);
-    listen(el('range-goto-narration'),'click',() => navigateToStepForReview(6));
+    listen(el('range-goto-narration'),'click',() => (typeof openWorkspaceRepair === 'function'
+      ? openWorkspaceRepair(6, window.getAnnotationHandoffTarget?.()) : navigateToStepForReview(6)));
     listen(el('range-play'),'click',() => {
       if (!allowed()) return;
       if (!audio.paused) {pause(); return;}
@@ -1138,7 +1144,7 @@ window.AnnotationTimeline = (() => {
   }
 
   return {render, range, rangeOf, problem, apply, dispose, canLeave, hasUnsaved, clearDraft, preset,
-    setCanvasPanning, revealCanvasItem, pause, seek, audition, nudge, currentTime: () => current() ? session.audio.currentTime : 0,
+    setCanvasPanning, revealCanvasItem, layoutInspector: layoutAnnotationInspector, pause, seek, audition, nudge, currentTime: () => current() ? session.audio.currentTime : 0,
     error: message => hint(message, true),
     remap: map => {
       if (!session) return;

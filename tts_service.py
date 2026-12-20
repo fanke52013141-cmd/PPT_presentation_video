@@ -532,6 +532,58 @@ def _minimax_poll_interval_seconds(
     return round(max(calculated, requested), 2)
 
 
+def _tts_governor_policy(
+    provider: str,
+    tts_endpoint: str,
+    governor: Any,
+) -> dict[str, Any]:
+    """Resolve global queue governance for every TTS provider (not just MiniMax).
+
+    - minimax: RPM token bucket + async reservation + global concurrency ceiling;
+    - comfyui_tts: strictly serial GPU queue (concurrency=1, unlimited RPM);
+    - volcengine_seed / volcengine_seed_audio: global concurrency=5, unlimited RPM;
+    - aliyun_cosyvoice / tencent_tts / other cloud: global concurrency=4, unlimited RPM.
+    """
+    normalized = str(provider or "").strip().lower()
+    if normalized == "minimax":
+        async_endpoint = is_minimax_async_endpoint(tts_endpoint)
+        if async_endpoint:
+            reserved_cost, poll_interval = governor.tts_async_reservation(
+                base_url=tts_endpoint,
+                expected_duration_sec=_EXPECTED_TTS_PAGE_DURATION_SEC,
+            )
+        else:
+            reserved_cost, poll_interval = generation_governor.TTS_SYNC_FIXED_COST, None
+        budget = governor.budget(generation_governor.RESOURCE_TTS, tts_endpoint)
+        return {
+            "governed": True,
+            "scope": tts_endpoint,
+            "reserved_cost": reserved_cost,
+            "poll_interval": poll_interval,
+            "max_concurrency": budget.max_concurrency,
+            "concurrency_override": None,
+            "rpm_override": None,
+            "minimax_async": async_endpoint,
+        }
+    scope = str(tts_endpoint or "").strip() or normalized or "tts"
+    if normalized == "comfyui_tts":
+        cap = 1
+    elif normalized in {"volcengine_seed", "volcengine_seed_audio"}:
+        cap = _MAX_SEED_AUDIO_SYNTHESIS_CONCURRENCY
+    else:
+        cap = 4
+    return {
+        "governed": True,
+        "scope": scope,
+        "reserved_cost": 1,
+        "poll_interval": None,
+        "max_concurrency": cap,
+        "concurrency_override": cap,
+        "rpm_override": 0,
+        "minimax_async": False,
+    }
+
+
 class _TtsLaunchThrottle:
     """Serialize cloud submission starts without reducing active job capacity."""
 
@@ -952,25 +1004,13 @@ def synthesize_tts_resumable(
             # 取决于端点：异步端点 = 上传 + 提交 + 取回 + 轮询（≥4 次），
             # 同步端点 = 1 次。旧实现按"1 页 = 1 请求"放行，等于超发约 4 倍。
             governor = generation_governor.get_generation_governor()
-            govern_tts = bool(governor.enabled and provider == "minimax")
-            minimax_async_endpoint = is_minimax_async_endpoint(tts_endpoint)
-            global_poll_interval: Optional[float] = None
-            if govern_tts and minimax_async_endpoint:
-                reserved_cost, global_poll_interval = governor.tts_async_reservation(
-                    base_url=tts_endpoint,
-                    expected_duration_sec=_EXPECTED_TTS_PAGE_DURATION_SEC,
-                )
-            elif govern_tts:
-                reserved_cost = generation_governor.TTS_SYNC_FIXED_COST
-            else:
-                reserved_cost = 1
+            policy = _tts_governor_policy(provider, tts_endpoint, governor)
+            govern_tts = bool(governor.enabled and policy["governed"])
+            minimax_async_endpoint = bool(policy["minimax_async"])
+            global_poll_interval: Optional[float] = policy["poll_interval"] if govern_tts else None
+            reserved_cost = int(policy["reserved_cost"]) if govern_tts else 1
             if govern_tts:
-                worker_count = min(
-                    worker_count,
-                    governor.budget(
-                        generation_governor.RESOURCE_TTS, tts_endpoint
-                    ).max_concurrency,
-                )
+                worker_count = min(worker_count, int(policy["max_concurrency"]))
             minimax_poll_interval_sec = (
                 _minimax_poll_interval_seconds(
                     worker_count,
@@ -1048,8 +1088,11 @@ def synthesize_tts_resumable(
                     (
                         lambda: governor.job(
                             generation_governor.RESOURCE_TTS,
-                            tts_endpoint,
+                            policy["scope"],
                             reserved_cost=reserved_cost,
+                            cancel_check=lambda: generation_control.stop_requested(project.id, "tts"),
+                            concurrency_override=policy["concurrency_override"],
+                            rpm_override=policy["rpm_override"],
                         )
                     )
                     if govern_tts
@@ -1063,7 +1106,7 @@ def synthesize_tts_resumable(
                         job["args"],
                         tts_env,
                         reservation=reservation,
-                        gateway_base_url=tts_endpoint,
+                        gateway_base_url=policy["scope"],
                     ),
                 )
 
@@ -1083,33 +1126,21 @@ def synthesize_tts_resumable(
                     slide_id = future_to_slide[future]
                     try:
                         job, tts_result = future.result()
-                    except generation_control.GenerationStopped:
+                    except (generation_control.GenerationStopped, generation_governor.GovernorCancelled):
                         continue
                     except concurrent.futures.CancelledError:
-                        # 排队超时后被取消的未启动任务：明确记录为"未开始"，
-                        # 不伪装成仍在执行，也不计入合成失败原因。
                         failed_slides.append({
                             "slide_id": slide_id,
                             "attempts": 0,
                             "returncode": None,
-                            "error": "TTS 网关额度紧张，该页未开始即被暂停（继续任务可补齐）",
+                            "error": "TTS 任务已取消（继续任务可补齐）",
                             "recoverable": True,
                         })
                         continue
                     except generation_governor.GovernorTimeout as exc:
-                        # 首个额度排队超时表明本批次继续新增工作只会继续占满额度：
-                        # 立即取消尚未启动的任务，已运行任务按现有有界超时自然结束。
-                        if not gateway_busy_stop:
-                            gateway_busy_stop = True
-                            cancelled_count = 0
-                            for pending_future in future_to_slide:
-                                if pending_future is not future and pending_future.cancel():
-                                    cancelled_count += 1
-                            logger.warning(
-                                "TTS gateway queue timeout at %s; cancelled %s not-yet-started pages",
-                                slide_id,
-                                cancelled_count,
-                            )
+                        # 单页排队超时不再连坐取消其余页面：多项目并发时后续页面
+                        # 可能很快拿到释放的槽位，继续按 FIFO 排队完成。
+                        logger.warning("TTS gateway queue timeout at %s: %s", slide_id, exc)
                         failed_slides.append({
                             "slide_id": slide_id,
                             "attempts": 0,

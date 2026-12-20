@@ -68,7 +68,8 @@ _RESOURCE_SPECS: dict[str, tuple[str, int, int, int, str, int, int, int]] = {
 }
 _ENABLED_KEY = "generation_governor_enabled"
 _MAX_WAIT_SEC_KEY = "generation_queue_max_wait_sec"
-_DEFAULT_MAX_WAIT_SEC = 600.0
+_DEFAULT_MAX_WAIT_SEC = 1800.0
+_MAX_WAIT_SEC_BOUNDS = (5, 7200)
 
 # AIMD：撞限流就减半，连续成功若干次后逐格回升。
 _RATE_LIMIT_RECOVERY_SUCCESSES = 20
@@ -103,6 +104,10 @@ class GovernorTimeout(RuntimeError):
     这是"上游忙"，不是永久失败：调用方应把它当作可重试状态，
     并在质量门里降级为暂停而不是整体失败。
     """
+
+
+class GovernorCancelled(RuntimeError):
+    """排队等待期间收到取消/暂停信号，已安全退队归还号牌。"""
 
 
 def gateway_scope(base_url: Any) -> str:
@@ -278,21 +283,44 @@ class GenerationGovernor:
         self.dependencies = dependencies or GovernorDependencies()
         self._states: dict[tuple[str, str], _KeyState] = {}
         self._guard = threading.Lock()
-        if enabled is None:
-            enabled = self.dependencies.bounded(_ENABLED_KEY, 1, 0, 1) == 1
-        self.enabled = bool(enabled)
-        if max_wait_sec is None:
-            max_wait_sec = float(
-                self.dependencies.bounded(
-                    _MAX_WAIT_SEC_KEY, int(_DEFAULT_MAX_WAIT_SEC), 5, 3600
-                )
+        self._explicit_enabled: Optional[bool] = None if enabled is None else bool(enabled)
+        self._explicit_max_wait_sec: Optional[float] = None if max_wait_sec is None else max(1.0, float(max_wait_sec))
+
+    @property
+    def enabled(self) -> bool:
+        if self._explicit_enabled is not None:
+            return self._explicit_enabled
+        return self.dependencies.bounded(_ENABLED_KEY, 1, 0, 1) == 1
+
+    @enabled.setter
+    def enabled(self, value: bool) -> None:
+        self._explicit_enabled = bool(value)
+
+    @property
+    def max_wait_sec(self) -> float:
+        if self._explicit_max_wait_sec is not None:
+            return self._explicit_max_wait_sec
+        return float(
+            self.dependencies.bounded(
+                _MAX_WAIT_SEC_KEY, int(_DEFAULT_MAX_WAIT_SEC), *_MAX_WAIT_SEC_BOUNDS
             )
-        self.max_wait_sec = max(1.0, float(max_wait_sec))
+        )
+
+    @max_wait_sec.setter
+    def max_wait_sec(self, value: float) -> None:
+        self._explicit_max_wait_sec = max(1.0, float(value))
 
     # ------------------------------------------------------------------
     # 预算解析
     # ------------------------------------------------------------------
-    def budget(self, resource: str, base_url: Any = "") -> ResourceBudget:
+    def budget(
+        self,
+        resource: str,
+        base_url: Any = "",
+        *,
+        concurrency_override: Optional[int] = None,
+        rpm_override: Optional[int] = None,
+    ) -> ResourceBudget:
         spec = _RESOURCE_SPECS.get(str(resource))
         if spec is None:
             raise KeyError(f"未知的资源种类: {resource!r}")
@@ -301,22 +329,41 @@ class GenerationGovernor:
             concurrency_key, concurrency_default, concurrency_min, concurrency_max,
         ) = spec
         scope = gateway_scope(base_url)
-        concurrency = self.dependencies.bounded(
-            concurrency_key, concurrency_default, concurrency_min, concurrency_max,
+        concurrency = (
+            max(concurrency_min, min(concurrency_max, int(concurrency_override)))
+            if concurrency_override is not None
+            else self.dependencies.bounded(
+                concurrency_key, concurrency_default, concurrency_min, concurrency_max,
+            )
         )
         if resource == RESOURCE_IMAGE and is_capped_image_relay(base_url):
             concurrency = min(concurrency, MINIMAL_IMAGE_RELAY_CONCURRENCY)
+        rpm = (
+            max(0, min(rpm_max, int(rpm_override)))
+            if rpm_override is not None
+            else self.dependencies.bounded(rpm_key, rpm_default, rpm_min, rpm_max)
+        )
         return ResourceBudget(
             key=(str(resource), scope),
-            requests_per_minute=self.dependencies.bounded(
-                rpm_key, rpm_default, rpm_min, rpm_max
-            ),
+            requests_per_minute=rpm,
             max_concurrency=concurrency,
             max_wait_sec=self.max_wait_sec,
         )
 
-    def _state(self, resource: str, base_url: Any) -> _KeyState:
-        resolved = self.budget(resource, base_url)
+    def _state(
+        self,
+        resource: str,
+        base_url: Any,
+        *,
+        concurrency_override: Optional[int] = None,
+        rpm_override: Optional[int] = None,
+    ) -> _KeyState:
+        resolved = self.budget(
+            resource,
+            base_url,
+            concurrency_override=concurrency_override,
+            rpm_override=rpm_override,
+        )
         with self._guard:
             state = self._states.get(resolved.key)
             if state is None:
@@ -341,6 +388,10 @@ class GenerationGovernor:
         cost: int,
         want_slot: bool,
         timeout_sec: Optional[float],
+        cancel_check: Optional[Callable[[], bool]] = None,
+        on_wait: Optional[Callable[[int, float], None]] = None,
+        concurrency_override: Optional[int] = None,
+        rpm_override: Optional[int] = None,
     ) -> None:
         if not self.enabled:
             return
@@ -348,18 +399,26 @@ class GenerationGovernor:
         limit_sec = state.budget.max_wait_sec if timeout_sec is None else float(timeout_sec)
         deadline = time.monotonic() + max(0.01, limit_sec)
         started_at = time.monotonic()
+        last_wait_report = started_at
         ticket = -1
         with state.condition:
             ticket = state.take_ticket()
         try:
             with state.condition:
                 while True:
+                    if cancel_check is not None and cancel_check():
+                        raise GovernorCancelled("已按请求取消排队等待")
                     now = time.monotonic()
                     # Only the queue head probes configuration during a
                     # quiet period. New callers also push changes via _state.
                     if state.at_head(ticket) and now - state.budget_checked_at >= 1.0:
                         resource, scope = state.budget.key
-                        latest = self.budget(resource, "" if scope == "default" else scope)
+                        latest = self.budget(
+                            resource,
+                            "" if scope == "default" else scope,
+                            concurrency_override=concurrency_override,
+                            rpm_override=rpm_override,
+                        )
                         if latest != state.budget:
                             state.apply_budget(latest)
                             state.condition.notify_all()
@@ -388,9 +447,19 @@ class GenerationGovernor:
                         state.passed += 1
                         state.waited_sec_total += now - started_at
                         return
+                    if on_wait is not None and now - last_wait_report >= 2.0:
+                        last_wait_report = now
+                        try:
+                            pos = state.tickets.index(ticket)
+                        except ValueError:
+                            pos = 0
+                        try:
+                            on_wait(pos, now - started_at)
+                        except Exception:
+                            pass
                     if not tokens_ok and state.refill_rate > 0:
                         need = (required - state.tokens) / state.refill_rate
-                        wait_sec = min(remaining, 1.0, max(0.01, need))
+                        wait_sec = min(remaining, 0.25 if cancel_check is not None else 1.0, max(0.01, need))
                     else:
                         # 只在等并发许可/FIFO 号牌：靠 notify_all 唤醒，
                         # 但仍保留一个有界超时，避免极端情况下永久挂起。
@@ -416,13 +485,31 @@ class GenerationGovernor:
         *,
         cost: int = 1,
         timeout_sec: Optional[float] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+        on_wait: Optional[Callable[[int, float], None]] = None,
+        concurrency_override: Optional[int] = None,
+        rpm_override: Optional[int] = None,
     ) -> Iterator[None]:
         """短时一次性 HTTP 调用：按真实请求数扣令牌，调用结束归还并发许可。"""
         if not self.enabled:
             yield
             return
-        state = self._state(resource, base_url)
-        self._acquire(state, cost=cost, want_slot=True, timeout_sec=timeout_sec)
+        state = self._state(
+            resource,
+            base_url,
+            concurrency_override=concurrency_override,
+            rpm_override=rpm_override,
+        )
+        self._acquire(
+            state,
+            cost=cost,
+            want_slot=True,
+            timeout_sec=timeout_sec,
+            cancel_check=cancel_check,
+            on_wait=on_wait,
+            concurrency_override=concurrency_override,
+            rpm_override=rpm_override,
+        )
         try:
             yield
         finally:
@@ -436,6 +523,10 @@ class GenerationGovernor:
         *,
         reserved_cost: int = 1,
         timeout_sec: Optional[float] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+        on_wait: Optional[Callable[[int, float], None]] = None,
+        concurrency_override: Optional[int] = None,
+        rpm_override: Optional[int] = None,
     ) -> Iterator[None]:
         """长时任务：一次性预留全部预估请求数，并持有并发许可到任务结束。
 
@@ -446,8 +537,22 @@ class GenerationGovernor:
         if not self.enabled:
             yield
             return
-        state = self._state(resource, base_url)
-        self._acquire(state, cost=reserved_cost, want_slot=True, timeout_sec=timeout_sec)
+        state = self._state(
+            resource,
+            base_url,
+            concurrency_override=concurrency_override,
+            rpm_override=rpm_override,
+        )
+        self._acquire(
+            state,
+            cost=reserved_cost,
+            want_slot=True,
+            timeout_sec=timeout_sec,
+            cancel_check=cancel_check,
+            on_wait=on_wait,
+            concurrency_override=concurrency_override,
+            rpm_override=rpm_override,
+        )
         try:
             yield
         finally:

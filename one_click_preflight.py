@@ -153,17 +153,37 @@ def _requires_remotion(project: Any, planned: set[str], required: set[str]) -> b
 
 def project_render_errors(project: Any, repo_root: Path, *, planned: set[str], required: set[str]) -> list[str]:
     """Check prerequisites the pipeline cannot supply itself, never generate presenter assets."""
+    from digital_human_contracts import load_config
     from digital_human_source_service import presenter_blocking_message, presenter_readiness
+    from one_click_digital_human_stage import digital_human_stage_enabled
 
     errors = []
     readiness = presenter_readiness(project.run_dir)
+    dh_planned = "digital_human" in planned
     if readiness["enabled"] and not readiness["ready"]:
         # Do not reject a newly shortened narration using yesterday's timeline.
         # Step 8 checks the final timing and audio fingerprint again.
         deferred = {"upload_video_too_short", "presenter_audio_stale"} if "tts" in planned else set()
+        try:
+            dh_mode = str(load_config(project.run_dir).get("mode") or "latentsync")
+        except Exception:
+            dh_mode = ""
+        if dh_planned and dh_mode == "latentsync":
+            # The optional digital_human stage will export full audio and run
+            # LatentSync before render; only missing footage / invalid config blocks upfront.
+            deferred.update({"presenter_video_missing", "presenter_audio_stale", "presenter_source_stale"})
         issues = [issue for issue in readiness["issues"] if issue not in deferred]
         if issues:
             errors.append(presenter_blocking_message({"issues": issues}) + "也可关闭数字人，或设置在第 7 步前暂停。")
+    elif dh_planned and not readiness["enabled"] and digital_human_stage_enabled(project):
+        # Package opted into digital_human_generation, but project has no digital_human.json yet.
+        pkg_dh = get_config_value(project, "digital_human", None)
+        avatar_id = str((pkg_dh or {}).get("avatar_id") or "").strip() if isinstance(pkg_dh, dict) else ""
+        if not avatar_id:
+            errors.append(
+                "已启用数字人自动生成，但创作包和项目均未指定真人实拍底片；"
+                "请返回第 7 步上传并选择实拍底片，或在创作包中关闭数字人自动生成。"
+            )
     if _requires_remotion(project, planned, required):
         errors.extend(remotion_runtime_errors(repo_root / "scripts/remotion"))
     return errors

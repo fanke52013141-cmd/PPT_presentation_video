@@ -101,10 +101,12 @@ def governed_llm_request(base_url: Any = "") -> Iterator[None]:
     - 排队等待受治理器全局 ``max_wait`` 约束，超时抛
       :class:`generation_governor.GovernorTimeout`（上游忙，可恢复）。
     """
-    with llm_request_slot(), generation_governor.get_generation_governor().request(
+    governor = generation_governor.get_generation_governor()
+    with llm_request_slot(), governor.request(
         generation_governor.RESOURCE_LLM, base_url
     ):
         yield
+        governor.note_success(generation_governor.RESOURCE_LLM, base_url)
 
 
 # 会触发"去掉 response_format 再试一次"回退的异常，必须先排除这些

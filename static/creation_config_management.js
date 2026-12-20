@@ -406,6 +406,15 @@
     return document.querySelector('input[name="creation-config-annotation-annotation"]:checked')?.value === 'true';
   }
 
+  function annotationReviewPolicyFromForm() {
+    const val = element('creation-config-annotation-review-policy')?.value;
+    return val === 'confirm_clean_skip_review' ? 'confirm_clean_skip_review' : 'pause_on_review';
+  }
+
+  function digitalHumanGenerationFromForm() {
+    return document.querySelector('input[name="creation-config-digital-human-generation"]:checked')?.value === 'true';
+  }
+
   function updateAutomationControls() {
     const automatic = automationModeFromForm() === 'auto';
     const section = document.querySelector('.creation-config-auto-options');
@@ -842,6 +851,8 @@
     // 勾画标注默认不需要（creation_config_defaults.py 同名字段）；配置包只记录
     // 包级意向，实际是否使用仍由项目内勾画标注步骤的开关决策决定。
     automation.annotation_annotation = automation.mode === 'auto' && annotationAnnotationFromForm();
+    automation.annotation_review_policy = annotationReviewPolicyFromForm();
+    automation.digital_human_generation = automation.mode === 'auto' && digitalHumanGenerationFromForm();
     if (automation.mode === 'auto' && pauseStep) automation.manual_pause_steps = [pauseStep];
     else delete automation.manual_pause_steps;
     if (Object.keys(automation).length) payload.automation = automation;
@@ -937,6 +948,14 @@
       `input[name="creation-config-annotation-annotation"][value="${automation.annotation_annotation === true ? 'true' : 'false'}"]`,
     );
     if (annotationAnnotationControl) annotationAnnotationControl.checked = true;
+    const reviewPolicy = automation.annotation_review_policy === 'confirm_clean_skip_review'
+      ? 'confirm_clean_skip_review'
+      : 'pause_on_review';
+    setStringField('creation-config-annotation-review-policy', reviewPolicy);
+    const digitalHumanControl = document.querySelector(
+      `input[name="creation-config-digital-human-generation"][value="${automation.digital_human_generation === true ? 'true' : 'false'}"]`,
+    );
+    if (digitalHumanControl) digitalHumanControl.checked = true;
     window.refreshPptSelectMenus?.();
   }
 

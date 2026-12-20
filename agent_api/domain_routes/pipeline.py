@@ -139,6 +139,7 @@ def agent_pipeline_status(
         review_revision=status_dict.get("review_revision"),
         review_decision=str(status_dict.get("review_decision") or ""),
         candidate_video=status_dict.get("pending_video") if status_dict.get("status") == "waiting_for_review" else None,
+        queue_position=status_dict.get("queue_position"),
     ).model_dump()
 
 

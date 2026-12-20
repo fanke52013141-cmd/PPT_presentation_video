@@ -387,9 +387,8 @@ def run_tts_command_with_retries(
                     "stderr": result.stderr.strip(),
                 }
             )
-        except generation_governor.GovernorTimeout:
-            # 额度排队超时是"上游忙"，不是本页合成失败：直接上抛，让质量门
-            # 降级为暂停。若被下面的兜底分支吞掉，会退化成"连着超时 3 次"。
+        except (generation_governor.GovernorTimeout, generation_governor.GovernorCancelled):
+            # 额度排队超时或用户取消直接上抛，不退化成重复重试。
             raise
         except Exception as exc:
             # run_subprocess_killable 内部已处理超时（returncode=124）并真正
@@ -406,6 +405,10 @@ def run_tts_command_with_retries(
             )
 
         if last_result["returncode"] == 0:
+            generation_governor.get_generation_governor().note_success(
+                RESOURCE_TTS,
+                gateway_base_url,
+            )
             last_result["ok"] = True
             return last_result
 
@@ -421,7 +424,8 @@ def run_tts_command_with_retries(
         combined_output = f"{last_result['stderr']}\n{last_result['stdout']}"
         max_attempts = (
             STEP7_TTS_SERVER_ERROR_ATTEMPTS
-            if _is_server_error(combined_output) else STEP7_TTS_RETRY_ATTEMPTS
+            if (_is_server_error(combined_output) or _is_rate_limited(combined_output))
+            else STEP7_TTS_RETRY_ATTEMPTS
         )
         _deps().write_project_log(
             project,

@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 5.6.0
-- **Contract Hash**: `0ad619ec06467439`
+- **Agent API Version**: 5.7.0
+- **Contract Hash**: `fbb116afd609255b`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -315,9 +315,9 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_project_get` — Get project details including article/contract status, slide IDs, and mask mode.
 - `ppt_project_update` — Update project metadata/modes, or separately bind a saved account package using config_package_id, expected_config_hash and expected_revision. Preserves overrides and existing work, rejects active jobs and never starts generation.
 - `ppt_source_set` — Set project source content — either direct article text or a topic for AI generation.
-- `ppt_pipeline_run` — Start or resume the automated pipeline using one validated plan. Review gates are policy-ordered; changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout. The image and AI Mask candidate-matching stages honor the effective project prompts.
-- `ppt_pipeline_status` — Get progress, blocking errors, and the exact pending review revision, checkpoint and candidate video. Run artifacts belong to the specific render task. run_status reports the original run state before current artifact validation; delivery_state and current_video report present deliverability without substituting another render into task history. A render that outlives the one-click polling window is reconciled against the original render task before returning its latest state.
-- `ppt_pipeline_resume` — Resume from the first invalid required stage with per-slide provenance validation. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render. New image work and AI Mask candidate matching honor the effective project prompts.
+- `ppt_pipeline_run` — Start or resume the automated pipeline using one validated plan. Multi-project runs share a FIFO execution gate (entering status='queued' with queue_position when slots are full). Review gates are policy-ordered; optional stages include ai_mask, annotation (batch align + configurable annotation_review_policy), and digital_human before render. Changed articles rebuild generated scripts but pause for manual or unproven script origin, and image reuse verifies per-slide inputs. Render readiness is checked before downstream generation; an original render still in progress is tracked rather than resubmitted on timeout.
+- `ppt_pipeline_status` — Get progress, queue_position (when queued), blocking errors, and the exact pending review revision, checkpoint and candidate video. Run artifacts belong to the specific render task. run_status reports the original run state before current artifact validation; delivery_state and current_video report present deliverability without substituting another render into task history. A render that outlives the one-click polling window is reconciled against the original render task before returning its latest state.
+- `ppt_pipeline_resume` — Resume from the first invalid required stage with per-slide provenance validation, including optional ai_mask, annotation, and digital_human stages and FIFO project queueing. Unverified manually authored or legacy scripts need user review, and checkpoints cannot be bypassed by a generic resume. Resume reattaches to a still-active render when the existing run can be reconciled, rather than submitting another render.
 - `ppt_checkpoint_approve` — Approve or reject the current checkpoint using its exact operation_id and review_revision from pipeline.status. Stale requests are rejected. If the reviewed inputs change before the worker starts the next stage, the same run returns to review without running that stage. Final video approval publishes only the reviewed result.
 - `ppt_stage_get` — Get detailed data for a specific pipeline stage (storyboard, narration, etc.).
 - `ppt_image_regenerate` — Regenerate a single slide image with optional modification instruction.

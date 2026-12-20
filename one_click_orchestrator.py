@@ -49,6 +49,10 @@ from one_click_run_store import run_path as _run_status_path, read_run as _read_
 from tts_provider_service import normalize_tts_provider
 from video_render_service import RENDER_STAGE_PROGRESS
 from one_click_annotation_stage import _run_auto_annotation_stage
+from one_click_digital_human_stage import (
+    _run_digital_human_stage,
+    digital_human_stage_enabled as _digital_human_stage_enabled,
+)
 from project_config_runtime import get_config_value
 from project_execution_guard import project_execution_guard
 from project_storage import safe_child, safe_identifier
@@ -126,6 +130,7 @@ STAGES = [
     ("narration", "生成演讲稿"),
     ("tts", "合成并确认音频"),
     ("annotation", "勾画标注"),
+    ("digital_human", "生成数字人讲解"),
     ("render", "渲染视频"),
 ]
 
@@ -133,6 +138,133 @@ _RUNNING_LOCK = threading.RLock()
 _STATUS_IO_LOCK = threading.RLock()
 _RUNNING: dict[str, threading.Thread] = {}
 _PAUSE_REQUESTS: set[str] = set()
+
+DEFAULT_ONE_CLICK_MAX_CONCURRENT_PROJECTS = 2
+_MIN_ONE_CLICK_MAX_CONCURRENT_PROJECTS = 1
+_MAX_ONE_CLICK_MAX_CONCURRENT_PROJECTS = 8
+
+
+def one_click_max_concurrent_projects() -> int:
+    """Return max concurrent one-click projects (default 2, bounded 1..8)."""
+    raw: Any = None
+    if _DEPENDENCIES is not None:
+        try:
+            raw = _DEPENDENCIES.get_setting("one_click_max_concurrent_projects", None)
+        except Exception:
+            raw = None
+    if raw is None or str(raw).strip() == "":
+        raw = os.environ.get("PPT_STUDIO_ONE_CLICK_MAX_CONCURRENT_PROJECTS")
+    if raw is None or str(raw).strip() == "":
+        return DEFAULT_ONE_CLICK_MAX_CONCURRENT_PROJECTS
+    try:
+        value = int(float(str(raw).strip()))
+    except (TypeError, ValueError):
+        return DEFAULT_ONE_CLICK_MAX_CONCURRENT_PROJECTS
+    return max(
+        _MIN_ONE_CLICK_MAX_CONCURRENT_PROJECTS,
+        min(_MAX_ONE_CLICK_MAX_CONCURRENT_PROJECTS, value),
+    )
+
+
+class _OneClickProjectGate:
+    """FIFO multi-project execution gate so parallel one-click runs queue and wait."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition(threading.RLock())
+        self._active: list[str] = []
+        self._waiters: list[str] = []
+
+    def max_concurrent(self) -> int:
+        return one_click_max_concurrent_projects()
+
+    def acquire(
+        self,
+        project_id: str,
+        *,
+        on_queued: Callable[[int, int], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> bool:
+        last_reported: tuple[int, int] | None = None
+        with self._cond:
+            if project_id in self._active:
+                return True
+            if project_id not in self._waiters:
+                self._waiters.append(project_id)
+        while True:
+            notify_payload: tuple[int, int] | None = None
+            with self._cond:
+                if is_cancelled is not None and is_cancelled():
+                    if project_id in self._waiters:
+                        self._waiters.remove(project_id)
+                    self._cond.notify_all()
+                    return False
+                limit = self.max_concurrent()
+                if (
+                    len(self._active) < limit
+                    and self._waiters
+                    and self._waiters[0] == project_id
+                ):
+                    self._waiters.pop(0)
+                    self._active.append(project_id)
+                    self._cond.notify_all()
+                    return True
+                if project_id not in self._waiters:
+                    self._waiters.append(project_id)
+                pos = self._waiters.index(project_id) + 1
+                if (pos, limit) != last_reported:
+                    last_reported = (pos, limit)
+                    notify_payload = (pos, limit)
+            if notify_payload is not None and on_queued is not None:
+                try:
+                    on_queued(notify_payload[0], notify_payload[1])
+                except Exception:
+                    logger.debug("on_queued callback failed for %s", project_id, exc_info=True)
+            with self._cond:
+                if is_cancelled is not None and is_cancelled():
+                    continue
+                limit = self.max_concurrent()
+                if (
+                    len(self._active) < limit
+                    and self._waiters
+                    and self._waiters[0] == project_id
+                ):
+                    continue
+                self._cond.wait(timeout=0.5)
+
+    def release(self, project_id: str) -> None:
+        with self._cond:
+            if project_id in self._active:
+                self._active.remove(project_id)
+            if project_id in self._waiters:
+                self._waiters.remove(project_id)
+            self._cond.notify_all()
+
+    def wake(self) -> None:
+        with self._cond:
+            self._cond.notify_all()
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._cond:
+            return {
+                "active": list(self._active),
+                "queued": list(self._waiters),
+                "max_concurrent": self.max_concurrent(),
+            }
+
+    def position(self, project_id: str) -> int | None:
+        with self._cond:
+            if project_id in self._waiters:
+                return self._waiters.index(project_id) + 1
+            return None
+
+    def reset(self) -> None:
+        with self._cond:
+            self._active.clear()
+            self._waiters.clear()
+            self._cond.notify_all()
+
+
+_ONE_CLICK_RUN_GATE = _OneClickProjectGate()
 
 
 @dataclass(frozen=True)
@@ -274,7 +406,17 @@ def _write_json(path: Path, value: Any) -> None:
     temp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         temp_path.write_text(payload, encoding="utf-8")
-        os.replace(temp_path, path)
+        last_exc: OSError | None = None
+        for attempt in range(6):
+            try:
+                os.replace(temp_path, path)
+                last_exc = None
+                break
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.005 * (attempt + 1))
+        if last_exc is not None:
+            raise last_exc
     except OSError as exc:
         raise RuntimeError(f"写入一键状态文件失败（已保留旧状态）：{path.name}: {exc}") from exc
     finally:
@@ -555,7 +697,7 @@ _MANUAL_PAUSE_BEFORE_STAGE: dict[str, str] = {
     "narration": "narration",
     "tts": "tts",
     "annotation": "annotation",
-    "digital_human": "render",
+    "digital_human": "digital_human",
     "render": "render",
 }
 
@@ -1500,6 +1642,41 @@ def _run_pipeline(
         if _pause_at_stage_boundary(project, status, project_id):
             return
 
+        def _on_project_queued(pos: int, limit: int) -> None:
+            with _STATUS_IO_LOCK:
+                status["status"] = "queued"
+                status["queue_position"] = pos
+                status["message"] = (
+                    f"排队等待中（第 {pos} 位，当前最多同时执行 {limit} 个一键生成任务）"
+                )
+                _save_status(project, status)
+
+        acquired_gate = _ONE_CLICK_RUN_GATE.acquire(
+            project_id,
+            on_queued=_on_project_queued,
+            is_cancelled=lambda: project_id in _PAUSE_REQUESTS,
+        )
+        if not acquired_gate:
+            with _STATUS_IO_LOCK:
+                status.pop("queue_position", None)
+                status.update(
+                    {
+                        "status": "paused",
+                        "completed_at": _now(),
+                        "message": "已在排队阶段暂停，可随时智能继续",
+                    }
+                )
+                _save_status(project, status)
+            return
+        if status.get("status") == "queued" or "queue_position" in status:
+            with _STATUS_IO_LOCK:
+                status["status"] = "running"
+                status.pop("queue_position", None)
+                status["message"] = "已获得执行槽位，开始执行一键生成"
+                _save_status(project, status)
+        if _pause_at_stage_boundary(project, status, project_id):
+            return
+
         if _run_preflight_stage(dependencies, project, project_id, status, start_index, restart=mode == "restart"):
             return
 
@@ -2139,6 +2316,37 @@ def _run_pipeline(
             if _pause_at_stage_boundary(project, status, project_id):
                 return
 
+        if _pause_for_manual_step(project, status, "digital_human", should_run):
+            return
+        if should_run("digital_human"):
+            dh_enabled = _digital_human_stage_enabled(project)
+            _start_stage(
+                project,
+                status,
+                "digital_human",
+                "生成数字人讲解视频（拼接整课音频 → 口型同步）"
+                if dh_enabled
+                else "检查数字人开关（未启用，直接跳过）",
+            )
+
+            def _on_dh_progress(progress: float, message: str) -> None:
+                with _STATUS_IO_LOCK:
+                    item = _stage(status, "digital_human")
+                    item["progress"] = max(0.0, min(1.0, float(progress)))
+                    item["message"] = message
+                    _save_status(project, status)
+
+            dh_msg = _run_digital_human_stage(
+                project,
+                db,
+                project_id,
+                pause_requested=lambda: project_id in _PAUSE_REQUESTS,
+                on_progress=_on_dh_progress,
+            )
+            _finish_stage(project, status, "digital_human", dh_msg)
+            if _pause_at_stage_boundary(project, status, project_id):
+                return
+
         video = None
         if _pause_for_manual_step(project, status, "render", should_run):
             return
@@ -2217,6 +2425,7 @@ def _run_pipeline(
         except Exception:
             pass
     finally:
+        _ONE_CLICK_RUN_GATE.release(project_id)
         if audio_operation_id is not None:
             generation_control.finish(project_id, "tts", audio_operation_id)
         try:
@@ -2618,7 +2827,8 @@ def get_one_click_status(project: Any) -> dict[str, Any]:
             if _needs_render_tracking(status):
                 reconciled = True
                 status = _reconcile_render_status(project, project_id, status)
-            elif status.get("status") == "running":
+            elif status.get("status") in {"running", "queued"}:
+                status.pop("queue_position", None)
                 status = _mark_recovery_paused(project, status, "本次后台任务已中断，可以智能继续", interrupted=True)
             elif status.get("status") == "completed":
                 video = status.get("video")
@@ -2683,10 +2893,11 @@ def pause_one_click(project: Any) -> dict[str, Any]:
     with project_execution_guard(project_id), _RUNNING_LOCK, _STATUS_IO_LOCK:
         thread = _registered_worker(project_id)
         status = _status_for_project(project, project_id)
-        if status.get("status") != "running":
+        if status.get("status") not in {"running", "queued"}:
             return {"success": True, "status": status}
         if thread is not None:
             _PAUSE_REQUESTS.add(project_id)
+            _ONE_CLICK_RUN_GATE.wake()
         elif _needs_render_tracking(status):
             status["pause_after_render_task_id"] = status["render_task_id"]
             _save_status(project, status)
@@ -2720,6 +2931,7 @@ def batch_one_click_status(
                 "project_id": project_id,
                 "project_name": getattr(project, "name", ""),
                 "status": status.get("status", ""),
+                "queue_position": status.get("queue_position"),
                 "current_stage": status.get("current_stage", ""),
                 "manual_pause_module": status.get("manual_pause_module", ""),
                 "run_status": status["run_status"],

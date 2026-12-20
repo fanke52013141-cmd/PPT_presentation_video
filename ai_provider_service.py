@@ -103,7 +103,7 @@ TOAPIS_POLL_INITIAL_SEC = 5.0
 TOAPIS_POLL_BACKOFF_FACTOR = 1.6
 TOAPIS_POLL_MAX_SEC = 30.0
 # 撞上游限流时的有界重试次数：超过后抛给上层质量门（降级为暂停而不是硬失败）。
-IMAGE_RATE_LIMIT_MAX_ATTEMPTS = 3
+IMAGE_RATE_LIMIT_MAX_ATTEMPTS = 5
 # httpx 不会因 4xx/5xx 抛异常，ToAPIs 的限流是以状态码返回的。
 # 503 一并视为"上游过载、可退避重试"。
 IMAGE_RATE_LIMIT_STATUS_CODES = frozenset({429, 503})
@@ -656,7 +656,13 @@ def generate_toapis_image_response(
             except ImageGenerationError:
                 raise
             except generation_governor.GovernorTimeout:
-                raise
+                # 已付费提交的异步任务轮询时偶遇网关排队超时：不丢弃原任务，
+                # 退避后在任务 deadline 内继续查同一 task_id。
+                transient_poll_failures += 1
+                if transient_poll_failures > TOAPIS_POLL_TRANSIENT_MAX_ATTEMPTS:
+                    raise
+                time.sleep(min(poll_interval, 5.0))
+                continue
             except (httpx.HTTPError, ConnectionError, OSError) as poll_transport_error:
                 status_http_error = poll_transport_error
             if status_response is None:

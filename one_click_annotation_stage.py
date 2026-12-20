@@ -39,8 +39,18 @@ def _run_auto_annotation_stage(
     slide_ids: list[str],
     *,
     enabled: bool,
+    review_policy: str | None = None,
 ) -> str:
     """Execute or record skip decision for visible Step 6 (internal Step 10)."""
+    from project_config_runtime import get_config_value
+
+    policy = str(
+        review_policy
+        if review_policy is not None
+        else get_config_value(project, "automation.annotation_review_policy", "pause_on_review")
+    ).strip().lower()
+    if policy not in {"pause_on_review", "confirm_clean_skip_review"}:
+        policy = "pause_on_review"
     try:
         from annotation_service import get_annotation_service
 
@@ -165,6 +175,7 @@ def _run_auto_annotation_stage(
                 else:
                     problem(sid, "stale_input", "批注在规划完成后发生变化")
 
+    need_align: list[tuple[str, dict[str, Any]]] = []
     for sid, page in pages.items():
         if sid in rows:
             continue
@@ -177,24 +188,45 @@ def _run_auto_annotation_stage(
             continue
         payload = {"expected_revision": int(page.get("revision", 0) or 0)}
         try:
-            try:
-                result = ann_service.confirm_slide(db, project_id, sid, payload, **internal)
-            except HTTPException as exc:
-                detail = exc.detail if isinstance(exc.detail, dict) else {}
-                issues = detail.get("items", [])
-                if (detail.get("code") != "annotation_prepare_failed" or not issues
-                        or any(issue.get("reason") != "anchor_unresolved" for issue in issues)):
-                    raise
-                aligned = run_job("align", [sid])
-                if aligned.get(sid, {}).get("status") != "aligned":
-                    raise RuntimeError("音频文字定位未完成")
-                result = ann_service.confirm_slide(db, project_id, sid, payload, **internal)
+            result = ann_service.confirm_slide(db, project_id, sid, payload, **internal)
             if guard:
                 guard["revisions"][sid] = result["revision"]
             confirmed.add(sid)
             rows[sid] = {"state": "confirmed"}
-        except (HTTPException, RuntimeError) as exc:
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, dict) else {}
+            issues = detail.get("items", [])
+            if (detail.get("code") == "annotation_prepare_failed" and issues
+                    and all(issue.get("reason") == "anchor_unresolved" for issue in issues)):
+                need_align.append((sid, payload))
+            else:
+                problem(sid, "review_required", _failure_message(exc))
+        except RuntimeError as exc:
             problem(sid, "review_required", _failure_message(exc))
+
+    # Batch-align all slides with unresolved audio anchors in one job per chunk
+    # so WhisperX / ASR loads once instead of once per slide.
+    for index in range(0, len(need_align), 40):
+        chunk = need_align[index:index + 40]
+        chunk_ids = [sid for sid, _ in chunk]
+        try:
+            aligned = run_job("align", chunk_ids)
+        except (RuntimeError, HTTPException) as exc:
+            for sid, _ in chunk:
+                problem(sid, "review_required", _failure_message(exc))
+            continue
+        for sid, payload in chunk:
+            if aligned.get(sid, {}).get("status") != "aligned":
+                problem(sid, "review_required", "音频文字定位未完成")
+                continue
+            try:
+                result = ann_service.confirm_slide(db, project_id, sid, payload, **internal)
+                if guard:
+                    guard["revisions"][sid] = result["revision"]
+                confirmed.add(sid)
+                rows[sid] = {"state": "confirmed"}
+            except (HTTPException, RuntimeError) as exc:
+                problem(sid, "review_required", _failure_message(exc))
 
     empty = sum(row["state"] in {"empty", "manual_skip"} for row in rows.values())
 
@@ -204,11 +236,22 @@ def _run_auto_annotation_stage(
                 "expected_revision": current_rev, "enabled": True, "decision": "none",
             })
 
+    skip_review_errors = policy == "confirm_clean_skip_review" and bool(errors)
+    should_apply = (not errors) or (skip_review_errors and bool(confirmed))
     if guard:
-        finish_attempt(run_dir, guard, rows, None if errors else apply)
-    elif not errors:
+        finish_attempt(run_dir, guard, rows, apply if should_apply else None)
+    elif should_apply:
         apply()
     if errors:
+        if skip_review_errors:
+            logger.warning(
+                "One-click annotation confirm_clean_skip_review skipped %d slide(s) for project %s: %s",
+                len(errors), project_id, "；".join(errors),
+            )
+            return (
+                f"AI 勾画标注已确认 {len(confirmed)}/{len(slide_ids)} 页，"
+                f"跳过需核对 {len(errors)} 页，无勾画 {empty} 页"
+            )
         raise RuntimeError(f"已确认 {len(confirmed)} 页，无勾画 {empty} 页。{'；'.join(errors)}")
     return f"AI 勾画标注已确认 {len(confirmed)}/{len(slide_ids)} 页，无勾画 {empty} 页"
 

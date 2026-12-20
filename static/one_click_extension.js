@@ -36,6 +36,7 @@
   };
   const STATUS_LABELS = {
     idle: '未开始',
+    queued: '排队中',
     running: '进行中',
     completed: '已完成',
     done: '已完成',
@@ -384,7 +385,7 @@
     const start = document.getElementById('btn-one-click-start');
     const restart = document.getElementById('btn-one-click-restart');
     const refresh = document.getElementById('btn-one-click-refresh');
-    const blocked = !isAutomatic() || state === 'running';
+    const blocked = !isAutomatic() || state === 'running' || state === 'queued';
     if (start) {
       start.textContent = STATE.scope?.starting ? '启动中…' : launchLabel(status);
       start.disabled = blocked || busy || state === 'waiting_for_review';
@@ -398,8 +399,8 @@
     const generate = document.getElementById('step1-btn-generate-video');
     if (generate) {
       generate.dataset.busy = String(busy);
-      generate.dataset.blocked = String(state === 'running' || state === 'waiting_for_review');
-      generate.textContent = busy ? '准备中…' : state === 'running' ? '生成中…'
+      generate.dataset.blocked = String(state === 'running' || state === 'queued' || state === 'waiting_for_review');
+      generate.textContent = busy ? '准备中…' : state === 'queued' ? '排队中…' : state === 'running' ? '生成中…'
         : state === 'waiting_for_review' ? '等待审批' : launchLabel(status);
       window.updateStep1TopicArticleMeta?.();
     }
@@ -412,15 +413,16 @@
     const state = status?.status || 'idle';
     const current = status?.current_stage || '';
     STATE.lastStatus = status || {};
-    if (state !== 'running') STATE.pauseRequested = false;
+    const isActiveRun = state === 'running' || state === 'queued';
+    if (!isActiveRun) STATE.pauseRequested = false;
     const startButton = document.getElementById('btn-one-click-start');
     const restartButton = document.getElementById('btn-one-click-restart');
     renderLaunchControls(status);
     const pauseButton = document.getElementById('btn-one-click-pause');
     if (pauseButton) {
-      pauseButton.hidden = state !== 'running';
-      pauseButton.disabled = state !== 'running' || STATE.pauseRequestInFlight || STATE.pauseRequested;
-      pauseButton.textContent = STATE.pauseRequested ? '正在暂停…' : '暂停生成';
+      pauseButton.hidden = !isActiveRun;
+      pauseButton.disabled = !isActiveRun || STATE.pauseRequestInFlight || STATE.pauseRequested;
+      pauseButton.textContent = STATE.pauseRequested ? '正在暂停…' : (state === 'queued' ? '取消排队' : '暂停生成');
     }
     // [轮询自愈 20260904] 本地数据新鲜度：running 态下轮询每 2.5 秒重渲染，
     // 该数字会持续滚动；切后台导致的滞后一眼可辨。
@@ -442,15 +444,18 @@
     if (activity) {
       const currentStage = (status?.stages || []).find(stage => stage.id === current);
       const message = currentStage?.title || stageLabel(current) || currentStage?.message || '';
-      activity.innerHTML = state === 'running'
+      activity.innerHTML = state === 'queued'
+        ? `<span class="button-spinner"></span><span>${esc(status?.message || (status?.queue_position ? `排队等待中（第 ${status.queue_position} 位）` : '排队等待中'))}</span>`
+        : state === 'running'
         ? `<span class="button-spinner"></span><span>${esc(message || '一键生成运行中')}</span>`
         : finished ? '<span>一键生成已完成</span>'
         : deliveryLabel ? `<span>${esc(deliveryLabel)}</span>` : '';
       activity.classList.toggle('active', !!activity.innerHTML);
-      activity.classList.toggle('running', state === 'running');
+      activity.classList.toggle('running', state === 'running' || state === 'queued');
     }
     summary.innerHTML = `
       <strong>状态：</strong><span class="one-click-pill ${esc(other ? 'done' : deliveryLabel ? 'paused' : state)}">${esc(deliveryLabel || statusLabel(state))}</span>
+      ${state === 'queued' && status?.message ? `<br><small>${esc(status.message)}</small>` : ''}
       ${other ? '<br><small>另有匹配当前内容的完整视频。下方是上次一键生成记录。</small>' : ''}
       ${current && !deliveryLabel ? `<span style="margin-left:.5rem;">当前阶段：${esc(stageLabel(current))}</span>` : ''}
       ${state === 'waiting_for_review' ? status?.review_decision === 'rejected'
@@ -550,7 +555,7 @@
     STATE.connAlertShown = false;
     STATE.lastRefreshAt = Date.now();
     renderStatus(result.status || {});
-    if (result.status?.status === 'running') startPolling();
+    if (result.status?.status === 'running' || result.status?.status === 'queued') startPolling();
     else stopPolling();
     return result.status;
   }

@@ -91,6 +91,12 @@ def default_creation_config_payload() -> dict[str, Any]:
             # 勾画标注（可见步骤 6）默认不需要：是否使用由项目内该步骤的
             # 开关决策决定，配置包字段只是记录包级意向，缺省关闭。
             "annotation_annotation": False,
+            # AI 批注在一键生成中遇到需人工核对页面时的策略：
+            # pause_on_review（默认暂停等待核对）| confirm_clean_skip_review（自动确认无告警页并跳过核对页）
+            "annotation_review_policy": "pause_on_review",
+            # 数字人讲解（可见步骤 7）默认关闭；启用后一键生成会在渲染前
+            # 自动拼接整课音频并调用数字人服务合成口型视频。
+            "digital_human_generation": False,
         },
         "tts": {
             # MiniMax 的网关额度是 10 请求/分钟，而单页**异步**合成要消耗

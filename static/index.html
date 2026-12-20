@@ -1417,6 +1417,22 @@
                       </div>
                     </div>
                     <div>
+                      <h6>批注核对策略</h6>
+                      <label>
+                        <select id="creation-config-annotation-review-policy" aria-label="一键生成遇到需核对批注页时的策略">
+                          <option value="pause_on_review" selected>需核对时暂停等待（默认）</option>
+                          <option value="confirm_clean_skip_review">自动确认无告警页并跳过核对页</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div>
+                      <h6>数字人讲解</h6>
+                      <div class="creation-config-options-row" role="radiogroup" aria-label="一键生成时是否自动合成数字人讲解">
+                        <label class="creation-config-check"><input type="radio" name="creation-config-digital-human-generation" value="false" checked> 不需要</label>
+                        <label class="creation-config-check"><input type="radio" name="creation-config-digital-human-generation" value="true"> 需要</label>
+                      </div>
+                    </div>
+                    <div>
                       <h6>手绘粗马克笔擦出</h6>
                       <label>
                         <select id="creation-config-scratch-pen-mode" aria-label="45度斜向粗马克笔擦出模式">
@@ -2021,7 +2037,7 @@
   <script src="settings.js?v=20261215.12"></script>
   <script src="projects.js?v=20261215.12"></script>
   <script src="model_connection_tests.js?v=20261214.87"></script>
-  <script src="creation_config_management.js?v=20261215.12"></script>
+  <script src="creation_config_management.js?v=20261220.2"></script>
   <script src="select_menus.js?v=20261215.02"></script>
   <script src="courses.js?v=20261215.12"></script>
   <script src="article.js?v=20261215.12"></script>
@@ -2081,6 +2097,6 @@
   <script src="style_reference_manager_extension.js?v=20261215.12"></script>
   <script data-portable-remove="presenter-script" src="digital_human_panel.js?v=20261216.6"></script>
   <script src="ai_mask_extension.js?v=20261215.12"></script>
-  <script src="one_click_extension.js?v=20261215.12"></script>
+  <script src="one_click_extension.js?v=20261220.2"></script>
 </body>
 </html>

@@ -39,6 +39,7 @@ class PipelineStatusResult(BaseModel):
     run_status: str = ""
     delivery_state: str = ""
     current_video: dict[str, Any] | None = None
+    queue_position: int | None = None
 
 
 class PipelineResumeRequest(BaseModel):

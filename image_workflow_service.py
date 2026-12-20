@@ -1684,9 +1684,9 @@ def active_slide_image_generation(project_id: str) -> List[str]:
         )
 
 
-# 治理器单次排队等待的上限：既避免一张慢页长期霸占队列，也保证等待
-# 不超过该页剩余预算（调用侧取两者较小值）。
-_IMAGE_QUEUE_WAIT_CAP_SEC = 120.0
+# 治理器单次排队等待上限：与全局治理器默认上限（1800s）对齐，避免多项目
+# 并行生图时因过短的 120s 截断导致任务报错停机；排队与单页执行预算解耦。
+_IMAGE_QUEUE_WAIT_CAP_SEC = 1800.0
 
 
 
@@ -2202,8 +2202,9 @@ def _generate_slide_image_impl(
             response = None
             if use_reference_images and not is_toapis:
                 governor = generation_governor.get_generation_governor()
-                remaining_for_edit = max(
-                    1.0, page_deadline - time.monotonic()
+                queue_wait_budget = min(
+                    max(1.0, governor.budget(generation_governor.RESOURCE_IMAGE, base_url).max_wait_sec),
+                    _IMAGE_QUEUE_WAIT_CAP_SEC,
                 )
                 reference_files = []
                 try:
@@ -2217,9 +2218,7 @@ def _generate_slide_image_impl(
                         reference_files=reference_files,
                         effective_prompt=effective_prompt,
                         image_size=image_size,
-                        queue_wait_seconds=min(
-                            remaining_for_edit, _IMAGE_QUEUE_WAIT_CAP_SEC
-                        ),
+                        queue_wait_seconds=queue_wait_budget,
                     )
                     used_reference_paths = list(reference_paths)
                     reference_status = "used"
@@ -2244,6 +2243,11 @@ def _generate_slide_image_impl(
                         reference_file.close()
 
             if response is None:
+                governor = generation_governor.get_generation_governor()
+                queue_wait_budget = min(
+                    max(1.0, governor.budget(generation_governor.RESOURCE_IMAGE, base_url).max_wait_sec),
+                    _IMAGE_QUEUE_WAIT_CAP_SEC,
+                )
                 response = generate_image_response(
                     client=client,
                     model=model,
@@ -2254,10 +2258,7 @@ def _generate_slide_image_impl(
                     api_key=api_key,
                     reference_paths=reference_paths if (use_reference_images and is_toapis) else None,
                     public_config=image_public_config,
-                    queue_wait_seconds=min(
-                        max(1.0, page_deadline - time.monotonic()),
-                        _IMAGE_QUEUE_WAIT_CAP_SEC,
-                    ),
+                    queue_wait_seconds=queue_wait_budget,
                     resume_task_id=resume_task_id,
                 )
                 if is_toapis and use_reference_images and reference_paths:

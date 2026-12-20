@@ -613,6 +613,20 @@ def validate_payload(payload: Any) -> dict[str, Any]:
             automation["ai_mask_annotation"], bool
         ):
             raise CreationConfigValidationError("automation.ai_mask_annotation 必须是布尔值")
+        if "annotation_annotation" in automation and not isinstance(
+            automation["annotation_annotation"], bool
+        ):
+            raise CreationConfigValidationError("automation.annotation_annotation 必须是布尔值")
+        if "annotation_review_policy" in automation:
+            review_policy = automation["annotation_review_policy"]
+            if review_policy not in {"pause_on_review", "confirm_clean_skip_review"}:
+                raise CreationConfigValidationError(
+                    "automation.annotation_review_policy 必须是 pause_on_review 或 confirm_clean_skip_review"
+                )
+        if "digital_human_generation" in automation and not isinstance(
+            automation["digital_human_generation"], bool
+        ):
+            raise CreationConfigValidationError("automation.digital_human_generation 必须是布尔值")
 
     render = normalized.get("render")
     if render is not None:

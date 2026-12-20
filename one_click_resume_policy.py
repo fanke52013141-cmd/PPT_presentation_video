@@ -23,6 +23,7 @@ STAGE_IDS = (
     "narration",
     "tts",
     "annotation",
+    "digital_human",
     "render",
 )
 
@@ -268,6 +269,20 @@ def _validate_annotation(project: Any) -> list[str]:
         return ["annotation_not_enabled"]
     return []
 
+def _validate_digital_human(project: Any) -> list[str]:
+    from one_click_digital_human_stage import digital_human_stage_enabled
+
+    if not digital_human_stage_enabled(project):
+        return []
+    from digital_human_source_service import presenter_readiness
+
+    readiness = presenter_readiness(project.run_dir)
+    if readiness.get("ready"):
+        return []
+    issues = readiness.get("issues") or ["presenter_video_missing"]
+    return [f"digital_human_not_ready:{issue}" for issue in issues]
+
+
 VALIDATORS: dict[str, Callable[[Any], list[str]]] = {
     "preflight": _validate_preflight,
     "storyboard": _validate_storyboard,
@@ -277,6 +292,7 @@ VALIDATORS: dict[str, Callable[[Any], list[str]]] = {
     "narration": _validate_narration,
     "tts": _validate_tts,
     "annotation": _validate_annotation,
+    "digital_human": _validate_digital_human,
 }
 
 STAGE_INTERNAL_STEP = {
@@ -288,6 +304,7 @@ STAGE_INTERNAL_STEP = {
     "narration": 6,
     "tts": 7,
     "annotation": 10,
+    "digital_human": 9,
     "render": 8,
 }
 
@@ -296,6 +313,12 @@ def _project_state_reasons(project: Any, stage_id: str) -> list[str]:
     if stage_id == "storyboard" and storyboard_reuse_approval_current(run_dir(project)):
         return []
     if stage_id == "ai_mask" and not automatic_ai_mask_enabled(project):
+        return []
+    if stage_id == "digital_human":
+        from one_click_digital_human_stage import digital_human_stage_enabled
+        if not digital_human_stage_enabled(project):
+            return []
+        # Step 9 is optional and its readiness is governed by presenter_readiness().
         return []
     if stage_id == "annotation":
         if get_config_value(project, "automation.annotation_annotation", False) is not True:

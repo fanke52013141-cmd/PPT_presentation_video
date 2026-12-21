@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "5.8.0",
+  "agent_api_version": "5.9.0",
   "capabilities": [
     {
       "behavior_version": "8",
@@ -14525,6 +14525,63 @@
       "version": "1.0"
     },
     {
+      "behavior_version": "1",
+      "bindings": {
+        "project_id": "path",
+        "slide_id": "path"
+      },
+      "cli_command": "mask elements",
+      "concurrency": {
+        "expected_revision_supported": false,
+        "resource_scope": null
+      },
+      "contract_revision": "fd29f25e3de2c4ce042964e7",
+      "description": "Read CPU-detected atomic foreground elements (bbox and exact row-run RLE) for a slide so clients can perform zero-GPU object-level Mask transfers.",
+      "destructive": false,
+      "domain": "mask",
+      "id": "mask.slide_elements.get",
+      "idempotency": {
+        "key_required": false,
+        "supported": false
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "description": "The project ID.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "slide_id": {
+            "description": "The slide ID.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "slide_id"
+        ],
+        "type": "object"
+      },
+      "invocable": true,
+      "long_running": false,
+      "mcp_enabled": true,
+      "mcp_tool": "ppt_mask_slide_elements_get",
+      "method": "GET",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "path": "/api/agent/v1/projects/{project_id}/mask/slides/{slide_id}/elements",
+      "required_scopes": [
+        "project:read"
+      ],
+      "response_kind": "json",
+      "status": "stable",
+      "version": "1.0"
+    },
+    {
       "behavior_version": "2",
       "bindings": {
         "bbox": "body",
@@ -20865,5 +20922,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "c660a37ec9c55c6e"
+  "contract_hash": "5d3e176a9faf5bf0"
 }

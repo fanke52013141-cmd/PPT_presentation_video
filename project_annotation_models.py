@@ -87,6 +87,10 @@ def resolve_vision(project: Any, get_setting: Callable[..., Any], *, role: str =
 
 
 def ocr_configuration_error(project: Any, get_setting: Callable[..., Any]) -> str:
+    from annotation_ocr_rapidocr import ready as rapidocr_ready
+
+    if rapidocr_ready():
+        return ""
     try:
         resolve_vision(project, get_setting)
     except ProjectConfigBindingError as exc:

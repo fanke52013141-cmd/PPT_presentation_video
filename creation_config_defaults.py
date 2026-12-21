@@ -92,7 +92,7 @@ def default_creation_config_payload() -> dict[str, Any]:
             # 开关决策决定，配置包字段只是记录包级意向，缺省关闭。
             "annotation_annotation": False,
             # AI 批注在一键生成中遇到需人工核对页面时的策略：
-            # pause_on_review（默认暂停等待核对）| confirm_clean_skip_review（自动确认无告警页并跳过核对页）
+            # pause_on_review（默认暂停等待核对）| confirm_clean_skip_review（跳过核对页）| confirm_clean_items_drop_dirty（单条剔除脏项并自动确认干净批注）
             "annotation_review_policy": "pause_on_review",
             # 数字人讲解（可见步骤 7）默认关闭；启用后一键生成会在渲染前
             # 自动拼接整课音频并调用数字人服务合成口型视频。

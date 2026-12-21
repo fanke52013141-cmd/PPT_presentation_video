@@ -4442,3 +4442,135 @@ html #annotation-range audio { height: 36px; }
 html #annotation-range input { width: 100%; min-width: 0; margin-top: 4px; }
 html #annotation-range label { font-size: 13px; }
 html .annotation-review-column summary { cursor: pointer; font-weight: 600; }
+
+/* Stage 1 UX enhancements: Step 5 zoom/pan/lock/tab-badges & Step 10 tab-badges */
+html .step5-zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--sb-line);
+  border-radius: 10px;
+  background: var(--sb-surface-lowest);
+  padding: 1px 2px;
+}
+html .step5-zoom-controls button {
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 7px !important;
+  border: 0 !important;
+  background: transparent !important;
+  font-family: var(--sb-font-mono) !important;
+  font-size: 12px !important;
+  font-variant-numeric: tabular-nums;
+}
+html .step5-zoom-controls button:hover {
+  background: var(--sb-surface-low) !important;
+}
+html #step5-canvas.pan-ready { cursor: grab !important; }
+html #step5-canvas.panning { cursor: grabbing !important; }
+html .step5-slide-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+html .step5-tab-badge {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 7px;
+  background: var(--sb-line);
+}
+html .step5-tab-badge.is-ready { background: var(--sb-success); }
+html .step5-tab-badge.is-warning { background: var(--sb-accent); }
+html .step5-tab-badge.is-blocking { background: #c53929; }
+html .mask-block-card.is-locked {
+  border-color: var(--sb-accent) !important;
+  background: var(--sb-surface-low) !important;
+}
+html .mask-lock-btn.active {
+  background: var(--sb-tertiary-container) !important;
+  border-color: var(--sb-accent) !important;
+  color: var(--sb-primary) !important;
+}
+html .ai-mask-card-issue-badge.warning {
+  background: var(--sb-tertiary-container);
+  color: var(--sb-primary);
+  border: 1px solid var(--sb-accent);
+}
+html .annotation-page-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+html .annotation-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 8px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-family: var(--sb-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+html .annotation-tab-badge:empty {
+  width: 7px;
+  min-width: 7px;
+  height: 7px;
+  padding: 0;
+}
+html .annotation-tab-badge.status-confirmed { background: #e6f4ec; color: var(--sb-success); }
+html .annotation-tab-badge.status-confirmed:empty { background: var(--sb-success); }
+html .annotation-tab-badge.status-draft { background: var(--sb-tertiary-container); color: var(--sb-primary); }
+html .annotation-tab-badge.status-draft:empty { background: var(--sb-accent); }
+html .annotation-tab-badge.status-review { background: #fdecec; color: #c53929; }
+html .annotation-tab-badge.status-review:empty { background: #c53929; }
+html .annotation-tab-badge.status-empty { background: var(--sb-line); color: var(--sb-ink-3); }
+
+/* Stage 2 UX enhancements: Mask object tooltip / exclusive paint / solo & Annotation direct drag/resize */
+html .step5-element-tooltip {
+  position: absolute;
+  z-index: 25;
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(30, 30, 28, 0.9);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+html #step5-btn-exclusive-paint[aria-pressed="true"],
+html #step5-btn-inline-preview.active,
+html .mask-solo-btn.active {
+  background: var(--sb-tertiary-container) !important;
+  border-color: var(--sb-accent) !important;
+  color: var(--sb-primary) !important;
+}
+html .annotation-select-frame.is-draggable { cursor: move; }
+html .annotation-resize-handle { cursor: nwse-resize; }
+html .annotation-resize-handle[data-resize-handle="ne"],
+html .annotation-resize-handle[data-resize-handle="sw"] { cursor: nesw-resize; }
+html .annotation-unresolved-clip {
+  position: absolute;
+  height: 24px;
+  padding: 0 8px;
+  border: 1.5px dashed var(--sb-accent);
+  border-radius: 6px;
+  background: var(--sb-tertiary-container);
+  color: var(--sb-primary);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+html .annotation-unresolved-clip.selected {
+  border-style: solid;
+  border-color: var(--sb-ink);
+}

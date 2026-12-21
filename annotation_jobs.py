@@ -280,7 +280,10 @@ class AnnotationJobManager:
 
         fallback = self._deps.recognize_fallback
         use_project = self._deps.project_vision is not None
-        available = fallback is not None and (vision is not None if use_project else self._deps.ocr_fallback_ready())
+        fallback_ready = bool(self._deps.ocr_fallback_ready())
+        available = fallback is not None and (
+            (vision is not None or fallback_ready) if use_project else fallback_ready
+        )
 
         def recognize_fallback():
             if cancel_event.is_set():
@@ -340,10 +343,14 @@ class AnnotationJobManager:
         vision = None
         fallback_identity = None
         if self._deps.project_vision is not None and self._deps.recognize_fallback is not None:
+            from annotation_ocr_rapidocr import cache_identity as rapidocr_cache_identity, ready as rapidocr_ready
             from annotation_ocr_vision import cache_identity
 
             vision = self._deps.project_vision(self._project(project_id))
-            fallback_identity = cache_identity(vision) if vision else ""
+            if rapidocr_ready():
+                fallback_identity = rapidocr_cache_identity()
+            else:
+                fallback_identity = cache_identity(vision) if vision else ""
 
         def _detect_one(target: Tuple[str, str, Tuple[int, int], bytes]) -> Dict[str, Any]:
             slide_id, expected_hash, image_size, image_bytes = target

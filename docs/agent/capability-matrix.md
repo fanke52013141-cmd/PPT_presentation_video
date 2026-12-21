@@ -1,8 +1,8 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 5.8.0
-- **Contract Hash**: `c660a37ec9c55c6e`
-- **Total Capabilities**: 276
+- **Agent API Version**: 5.9.0
+- **Contract Hash**: `5d3e176a9faf5bf0`
+- **Total Capabilities**: 277
 
 This document is auto-generated from `agent_contract/capabilities.py`.
 Do not edit manually — run `python scripts/generate_agent_contracts.py`.
@@ -180,6 +180,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `mask.result.update` | 2.0 | stable | PUT | `/api/agent/v1/projects/{project_id}/mask` | `ppt_mask_result_update` | Yes | `mask save` | `mask_manifest_service.update_step5_result` | No | No |
 | `mask.preview.build` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/previews/{slide_id}` | `ppt_mask_preview_build` | Yes | `mask preview-build` | `mask_preview_service.build_step5_mask_preview` | No | No |
 | `mask.preview.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/mask/previews/{slide_id}/content` | `ppt_mask_preview_get` | No | `mask preview` | `mask_preview_service.get_step5_mask_preview_path` | No | No |
+| `mask.slide_elements.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/mask/slides/{slide_id}/elements` | `ppt_mask_slide_elements_get` | Yes | `mask elements` | `mask_manifest_service.get_step5_slide_elements` | No | No |
 | `mask.smart_selection` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/mask/slides/{slide_id}/smart-selection` | `ppt_mask_smart_selection` | Yes | `mask smart-select` | `ai_mask_segmentation_backend.run_smart_selection` | No | No |
 | `annotation.summary.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations` | `ppt_annotation_summary_get` | Yes | `annotation summary` | `annotation_service.AnnotationService.get_summary` | No | No |
 | `annotation.settings.update` | 1.1 | stable | PUT | `/api/agent/v1/projects/{project_id}/annotations/settings` | `ppt_annotation_settings_update` | Yes | `annotation settings --set` | `annotation_service.AnnotationService.update_settings` | No | No |
@@ -301,7 +302,7 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 
 ## MCP Tool Summary
 
-The registry contributes **233** stable capability tools, plus the fixed search/describe/invoke discovery tools:
+The registry contributes **234** stable capability tools, plus the fixed search/describe/invoke discovery tools:
 
 - `ppt_project_state` — Observe eight visible steps, annotation coverage, separate subtitle/PPTX checks, presenter readiness, pending impacts and allowed actions. Active one-click execution blocks deletion before a local job exists and while its original render is still tracked after a polling deadline; this read is not a locking operation.
 - `ppt_operation_get` — Read an exact durable job or pipeline run. For annotation batches inspect outcome, page_outcomes and review_slide_ids, including retained review state; render_progress reports actual video milestones. Exact pipeline lookups reconcile the active run against its original durable render task.
@@ -447,6 +448,7 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_mask_draft_update` — Save a complete draft against its exact manifest revision. Effective changes stale the output, not audio.
 - `ppt_mask_result_update` — Save the final Step 5 manifest against its exact revision; build_assets=true rebuilds Reveal assets before rendering.
 - `ppt_mask_preview_build` — Build the exact single-slide mask preview and its report.
+- `ppt_mask_slide_elements_get` — Read CPU-detected atomic foreground elements (bbox and exact row-run RLE) for a slide so clients can perform zero-GPU object-level Mask transfers.
 - `ppt_mask_smart_selection` — Generate an exact single-object mask from positive/negative points, optional bbox, and/or concept text prompt via SAM 3.1 / SAM 2 backend; returns 503 when no segmentation backend is available.
 - `ppt_annotation_summary_get` — Read project annotation settings and per-slide counters, including slides[].counts.batch_eligible_draft, slides[].counts.manual_draft, slides[].plan_review_issues for unresolved suggestions without ink and counts of AI drafts omitted from an eligible confirmed-only export.
 - `ppt_annotation_settings_update` — Update annotation settings with expected_revision. Explicit opt-out (decision=no_annotations) wins over package automation while preserving drafts; defaults-only updates (such as emphasis) keep decision=none and are not treated as an opt-out.

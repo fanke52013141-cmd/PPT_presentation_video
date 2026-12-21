@@ -180,6 +180,21 @@ def _validate_bbox(raw: Any) -> list[int] | None:
     return [x1, y1, x2, y2]
 
 
+@router.get("/api/projects/{project_id}/steps/5/slides/{slide_id}/elements")
+def get_step5_slide_elements(
+    project_id: str,
+    slide_id: str,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    try:
+        return manifest_service.get_step5_slide_elements(
+            _project_or_404(db, project_id),
+            slide_id,
+        )
+    except Exception as exc:
+        _translate_error(exc)
+
+
 @router.post("/api/projects/{project_id}/steps/5/slides/{slide_id}/smart-selection")
 def post_step5_smart_selection(
     project_id: str,

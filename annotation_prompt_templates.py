@@ -14,7 +14,7 @@
 旧内置默认值完全一致时才迁移,真正的用户自定义内容永不覆盖。
 """
 from __future__ import annotations
-from annotation_contracts import EMPHASIS_LIMITS
+from annotation_contracts import effective_max_suggestions
 
 import json
 from dataclasses import dataclass
@@ -272,7 +272,7 @@ def compose_plan_prompts(
     emphasis: str,
 ) -> dict[str, str]:
     """组装最小必要的 user payload(纯函数;输入字段均已通过必要性判定)。"""
-    max_suggestions = EMPHASIS_LIMITS.get(emphasis, 2)
+    max_suggestions = effective_max_suggestions(emphasis, len(beats))
     def _format_beat(b: dict[str, Any]) -> dict[str, Any]:
         entry: dict[str, Any] = {"beat_id": b.get("beat_id"), "spoken_text": b.get("spoken_text")}
         if b.get("group_id"):

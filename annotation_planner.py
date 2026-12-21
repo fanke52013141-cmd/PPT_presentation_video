@@ -11,7 +11,12 @@
   密度上限(默认每页最多 3 条,emphasis=weak 1 条)、重复建议剔除。
 """
 from __future__ import annotations
-from annotation_contracts import EMPHASIS_LIMITS
+from annotation_contracts import (
+    DENSE_BEAT_THRESHOLD as DENSE_BEAT_THRESHOLD,
+    DENSE_EMPHASIS_LIMITS as DENSE_EMPHASIS_LIMITS,
+    EMPHASIS_LIMITS,
+    effective_max_suggestions,
+)
 
 import logging
 from annotation_precision import (
@@ -36,16 +41,7 @@ logger = logging.getLogger("PPTStudio.AnnotationPlanner")
 
 VALID_STYLES = ("ellipse", "underline", "highlighter")
 MAX_SUGGESTIONS = EMPHASIS_LIMITS
-DENSE_EMPHASIS_LIMITS = {"weak": 2, "moderate": 4, "strong": 6}
-DENSE_BEAT_THRESHOLD = 6
 MAX_RANGE_CODEPOINTS = 40
-
-
-def effective_max_suggestions(emphasis: str, beat_count: int) -> int:
-    """Scale annotation cap smoothly for high-density panoramic slides (>=6 beats)."""
-    if beat_count >= DENSE_BEAT_THRESHOLD:
-        return DENSE_EMPHASIS_LIMITS.get(emphasis, DENSE_EMPHASIS_LIMITS["moderate"])
-    return MAX_SUGGESTIONS.get(emphasis, MAX_SUGGESTIONS["moderate"])
 
 
 @dataclass(frozen=True)

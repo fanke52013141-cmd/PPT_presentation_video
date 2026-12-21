@@ -369,18 +369,35 @@
             <span id="step5-task-status" hidden></span>
             <div class="step5-toolbar workflow-toolbar">
               <span class="workflow-titlebar-divider" aria-hidden="true"></span>
-              <label class="step5-brush-control" title="调整橡皮大小">
+              <button id="step5-btn-undo" class="secondary" type="button" title="撤销上一步 Mask 修改（Ctrl+Z）" disabled>
+                撤销
+              </button>
+              <button id="step5-btn-redo" class="secondary" type="button" title="重做 Mask 修改（Ctrl+Shift+Z / Ctrl+Y）" disabled>
+                重做
+              </button>
+              <div class="step5-zoom-controls" role="group" aria-label="画布缩放">
+                <button id="step5-btn-zoom-out" class="secondary" type="button" title="缩小画布">−</button>
+                <button id="step5-btn-zoom-reset" class="secondary" type="button" title="重置画布缩放与平移">100%</button>
+                <button id="step5-btn-zoom-in" class="secondary" type="button" title="放大画布">＋</button>
+              </div>
+              <label class="step5-brush-control" title="调整橡皮大小（支持快捷键 [ / ]）">
                 <span>橡皮</span>
-                <input id="step5-eraser-size" type="range" min="100" max="200" value="100">
-                <span id="step5-eraser-size-value">100</span>
+                <input id="step5-eraser-size" type="range" min="8" max="200" value="40">
+                <span id="step5-eraser-size-value">40</span>
               </label>
-              <label class="step5-brush-control" title="调整手动画笔大小">
+              <label class="step5-brush-control" title="调整手动画笔大小（支持快捷键 [ / ]）">
                 <span>画笔</span>
-                <input id="step5-brush-size" type="range" min="100" max="200" value="140">
-                <span id="step5-brush-size-value">140</span>
+                <input id="step5-brush-size" type="range" min="8" max="200" value="36">
+                <span id="step5-brush-size-value">36</span>
               </label>
               <button id="step5-btn-fullscreen" class="secondary" type="button" title="全屏标注">
                 <span id="step5-fullscreen-label">全屏标注</span>
+              </button>
+              <button id="step5-btn-exclusive-paint" class="secondary active" type="button" aria-pressed="true" title="开启后，画笔涂抹会自动从相邻语块扣减重叠区域">
+                互斥涂抹
+              </button>
+              <button id="step5-btn-inline-preview" class="secondary" type="button" title="在主画布上按顺序播放本页揭示动画预览">
+                揭示预览
               </button>
               <button id="step5-btn-animation-settings" class="secondary">
                 动画设置
@@ -411,6 +428,7 @@
                   <canvas id="step5-canvas" width="1920" height="1080"></canvas>
                 </div>
                 <div id="step5-tool-cursor" class="step5-tool-cursor" aria-hidden="true"></div>
+                <div id="step5-element-tooltip" class="step5-element-tooltip" hidden aria-hidden="true"></div>
               </div>
               <div id="step5-narration-panel" class="step5-narration-panel"></div>
             </div>
@@ -434,6 +452,11 @@
           <dialog id="step5-smart-bar" class="step5-smart-bar" aria-labelledby="step5-smart-title">
             <h3 id="step5-smart-title" class="step5-smart-title" tabindex="-1" autofocus>智能选区</h3>
             <span id="step5-smart-count" class="step5-smart-count">保留点 0 · 排除点 0</span>
+            <select id="step5-smart-mode" class="step5-smart-mode" aria-label="选区应用方式">
+              <option value="replace" selected>替换选区</option>
+              <option value="add">追加到当前语块</option>
+              <option value="subtract">从当前语块减去</option>
+            </select>
             <input id="step5-smart-concept" class="step5-smart-concept" type="text" maxlength="120" placeholder="可选：要选中的对象" aria-label="SAM 3.1 概念提示词">
             <div class="step5-smart-actions">
               <button id="step5-smart-box-mode" type="button" class="secondary" title="在画面上按住拖拽框选目标区域">拖拽框选</button>
@@ -500,6 +523,7 @@
                   <span>视频中启用勾画</span>
                 </label>
                 <button id="step10-btn-next" data-portable-text="after-annotation" class="secondary compact-action-btn" type="button">进入数字人讲解</button>
+                <button id="annotation-btn-apply-all-ready" class="secondary compact-action-btn" type="button" hidden>应用全部就绪页</button>
                 <button id="annotation-btn-confirm-page" class="success compact-action-btn ws-primary" type="button" disabled>应用本页批注</button>
               </div>
             </div>

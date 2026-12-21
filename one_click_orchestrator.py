@@ -1393,6 +1393,7 @@ def _ai_mask_quality_errors(result: dict[str, Any], existing_mask_count: int = 0
         unmatched_groups = _safe_int(slide.get("unmatched_group_count"), 0)
         if unmatched_groups > 0:
             errors.append(f"{slide_id} 有 {unmatched_groups} 个未匹配语块")
+        vision_status = _safe_text(slide.get("vision_status"), 64).lower()
         quality = slide.get("quality") if isinstance(slide.get("quality"), dict) else {}
         if quality and not quality.get("passed"):
             coverage = float(quality.get("foreground_coverage_ratio") or 0)
@@ -1406,12 +1407,20 @@ def _ai_mask_quality_errors(result: dict[str, Any], existing_mask_count: int = 0
                 _t = _safe_text(_issue.get("type") if isinstance(_issue, dict) else str(_issue), 80)
                 if _t:
                     semantic_blockers.append(_t)
-            if pixel_ok and semantic_blockers:
-                # [Mask语义降级 20260813] 像素 Mask 完美（覆盖率达标、无重叠、无未分配），
-                # 仅语义布局（如正文组触及标题/字幕区）需人工复核：不作为流水线硬阻断，
-                # 让自动流程继续产出视频；复核项已记录在该 slide 的 review_issues 中。
+            fallback_degraded = vision_status in {"deterministic_fallback", "quota_wait_timeout_fallback"}
+            severe_semantic_types = {
+                "dynamic_group_owns_title_region_pixels",
+                "insufficient_visual_groups_for_independent_objects",
+                "group_contains_multiple_independent_visual_islands",
+            }
+            has_severe_semantic = any(item in severe_semantic_types for item in semantic_blockers)
+            if pixel_ok and semantic_blockers and not fallback_degraded and not has_severe_semantic:
+                # 仅非阻断型语义布局提醒（如字幕安全区）放行并留给 review_issues；
+                # 视觉模型退化为本地规则或正文侵占标题等结构错误必须诚实暴露以触发重试/复核。
                 continue
             reasons = []
+            if fallback_degraded:
+                reasons.append(f"视觉模型退化({vision_status})")
             if coverage < min_coverage:
                 reasons.append(f"覆盖率 {coverage:.2%}（需 ≥ {min_coverage:.2%}）")
             if unassigned > 0:

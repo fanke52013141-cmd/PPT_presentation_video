@@ -41,9 +41,19 @@ def _write_json_atomic(path: Path, payload: dict) -> None:
     tmp.replace(path)
 
 
+def _detect_alignment_language(text: str) -> str:
+    """Detect whether the transcript is predominantly English or Chinese."""
+    latin = sum(1 for ch in text if "a" <= ch.lower() <= "z")
+    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    if latin > 0 and latin >= max(6, cjk * 3):
+        return "English"
+    return "Chinese"
+
+
 def _align_one(model, normalize_audios, item: dict, model_name: str, model_revision: str) -> dict:
     audio = normalize_audios(item['audio'])[0]
-    result = model.align(audio=(audio, 16000), text=item['text'], language='Chinese')[0]
+    language = _detect_alignment_language(str(item.get('text') or ''))
+    result = model.align(audio=(audio, 16000), text=item['text'], language=language)[0]
     items = [{'text': entry.text, 'start': entry.start_time, 'end': entry.end_time} for entry in result.items]
     tokens = map_tokens(item['text'], item['mapping'], items, model.aligner_processor.repaired, len(audio) / 16000)
     if not tokens:

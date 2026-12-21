@@ -5,6 +5,7 @@
 const ANNOTATIONS_ED = {
   drawMode: null,
   repair: null,
+  directDrag: null,
   regionStart: null,
   regionGhost: null,
   freehandPoints: [],
@@ -105,7 +106,23 @@ function renderAnnotationOverlay() {
     if (!bounds) return;
     const pad = Number(item.style?.padding ?? 8);
     if (item.annotation_id === ANNOTATIONS_WS.selectedAnnotationId) {
-      shapes.push(`<rect class="annotation-select-frame" x="${bounds.left - pad}" y="${bounds.top - pad}" width="${bounds.width + pad * 2}" height="${bounds.height + pad * 2}" fill="none" stroke="#111827" stroke-width="2" stroke-dasharray="10 6" data-owner="${escHtml(item.annotation_id)}" />`);
+      const fx = bounds.left - pad;
+      const fy = bounds.top - pad;
+      const fw = bounds.width + pad * 2;
+      const fh = bounds.height + pad * 2;
+      const canDirectEdit = !ANNOTATIONS_ED.drawMode && item.status?.content !== 'disabled';
+      shapes.push(`<rect class="annotation-select-frame${canDirectEdit ? ' is-draggable' : ''}" x="${fx}" y="${fy}" width="${fw}" height="${fh}" fill="${canDirectEdit ? 'rgba(245, 197, 24, 0.06)' : 'none'}" stroke="#111827" stroke-width="2" stroke-dasharray="10 6" data-owner="${escHtml(item.annotation_id)}"${canDirectEdit ? ' data-drag-move="true"' : ''} />`);
+      if (canDirectEdit) {
+        const corners = [
+          ['nw', fx, fy],
+          ['ne', fx + fw, fy],
+          ['sw', fx, fy + fh],
+          ['se', fx + fw, fy + fh],
+        ];
+        corners.forEach(([handle, hx, hy]) => {
+          shapes.push(`<circle class="annotation-resize-handle" cx="${hx}" cy="${hy}" r="11" fill="#FFE066" stroke="#1E1E1C" stroke-width="2.5" data-owner="${escHtml(item.annotation_id)}" data-resize-handle="${handle}" />`);
+        });
+      }
     }
     // Use the same full-resolution textured ink as the final animation frame.
     const event = annotationEffectiveEvent(item, item.style?.color || '#F46A38');
@@ -321,7 +338,148 @@ function limitAnnotationPathPoints(points, limit = 512) {
   return Array.from({ length: limit }, (_value, index) => points[Math.round(index * stride)]);
 }
 
+function transformPolygonPoint(pt, oldB, newB, geometry) {
+  const rx = oldB.width > 1 ? (pt[0] - oldB.left) / oldB.width : 0.5;
+  const ry = oldB.height > 1 ? (pt[1] - oldB.top) / oldB.height : 0.5;
+  const nx = Math.max(0, Math.min(geometry.width, Math.round(newB.left + rx * newB.width)));
+  const ny = Math.max(0, Math.min(geometry.height, Math.round(newB.top + ry * newB.height)));
+  return [nx, ny];
+}
+
+function buildTransformedAnnotationTarget(item, oldBounds, nextBounds, geometry) {
+  const left = Math.max(0, Math.min(geometry.width - 4, Math.round(nextBounds.left)));
+  const top = Math.max(0, Math.min(geometry.height - 4, Math.round(nextBounds.top)));
+  const right = Math.max(left + 4, Math.min(geometry.width, Math.round(nextBounds.left + nextBounds.width)));
+  const bottom = Math.max(top + 4, Math.min(geometry.height, Math.round(nextBounds.top + nextBounds.height)));
+  const clamped = { left, top, width: right - left, height: bottom - top };
+  const target = AnnotationsCore.buildRegionTarget([
+    [left, top], [right, top], [right, bottom], [left, bottom],
+  ]);
+  if (Array.isArray(item.target?.path_strokes) && item.target.path_strokes.length) {
+    target.path_strokes = item.target.path_strokes.map(stroke =>
+      stroke.map(pt => transformPolygonPoint(pt, oldBounds, clamped, geometry)),
+    );
+  } else if (Array.isArray(item.target?.path_points) && item.target.path_points.length >= 2) {
+    target.path_points = item.target.path_points.map(pt => transformPolygonPoint(pt, oldBounds, clamped, geometry));
+  }
+  return target;
+}
+
+function beginAnnotationDirectDrag(event, item, mode, handle) {
+  const bounds = AnnotationsCore.polygonBounds(item?.target?.polygons || []);
+  const point = annotationCanvasPoint(event);
+  if (!bounds || !point) return false;
+  window.stopAnnotationSyncPreview?.();
+  window.AnnotationTimeline?.pause?.();
+  ANNOTATIONS_ED.directDrag = {
+    annotationId: item.annotation_id,
+    imageHash: ANNOTATIONS_WS.page.imageHash,
+    mode,
+    handle: handle || '',
+    startPoint: point,
+    originalBounds: { ...bounds },
+    currentBounds: { ...bounds },
+    moved: false,
+  };
+  document.getElementById('annotation-canvas-frame')?.setPointerCapture?.(event.pointerId);
+  event.preventDefault();
+  return true;
+}
+
+function renderAnnotationDirectDragPreview(drag) {
+  const overlay = document.getElementById('annotation-canvas-overlay');
+  const item = (ANNOTATIONS_WS.page.items || []).find(entry => entry.annotation_id === drag.annotationId);
+  if (!overlay || !item) return;
+  const geometry = getProjectCanvasGeometry();
+  const previewTarget = buildTransformedAnnotationTarget(item, drag.originalBounds, drag.currentBounds, geometry);
+  const previewItem = { ...item, annotation_id: 'local_preview', target: previewTarget, strokes: [] };
+  const pad = Number(item.style?.padding ?? 8);
+  const b = drag.currentBounds;
+  let layer = overlay.querySelector('[data-direct-drag-preview]');
+  if (!layer) {
+    layer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    layer.setAttribute('data-direct-drag-preview', 'true');
+    overlay.appendChild(layer);
+  }
+  const rendered = AnnotationsPlayback.renderScene(
+    [annotationEffectiveEvent(previewItem, item.style?.color || '#F46A38')],
+    ANNOTATION_EDIT_SAMPLE_SEC,
+    30,
+  ).map(shape => annotationShapeMarkup(previewItem, shape)).join('');
+  layer.innerHTML = `${rendered}<rect x="${b.left - pad}" y="${b.top - pad}" width="${b.width + pad * 2}" height="${b.height + pad * 2}" fill="none" stroke="#946200" stroke-width="2.5" stroke-dasharray="8 4" />`;
+}
+
+function moveAnnotationDirectDrag(event) {
+  const drag = ANNOTATIONS_ED.directDrag;
+  if (!drag) return false;
+  const point = annotationCanvasPoint(event);
+  if (!point) return true;
+  const dx = point.x - drag.startPoint.x;
+  const dy = point.y - drag.startPoint.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 3) return true;
+  drag.moved = true;
+  const geometry = getProjectCanvasGeometry();
+  const ob = drag.originalBounds;
+  let left = ob.left;
+  let top = ob.top;
+  let right = ob.left + ob.width;
+  let bottom = ob.top + ob.height;
+  if (drag.mode === 'move') {
+    const clampedDx = Math.max(-ob.left, Math.min(geometry.width - right, dx));
+    const clampedDy = Math.max(-ob.top, Math.min(geometry.height - bottom, dy));
+    left += clampedDx;
+    right += clampedDx;
+    top += clampedDy;
+    bottom += clampedDy;
+  } else {
+    if (drag.handle.includes('w')) left = Math.max(0, Math.min(right - 16, ob.left + dx));
+    if (drag.handle.includes('e')) right = Math.min(geometry.width, Math.max(left + 16, ob.left + ob.width + dx));
+    if (drag.handle.includes('n')) top = Math.max(0, Math.min(bottom - 16, ob.top + dy));
+    if (drag.handle.includes('s')) bottom = Math.min(geometry.height, Math.max(top + 16, ob.top + ob.height + dy));
+  }
+  drag.currentBounds = { left, top, width: Math.max(16, right - left), height: Math.max(16, bottom - top) };
+  renderAnnotationDirectDragPreview(drag);
+  return true;
+}
+
+function finishAnnotationDirectDrag(event) {
+  const drag = ANNOTATIONS_ED.directDrag;
+  if (!drag) return false;
+  ANNOTATIONS_ED.directDrag = null;
+  document.querySelector?.('[data-direct-drag-preview]')?.remove();
+  const frame = document.getElementById('annotation-canvas-frame');
+  if (frame?.hasPointerCapture?.(event?.pointerId)) frame.releasePointerCapture?.(event.pointerId);
+  if (!drag.moved) return true;
+  const item = (ANNOTATIONS_WS.page.items || []).find(entry => entry.annotation_id === drag.annotationId);
+  if (!item || drag.imageHash !== ANNOTATIONS_WS.page.imageHash) return true;
+  const geometry = getProjectCanvasGeometry();
+  const target = buildTransformedAnnotationTarget(item, drag.originalBounds, drag.currentBounds, geometry);
+  pushAnnotationHistory();
+  queueAnnotationItemPatch(
+    item.annotation_id,
+    { target },
+    { expectedImageHash: drag.imageHash },
+  );
+  renderAnnotationOverlay();
+  renderAnnotationItemEditor();
+  showToast('已更新标注位置与大小，原讲稿与时机已保留。', 2200);
+  return true;
+}
+
 function handleAnnotationDrawPointerDown(event) {
+  if (!ANNOTATIONS_ED.drawMode && event.button === 0 && !ANNOTATIONS_WS.switchingPage) {
+    const targetNode = event.target instanceof Element ? event.target : null;
+    const resizeHandle = targetNode?.closest?.('[data-resize-handle]')?.dataset?.resizeHandle;
+    const dragMoveNode = targetNode?.closest?.('[data-drag-move="true"]');
+    const ownerId = targetNode?.closest?.('[data-owner]')?.dataset?.owner;
+    if ((resizeHandle || dragMoveNode) && ownerId && ownerId === ANNOTATIONS_WS.selectedAnnotationId) {
+      const item = annotationSelectedItem();
+      if (item && item.status?.content !== 'disabled') {
+        beginAnnotationDirectDrag(event, item, resizeHandle ? 'resize' : 'move', resizeHandle);
+        return;
+      }
+    }
+  }
   if (!ANNOTATIONS_ED.drawMode || event.button !== 0) return;
   event.preventDefault();
   if (ANNOTATIONS_WS.switchingPage || window.AnnotationTimeline?.active() && !window.AnnotationTimeline.ready()) return;
@@ -370,6 +528,10 @@ function handleAnnotationDrawPointerDown(event) {
 }
 
 function handleAnnotationDrawPointerMove(event) {
+  if (ANNOTATIONS_ED.directDrag) {
+    moveAnnotationDirectDrag(event);
+    return;
+  }
   if (!ANNOTATIONS_ED.drawMode) return;
   const image = document.getElementById('annotation-canvas-image');
   if (!image) return;
@@ -418,7 +580,50 @@ function snapAnnotationRepairToText(point) {
   }, [candidate.polygon]));
 }
 
+function snapAnnotationRepairToBoxTokens(start, end) {
+  const item = annotationSelectedItem();
+  if (ANNOTATIONS_ED.repair?.annotationId !== item?.annotation_id || !item.anchor
+    || !Number.isInteger(ANNOTATIONS_WS.layoutRevision) || ANNOTATIONS_WS.layoutRevision < 1) return false;
+  const x1 = Math.min(start.x, end.x);
+  const y1 = Math.min(start.y, end.y);
+  const x2 = Math.max(start.x, end.x);
+  const y2 = Math.max(start.y, end.y);
+  const allCandidates = (ANNOTATIONS_WS.candidates || []).filter(candidate => {
+    if (!candidate.token_id || !candidate.text || candidate.polygon?.length !== 4) return false;
+    const bounds = AnnotationsCore.polygonBounds([candidate.polygon]);
+    if (!bounds) return false;
+    const cx = bounds.left + bounds.width / 2;
+    const cy = bounds.top + bounds.height / 2;
+    return cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2;
+  });
+  if (!allCandidates.length) return false;
+  const granular = allCandidates.filter(candidate => candidate.granularity !== 'line');
+  const chosen = (granular.length ? granular : allCandidates).slice(0, 200);
+  // Sort in reading order: row-first (tolerance 18px), then left-to-right.
+  chosen.sort((a, b) => {
+    const ba = AnnotationsCore.polygonBounds([a.polygon]);
+    const bb = AnnotationsCore.polygonBounds([b.polygon]);
+    const dy = (ba.top + ba.height / 2) - (bb.top + bb.height / 2);
+    if (Math.abs(dy) > Math.max(12, Math.min(ba.height, bb.height) * 0.5)) return dy;
+    return ba.left - bb.left;
+  });
+  const target = {
+    kind: 'text',
+    layout_revision: ANNOTATIONS_WS.layoutRevision,
+    token_ids: chosen.map(c => c.token_id),
+    polygons: chosen.map(c => c.polygon),
+    quote: chosen.map(c => c.text).join(''),
+    granularity: chosen.every(c => c.granularity === 'char') ? 'char' : (chosen[0].granularity || 'word'),
+    mask_group_ids: [],
+  };
+  return commitAnnotationRepair(target);
+}
+
 function handleAnnotationDrawPointerUp(event) {
+  if (ANNOTATIONS_ED.directDrag) {
+    finishAnnotationDirectDrag(event);
+    return;
+  }
   if (!ANNOTATIONS_ED.drawMode) return;
   const image = document.getElementById('annotation-canvas-image');
   if (ANNOTATIONS_ED.drawMode === 'freehand') {
@@ -464,10 +669,13 @@ function handleAnnotationDrawPointerUp(event) {
     }
     return;
   }
+  if (ANNOTATIONS_ED.repair && snapAnnotationRepairToBoxTokens(start, point)) return;
   addAnnotationRegion(polygon);
 }
 
 function handleAnnotationDrawPointerCancel() {
+  ANNOTATIONS_ED.directDrag = null;
+  document.querySelector?.('[data-direct-drag-preview]')?.remove();
   ANNOTATIONS_ED.freehandGhost?.remove();
   ANNOTATIONS_ED.freehandGhost = null;
   ANNOTATIONS_ED.freehandPoints = [];
@@ -1277,18 +1485,49 @@ function redoAnnotationEdit() {
   renderAnnotationItemEditor();
 }
 
+function ignoreSelectedAnnotationShortcut() {
+  const button = document.getElementById('annotation-range-delete');
+  if (!button || button.disabled) return false;
+  button.click();
+  return true;
+}
+
+function toggleAnnotationPlaybackShortcut() {
+  const button = document.getElementById('annotation-range-play');
+  if (!button || button.disabled) return false;
+  button.click();
+  return true;
+}
+
 function annotationEditorKeyboardHandler(event) {
-  if (!(event.ctrlKey || event.metaKey) || event.key !== 'z') return;
   if (document.getElementById('annotation-sync-preview')?.open) return;
   const target = event.target;
   if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
-    return; // 输入控件内保留原生撤销
+    return; // 输入控件内保留原生撤销与输入快捷键
   }
   const panel = document.getElementById('step-panel-10');
   if (!panel || panel.style.display === 'none') return;
-  event.preventDefault();
-  if (event.shiftKey) redoAnnotationEdit();
-  else undoAnnotationEdit();
+  const key = String(event.key || '').toLowerCase();
+  if ((event.ctrlKey || event.metaKey) && key === 'z') {
+    event.preventDefault();
+    if (event.shiftKey) redoAnnotationEdit();
+    else undoAnnotationEdit();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && key === 'y') {
+    event.preventDefault();
+    redoAnnotationEdit();
+    return;
+  }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === 'Delete' || event.key === 'Backspace')) {
+    if (target instanceof HTMLElement && ['BUTTON', 'A'].includes(target.tagName)) return;
+    if (ignoreSelectedAnnotationShortcut()) event.preventDefault();
+    return;
+  }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.code === 'Space' || event.key === ' ')) {
+    if (target instanceof HTMLElement && ['BUTTON', 'A', 'SUMMARY'].includes(target.tagName)) return;
+    if (toggleAnnotationPlaybackShortcut()) event.preventDefault();
+  }
 }
 
 // ------------------------------------------------------------ 桥接

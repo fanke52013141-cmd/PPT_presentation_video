@@ -172,6 +172,21 @@ def agent_get_mask_preview(
     return FileResponse(preview_path, media_type="image/png")
 
 
+@router.get("/projects/{project_id}/mask/slides/{slide_id}/elements")
+def agent_get_mask_slide_elements(
+    project_id: str,
+    slide_id: str,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return manifest_service.get_step5_slide_elements(
+            _project_or_404(db, project_id),
+            slide_id,
+        )
+    except Exception as exc:
+        _translate_error(exc)
+
+
 @router.post("/projects/{project_id}/mask/slides/{slide_id}/smart-selection")
 def agent_smart_selection(
     project_id: str,

@@ -2046,6 +2046,22 @@
     "coverage": "complete",
     "reason": "Real provider rehearsal 2026-10-24 (docs/agent/rehearsal-log-2026-10-24.md): preview built for slide_001 (4.7s) after the mask final save."
   },
+  "mask_editor_routes.get_step5_slide_elements": {
+    "source": "mask_editor_routes.py",
+    "routes": [
+      {
+        "method": "GET",
+        "declaration": "router.get('/api/projects/{project_id}/steps/5/slides/{slide_id}/elements')",
+        "router": "APIRouter()"
+      }
+    ],
+    "owner": "mask_editor_routes.py",
+    "capabilities": [
+      "mask.slide_elements.get"
+    ],
+    "coverage": "complete",
+    "reason": "Domain adapter shares mask_manifest_service.get_step5_slide_elements; isolated scenario verification covers lazy CPU detection, RLE output and ownership mapping."
+  },
   "mask_editor_routes.post_step5_smart_selection": {
     "source": "mask_editor_routes.py",
     "routes": [

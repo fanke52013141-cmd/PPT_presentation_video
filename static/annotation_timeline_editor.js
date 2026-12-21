@@ -32,9 +32,11 @@ window.AnnotationTimeline = (() => {
       start + Number(t.draw_duration_sec || .6) + (duration ? Number(t.hold_duration_sec || 0) + Number(t.exit_duration_sec || 0) : 0);
     const editable = manual && t.time_reference === 'audio' && ['slide_end', 'duration'].includes(t.hold_mode)
       && !t.exit_duration_sec && item.status?.content !== 'disabled';
+    const allowAiDurationTrim = !manual && t.trigger_mode === 'anchor_start'
+      && item.status?.content !== 'disabled' && t.hold_mode !== 'duration';
     if (!Number.isFinite(end) || end <= start) return null;
     return {start: round(start), end: round(end), mode: t.hold_mode || 'slide_end',
-      editable, movable: item.status?.content !== 'disabled'};
+      editable, allowAiDurationTrim, movable: item.status?.content !== 'disabled'};
   }
 
   function range() {
@@ -159,6 +161,22 @@ window.AnnotationTimeline = (() => {
       && Math.ceil((start + delay) * 30 - 1e-7) + Math.ceil(timing.draw_duration_sec * 30 - 1e-7)
         > (last - .2) * 30 + 1e-6) return {error:'本页末尾需留出 0.2 秒展示完整笔迹。'};
     return {timing, start};
+  }
+
+  function trimAiDrawDuration(item, original, nextEndSec) {
+    if (!item || !original?.allowAiDurationTrim || !Number.isFinite(nextEndSec)) {
+      return {error:'无法调整该批注的绘制时长。'};
+    }
+    const draw = round(nextEndSec - original.start);
+    if (draw < 0.2 || draw > 5.0) return {error:'AI 批注绘制时长需在 0.2 至 5.0 秒之间。'};
+    const delay = session.page.audio_start_sec || 0;
+    const last = session.page.slide_duration_sec;
+    if (Number.isFinite(last)
+      && Math.ceil((original.start + delay) * 30 - 1e-7) + Math.ceil(draw * 30 - 1e-7)
+        > (last - .2) * 30 + 1e-6) {
+      return {error:'本页末尾需留出 0.2 秒展示完整笔迹。'};
+    }
+    return {timing: {...item.timing, draw_duration_sec: draw}, end: round(original.start + draw)};
   }
 
   function nudge(delta) {
@@ -766,6 +784,35 @@ window.AnnotationTimeline = (() => {
       if (focusId === item.annotation_id) restoreFocus = btn;
       result.append(btn);
     }
+    // Render anchor-unresolved active items as dashed placeholders on their beat
+    // span using a distinct class so existing .annotation-time-clip counts stay exact.
+    const unresolved = session.page.items
+      .map((item, index) => ({item, index}))
+      .filter(({item}) => item.status?.content !== 'disabled' && !rangeOf(item));
+    for (const {item, index} of unresolved) {
+      const beatCue = session.cues.find(c => c.beat_id === item.anchor?.beat_id);
+      const start = beatCue ? Math.max(0, beatCue.start_sec) : 0;
+      const end = beatCue
+        ? Math.min(session.duration, Math.max(start + 0.6, beatCue.end_sec))
+        : Math.min(session.duration, Math.max(0.6, session.duration * 0.12));
+      if (!(end > start)) continue;
+      const btn = document.createElement('button');
+      const active = ANNOTATIONS_WS.selectedAnnotationId === item.annotation_id;
+      btn.className = 'annotation-unresolved-clip' + (active ? ' selected' : '');
+      btn.type = 'button';
+      btn.dataset.annotationId = item.annotation_id;
+      const number = window.AnnotationReview?.numberFor?.(item.annotation_id) || String(index + 1).padStart(2, '0');
+      const name = item.anchor?.quote || '待定位批注';
+      btn.title = '未对齐语音 · 批注 ' + number + ' · ' + name + ' · 点击选中后可在字幕点词或拖选时间';
+      btn.setAttribute('aria-label', btn.title);
+      const label = document.createElement('span');
+      label.textContent = number + ' · 未对齐 ' + name;
+      btn.append(label);
+      const row = rows.length;
+      rows.push(end);
+      Object.assign(btn.style, {left: pct(start), top: (30 * row) + 'px', width: pct(end - start)});
+      result.append(btn);
+    }
     clips.replaceChildren(result);
     clips.style.setProperty('--annotation-track-rows', String(Math.max(1, rows.length)));
     restoreFocus?.focus({preventScroll:true});
@@ -801,8 +848,9 @@ window.AnnotationTimeline = (() => {
       }
     }
     for (const h of selection.querySelectorAll('[data-trim]')) {
-      h.disabled = !editable;
-      h.hidden = !editable;
+      const canTrimHandle = editable || (h.dataset.trim === 'end' && ready && !!r?.allowAiDurationTrim && !ANNOTATIONS_ED.repair);
+      h.disabled = !canTrimHandle;
+      h.hidden = !canTrimHandle;
       h.setAttribute('aria-label', h.dataset.trim === 'start' ? '调整起笔时间' : r?.mode === 'duration' ? '调整消失时间' : '调整画完时间');
     }
     for (const edge of ['start','end']) {
@@ -920,7 +968,9 @@ window.AnnotationTimeline = (() => {
     session.draft = r;
     session.error = drag.action === 'move' && selected() && !drag.prev
       ? translated(selected(), drag.original, round(r.start - drag.original.start)).error
-      : problem(r, drag.action === 'new' ? 1 : selected()?.target?.path_strokes?.length || 1);
+      : (drag.action === 'end' && drag.original?.allowAiDurationTrim && selected() && !drag.prev)
+        ? trimAiDrawDuration(selected(), drag.original, r.end).error
+        : problem(r, drag.action === 'new' ? 1 : selected()?.target?.path_strokes?.length || 1);
     paint();
   }
 
@@ -949,6 +999,18 @@ window.AnnotationTimeline = (() => {
       const delta = round(r.start - drag.original.start);
       if (delta) nudge(delta);
       else paint();
+    } else if (drag.action === 'end' && drag.original?.allowAiDurationTrim && selected() && !drag.prev) {
+      const item = selected();
+      const res = trimAiDrawDuration(item, drag.original, r.end);
+      if (res.error) { paint(); hint(res.error, true); }
+      else {
+        pause();
+        flushAnnotationEditorEdits();
+        pushAnnotationHistory();
+        queueAnnotationItemPatch(item.annotation_id, {timing: res.timing});
+        renderAnnotationItemEditor();
+        seek(res.end);
+      }
     } else if (commit(r)) seek(drag.action === 'end' ? r.end : r.start);
   }
 

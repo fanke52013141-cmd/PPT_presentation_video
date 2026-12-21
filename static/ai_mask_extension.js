@@ -164,12 +164,16 @@
     ensurePreviewControls();
     if (document.getElementById('step5-btn-ai-mask')) return;
     const settings = button('step5-btn-ai-mask-settings', 'AI 标注参数', 'secondary');
+    const rerunCurrent = button('step5-btn-ai-mask-current', '重跑当前页', 'secondary');
+    rerunCurrent.title = '只重新执行当前页的 AI 标注，保留其他页与已锁定语块';
     const run = button('step5-btn-ai-mask', '运行 AI 标注', 'secondary');
-    // 标题栏排序规则（UI 审查第六轮）：运行 AI 标注/AI 标注参数紧邻全屏标注左侧。
+    // 标题栏排序规则（UI 审查第六轮）：运行 AI 标注/重跑当前页/AI 标注参数紧邻全屏标注左侧。
     const anchor = document.getElementById('step5-btn-animation-settings');
     toolbar.insertBefore(settings, anchor || null);
-    toolbar.insertBefore(run, settings);
+    toolbar.insertBefore(rerunCurrent, settings);
+    toolbar.insertBefore(run, rerunCurrent);
     settings.addEventListener('click', openSettings);
+    rerunCurrent.addEventListener('click', () => runAnnotation({ currentSlideOnly: true }));
     run.addEventListener('click', runAnnotation);
   }
 
@@ -343,11 +347,18 @@
       }
     }
     if (reset) {
-      for (const id of ['step5-btn-ai-mask', 'step5-btn-ai-mask-settings']) {
+      for (const id of ['step5-btn-ai-mask', 'step5-btn-ai-mask-current', 'step5-btn-ai-mask-settings']) {
         const button = document.getElementById(id);
         if (button) button.disabled = false;
       }
     }
+  };
+
+  window.syncAiMaskReviewIssues = (nextIssues) => {
+    reviewIssues = Array.isArray(nextIssues) ? nextIssues : [];
+    if (reviewIndex >= reviewIssues.length) reviewIndex = Math.max(0, reviewIssues.length - 1);
+    window.__aiMaskReviewIssues = reviewIssues;
+    renderReviewPanel();
   };
 
   function renderReviewPanel() {
@@ -658,29 +669,43 @@
       return false;
     }
     const btn = document.getElementById('step5-btn-ai-mask');
+    const currentBtn = document.getElementById('step5-btn-ai-mask-current');
     const settingsBtn = document.getElementById('step5-btn-ai-mask-settings');
+    const currentSlideOnly = options && options.currentSlideOnly === true;
+    const currentSlideId = currentSlideOnly && typeof window.getCurrentStep5SlideId === 'function'
+      ? window.getCurrentStep5SlideId()
+      : '';
+    if (currentSlideOnly && !currentSlideId) {
+      toast('请先打开需要重跑的页面。', 5000);
+      return false;
+    }
     const navigation = typeof workspaceNavigationVersion === 'undefined' ? null : workspaceNavigationVersion;
     const ownsWorkspace = () => projectId() === id
       && (navigation === null || workspaceNavigationVersion === navigation);
     ensureInlineStatus();
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
+    if (currentBtn) currentBtn.disabled = true;
     setPreviewMode('mask');
     if (settingsBtn) settingsBtn.disabled = true;
-    setInlineStatus('正在准备 AI 标注...', true, true);
+    setInlineStatus(currentSlideOnly ? `正在准备重跑 ${currentSlideId} 的 AI 标注...` : '正在准备 AI 标注...', true, true);
     try {
       if (!(await flushStep5DraftBeforeAiMask())) {
         throw new Error('Mask 草稿尚未保存，请先核对当前修改。');
       }
       if (!ownsWorkspace()) return false;
-      setInlineStatus('AI 正在关联画面元素与演讲稿...', true, true);
-      const result = await apiPost(`/api/projects/${encodeURIComponent(id)}/steps/5/ai-mask/annotate`, {
-        scope: 'all_slides',
+      setInlineStatus(currentSlideOnly ? `AI 正在重跑 ${currentSlideId}...` : 'AI 正在关联画面元素与演讲稿...', true, true);
+      const requestBody = {
+        scope: currentSlideOnly ? 'selected_slides' : 'all_slides',
         expected_manifest_sha256: window.PPTStudio.getMaskManifestVersion?.(),
         settings: {
           overwrite_existing_manual_mask: false,
           skip_locked_groups: true,
         },
-      });
+      };
+      if (currentSlideOnly) {
+        requestBody.slide_ids = [currentSlideId];
+      }
+      const result = await apiPost(`/api/projects/${encodeURIComponent(id)}/steps/5/ai-mask/annotate`, requestBody);
       if (!ownsWorkspace()) return result.success === true;
       if (result.cancelled) {
         setInlineStatus('AI 标注已停止，原有 Mask 保留。可重新执行标注。', true, false);
@@ -719,7 +744,8 @@
     } finally {
       if (ownsWorkspace()) {
         if (settingsBtn) settingsBtn.disabled = false;
-        btn.disabled = false;
+        if (currentBtn) currentBtn.disabled = false;
+        if (btn) btn.disabled = false;
         fitFullscreenCanvas();
       }
     }

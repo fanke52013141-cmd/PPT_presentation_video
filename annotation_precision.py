@@ -27,6 +27,41 @@ _CN_UNDER_10K = re.compile(
     r"(?:[一二三四五六七八九]?十)?[一二两三四五六七八九]?"
 )
 _CN_SHORTHAND = re.compile(r"[百千][一二两三四五六七八九]$|[百千]十|千[一二三四五六七八九]十")
+_BARE_WAN_SHORTHAND = re.compile(r"^([一二两三四五六七八九])万([一二三四五六七八九])$")
+_COUNT_UNIT_RE = re.compile(r"^(.+?)(倍|折|个|次|人|年|天|小时|分钟)$")
+_ABBREVIATION_CANONICAL: dict[str, str] = {
+    "roi": "abbr:roi",
+    "投资回报率": "abbr:roi",
+    "ai": "abbr:ai",
+    "人工智能": "abbr:ai",
+    "kpi": "abbr:kpi",
+    "关键绩效指标": "abbr:kpi",
+    "gdp": "abbr:gdp",
+    "国内生产总值": "abbr:gdp",
+    "cagr": "abbr:cagr",
+    "复合年均增长率": "abbr:cagr",
+    "年复合增长率": "abbr:cagr",
+    "llm": "abbr:llm",
+    "大语言模型": "abbr:llm",
+    "大模型": "abbr:llm",
+    "ocr": "abbr:ocr",
+    "文字识别": "abbr:ocr",
+    "tts": "abbr:tts",
+    "语音合成": "abbr:tts",
+    "saas": "abbr:saas",
+    "软件即服务": "abbr:saas",
+    "gmv": "abbr:gmv",
+    "成交总额": "abbr:gmv",
+    "商品交易总额": "abbr:gmv",
+    "arpu": "abbr:arpu",
+    "每用户平均收入": "abbr:arpu",
+    "dau": "abbr:dau",
+    "日活跃用户": "abbr:dau",
+    "日活": "abbr:dau",
+    "mau": "abbr:mau",
+    "月活跃用户": "abbr:mau",
+    "月活": "abbr:mau",
+}
 
 
 def fold_width(text: str) -> str:
@@ -140,12 +175,25 @@ def _whole_int(value: Decimal | None) -> int | None:
 def _canonical_value(text: str) -> tuple[str, Decimal] | None:
     """Return a value only for unambiguous text forms safe to auto-match.
 
-    General prose, bare values, units with a different meaning, signs, and
-    percentage points deliberately return ``None``.  Those cases continue to
+    General prose, small bare values, units with a different meaning, and
+    percentage points deliberately return ``None``. Those cases continue to
     require review in the planner.
     """
     text = fold_width(text).strip()
-    if not text or text[0] in "+-":
+    if not text:
+        return None
+    # Explicit signed percentages: keep signed classes strictly disjoint from
+    # unsigned percent so "-25%" never matches "25%", while "负百分之二十五"
+    # matches "-25%" cleanly and never matches "+25%".
+    signed_neg_pct = re.fullmatch(r"负百分之(.+)", text) or re.fullmatch(r"-(.+)%", text)
+    if signed_neg_pct:
+        value = _number_value(signed_neg_pct.group(1))
+        return ("signed_percent_neg", value) if value is not None else None
+    signed_pos_pct = re.fullmatch(r"正百分之(.+)", text) or re.fullmatch(r"\+(.+)%", text)
+    if signed_pos_pct:
+        value = _number_value(signed_pos_pct.group(1))
+        return ("signed_percent_pos", value) if value is not None else None
+    if text[0] in "+-":
         return None
     percent = re.fullmatch(r"百分之(.+)", text) or re.fullmatch(r"(.+)%", text)
     if percent:
@@ -164,6 +212,11 @@ def _canonical_value(text: str) -> tuple[str, Decimal] | None:
         # only forms that mean the same amount here.
         currency = "cny" if unit in {"元", "万元", "人民币"} else "usd"
         return (currency, value * scale)
+    count_unit = _COUNT_UNIT_RE.fullmatch(text)
+    if count_unit:
+        value = _number_value(count_unit.group(1))
+        if value is not None:
+            return (f"unit:{count_unit.group(2)}", value)
     clock = re.fullmatch(r"(上午|下午|晚上|中午)(.+?)(?:点|时)(?:(半)|(.+?)分)?", text)
     if clock:
         hour = _whole_int(_number_value(clock.group(2)))
@@ -192,6 +245,28 @@ def _canonical_value(text: str) -> tuple[str, Decimal] | None:
     if clock:
         hour, minute = (int(part) for part in clock.groups())
         return ("time", Decimal(hour * 60 + minute)) if hour < 24 and minute < 60 else None
+    # Bare large scale numbers (>= 10,000), including common spoken shorthand
+    # like "一万五" <-> "15000", kept separate from money ("一万五元") and small
+    # bare numerals ("十" vs "10").
+    wan_short = _BARE_WAN_SHORTHAND.fullmatch(text)
+    if wan_short:
+        high_d = _CHINESE_DIGITS[wan_short.group(1)]
+        low_d = _CHINESE_DIGITS[wan_short.group(2)]
+        return ("bare_large_number", Decimal(high_d * 10_000 + low_d * 1_000))
+    if "万" in text:
+        bare_val = _number_value(text)
+        if bare_val is not None and bare_val >= Decimal(10_000):
+            return ("bare_large_number", bare_val)
+    elif _ARABIC_NUMBER.fullmatch(text):
+        try:
+            bare_val = Decimal(text)
+        except InvalidOperation:
+            bare_val = None
+        if bare_val is not None and bare_val >= Decimal(10_000):
+            return ("bare_large_number", bare_val)
+    abbr_key = _ABBREVIATION_CANONICAL.get(text.lower())
+    if abbr_key is not None:
+        return (abbr_key, Decimal(0))
     return None
 
 

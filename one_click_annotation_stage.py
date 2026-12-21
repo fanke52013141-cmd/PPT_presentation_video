@@ -71,8 +71,13 @@ def _run_auto_annotation_stage(
         if review_policy is not None
         else get_config_value(project, "automation.annotation_review_policy", "pause_on_review")
     ).strip().lower()
-    if policy not in {"pause_on_review", "confirm_clean_skip_review"}:
+    if policy not in {
+        "pause_on_review",
+        "confirm_clean_skip_review",
+        "confirm_clean_items_drop_dirty",
+    }:
         policy = "pause_on_review"
+    drop_dirty_mode = policy == "confirm_clean_items_drop_dirty"
     try:
         from annotation_service import get_annotation_service
 
@@ -188,9 +193,20 @@ def _run_auto_annotation_stage(
                     continue
                 guard["revisions"][sid] = page["revision"]
             if active_items(page) and (outcome.get("review_issues") or outcome.get("needs_review")):
-                # Some candidates were rejected. A subsequent resume must not
-                # silently reinterpret the surviving subset as fully validated.
-                problem(sid, "review_required", "有候选未通过，请核对保留的勾画后确认")
+                if drop_dirty_mode:
+                    dirty_ids = _collect_dirty_item_ids(page, user_owned)
+                    if dirty_ids:
+                        patched = _disable_dirty_items(ann_service, db, project_id, sid, page, dirty_ids)
+                        if patched is not None:
+                            page = pages[sid] = patched
+                            if guard:
+                                guard["revisions"][sid] = page["revision"]
+                    if not active_items(page):
+                        rows[sid] = {"state": "auto_skipped", "reason": "all_items_dropped_dirty"}
+                else:
+                    # Some candidates were rejected. A subsequent resume must not
+                    # silently reinterpret the surviving subset as fully validated.
+                    problem(sid, "review_required", "有候选未通过，请核对保留的勾画后确认")
             elif not active_items(page):
                 if outcome.get("review_issues"):
                     problem(sid, "review_required",
@@ -204,13 +220,26 @@ def _run_auto_annotation_stage(
     for sid, page in pages.items():
         if sid in rows:
             continue
-        if (previous.get(sid, {}).get("partial_plan")  # legacy incomplete attempts
-                or (page.get("ai_suggestion_snapshot") or {}).get("review_issues")):
+        if not drop_dirty_mode and (
+            previous.get(sid, {}).get("partial_plan")  # legacy incomplete attempts
+            or (page.get("ai_suggestion_snapshot") or {}).get("review_issues")
+        ):
             problem(sid, "review_required", "有候选未通过，请核对保留的勾画后确认")
             continue
         if any(user_owned(item) for item in active_items(page)):
             problem(sid, "manual_draft", "有手工调整，请确认后再继续")
             continue
+        if drop_dirty_mode:
+            dirty_ids = _collect_dirty_item_ids(page, user_owned)
+            if dirty_ids:
+                patched = _disable_dirty_items(ann_service, db, project_id, sid, page, dirty_ids)
+                if patched is not None:
+                    page = pages[sid] = patched
+                    if guard:
+                        guard["revisions"][sid] = page["revision"]
+            if not active_items(page):
+                rows[sid] = {"state": "auto_skipped", "reason": "all_items_dropped_dirty"}
+                continue
         payload = {"expected_revision": int(page.get("revision", 0) or 0)}
         try:
             result = ann_service.confirm_slide(db, project_id, sid, payload, **internal)
@@ -224,6 +253,17 @@ def _run_auto_annotation_stage(
             if (detail.get("code") == "annotation_prepare_failed" and issues
                     and all(issue.get("reason") == "anchor_unresolved" for issue in issues)):
                 need_align.append((sid, payload))
+            elif drop_dirty_mode and issues:
+                confirmed_after_drop = _drop_failing_items_and_confirm(
+                    ann_service, db, project_id, sid, page, issues, user_owned, guard, internal,
+                )
+                if confirmed_after_drop == "confirmed":
+                    confirmed.add(sid)
+                    rows[sid] = {"state": "confirmed"}
+                elif confirmed_after_drop == "empty":
+                    rows[sid] = {"state": "auto_skipped", "reason": "all_items_dropped_dirty"}
+                else:
+                    problem(sid, "review_required", _failure_message(exc))
             else:
                 problem(sid, "review_required", _failure_message(exc))
         except RuntimeError as exc:
@@ -250,7 +290,23 @@ def _run_auto_annotation_stage(
                     guard["revisions"][sid] = result["revision"]
                 confirmed.add(sid)
                 rows[sid] = {"state": "confirmed"}
-            except (HTTPException, RuntimeError) as exc:
+            except HTTPException as exc:
+                detail = exc.detail if isinstance(exc.detail, dict) else {}
+                issues = detail.get("items", [])
+                if drop_dirty_mode and issues:
+                    latest_page = ann_service.get_slide(db, project_id, sid)
+                    outcome_state = _drop_failing_items_and_confirm(
+                        ann_service, db, project_id, sid, latest_page, issues, user_owned, guard, internal,
+                    )
+                    if outcome_state == "confirmed":
+                        confirmed.add(sid)
+                        rows[sid] = {"state": "confirmed"}
+                        continue
+                    if outcome_state == "empty":
+                        rows[sid] = {"state": "auto_skipped", "reason": "all_items_dropped_dirty"}
+                        continue
+                problem(sid, "review_required", _failure_message(exc))
+            except RuntimeError as exc:
                 problem(sid, "review_required", _failure_message(exc))
 
     empty = sum(row["state"] in {"empty", "manual_skip"} for row in rows.values())
@@ -261,7 +317,7 @@ def _run_auto_annotation_stage(
                 "expected_revision": current_rev, "enabled": True, "decision": "none",
             })
 
-    skip_review_errors = policy == "confirm_clean_skip_review" and bool(errors)
+    skip_review_errors = policy in {"confirm_clean_skip_review", "confirm_clean_items_drop_dirty"} and bool(errors)
     if skip_review_errors:
         # Mark skipped pages explicitly as auto_skipped so render readiness and
         # confirmed_output_page cleanly skip their drafts while keeping them in
@@ -286,6 +342,111 @@ def _run_auto_annotation_stage(
             )
         raise RuntimeError(f"已确认 {len(confirmed)} 页，无勾画 {empty} 页。{'；'.join(errors)}")
     return f"AI 勾画标注已确认 {len(confirmed)}/{len(slide_ids)} 页，无勾画 {empty} 页"
+
+
+def _collect_dirty_item_ids(page: dict[str, Any], user_owned: Any) -> list[str]:
+    """Identify non-user-owned active items that failed spatial/review checks."""
+    dirty: list[str] = []
+    for item in page.get("items", []) or []:
+        if not isinstance(item, dict):
+            continue
+        status = item.get("status") if isinstance(item.get("status"), dict) else {}
+        if status.get("content") == "disabled" or user_owned(item):
+            continue
+        aid = str(item.get("annotation_id") or "")
+        if not aid:
+            continue
+        timing = item.get("timing") if isinstance(item.get("timing"), dict) else {}
+        if (
+            status.get("spatial") not in {"valid", None}
+            or bool(item.get("review_issues"))
+            or bool(timing.get("calibration_stale"))
+        ):
+            dirty.append(aid)
+    return dirty
+
+
+def _disable_dirty_items(
+    ann_service: Any,
+    db: Any,
+    project_id: str,
+    slide_id: str,
+    page: dict[str, Any],
+    dirty_ids: list[str],
+) -> dict[str, Any] | None:
+    if not dirty_ids:
+        return page
+    ops = [
+        {"op": "update", "annotation_id": aid, "patch": {"status": {"content": "disabled"}}}
+        for aid in dict.fromkeys(dirty_ids)
+    ]
+    try:
+        patched = ann_service.patch_slide(
+            db,
+            project_id,
+            slide_id,
+            {
+                "expected_revision": int(page.get("revision", 0) or 0),
+                "operations": ops,
+            },
+        )
+        return patched if isinstance(patched, dict) else ann_service.get_slide(db, project_id, slide_id)
+    except Exception:
+        return None
+
+
+def _drop_failing_items_and_confirm(
+    ann_service: Any,
+    db: Any,
+    project_id: str,
+    slide_id: str,
+    page: dict[str, Any],
+    issues: list[Any],
+    user_owned: Any,
+    guard: Any,
+    internal: dict[str, Any],
+) -> str:
+    """Drop only the failing items reported by confirm_slide and confirm surviving clean items."""
+    by_id = {
+        str(item.get("annotation_id") or ""): item
+        for item in (page.get("items") or [])
+        if isinstance(item, dict)
+    }
+    failing_ids = [
+        str(issue.get("annotation_id") or "")
+        for issue in issues
+        if isinstance(issue, dict) and issue.get("annotation_id")
+    ]
+    droppable = [
+        aid for aid in dict.fromkeys(failing_ids)
+        if aid in by_id and not user_owned(by_id[aid])
+    ]
+    if not droppable:
+        return "failed"
+    patched = _disable_dirty_items(ann_service, db, project_id, slide_id, page, droppable)
+    if patched is None:
+        return "failed"
+    if guard:
+        guard["revisions"][slide_id] = patched["revision"]
+    surviving = [
+        item for item in (patched.get("items") or [])
+        if isinstance(item, dict) and (item.get("status") or {}).get("content") != "disabled"
+    ]
+    if not surviving:
+        return "empty"
+    try:
+        result = ann_service.confirm_slide(
+            db,
+            project_id,
+            slide_id,
+            {"expected_revision": int(patched.get("revision", 0) or 0)},
+            **internal,
+        )
+        if guard:
+            guard["revisions"][slide_id] = result["revision"]
+        return "confirmed"
+    except Exception:
+        return "failed"
 
 
 def _failure_message(exc):

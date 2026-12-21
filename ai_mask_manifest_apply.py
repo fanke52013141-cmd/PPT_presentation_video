@@ -80,6 +80,98 @@ def _protected_group(group: dict[str, Any]) -> bool:
     )
 
 
+def _is_preserved_group(group: dict[str, Any], overwrite_existing_ai_mask: bool) -> bool:
+    if not isinstance(group, dict):
+        return False
+    if str(group.get("review_status") or "").lower() in {"approved", "locked"}:
+        return True
+    if _has_manual(group) and not _replaceable_ai_mask(group):
+        return True
+    if _has_manual(group) and not overwrite_existing_ai_mask:
+        return True
+    return False
+
+
+def _protected_pixel_mask(
+    groups: list[dict[str, Any]],
+    semantic: list[dict[str, Any]],
+    width: int,
+    height: int,
+    *,
+    overwrite_existing_ai_mask: bool = True,
+) -> Any:
+    """Build a boolean union mask of every pixel owned by preserved/locked groups."""
+    preserved = [
+        group
+        for group in (*groups, *semantic)
+        if _is_preserved_group(group, overwrite_existing_ai_mask) and _has_manual(group)
+    ]
+    if not preserved:
+        return None
+    import numpy as np
+    from scripts.build_reveal_scene import manual_mask_alpha
+
+    occupied = np.zeros((height, width), dtype=bool)
+    any_pixels = False
+    for group in preserved:
+        alpha = manual_mask_alpha(group.get("manual_mask"), width, height)
+        if alpha is None:
+            continue
+        mask = np.asarray(alpha) > 0
+        if mask.any():
+            occupied |= mask
+            any_pixels = True
+    return occupied if any_pixels else None
+
+
+def _subtract_mask_from_rle(
+    rle: dict[str, Any],
+    blocked: Any,
+    width: int,
+    height: int,
+) -> dict[str, Any]:
+    """Subtract pixels in ``blocked`` from a row-runs RLE without losing exclusive pixels."""
+    runs = rle.get("runs") if isinstance(rle, dict) else []
+    if not runs or blocked is None:
+        return rle
+    import numpy as np
+
+    new_runs: list[list[int]] = []
+    for row in runs:
+        if not isinstance(row, (list, tuple)) or len(row) != 3:
+            continue
+        y, x1, x2 = int(row[0]), int(row[1]), int(row[2])
+        if y < 0 or y >= height:
+            continue
+        x1 = max(0, min(width, x1))
+        x2 = max(0, min(width, x2))
+        if x2 <= x1:
+            continue
+        row_blocked = blocked[y, x1:x2]
+        if not row_blocked.any():
+            new_runs.append([y, x1, x2])
+            continue
+        if row_blocked.all():
+            continue
+        keep = ~row_blocked
+        padded = np.empty(len(keep) + 2, dtype=np.bool_)
+        padded[0] = False
+        padded[-1] = False
+        padded[1:-1] = keep
+        diff = np.diff(padded.view(np.int8))
+        starts = np.flatnonzero(diff == 1)
+        ends = np.flatnonzero(diff == -1)
+        for s, e in zip(starts.tolist(), ends.tolist()):
+            if e > s:
+                new_runs.append([y, x1 + s, x1 + e])
+    return {
+        "encoding": str(rle.get("encoding") or "row_runs_v1"),
+        "width": width,
+        "height": height,
+        "runs": new_runs,
+    }
+
+
 def _confidence_level(value: Any) -> str:
     confidence = _float(value, 0.0, 0.0, 1.0)
     if confidence >= 0.85:
@@ -359,6 +451,14 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
                 )
             )
         ]
+    overwrite_existing_ai_mask = bool(settings.get("overwrite_existing_ai_mask", True))
+    protected_occupied = _protected_pixel_mask(
+        groups,
+        semantic,
+        width,
+        height,
+        overwrite_existing_ai_mask=overwrite_existing_ai_mask,
+    )
     if static_element_ids:
         static_mask = _exact_manual_mask(
             [by_element[element_id] for element_id in static_element_ids],
@@ -366,20 +466,28 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
             height,
             "#000000",
         )
-        groups.append({
-            "id": "__static_title_header__",
-            "group_id": "__static_title_header__",
-            "role": "background",
-            "visible_text": "固定标题区",
-            "box": dict(static_mask["bounds"]),
-            "manual_mask": static_mask,
-            "is_static": True,
-            "is_static_header": True,
-            "link_to_narration": False,
-            "review_status": "ai_static",
-            "source": "ai_static_header",
-            "z_index": 5,
-        })
+        if protected_occupied is not None:
+            subtracted_static_rle = _subtract_mask_from_rle(static_mask["rle"], protected_occupied, width, height)
+            subtracted_static_bounds = _rle_bounds(subtracted_static_rle)
+            if subtracted_static_bounds is None:
+                static_mask = None
+            else:
+                static_mask = {**static_mask, "rle": subtracted_static_rle, "bounds": subtracted_static_bounds}
+        if static_mask is not None:
+            groups.append({
+                "id": "__static_title_header__",
+                "group_id": "__static_title_header__",
+                "role": "background",
+                "visible_text": "固定标题区",
+                "box": dict(static_mask["bounds"]),
+                "manual_mask": static_mask,
+                "is_static": True,
+                "is_static_header": True,
+                "link_to_narration": False,
+                "review_status": "ai_static",
+                "source": "ai_static_header",
+                "z_index": 5,
+            })
     visual_group_order = {
         str(group.get("id") or ""): index
         for index, group in enumerate(slide.get("visual_groups", []) or [])
@@ -430,6 +538,17 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
                 skipped += 1
             continue
         exact_mask = _exact_manual_mask(matched_elements, width, height, MASK_COLORS[visual_group_order.get(gid, 0) % len(MASK_COLORS)])
+        if protected_occupied is not None:
+            subtracted_rle = _subtract_mask_from_rle(exact_mask["rle"], protected_occupied, width, height)
+            subtracted_bounds = _rle_bounds(subtracted_rle)
+            if subtracted_bounds is None:
+                skipped += 1
+                continue
+            exact_mask = {
+                **exact_mask,
+                "rle": subtracted_rle,
+                "bounds": subtracted_bounds,
+            }
         box = dict(exact_mask["bounds"])
         semantic_group = _find_group(semantic, gid)
         display_group_id = str((semantic_group or {}).get("group_id") or (semantic_group or {}).get("id") or gid)
@@ -505,8 +624,11 @@ def _apply(manifest: dict[str, Any], slide: dict[str, Any], elements_payload: di
             updated += 1
         else:
             skipped += 1
-    if skipped or match_payload.get("unmatched_groups") or any(
-        _has_manual(group) and not _replaceable_ai_mask(group) for group in groups
+    if (
+        skipped
+        or protected_occupied is not None
+        or match_payload.get("unmatched_groups")
+        or any(_protected_group(group) for group in groups)
     ):
         _audit_saved_masks(groups, list(by_element.values()), match_payload, width, height)
     mslide["ai_mask_status"] = {

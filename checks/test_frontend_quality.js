@@ -882,11 +882,11 @@ for (const removedNarrationPolicyToken of [
 for (const manualMaskControl of ['step5-brush-size', 'step5-eraser-size', 'step5-btn-new-block', 'step5-btn-clear-current']) {
   if (!html.includes(manualMaskControl)) throw new Error(`manual Mask fallback control missing: ${manualMaskControl}`);
 }
-if (!html.includes('id="step5-brush-size" type="range" min="100" max="200" value="140"')) {
-  throw new Error('brush size contract must be 100-200 with a 140 default');
+if (!html.includes('id="step5-brush-size" type="range" min="8" max="200" value="36"')) {
+  throw new Error('brush size contract must be 8-200 with a 36 default');
 }
-if (!html.includes('id="step5-eraser-size" type="range" min="100" max="200" value="100"')) {
-  throw new Error('eraser size contract must be 100-200 with a 100 default');
+if (!html.includes('id="step5-eraser-size" type="range" min="8" max="200" value="40"')) {
+  throw new Error('eraser size contract must be 8-200 with a 40 default');
 }
 if (!html.includes('step5-tool-cursor') || !maskEditor.includes('toolSize * displayScale')) {
   throw new Error('Mask tool cursor does not track the real canvas pixel diameter');

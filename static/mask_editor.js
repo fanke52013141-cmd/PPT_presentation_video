@@ -27,8 +27,568 @@ function syncMaskCanvasDimensions(canvas) {
   return geometry;
 }
 
+const STEP5_HISTORY_LIMIT = 60;
+const step5MaskHistoryBySlide = new Map();
+
+function currentStep5HistoryBucket() {
+  const slideId = String(getCurrentManifestSlide()?.slide_id || state.activeSlideIndex || 'default');
+  if (!step5MaskHistoryBySlide.has(slideId)) {
+    step5MaskHistoryBySlide.set(slideId, { past: [], future: [] });
+  }
+  return step5MaskHistoryBySlide.get(slideId);
+}
+
+function cloneStep5BoxesSnapshot(boxes) {
+  return JSON.parse(JSON.stringify(Array.isArray(boxes) ? boxes : []));
+}
+
+function updateStep5UndoRedoButtons() {
+  const bucket = currentStep5HistoryBucket();
+  const undoBtn = document.getElementById('step5-btn-undo');
+  const redoBtn = document.getElementById('step5-btn-redo');
+  if (undoBtn) undoBtn.disabled = !bucket.past.length;
+  if (redoBtn) redoBtn.disabled = !bucket.future.length;
+}
+
+function pushStep5MaskHistory() {
+  const bucket = currentStep5HistoryBucket();
+  bucket.past.push(cloneStep5BoxesSnapshot(state.canvasState.boxes));
+  if (bucket.past.length > STEP5_HISTORY_LIMIT) bucket.past.shift();
+  bucket.future = [];
+  updateStep5UndoRedoButtons();
+}
+
+function applyStep5MaskHistorySnapshot(snapshot) {
+  state.canvasState.boxes = cloneStep5BoxesSnapshot(snapshot);
+  if (state.canvasState.selectedBoxIndex >= state.canvasState.boxes.length) {
+    state.canvasState.selectedBoxIndex = state.canvasState.boxes.length - 1;
+  }
+  if (state.canvasState.paintingBoxIndex >= state.canvasState.boxes.length) {
+    stopMaskPaint();
+  }
+  invalidateStep5ExactPreview();
+  redrawCanvas();
+  renderStep5BoxesForm();
+  renderStep5NarrationPanel();
+  scheduleStep5Autosave();
+  updateStep5UndoRedoButtons();
+}
+
+function undoStep5Mask() {
+  const bucket = currentStep5HistoryBucket();
+  if (!bucket.past.length) return false;
+  bucket.future.push(cloneStep5BoxesSnapshot(state.canvasState.boxes));
+  const previous = bucket.past.pop();
+  applyStep5MaskHistorySnapshot(previous);
+  return true;
+}
+
+function redoStep5Mask() {
+  const bucket = currentStep5HistoryBucket();
+  if (!bucket.future.length) return false;
+  bucket.past.push(cloneStep5BoxesSnapshot(state.canvasState.boxes));
+  const next = bucket.future.pop();
+  applyStep5MaskHistorySnapshot(next);
+  return true;
+}
+
+function resetStep5MaskHistory() {
+  step5MaskHistoryBySlide.clear();
+  updateStep5UndoRedoButtons();
+}
+
+const step5Pan = {
+  panX: 0,
+  panY: 0,
+  spaceDown: false,
+  isPanning: false,
+  startClientX: 0,
+  startClientY: 0,
+  startPanX: 0,
+  startPanY: 0,
+};
+
+// Stage 2: zero-GPU object-level editing, exclusive painting, solo inspection,
+// and inline reveal preview (kept module-local to respect workflow_state.js size budget).
+let step5Elements = [];
+let step5ElementsSlideId = '';
+let step5HoveredElement = null;
+let step5Marquee = null;
+let step5ExclusivePaint = true;
+let step5SoloBoxIndex = -1;
+let step5InlineRevealState = null;
+
+function mergeRowIntervals(intervals) {
+  if (!intervals.length) return [];
+  intervals.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged = [intervals[0].slice()];
+  for (let i = 1; i < intervals.length; i += 1) {
+    const prev = merged[merged.length - 1];
+    const cur = intervals[i];
+    if (cur[0] <= prev[1]) {
+      if (cur[1] > prev[1]) prev[1] = cur[1];
+    } else {
+      merged.push(cur.slice());
+    }
+  }
+  return merged;
+}
+
+function groupRunsByRow(runs) {
+  const byRow = new Map();
+  for (let i = 0; i < (runs || []).length; i += 1) {
+    const r = runs[i];
+    const y = Number(r?.[0]);
+    const x1 = Number(r?.[1]);
+    const x2 = Number(r?.[2]);
+    if (!Number.isFinite(y) || !Number.isFinite(x1) || !Number.isFinite(x2) || x2 <= x1) continue;
+    let list = byRow.get(y);
+    if (!list) {
+      list = [];
+      byRow.set(y, list);
+    }
+    list.push([x1, x2]);
+  }
+  return byRow;
+}
+
+function flattenRowMap(byRow) {
+  const ys = Array.from(byRow.keys()).sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < ys.length; i += 1) {
+    const y = ys[i];
+    const merged = mergeRowIntervals(byRow.get(y));
+    for (let j = 0; j < merged.length; j += 1) {
+      if (merged[j][1] > merged[j][0]) out.push([y, merged[j][0], merged[j][1]]);
+    }
+  }
+  return out;
+}
+
+function unionRleRuns(runsA, runsB) {
+  const byRow = groupRunsByRow(runsA);
+  for (let i = 0; i < (runsB || []).length; i += 1) {
+    const r = runsB[i];
+    const y = Number(r?.[0]);
+    const x1 = Number(r?.[1]);
+    const x2 = Number(r?.[2]);
+    if (!Number.isFinite(y) || !Number.isFinite(x1) || !Number.isFinite(x2) || x2 <= x1) continue;
+    let list = byRow.get(y);
+    if (!list) {
+      list = [];
+      byRow.set(y, list);
+    }
+    list.push([x1, x2]);
+  }
+  return flattenRowMap(byRow);
+}
+
+function subtractRleRuns(runsA, runsB) {
+  if (!runsA?.length || !runsB?.length) return Array.isArray(runsA) ? runsA.slice() : [];
+  const subByRow = groupRunsByRow(runsB);
+  const out = [];
+  for (let i = 0; i < runsA.length; i += 1) {
+    const r = runsA[i];
+    const y = Number(r?.[0]);
+    const x1 = Number(r?.[1]);
+    const x2 = Number(r?.[2]);
+    if (!Number.isFinite(y) || !Number.isFinite(x1) || !Number.isFinite(x2) || x2 <= x1) continue;
+    const cuts = subByRow.get(y);
+    if (!cuts) {
+      out.push([y, x1, x2]);
+      continue;
+    }
+    const mergedCuts = mergeRowIntervals(cuts);
+    let cursor = x1;
+    for (let j = 0; j < mergedCuts.length; j += 1) {
+      const [cx1, cx2] = mergedCuts[j];
+      if (cx2 <= cursor) continue;
+      if (cx1 >= x2) break;
+      if (cx1 > cursor) out.push([y, cursor, Math.min(cx1, x2)]);
+      cursor = Math.max(cursor, cx2);
+      if (cursor >= x2) break;
+    }
+    if (cursor < x2) out.push([y, cursor, x2]);
+  }
+  return out;
+}
+
+function rleRunsContainPoint(runs, px, py) {
+  const ry = Math.round(py);
+  const rx = Math.round(px);
+  for (let i = 0; i < (runs || []).length; i += 1) {
+    const r = runs[i];
+    if (Math.abs(Number(r?.[0]) - ry) <= 1 && rx >= Number(r?.[1]) - 1 && rx <= Number(r?.[2]) + 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function ensureBoxRle(box, idx) {
+  const mask = ensureManualMask(box, idx);
+  const { width, height } = maskCanvasGeometry();
+  if (!mask.rle || !Array.isArray(mask.rle.runs)) {
+    mask.rle = { encoding: 'row_runs_v1', width, height, runs: [] };
+  }
+  return mask;
+}
+
+function ownerBoxIndexForPoint(point) {
+  const boxes = state.canvasState.boxes || [];
+  for (let i = boxes.length - 1; i >= 0; i -= 1) {
+    const box = boxes[i];
+    const b = maskPixelBounds(box);
+    if (!b || point.x < b.x || point.x > b.x + b.w || point.y < b.y || point.y > b.y + b.h) continue;
+    const runs = box.manual_mask?.rle?.runs || [];
+    if (runs.length && rleRunsContainPoint(runs, point.x, point.y)) return i;
+    if ((box.manual_mask?.strokes || []).length) return i;
+  }
+  return -1;
+}
+
+function ownerBoxIndexForElement(element) {
+  if (!element?.box) return -1;
+  const cx = element.box.x + element.box.w / 2;
+  const cy = element.box.y + element.box.h / 2;
+  const byCenter = ownerBoxIndexForPoint({ x: cx, y: cy });
+  if (byCenter >= 0) return byCenter;
+  const sampleRun = element.mask_rle?.runs?.[Math.floor((element.mask_rle?.runs?.length || 0) / 2)];
+  if (sampleRun) {
+    return ownerBoxIndexForPoint({ x: (sampleRun[1] + sampleRun[2]) / 2, y: sampleRun[0] });
+  }
+  return -1;
+}
+
+function elementAtCanvasPoint(point) {
+  if (!step5Elements.length || !point) return null;
+  let exactHit = null;
+  let exactArea = Infinity;
+  let bboxHit = null;
+  let bboxArea = Infinity;
+  for (let i = 0; i < step5Elements.length; i += 1) {
+    const el = step5Elements[i];
+    const b = el?.box;
+    if (!b) continue;
+    if (point.x < b.x - 4 || point.x > b.x + b.w + 4 || point.y < b.y - 4 || point.y > b.y + b.h + 4) continue;
+    const area = Math.max(1, b.w * b.h);
+    if (rleRunsContainPoint(el.mask_rle?.runs, point.x, point.y) && area < exactArea) {
+      exactHit = el;
+      exactArea = area;
+    } else if (area < bboxArea) {
+      bboxHit = el;
+      bboxArea = area;
+    }
+  }
+  return exactHit || bboxHit;
+}
+
+function updateStep5ElementTooltip(element, event) {
+  const tip = document.getElementById('step5-element-tooltip');
+  const wrapper = document.getElementById('canvas-container');
+  if (!tip || !wrapper) return;
+  if (!element || !event || state.canvasState.paintMode || state.canvasState.smartSelect?.active) {
+    tip.hidden = true;
+    return;
+  }
+  const ownerIdx = ownerBoxIndexForElement(element);
+  const selectedIdx = state.canvasState.selectedBoxIndex;
+  const ownerText = ownerIdx >= 0 ? `语块 ${ownerIdx + 1}` : '未归属';
+  const actionHint = selectedIdx >= 0
+    ? (ownerIdx === selectedIdx ? 'Alt+点击可从当前语块移除' : `点击转入语块 ${selectedIdx + 1}`)
+    : '点击选中所属语块';
+  tip.textContent = `${element.element_id || '元素'} · ${ownerText} · ${actionHint}`;
+  const rect = wrapper.getBoundingClientRect();
+  tip.style.left = `${Math.min(Math.max(8, event.clientX - rect.left + 12), Math.max(8, rect.width - 240))}px`;
+  tip.style.top = `${Math.max(8, event.clientY - rect.top - 32)}px`;
+  tip.hidden = false;
+}
+
+async function loadStep5SlideElements(slideId) {
+  const projectId = state.currentProject?.id;
+  step5Elements = [];
+  step5ElementsSlideId = String(slideId || '');
+  step5HoveredElement = null;
+  if (!projectId || !slideId || typeof API?.getOptional !== 'function') return [];
+  try {
+    const res = await API.getOptional(
+      `/api/projects/${encodeURIComponent(projectId)}/steps/5/slides/${encodeURIComponent(slideId)}/elements`,
+      { silent: true },
+    );
+    if (state.currentProject?.id !== projectId || getCurrentManifestSlide()?.slide_id !== slideId) {
+      return [];
+    }
+    if (res?.success && Array.isArray(res.elements)) {
+      step5Elements = res.elements;
+      step5ElementsSlideId = String(slideId);
+      redrawCanvas({ updateDiagnostics: false });
+      return step5Elements;
+    }
+  } catch (e) {}
+  return [];
+}
+
+function transferMaskElement(element, targetIdx, { removeOnly = false, recordHistory = true } = {}) {
+  const boxes = state.canvasState.boxes || [];
+  const targetBox = boxes[targetIdx];
+  const runs = element?.mask_rle?.runs;
+  if (!targetBox || !Array.isArray(runs) || !runs.length) return false;
+  if (recordHistory) pushStep5MaskHistory();
+  const targetMask = ensureBoxRle(targetBox, targetIdx);
+  if (removeOnly) {
+    targetMask.rle.runs = subtractRleRuns(targetMask.rle.runs, runs);
+    targetMask.source = 'manual_object_transfer';
+    updateMaskBoxFromManualMask(targetIdx);
+  } else {
+    targetMask.rle.runs = unionRleRuns(targetMask.rle.runs, runs);
+    targetMask.source = 'manual_object_transfer';
+    for (let i = 0; i < boxes.length; i += 1) {
+      if (i === targetIdx) continue;
+      const other = boxes[i];
+      if (!other?.manual_mask?.rle?.runs?.length) continue;
+      const beforeLen = other.manual_mask.rle.runs.length;
+      other.manual_mask.rle.runs = subtractRleRuns(other.manual_mask.rle.runs, runs);
+      if (other.manual_mask.rle.runs.length !== beforeLen) {
+        other.manual_mask.source = 'manual_object_transfer';
+        updateMaskBoxFromManualMask(i);
+      }
+    }
+    updateMaskBoxFromManualMask(targetIdx);
+  }
+  window.clearResolvedAiMaskIssuesForBox?.(targetBox, getCurrentManifestSlide()?.slide_id);
+  if (recordHistory) {
+    invalidateStep5ExactPreview();
+    redrawCanvas();
+    renderStep5BoxesForm();
+    scheduleStep5Autosave();
+    showToast(removeOnly ? `已从语块 ${targetIdx + 1} 移除元素` : `已将元素转入语块 ${targetIdx + 1}（无重叠）`, 2200);
+  }
+  return true;
+}
+
+function transferMaskElementsInRect(rect, targetIdx, { removeOnly = false } = {}) {
+  const boxes = state.canvasState.boxes || [];
+  if (!boxes[targetIdx] || !step5Elements.length || !rect) return 0;
+  const x1 = Math.min(rect.x1, rect.x2);
+  const y1 = Math.min(rect.y1, rect.y2);
+  const x2 = Math.max(rect.x1, rect.x2);
+  const y2 = Math.max(rect.y1, rect.y2);
+  const matched = step5Elements.filter(el => {
+    const b = el?.box;
+    if (!b) return false;
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    if (cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2) return true;
+    const ix = Math.max(0, Math.min(x2, b.x + b.w) - Math.max(x1, b.x));
+    const iy = Math.max(0, Math.min(y2, b.y + b.h) - Math.max(y1, b.y));
+    return (ix * iy) >= 0.5 * Math.max(1, b.w * b.h);
+  });
+  if (!matched.length) return 0;
+  pushStep5MaskHistory();
+  matched.forEach(el => transferMaskElement(el, targetIdx, { removeOnly, recordHistory: false }));
+  invalidateStep5ExactPreview();
+  redrawCanvas();
+  renderStep5BoxesForm();
+  scheduleStep5Autosave();
+  showToast(
+    removeOnly
+      ? `已从语块 ${targetIdx + 1} 批量移除 ${matched.length} 个元素`
+      : `已将 ${matched.length} 个元素转入语块 ${targetIdx + 1}（已自动扣除原归属）`,
+    2600,
+  );
+  return matched.length;
+}
+
+function subtractStrokeFromOtherBoxes(activeIdx, stroke) {
+  if (!step5ExclusivePaint || !stroke || isEraseStroke(stroke) || !Array.isArray(stroke.points) || !stroke.points.length) return;
+  const radius = Math.max(4, Number(stroke.size || state.canvasState.brushSize || 36) / 2);
+  let sx1 = Infinity;
+  let sy1 = Infinity;
+  let sx2 = -Infinity;
+  let sy2 = -Infinity;
+  stroke.points.forEach(pt => {
+    if (pt.x - radius < sx1) sx1 = pt.x - radius;
+    if (pt.y - radius < sy1) sy1 = pt.y - radius;
+    if (pt.x + radius > sx2) sx2 = pt.x + radius;
+    if (pt.y + radius > sy2) sy2 = pt.y + radius;
+  });
+  const eraseClone = {
+    color: stroke.color || '#000000',
+    size: stroke.size,
+    mode: 'erase',
+    eraser: true,
+    points: stroke.points.map(pt => ({ x: pt.x, y: pt.y })),
+  };
+  (state.canvasState.boxes || []).forEach((other, idx) => {
+    if (idx === activeIdx) return;
+    if (!hasPaintStroke(other)) return;
+    const b = maskPixelBounds(other);
+    if (!b) return;
+    if (sx2 < b.x || sx1 > b.x + b.w || sy2 < b.y || sy1 > b.y + b.h) return;
+    ensureManualMask(other, idx).strokes.push(JSON.parse(JSON.stringify(eraseClone)));
+    updateMaskBoxFromManualMask(idx);
+  });
+}
+
+function toggleStep5ExclusivePaint() {
+  step5ExclusivePaint = !step5ExclusivePaint;
+  const btn = document.getElementById('step5-btn-exclusive-paint');
+  if (btn) {
+    btn.classList.toggle('active', step5ExclusivePaint);
+    btn.setAttribute('aria-pressed', String(step5ExclusivePaint));
+  }
+  showToast(step5ExclusivePaint ? '互斥涂抹已开启：涂抹会自动从相邻语块扣除重叠像素。' : '互斥涂抹已关闭：可自由叠加涂抹。', 2600);
+}
+
+function toggleSoloMaskBox(idx) {
+  step5SoloBoxIndex = step5SoloBoxIndex === idx ? -1 : idx;
+  if (step5SoloBoxIndex >= 0) state.canvasState.selectedBoxIndex = step5SoloBoxIndex;
+  redrawCanvas();
+  renderStep5BoxesForm();
+}
+
+function resetStep5SoloMode() {
+  step5SoloBoxIndex = -1;
+}
+
+function drawMaskGroupBadges(ctx) {
+  const boxes = state.canvasState.boxes || [];
+  if (!boxes.length) return;
+  ctx.save();
+  ctx.font = '700 22px "DM Sans", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  boxes.forEach((box, idx) => {
+    if (step5SoloBoxIndex >= 0 && step5SoloBoxIndex !== idx) return;
+    if (!hasPaintStroke(box)) return;
+    const b = maskPixelBounds(box);
+    if (!b) return;
+    const color = getBoxColor(box, idx);
+    const isSelected = idx === state.canvasState.selectedBoxIndex;
+    const bx = Math.max(22, Math.min(ctx.canvas.width - 22, b.x + 20));
+    const by = Math.max(22, Math.min(ctx.canvas.height - 22, b.y + 20));
+    const r = isSelected ? 19 : 16;
+    ctx.beginPath();
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 4 : 2.5;
+    ctx.strokeStyle = isSelected ? '#1E1E1C' : '#FFFFFF';
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(String(idx + 1), bx, by + 1);
+  });
+  ctx.restore();
+}
+
+function stopStep5InlineReveal() {
+  if (!step5InlineRevealState) return;
+  if (step5InlineRevealState.rafId) cancelAnimationFrame(step5InlineRevealState.rafId);
+  if (step5InlineRevealState.timeoutId) clearTimeout(step5InlineRevealState.timeoutId);
+  if (step5InlineRevealState.audio) {
+    try { step5InlineRevealState.audio.pause(); } catch (e) {}
+  }
+  step5InlineRevealState = null;
+  const btn = document.getElementById('step5-btn-inline-preview');
+  if (btn) {
+    btn.classList.remove('active');
+    btn.textContent = '揭示预览';
+  }
+  redrawCanvas({ updateDiagnostics: false });
+}
+
+function playStep5InlineReveal() {
+  if (step5InlineRevealState) {
+    stopStep5InlineReveal();
+    return;
+  }
+  const items = (state.canvasState.boxes || []).filter(hasPaintStroke);
+  if (!items.length || !step5SourceCanvas) {
+    showToast('当前页尚无有效 Mask 语块可供揭示预览。');
+    return;
+  }
+  stopMaskPaint();
+  const canvas = document.getElementById('step5-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const layers = items.map(item => ({
+    item,
+    reveal: normalizeMaskReveal(item.reveal || manifestData?.animation_defaults?.reveal),
+    ...buildMaskAnimationLayers(item),
+  }));
+  const btn = document.getElementById('step5-btn-inline-preview');
+  if (btn) {
+    btn.classList.add('active');
+    btn.textContent = '停止预览';
+  }
+  const startedAt = performance.now();
+  const staggerMs = 550;
+  const maxDurationMs = Math.max(...layers.map(l => Math.max(350, (l.reveal?.duration || 0.5) * 1000)));
+  const totalMs = maxDurationMs + staggerMs * Math.max(0, layers.length - 1) + 450;
+  const runState = { rafId: 0, timeoutId: 0, audio: null };
+  const slide = getCurrentManifestSlide();
+  if (state.currentProject?.id && slide?.slide_id && typeof Audio === 'function') {
+    const audio = new Audio(`/api/projects/${encodeURIComponent(state.currentProject.id)}/slides/${encodeURIComponent(slide.slide_id)}/audio`);
+    audio.play().catch(() => {});
+    runState.audio = audio;
+  }
+  step5InlineRevealState = runState;
+  const tick = now => {
+    if (step5InlineRevealState !== runState) return;
+    const elapsed = now - startedAt;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = step3VideoBackground || '#FEFDF9';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    layers.forEach((entry, idx) => {
+      const local = elapsed - idx * staggerMs;
+      if (local <= 0) return;
+      const dur = Math.max(350, (entry.reveal?.duration || 0.5) * 1000);
+      entry.progress = Math.max(0, Math.min(1, local / dur));
+      drawMaskAnimationPreview(ctx, entry);
+    });
+    if (elapsed < totalMs) {
+      runState.rafId = requestAnimationFrame(tick);
+    } else {
+      runState.timeoutId = setTimeout(() => stopStep5InlineReveal(), 400);
+    }
+  };
+  runState.rafId = requestAnimationFrame(tick);
+}
+
+function cpuSmartSelectFromElements(smart) {
+  if (!step5Elements.length) return null;
+  const { width, height } = maskCanvasGeometry();
+  const selected = [];
+  const hasBox = !!(smart.bbox && (smart.bbox.x2 - smart.bbox.x1) >= 4 && (smart.bbox.y2 - smart.bbox.y1) >= 4);
+  for (let i = 0; i < step5Elements.length; i += 1) {
+    const el = step5Elements[i];
+    const b = el?.box;
+    if (!b || !el?.mask_rle?.runs?.length) continue;
+    const excluded = (smart.negative || []).some(pt => rleRunsContainPoint(el.mask_rle.runs, pt.x, pt.y));
+    if (excluded) continue;
+    let included = (smart.positive || []).some(pt => rleRunsContainPoint(el.mask_rle.runs, pt.x, pt.y));
+    if (!included && hasBox) {
+      const cx = b.x + b.w / 2;
+      const cy = b.y + b.h / 2;
+      included = cx >= smart.bbox.x1 && cx <= smart.bbox.x2 && cy >= smart.bbox.y1 && cy <= smart.bbox.y2;
+    }
+    if (included) selected.push(el);
+  }
+  if (!selected.length) return null;
+  let mergedRuns = [];
+  selected.forEach(el => {
+    mergedRuns = unionRleRuns(mergedRuns, el.mask_rle.runs);
+  });
+  const pixelCount = mergedRuns.reduce((sum, r) => sum + Math.max(0, r[2] - r[1]), 0);
+  return {
+    engine: 'cpu_elements',
+    pixel_count: pixelCount,
+    rle: { encoding: 'row_runs_v1', width, height, runs: mergedRuns },
+  };
+}
+
 function updateBrushSize(value, shouldRedraw = true) {
-  const size = Math.max(100, Math.min(200, Number(value) || 140));
+  const size = Math.max(8, Math.min(200, Number(value) || 36));
   state.canvasState.brushSize = size;
   const input = document.getElementById('step5-brush-size');
   const label = document.getElementById('step5-brush-size-value');
@@ -39,7 +599,7 @@ function updateBrushSize(value, shouldRedraw = true) {
 }
 
 function updateEraserSize(value, shouldRedraw = true) {
-  const size = Math.max(100, Math.min(200, Number(value) || 100));
+  const size = Math.max(8, Math.min(200, Number(value) || 40));
   state.canvasState.eraserSize = size;
   const input = document.getElementById('step5-eraser-size');
   const label = document.getElementById('step5-eraser-size-value');
@@ -52,6 +612,14 @@ function updateEraserSize(value, shouldRedraw = true) {
 function startMaskTool(idx, eraser) {
   const maskBox = state.canvasState.boxes[idx];
   if (!maskBox) return;
+  if (
+    state.canvasState.paintMode
+    && state.canvasState.paintingBoxIndex === idx
+    && !!state.canvasState.eraserMode === !!eraser
+  ) {
+    stopMaskPaint();
+    return;
+  }
   ensureManualMask(maskBox, idx);
   state.canvasState.paintMode = true;
   state.canvasState.eraserMode = !!eraser;
@@ -60,7 +628,7 @@ function startMaskTool(idx, eraser) {
   redrawCanvas();
   renderStep5BoxesForm();
   renderStep5NarrationPanel();
-  showToast(eraser ? '橡皮已启用，在画面中拖动可擦除当前语块。' : '画笔已启用，在画面中拖动可补充当前语块。');
+  showToast(eraser ? '橡皮已启用，拖动擦除；再次点击或按 Esc 退出。' : '画笔已启用，拖动补充；再次点击或按 Esc 退出。');
 }
 
 function startMaskPaint(idx) {
@@ -83,6 +651,7 @@ function stopMaskPaint() {
 }
 
 function createCurrentSlideBlock() {
+  pushStep5MaskHistory();
   invalidateStep5ExactPreview();
   const idx = state.canvasState.boxes.length;
   state.canvasState.boxes.push({
@@ -110,6 +679,7 @@ function clearCurrentSlideMaskAnnotations() {
     '清除当前页标注',
     '将清除当前 Slide 的 AI Mask 与手动修正，其他页面不受影响。',
     () => {
+      pushStep5MaskHistory();
       invalidateStep5ExactPreview();
       state.canvasState.boxes = [];
       stopMaskPaint();
@@ -122,8 +692,11 @@ function clearCurrentSlideMaskAnnotations() {
 }
 
 window.deleteMaskBox = function(idx) {
+  const removed = state.canvasState.boxes[idx];
+  pushStep5MaskHistory();
   invalidateStep5ExactPreview();
   state.canvasState.boxes.splice(idx, 1);
+  if (removed) window.clearResolvedAiMaskIssuesForBox?.(removed, getCurrentManifestSlide()?.slide_id);
   if (state.canvasState.paintingBoxIndex === idx) {
     stopMaskPaint();
   } else if (state.canvasState.paintingBoxIndex > idx) {
@@ -161,49 +734,16 @@ function updateMaskBoxFromManualMask(idx) {
 
 function getCanvasCoords(event, canvas) {
   const { width, height } = maskCanvasGeometry();
-  // Fullscreen is already the enlarged editing surface. Keep it as a literal
-  // 1:1 canvas: no focal transform, no inverse transform, and therefore no
-  // possibility of a left/right centre drift.
-  if (state.canvasState.maskFullscreen) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: Math.max(0, Math.min(width, (event.clientX - rect.left) * width / Math.max(1, rect.width))),
-      y: Math.max(0, Math.min(height, (event.clientY - rect.top) * height / Math.max(1, rect.height))),
-    };
-  }
-  const stage = document.getElementById('step5-zoom-stage');
-  const wrapper = document.getElementById('canvas-container');
-  // getBoundingClientRect() describes the already transformed stage.  Reusing
-  // that rectangle for input mapping works at 100%, but it makes the two sides
-  // drift toward the centre after a focal-point zoom.  Map through the stage's
-  // untransformed layout box and explicitly invert the scale instead.
-  if (stage && wrapper && canvas && stage.contains(canvas)) {
-    const stageWidth = Math.max(1, stage.offsetWidth);
-    const stageHeight = Math.max(1, stage.offsetHeight);
-    const canvasWidth = Math.max(1, canvas.offsetWidth);
-    const canvasHeight = Math.max(1, canvas.offsetHeight);
-    const wrapperRect = wrapper.getBoundingClientRect();
-    const zoom = Math.max(1, Math.min(4, Number(state.canvasState.maskZoom || 1)));
-    const originX = stageWidth * Math.max(0, Math.min(100, Number(state.canvasState.maskZoomOriginX || 50))) / 100;
-    const originY = stageHeight * Math.max(0, Math.min(100, Number(state.canvasState.maskZoomOriginY || 50))) / 100;
-    const stageLeft = wrapperRect.left + wrapper.clientLeft + stage.offsetLeft;
-    const stageTop = wrapperRect.top + wrapper.clientTop + stage.offsetTop;
-    const localStageX = (event.clientX - stageLeft - originX) / zoom + originX;
-    const localStageY = (event.clientY - stageTop - originY) / zoom + originY;
-    const localCanvasX = localStageX - canvas.offsetLeft;
-    const localCanvasY = localStageY - canvas.offsetTop;
-    return {
-      x: Math.max(0, Math.min(width, localCanvasX * width / canvasWidth)),
-      y: Math.max(0, Math.min(height, localCanvasY * height / canvasHeight)),
-    };
-  }
   const rect = canvas.getBoundingClientRect();
-  return window.PPTFlow?.mapClientPointToCanvas
-    ? window.PPTFlow.mapClientPointToCanvas(event.clientX, event.clientY, rect, width, height)
-    : {
-        x: Math.max(0, Math.min(width, (event.clientX - rect.left) * width / Math.max(1, rect.width))),
-        y: Math.max(0, Math.min(height, (event.clientY - rect.top) * height / Math.max(1, rect.height))),
-      };
+  if (rect.width > 0 && rect.height > 0) {
+    return window.PPTFlow?.mapClientPointToCanvas
+      ? window.PPTFlow.mapClientPointToCanvas(event.clientX, event.clientY, rect, width, height)
+      : {
+          x: Math.max(0, Math.min(width, (event.clientX - rect.left) * width / Math.max(1, rect.width))),
+          y: Math.max(0, Math.min(height, (event.clientY - rect.top) * height / Math.max(1, rect.height))),
+        };
+  }
+  return { x: 0, y: 0 };
 }
 
 // The image may be letterboxed by object-fit: contain. The editable Canvas
@@ -274,17 +814,46 @@ function updateMaskToolCursor(event) {
 }
 
 function beginMaskStroke(event, canvas) {
+  if (event.button === 1 || (step5Pan.spaceDown && event.button === 0)) {
+    event.preventDefault();
+    step5Pan.isPanning = true;
+    step5Pan.startClientX = event.clientX;
+    step5Pan.startClientY = event.clientY;
+    step5Pan.startPanX = step5Pan.panX;
+    step5Pan.startPanY = step5Pan.panY;
+    canvas.classList.add('panning');
+    canvas.setPointerCapture?.(event.pointerId);
+    return;
+  }
   if (state.canvasState.smartSelect.active) {
     handleSmartPointerDown(event, canvas);
     return;
   }
-  if (!state.canvasState.paintMode || state.canvasState.paintingBoxIndex < 0) return;
+  if (!state.canvasState.paintMode || state.canvasState.paintingBoxIndex < 0) {
+    if (event.button !== undefined && event.button !== 0) return;
+    if (step5InlineRevealState) {
+      stopStep5InlineReveal();
+      return;
+    }
+    const point = getCanvasCoords(event, canvas);
+    step5Marquee = {
+      startX: point.x,
+      startY: point.y,
+      curX: point.x,
+      curY: point.y,
+      altKey: !!event.altKey,
+      dragging: false,
+    };
+    canvas.setPointerCapture?.(event.pointerId);
+    return;
+  }
   if (event.button !== undefined && event.button !== 0) return;
   event.preventDefault();
   updateMaskToolCursor(event);
   const idx = state.canvasState.paintingBoxIndex;
   const box = state.canvasState.boxes[idx];
   if (!box) return;
+  pushStep5MaskHistory();
   const point = getCanvasCoords(event, canvas);
   const stroke = {
     color: getBoxColor(box, idx),
@@ -311,9 +880,36 @@ function scheduleLiveMaskRedraw() {
 }
 
 function continueMaskStroke(event, canvas) {
+  if (step5Pan.isPanning) {
+    event.preventDefault();
+    step5Pan.panX = step5Pan.startPanX + (event.clientX - step5Pan.startClientX);
+    step5Pan.panY = step5Pan.startPanY + (event.clientY - step5Pan.startClientY);
+    applyMaskCanvasZoom(canvas);
+    return;
+  }
   updateMaskToolCursor(event);
   if (state.canvasState.smartSelect.active && state.canvasState.smartSelect.draggingBox) {
     handleSmartPointerMove(event, canvas);
+    return;
+  }
+  if (step5Marquee) {
+    const point = getCanvasCoords(event, canvas);
+    step5Marquee.curX = point.x;
+    step5Marquee.curY = point.y;
+    if (Math.hypot(point.x - step5Marquee.startX, point.y - step5Marquee.startY) >= 6) {
+      step5Marquee.dragging = true;
+    }
+    redrawCanvas({ updateDiagnostics: false });
+    return;
+  }
+  if (!state.canvasState.isPainting && !state.canvasState.paintMode && !state.canvasState.smartSelect.active) {
+    const point = getCanvasCoords(event, canvas);
+    const hovered = elementAtCanvasPoint(point);
+    if (hovered !== step5HoveredElement) {
+      step5HoveredElement = hovered;
+      redrawCanvas({ updateDiagnostics: false });
+    }
+    updateStep5ElementTooltip(hovered, event);
     return;
   }
   if (!state.canvasState.isPainting || !state.canvasState.currentStroke) return;
@@ -335,11 +931,47 @@ function continueMaskStroke(event, canvas) {
 }
 
 function finishMaskStroke(event, canvas) {
+  if (step5Pan.isPanning) {
+    step5Pan.isPanning = false;
+    canvas.classList.remove('panning');
+    if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture?.(event.pointerId);
+    return;
+  }
   if (state.canvasState.smartSelect.active && state.canvasState.smartSelect.draggingBox) {
     handleSmartPointerUp(event, canvas);
     return;
   }
+  if (step5Marquee) {
+    const marquee = step5Marquee;
+    step5Marquee = null;
+    if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture?.(event.pointerId);
+    const point = getCanvasCoords(event, canvas);
+    const selectedIdx = state.canvasState.selectedBoxIndex;
+    if (marquee.dragging && selectedIdx >= 0) {
+      transferMaskElementsInRect(
+        { x1: marquee.startX, y1: marquee.startY, x2: point.x, y2: point.y },
+        selectedIdx,
+        { removeOnly: marquee.altKey },
+      );
+      return;
+    }
+    const clickedElement = elementAtCanvasPoint(point);
+    if (selectedIdx >= 0 && clickedElement) {
+      const ownerIdx = ownerBoxIndexForElement(clickedElement);
+      if (marquee.altKey || ownerIdx !== selectedIdx) {
+        transferMaskElement(clickedElement, selectedIdx, { removeOnly: marquee.altKey });
+        return;
+      }
+    }
+    const hitBoxIdx = ownerBoxIndexForPoint(point);
+    if (hitBoxIdx >= 0) {
+      selectStep5MaskBox(hitBoxIdx, true);
+    }
+    redrawCanvas({ updateDiagnostics: false });
+    return;
+  }
   if (!state.canvasState.isPainting) return;
+  const finishedStroke = state.canvasState.currentStroke;
   state.canvasState.isPainting = false;
   state.canvasState.currentStroke = null;
   if (pendingMaskRedrawFrame) {
@@ -348,7 +980,11 @@ function finishMaskStroke(event, canvas) {
   }
   invalidateStep5ExactPreview();
   if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture?.(event.pointerId);
-  updateMaskBoxFromManualMask(state.canvasState.paintingBoxIndex);
+  const editedIdx = state.canvasState.paintingBoxIndex;
+  subtractStrokeFromOtherBoxes(editedIdx, finishedStroke);
+  updateMaskBoxFromManualMask(editedIdx);
+  const editedBox = state.canvasState.boxes[editedIdx];
+  if (editedBox) window.clearResolvedAiMaskIssuesForBox?.(editedBox, getCurrentManifestSlide()?.slide_id);
   redrawCanvas();
   renderStep5BoxesForm();
   scheduleStep5Autosave();
@@ -369,6 +1005,11 @@ function initCanvasEvents() {
   newCanvas.addEventListener('pointerenter', updateMaskToolCursor);
   newCanvas.addEventListener('pointerleave', () => {
     if (!state.canvasState.isPainting) hideMaskToolCursor();
+    if (step5HoveredElement) {
+      step5HoveredElement = null;
+      updateStep5ElementTooltip(null, null);
+      redrawCanvas({ updateDiagnostics: false });
+    }
   });
   newCanvas.addEventListener('wheel', (e) => handleMaskCanvasWheel(e, newCanvas), { passive: false });
   newCanvas.addEventListener('contextmenu', (event) => {
@@ -389,48 +1030,150 @@ function initCanvasEvents() {
   applyMaskCanvasZoom(newCanvas);
 }
 
+function clampStep5Pan(stage, zoom) {
+  if (!stage || zoom <= 1) {
+    step5Pan.panX = 0;
+    step5Pan.panY = 0;
+    return;
+  }
+  const w = Math.max(1, stage.offsetWidth || 1);
+  const h = Math.max(1, stage.offsetHeight || 1);
+  const minX = -w * (zoom - 0.35);
+  const maxX = w * 0.35;
+  const minY = -h * (zoom - 0.35);
+  const maxY = h * 0.35;
+  step5Pan.panX = Math.max(minX, Math.min(maxX, step5Pan.panX));
+  step5Pan.panY = Math.max(minY, Math.min(maxY, step5Pan.panY));
+}
+
 function applyMaskCanvasZoom(canvas = document.getElementById('step5-canvas')) {
   const bg = document.getElementById('step5-bg-img');
   const stage = document.getElementById('step5-zoom-stage');
   if (!canvas || !bg || !stage) return;
-  const fullscreen = !!state.canvasState.maskFullscreen;
-  const zoom = fullscreen ? 1 : Math.max(1, Math.min(4, Number(state.canvasState.maskZoom || 1)));
+  const zoom = Math.max(1, Math.min(5, Number(state.canvasState.maskZoom || 1)));
   state.canvasState.maskZoom = zoom;
-  const originX = Math.max(0, Math.min(100, Number(state.canvasState.maskZoomOriginX || 50)));
-  const originY = Math.max(0, Math.min(100, Number(state.canvasState.maskZoomOriginY || 50)));
-  const origin = `${originX}% ${originY}%`;
-  // Keep the source image and drawing surface in one transformed layer. Scaling
-  // these siblings independently eventually produces different visual and input
-  // coordinate spaces after changing focal points or entering full-screen mode.
   syncMaskCanvasViewport(canvas);
-  stage.style.transform = zoom === 1 ? 'none' : `scale(${zoom})`;
-  stage.style.transformOrigin = origin;
+  clampStep5Pan(stage, zoom);
+  state.canvasState.maskPanX = step5Pan.panX;
+  state.canvasState.maskPanY = step5Pan.panY;
+  // Single translate + scale layer anchored at (0, 0) guarantees zero
+  // focal-point drift in both normal and fullscreen editing modes.
+  stage.style.transformOrigin = '0 0';
+  stage.style.transform = (zoom === 1 && !step5Pan.panX && !step5Pan.panY)
+    ? 'none'
+    : `translate(${Math.round(step5Pan.panX * 100) / 100}px, ${Math.round(step5Pan.panY * 100) / 100}px) scale(${zoom})`;
   [bg, canvas].forEach(el => {
     el.style.transform = '';
     el.style.transformOrigin = '';
   });
+  const resetBtn = document.getElementById('step5-btn-zoom-reset');
+  if (resetBtn) resetBtn.textContent = `${Math.round(zoom * 100)}%`;
+  refreshMaskToolCursor();
+}
+
+function zoomStep5AroundClientPoint(nextZoom, clientX, clientY, canvas = document.getElementById('step5-canvas')) {
+  const stage = document.getElementById('step5-zoom-stage');
+  const wrapper = document.getElementById('canvas-container');
+  if (!stage || !wrapper || !canvas) return;
+  const oldZoom = Math.max(1, Math.min(5, Number(state.canvasState.maskZoom || 1)));
+  const clamped = Math.max(1, Math.min(5, Number(nextZoom || 1)));
+  const wrapperRect = wrapper.getBoundingClientRect();
+  const stageBaseLeft = wrapperRect.left + wrapper.clientLeft + stage.offsetLeft;
+  const stageBaseTop = wrapperRect.top + wrapper.clientTop + stage.offsetTop;
+  const anchorX = Number.isFinite(clientX) ? clientX : stageBaseLeft + (stage.offsetWidth || 1) / 2;
+  const anchorY = Number.isFinite(clientY) ? clientY : stageBaseTop + (stage.offsetHeight || 1) / 2;
+  const localStageX = (anchorX - stageBaseLeft - step5Pan.panX) / oldZoom;
+  const localStageY = (anchorY - stageBaseTop - step5Pan.panY) / oldZoom;
+  state.canvasState.maskZoom = clamped;
+  if (clamped <= 1) {
+    step5Pan.panX = 0;
+    step5Pan.panY = 0;
+  } else {
+    step5Pan.panX = anchorX - stageBaseLeft - localStageX * clamped;
+    step5Pan.panY = anchorY - stageBaseTop - localStageY * clamped;
+  }
+  applyMaskCanvasZoom(canvas);
+}
+
+function step5ZoomBy(factor) {
+  const current = Math.max(1, Number(state.canvasState.maskZoom || 1));
+  zoomStep5AroundClientPoint(current * Number(factor || 1), NaN, NaN);
+}
+
+function resetStep5Zoom() {
+  state.canvasState.maskZoom = 1;
+  step5Pan.panX = 0;
+  step5Pan.panY = 0;
+  applyMaskCanvasZoom();
 }
 
 function handleMaskCanvasWheel(e, canvas) {
   if (!e.ctrlKey) return;
   e.preventDefault();
   e.stopPropagation();
-  // The fullscreen layout itself is the magnifier. Disable nested Ctrl+wheel
-  // transforms there so display and drawing never enter different spaces.
-  if (state.canvasState.maskFullscreen) return;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
-  // Derive the focal point in the stable project drawing space rather than
-  // in a previously transformed DOM rectangle. This keeps consecutive zooms
-  // anchored to the cursor and prevents the annotation layer from drifting.
-  const point = getCanvasCoords(e, canvas);
-  const { width, height } = maskCanvasGeometry();
-  state.canvasState.maskZoomOriginX = (point.x / width) * 100;
-  state.canvasState.maskZoomOriginY = (point.y / height) * 100;
   const current = Number(state.canvasState.maskZoom || 1);
-  const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-  state.canvasState.maskZoom = Math.max(1, Math.min(4, current * factor));
-  applyMaskCanvasZoom(canvas);
+  const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  zoomStep5AroundClientPoint(current * factor, e.clientX, e.clientY, canvas);
+}
+
+function maskEditorKeyboardHandler(event) {
+  const panel = document.getElementById('step-panel-5');
+  if (!panel || panel.style.display === 'none') return;
+  if (document.querySelector('dialog[open]:not(#step5-smart-bar), .ppt-select-menu-list:popover-open')) return;
+  if ([...document.querySelectorAll('.modal-overlay')].some(overlay => overlay.getClientRects?.().length > 0)) return;
+  const target = event.target;
+  if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+    return;
+  }
+  const key = String(event.key || '').toLowerCase();
+  if (event.key === 'Escape') {
+    if (state.canvasState.smartSelect?.active) {
+      event.preventDefault();
+      cancelSmartSelection();
+      return;
+    }
+    if (state.canvasState.paintMode) {
+      event.preventDefault();
+      stopMaskPaint();
+      return;
+    }
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && key === 'z') {
+    event.preventDefault();
+    if (event.shiftKey) redoStep5Mask();
+    else undoStep5Mask();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && key === 'y') {
+    event.preventDefault();
+    redoStep5Mask();
+    return;
+  }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === '[' || event.key === ']')) {
+    event.preventDefault();
+    const delta = event.key === '[' ? -8 : 8;
+    if (state.canvasState.eraserMode) updateEraserSize((state.canvasState.eraserSize || 40) + delta);
+    else updateBrushSize((state.canvasState.brushSize || 36) + delta);
+    return;
+  }
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.code === 'Space' || event.key === ' ')) {
+    if (target instanceof HTMLElement && ['BUTTON', 'A', 'SUMMARY'].includes(target.tagName)) return;
+    if (Number(state.canvasState.maskZoom || 1) > 1 || state.canvasState.paintMode) {
+      event.preventDefault();
+    }
+    step5Pan.spaceDown = true;
+    document.getElementById('step5-canvas')?.classList.add('pan-ready');
+  }
+}
+
+function maskEditorKeyupHandler(event) {
+  if (event.code === 'Space' || event.key === ' ') {
+    step5Pan.spaceDown = false;
+    document.getElementById('step5-canvas')?.classList.remove('pan-ready');
+  }
 }
 
 function handleGlobalMaskWheel(e) {
@@ -539,7 +1282,51 @@ function rasterizeManualMask(item) {
   return maskLayer;
 }
 
+const maskBoundsCache = new WeakMap();
+
 function maskPixelBounds(item) {
+  if (!item || typeof item !== 'object') return null;
+  const signature = maskDisplaySignature(item);
+  const cached = maskBoundsCache.get(item);
+  if (cached && cached.signature === signature) {
+    return cached.bounds ? { ...cached.bounds } : null;
+  }
+  const { width: canvasWidth, height: canvasHeight } = maskCanvasGeometry();
+  const strokes = item.manual_mask?.strokes || [];
+  const exactRuns = item.manual_mask?.rle?.runs || [];
+  // O(runs) fast path when there are no manual paint/erase strokes: avoids
+  // rasterizing and scanning 2.07M pixels per group on every slide switch.
+  if (!strokes.length) {
+    if (!exactRuns.length) {
+      maskBoundsCache.set(item, { signature, bounds: null });
+      return null;
+    }
+    let minX = canvasWidth;
+    let minY = canvasHeight;
+    let maxX = -1;
+    let maxY = -1;
+    for (let i = 0; i < exactRuns.length; i += 1) {
+      const run = exactRuns[i];
+      const y = Number(run?.[0]);
+      const x1 = Number(run?.[1]);
+      const x2 = Number(run?.[2]);
+      if (!Number.isFinite(y) || !Number.isFinite(x1) || !Number.isFinite(x2) || x2 <= x1) continue;
+      if (x1 < minX) minX = x1;
+      if (x2 - 1 > maxX) maxX = x2 - 1;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const result = (maxX < minX || maxY < minY)
+      ? null
+      : {
+          x: Math.max(0, minX),
+          y: Math.max(0, minY),
+          w: Math.min(canvasWidth, maxX + 1) - Math.max(0, minX),
+          h: Math.min(canvasHeight, maxY + 1) - Math.max(0, minY),
+        };
+    maskBoundsCache.set(item, { signature, bounds: result });
+    return result ? { ...result } : null;
+  }
   const maskLayer = rasterizeManualMask(item);
   const ctx = maskLayer.getContext('2d', { willReadFrequently: true });
   const { data, width, height } = ctx.getImageData(0, 0, maskLayer.width, maskLayer.height);
@@ -556,14 +1343,16 @@ function maskPixelBounds(item) {
       if (y > maxY) maxY = y;
     }
   }
-  if (maxX < minX || maxY < minY) return null;
-  const { width: canvasWidth, height: canvasHeight } = maskCanvasGeometry();
-  return {
-    x: Math.max(0, minX),
-    y: Math.max(0, minY),
-    w: Math.min(canvasWidth, maxX + 1) - Math.max(0, minX),
-    h: Math.min(canvasHeight, maxY + 1) - Math.max(0, minY),
-  };
+  const result = (maxX < minX || maxY < minY)
+    ? null
+    : {
+        x: Math.max(0, minX),
+        y: Math.max(0, minY),
+        w: Math.min(canvasWidth, maxX + 1) - Math.max(0, minX),
+        h: Math.min(canvasHeight, maxY + 1) - Math.max(0, minY),
+      };
+  maskBoundsCache.set(item, { signature, bounds: result });
+  return result ? { ...result } : null;
 }
 
 function maskBoxBounds(item) {
@@ -872,8 +1661,33 @@ function redrawCanvas(options = {}) {
     drawMaskAnimationPreview(ctx, preview);
   } else {
     state.canvasState.boxes.forEach((item, idx) => {
+      if (step5SoloBoxIndex >= 0 && step5SoloBoxIndex !== idx) return;
       drawManualMaskStrokes(ctx, item, idx, options);
     });
+    if (step5HoveredElement?.box && !state.canvasState.paintMode && !state.canvasState.smartSelect?.active) {
+      const hb = step5HoveredElement.box;
+      ctx.save();
+      ctx.strokeStyle = '#946200';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 4]);
+      ctx.strokeRect(hb.x, hb.y, hb.w, hb.h);
+      ctx.restore();
+    }
+    if (step5Marquee?.dragging) {
+      const mx = Math.min(step5Marquee.startX, step5Marquee.curX);
+      const my = Math.min(step5Marquee.startY, step5Marquee.curY);
+      const mw = Math.abs(step5Marquee.curX - step5Marquee.startX);
+      const mh = Math.abs(step5Marquee.curY - step5Marquee.startY);
+      ctx.save();
+      ctx.fillStyle = 'rgba(245, 197, 24, 0.16)';
+      ctx.fillRect(mx, my, mw, mh);
+      ctx.strokeStyle = '#946200';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 5]);
+      ctx.strokeRect(mx, my, mw, mh);
+      ctx.restore();
+    }
+    drawMaskGroupBadges(ctx);
   }
   renderSmartPoints(ctx);
 }
@@ -1145,6 +1959,25 @@ window.saveStep5Draft = saveStep5Draft;
 window.saveStep5CurrentState = saveStep5CurrentState;
 window.focusFirstAiMaskResult = focusFirstAiMaskResult;
 window.setStep5MaskPreviewMode = setStep5MaskPreviewMode;
+window.hasStep5PendingEdits = hasStep5PendingEdits;
+window.pushStep5MaskHistory = pushStep5MaskHistory;
+window.undoStep5Mask = undoStep5Mask;
+window.redoStep5Mask = redoStep5Mask;
+window.updateStep5UndoRedoButtons = updateStep5UndoRedoButtons;
+window.resetStep5MaskHistory = resetStep5MaskHistory;
+window.step5ZoomBy = step5ZoomBy;
+window.resetStep5Zoom = resetStep5Zoom;
+window.maskEditorKeyboardHandler = maskEditorKeyboardHandler;
+window.maskEditorKeyupHandler = maskEditorKeyupHandler;
+window.loadStep5SlideElements = loadStep5SlideElements;
+window.transferMaskElement = transferMaskElement;
+window.transferMaskElementsInRect = transferMaskElementsInRect;
+window.toggleStep5ExclusivePaint = toggleStep5ExclusivePaint;
+window.toggleSoloMaskBox = toggleSoloMaskBox;
+window.resetStep5SoloMode = resetStep5SoloMode;
+window.playStep5InlineReveal = playStep5InlineReveal;
+window.stopStep5InlineReveal = stopStep5InlineReveal;
+window.getStep5SoloBoxIndex = () => step5SoloBoxIndex;
 window.PPTStudio = Object.assign(window.PPTStudio || {}, {
   getCurrentProject: () => state.currentProject,
   flushStep5Draft,
@@ -1327,24 +2160,51 @@ async function generateSmartSelection() {
     if (smart.textPrompt) {
       body.text_prompt = smart.textPrompt;
     }
-    const result = await API.post(
-      `/api/projects/${project.id}/steps/5/slides/${slide.slide_id}/smart-selection`,
-      body,
-      { signal: request.signal, silent: true }
-    );
+    let result = null;
+    try {
+      result = await API.post(
+        `/api/projects/${project.id}/steps/5/slides/${slide.slide_id}/smart-selection`,
+        body,
+        { signal: request.signal, silent: true }
+      );
+    } catch (apiError) {
+      if (!ownsResult()) return;
+      const cpuFallback = cpuSmartSelectFromElements(smart);
+      if (cpuFallback) {
+        result = cpuFallback;
+      } else {
+        throw apiError;
+      }
+    }
     if (!ownsResult()) return;
     const idx = state.canvasState.boxes.indexOf(box);
     if (result?.rle) {
-      const mask = ensureManualMask(box, idx);
-      mask.rle = result.rle;
+      pushStep5MaskHistory();
+      const applyMode = document.getElementById('step5-smart-mode')?.value || 'replace';
+      const mask = ensureBoxRle(box, idx);
+      if (applyMode === 'add') {
+        mask.rle.runs = unionRleRuns(mask.rle.runs, result.rle.runs || []);
+      } else if (applyMode === 'subtract') {
+        mask.rle.runs = subtractRleRuns(mask.rle.runs, result.rle.runs || []);
+      } else {
+        mask.rle = result.rle;
+        mask.strokes = [];
+      }
       // An interactive selection belongs to the person, even without strokes.
       mask.source = 'manual_smart_selection';
       updateMaskBoxFromManualMask(idx);
+      window.clearResolvedAiMaskIssuesForBox?.(box, slide.slide_id);
       invalidateStep5ExactPreview();
       cancelSmartSelection();
       selectStep5MaskBox(idx);
       scheduleStep5Autosave();
-      const engineName = result.engine === 'sam3' ? 'SAM 3.1' : result.engine === 'sam2' ? 'SAM 2' : '智能分割';
+      const engineName = result.engine === 'sam3'
+        ? 'SAM 3.1'
+        : result.engine === 'sam2'
+          ? 'SAM 2'
+          : result.engine === 'cpu_elements'
+            ? '本地元素分割'
+            : '智能分割';
       showToast(`智能选区完成（${engineName}），约 ${result.pixel_count} 像素`, 2500);
     } else {
       smart.loading = false;

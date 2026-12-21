@@ -152,9 +152,20 @@ def normalized_transcript(beats):
                 for index in range(c, d):
                     ranges[index] = [a + index - c, a + index - c + 1]
             elif tag == "replace" and b > a:
-                # An arbitrary TTS rewrite has no verified pronunciation map.
-                # Preserve unmapped spans for manual review rather than assigning
-                # every replacement character to an unrelated original phrase.
+                # Preserve 1-2 char same-length CJK polyphone/homophone fixes
+                # (e.g. 重庆 -> 虫庆) so spoken anchors stay resolvable, while
+                # still quarantining arbitrary multi-word or cross-script rewrites.
+                span_orig = original[a:b]
+                span_spoken = spoken[c:d]
+                if (
+                    (b - a) == (d - c)
+                    and 1 <= (b - a) <= 2
+                    and all("\u4e00" <= ch <= "\u9fff" for ch in span_orig)
+                    and all("\u4e00" <= ch <= "\u9fff" for ch in span_spoken)
+                ):
+                    for offset in range(d - c):
+                        ranges[c + offset] = [a + offset, a + offset + 1]
+                    continue
                 continue
 
         expansions = _collect_spoken_expansions(spoken, ranges)

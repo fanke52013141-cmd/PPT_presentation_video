@@ -1121,6 +1121,12 @@ function renderAnnotationThumbnails() {
     reveal(tab);
   };
   strip.innerHTML = '';
+  const summarySlides = new Map((ANNOTATIONS_WS.summary?.slides || []).map(row => [row.slide_id, row]));
+  const blockingSlides = new Set(
+    (ANNOTATIONS_WS.summary?.readiness?.blocking || [])
+      .filter(issue => issue?.reason && issue.reason !== 'unconfirmed')
+      .map(issue => issue.slide_id)
+  );
   ANNOTATIONS_WS.slideIds.forEach((slideId, index) => {
     const item = document.createElement('button');
     item.type = 'button';
@@ -1129,9 +1135,35 @@ function renderAnnotationThumbnails() {
     item.tabIndex = index === ANNOTATIONS_WS.activeIndex ? 0 : -1;
     if (index === ANNOTATIONS_WS.activeIndex) item.setAttribute('aria-current', 'page');
     item.setAttribute('aria-label', `切换到第 ${index + 1} 页`);
+    const row = summarySlides.get(slideId);
+    const counts = row?.counts || {};
+    const draft = Number(counts.draft || 0);
+    const confirmed = Number(counts.confirmed || 0);
+    const reviewCount = Number(counts.needs_review || 0);
+    const activeTotal = draft + confirmed;
+    const needsAttention = blockingSlides.has(slideId) || reviewCount > 0 || Boolean(row?.plan_review_issues?.length);
+    const statusClass = needsAttention
+      ? 'status-review'
+      : draft > 0
+        ? 'status-draft'
+        : confirmed > 0
+          ? 'status-confirmed'
+          : 'status-empty';
+    const badge = document.createElement('span');
+    badge.className = `annotation-tab-badge ${statusClass}`;
+    badge.setAttribute('aria-hidden', 'true');
+    if (activeTotal > 0) badge.textContent = String(activeTotal);
     const label = document.createElement('span');
     label.className = 'page-label';
     label.textContent = `第 ${index + 1} 页`;
+    item.title = needsAttention
+      ? `第 ${index + 1} 页：有需核对项`
+      : draft > 0
+        ? `第 ${index + 1} 页：${draft} 处待应用`
+        : confirmed > 0
+          ? `第 ${index + 1} 页：${confirmed} 处已确认`
+          : `第 ${index + 1} 页：暂无批注`;
+    item.appendChild(badge);
     item.appendChild(label);
     item.addEventListener('click', () => {
       if (index !== ANNOTATIONS_WS.activeIndex) {
@@ -1508,7 +1540,14 @@ function renderAnnotationActionButtons(task) {
     const candidates = annotationBatchCandidates(ws.summary);
     ready.hidden = !candidates.length;
     ready.disabled = unavailable || !candidates.length || ANNOTATION_APPLY_RESULTS.get(ws.projectId)?.refreshBlocked === true;
-    ready.onclick = applyReadyAnnotationPages;
+    ready.onclick = () => applyReadyAnnotationPages();
+  }
+  const applyAllReady = document.getElementById('annotation-btn-apply-all-ready');
+  if (applyAllReady) {
+    const allReady = annotationReadyApplyCandidates(ws.summary);
+    applyAllReady.hidden = !allReady.length;
+    applyAllReady.textContent = allReady.length ? `应用全部就绪页 (${allReady.length})` : '应用全部就绪页';
+    applyAllReady.disabled = unavailable || !allReady.length || ANNOTATION_APPLY_RESULTS.get(ws.projectId)?.refreshBlocked === true;
   }
   updateAnnotationConfirmButton(unavailable);
 }
@@ -2459,6 +2498,18 @@ function annotationBatchCandidates(summary) {
   });
 }
 
+function annotationReadyApplyCandidates(summary) {
+  return (summary?.slides || []).filter(row => {
+    const counts = row.counts || {};
+    const draft = Number(counts.draft || 0);
+    return draft > 0
+      && Number(counts.needs_review || 0) === 0
+      && !row.plan_review_issues?.length
+      && !summary.readiness?.blocking?.some(issue =>
+        issue.slide_id === row.slide_id && issue.reason !== 'unconfirmed');
+  });
+}
+
 function annotationUntouchedDrafts(row, page) {
   const drafts = (page.items || []).filter(item => item.status?.content === 'draft');
   return row.revision === page.revision && drafts.length === row.counts.draft
@@ -2466,6 +2517,14 @@ function annotationUntouchedDrafts(row, page) {
     && drafts.every(item => item.protection?.source === 'ai' && !item.protection.locked
       && !item.protection.modified_fields?.length && !item.review_issues?.length
       && item.status.spatial === 'valid' && !item.timing?.calibration_stale);
+}
+
+function annotationCleanReadyDrafts(row, page) {
+  const drafts = (page.items || []).filter(item => item.status?.content === 'draft');
+  return row.revision === page.revision && drafts.length === Number(row.counts?.draft || 0)
+    && !page.ai_suggestion_snapshot?.review_issues?.length
+    && drafts.every(item => !item.review_issues?.length
+      && item.status?.spatial === 'valid' && !item.timing?.calibration_stale);
 }
 
 const ANNOTATION_APPLY_LABELS = Object.freeze({
@@ -2579,7 +2638,8 @@ function renderAnnotationBatchApplication() {
   }
 }
 
-async function applyReadyAnnotationPages() {
+async function applyReadyAnnotationPages(options = {}) {
+  const includeManualClean = Boolean(options && options.includeManualClean === true);
   const ws = ANNOTATIONS_WS;
   if (ws.applying || ws.loading || ws.runtimeBlocked || ws.summaryUnavailable || ws.switchingPage || ws.activeJob
       || !ws.projectId || ANNOTATION_APPLY_RESULTS.get(ws.projectId)?.refreshBlocked === true
@@ -2608,15 +2668,20 @@ async function applyReadyAnnotationPages() {
       const toggle = document.getElementById('annotation-enabled-toggle');
       if (toggle) toggle.checked = summary.settings.enabled === true;
     }
-    const rows = annotationBatchCandidates(summary);
+    const rows = includeManualClean ? annotationReadyApplyCandidates(summary) : annotationBatchCandidates(summary);
     if (!rows.length) {
-      notice = '暂无可批量应用的 AI 草稿。请先处理需要核对的页面。';
+      notice = includeManualClean
+        ? '暂无可批量应用的就绪页。请先处理需要核对的页面。'
+        : '暂无可批量应用的 AI 草稿。请先处理需要核对的页面。';
       return;
     }
     const enable = !summary.settings.enabled;
-    const ok = await showCustomConfirm('批量应用 AI 批注',
-      `检查 ${rows.length} 页，跳过手改和待核对的草稿。` + (enable ? '成功后启用视频勾画。' : ''),
-      null, null, {confirm:'批量应用',cancel:'取消'});
+    const ok = await showCustomConfirm(
+      includeManualClean ? '应用全部就绪页' : '批量应用 AI 批注',
+      (includeManualClean
+        ? `将确认 ${rows.length} 页无异常批注（含已手工微调的就绪页）。`
+        : `检查 ${rows.length} 页，跳过手改和待核对的草稿。`) + (enable ? '成功后启用视频勾画。' : ''),
+      null, null, {confirm: includeManualClean ? '全部应用' : '批量应用', cancel:'取消'});
     if (!ok || !current() || ws.page !== original || editGeneration !== ws.editGeneration || ws.activeJob) return;
     if (ws.settingsRevision !== summary.settings.revision) {
       notice = '批注设置已更新，已重新加载最新状态，请再点一次批量应用。';
@@ -2647,7 +2712,10 @@ async function applyReadyAnnotationPages() {
         continue;
       }
       if (!current()) return;
-      if (!annotationUntouchedDrafts(row, page)) {
+      const eligibleDrafts = includeManualClean
+        ? annotationCleanReadyDrafts(row, page)
+        : annotationUntouchedDrafts(row, page);
+      if (!eligibleDrafts) {
         const handled = (page.items || []).some(item => item.status?.content === 'draft'
           && (item.protection?.source !== 'ai' || item.protection?.locked || item.protection?.modified_fields?.length));
         outcome.state = row.revision !== page.revision ? 'stale' : handled ? 'manual' : 'review';
@@ -2720,3 +2788,8 @@ async function applyReadyAnnotationPages() {
     }
   }
 }
+
+function applyAllReadyAnnotationPages() {
+  return applyReadyAnnotationPages({ includeManualClean: true });
+}
+window.applyAllReadyAnnotationPages = applyAllReadyAnnotationPages;

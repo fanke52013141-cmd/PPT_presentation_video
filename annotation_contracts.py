@@ -80,7 +80,16 @@ TARGET_KINDS = ("text", "region")
 PROTECTION_SOURCES = ("ai", "manual")
 # 强调程度
 EMPHASIS_LIMITS = {"weak": 1, "moderate": 2, "strong": 3}
+DENSE_EMPHASIS_LIMITS = {"weak": 2, "moderate": 4, "strong": 6}
+DENSE_BEAT_THRESHOLD = 6
 EMPHASIS_LEVELS = tuple(EMPHASIS_LIMITS)
+
+
+def effective_max_suggestions(emphasis: str, beat_count: int) -> int:
+    """Scale annotation cap smoothly for high-density panoramic slides (>=6 beats)."""
+    if beat_count >= DENSE_BEAT_THRESHOLD:
+        return DENSE_EMPHASIS_LIMITS.get(emphasis, DENSE_EMPHASIS_LIMITS["moderate"])
+    return EMPHASIS_LIMITS.get(emphasis, EMPHASIS_LIMITS["moderate"])
 RECOMMENDATION_CATEGORIES = ("conclusion", "contrast", "condition", "action", "evidence", "concept")
 
 # 用户可编辑的条目字段(服务端 diff 维护 modified_fields 的合法域)

@@ -123,5 +123,38 @@
   {"id": "uw15", "category": "unit_and_width_guards", "spoken": "约500元", "screen": "500元", "expected": false},
   {"id": "uw16", "category": "unit_and_width_guards", "spoken": "25%", "screen": "25.5%", "expected": false},
   {"id": "uw17", "category": "unit_and_width_guards", "spoken": "上午13点", "screen": "13:00", "expected": false},
-  {"id": "uw18", "category": "unit_and_width_guards", "spoken": "下午0点", "screen": "12:00", "expected": false}
+  {"id": "uw18", "category": "unit_and_width_guards", "spoken": "下午0点", "screen": "12:00", "expected": false},
+
+  {"id": "sp01", "category": "signed_percent", "spoken": "负百分之二十五", "screen": "-25%", "expected": true},
+  {"id": "sp02", "category": "signed_percent", "spoken": "正百分之三十", "screen": "+30%", "expected": true},
+  {"id": "sp03", "category": "signed_percent", "spoken": "负百分之十二点五", "screen": "-12.5%", "expected": false},
+  {"id": "sp04", "category": "signed_percent", "spoken": "负百分之二十五", "screen": "+25%", "expected": false},
+  {"id": "sp05", "category": "signed_percent", "spoken": "负百分之二十五", "screen": "25%", "expected": false},
+  {"id": "sp06", "category": "signed_percent", "spoken": "正百分之三十", "screen": "-30%", "expected": false},
+
+  {"id": "cu01", "category": "count_units", "spoken": "十倍", "screen": "10倍", "expected": true},
+  {"id": "cu02", "category": "count_units", "spoken": "三倍", "screen": "3倍", "expected": true},
+  {"id": "cu03", "category": "count_units", "spoken": "两百人", "screen": "200人", "expected": true},
+  {"id": "cu04", "category": "count_units", "spoken": "五年", "screen": "5年", "expected": true},
+  {"id": "cu05", "category": "count_units", "spoken": "三十分钟", "screen": "30分钟", "expected": true},
+  {"id": "cu06", "category": "count_units", "spoken": "两小时", "screen": "2小时", "expected": true},
+  {"id": "cu07", "category": "count_units", "spoken": "十倍", "screen": "20倍", "expected": false},
+  {"id": "cu08", "category": "count_units", "spoken": "十倍", "screen": "10个", "expected": false},
+
+  {"id": "bs01", "category": "bare_large_scale", "spoken": "一万五", "screen": "15000", "expected": true},
+  {"id": "bs02", "category": "bare_large_scale", "spoken": "两万三", "screen": "23000", "expected": true},
+  {"id": "bs03", "category": "bare_large_scale", "spoken": "三万", "screen": "30000", "expected": true},
+  {"id": "bs04", "category": "bare_large_scale", "spoken": "一万五", "screen": "10005", "expected": false},
+  {"id": "bs05", "category": "bare_large_scale", "spoken": "一万五", "screen": "15000元", "expected": false},
+
+  {"id": "ab01", "category": "domain_abbreviations", "spoken": "投资回报率", "screen": "ROI", "expected": true},
+  {"id": "ab02", "category": "domain_abbreviations", "spoken": "人工智能", "screen": "AI", "expected": true},
+  {"id": "ab03", "category": "domain_abbreviations", "spoken": "关键绩效指标", "screen": "KPI", "expected": true},
+  {"id": "ab04", "category": "domain_abbreviations", "spoken": "国内生产总值", "screen": "GDP", "expected": true},
+  {"id": "ab05", "category": "domain_abbreviations", "spoken": "复合年均增长率", "screen": "CAGR", "expected": true},
+  {"id": "ab06", "category": "domain_abbreviations", "spoken": "大语言模型", "screen": "LLM", "expected": true},
+  {"id": "ab07", "category": "domain_abbreviations", "spoken": "日活跃用户", "screen": "DAU", "expected": true},
+  {"id": "ab08", "category": "domain_abbreviations", "spoken": "月活跃用户", "screen": "MAU", "expected": true},
+  {"id": "ab09", "category": "domain_abbreviations", "spoken": "投资回报率", "screen": "KPI", "expected": false},
+  {"id": "ab10", "category": "domain_abbreviations", "spoken": "日活跃用户", "screen": "MAU", "expected": false}
 ]

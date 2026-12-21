@@ -34,6 +34,7 @@ function resetStep5ProjectState() {
   step5SourceCanvas = null;
   state.canvasState.boxes = [];
   state.canvasState.selectedBoxIndex = -1;
+  window.resetStep5MaskHistory?.();
   updateStep5ClearButton();
 }
 
@@ -370,6 +371,7 @@ function groupToMaskBox(group) {
     narration_group_id: group.narration_group_id || '',
     narration_fragments: Array.isArray(group.narration_fragments) ? JSON.parse(JSON.stringify(group.narration_fragments)) : [],
     spoken_text: group.spoken_text || '',
+    review_status: group.review_status || '',
     reveal: normalizeMaskReveal(group.reveal),
     manual_mask: cloneManualMask(group.manual_mask),
     box: [x, y, x + w, y + h]
@@ -584,8 +586,12 @@ function syncMaskBoxesToSlide(slide, boxes) {
     if (maskBox.spoken_text) group.spoken_text = maskBox.spoken_text;
     group.manual_mask = cloneManualMask(maskBox.manual_mask || { strokes: [] });
     group.manual_mask.color = getBoxColor(maskBox, idx);
-    if (group.manual_mask.strokes.length > 0) {
-      group.review_status = "manual_painted";
+    if (String(maskBox.review_status || '').toLowerCase() === 'locked') {
+      group.review_status = 'locked';
+    } else if (group.manual_mask.strokes.length > 0) {
+      group.review_status = 'manual_painted';
+    } else if (maskBox.review_status) {
+      group.review_status = maskBox.review_status;
     }
     group.box = {
       x: x1,
@@ -700,16 +706,38 @@ function renderStep5Workspace() {
     const btn = document.createElement('div');
     const isCurrent = idx === state.activeSlideIndex;
     const isCompleted = slide.status === 'completed';
+    const slideIssues = (Array.isArray(window.__aiMaskReviewIssues) ? window.__aiMaskReviewIssues : [])
+      .filter(issue => String(issue?.slide_id || '') === String(slide.slide_id || ''));
+    const hasBlocking = slideIssues.some(issue => issue?.severity === 'blocking');
+    const hasWarning = slideIssues.length > 0 && !hasBlocking;
+    const hasMaskedGroup = (slide.groups || []).some(g => !g?.is_static && !g?.is_static_header && hasPaintStroke(g));
+    const badgeClass = hasBlocking
+      ? 'is-blocking'
+      : hasWarning
+        ? 'is-warning'
+        : hasMaskedGroup
+          ? 'is-ready'
+          : 'is-empty';
+    const badgeTitle = hasBlocking
+      ? `第 ${idx + 1} 页有需修正项`
+      : hasWarning
+        ? `第 ${idx + 1} 页有需核查提醒`
+        : hasMaskedGroup
+          ? `第 ${idx + 1} 页标注已就绪`
+          : `第 ${idx + 1} 页尚未标注`;
     btn.className = `step5-slide-btn${isCurrent ? ' active' : ''}${isCompleted ? ' completed' : ''}`;
     btn.setAttribute('role', 'button');
     btn.setAttribute('tabindex', '0');
     btn.setAttribute('aria-label', `切换到第 ${idx + 1} 页`);
+    btn.title = badgeTitle;
     btn.innerHTML = `
+      <span class="step5-tab-badge ${badgeClass}" aria-hidden="true"></span>
       <div class="step5-slide-label">第 ${idx + 1} 页</div>
     `;
     
     const activateSlide = () => {
       stopMaskAnimationPreview();
+      window.stopStep5InlineReveal?.();
       saveStep5CurrentState();
       state.activeSlideIndex = idx;
       renderStep5Workspace();
@@ -772,8 +800,11 @@ function renderStep5Workspace() {
     redrawCanvas();
     
     // 渲染右侧属性列表
+    window.resetStep5SoloMode?.();
+    void window.loadStep5SlideElements?.(slide.slide_id);
     renderStep5BoxesForm();
     renderStep5NarrationPanel();
+    window.updateStep5UndoRedoButtons?.();
   }
 }
 
@@ -849,6 +880,38 @@ function aiMaskIssuesForBox(box, slideId) {
   ));
 }
 
+function clearResolvedAiMaskIssuesForBox(box, slideId) {
+  if (!box || !slideId || !Array.isArray(window.__aiMaskReviewIssues)) return;
+  const identifiers = new Set([
+    box?.id,
+    box?.group_id,
+    box?.visual_group_id,
+    box?.element_id,
+  ].map(value => String(value || '')).filter(Boolean));
+  const before = window.__aiMaskReviewIssues.length;
+  window.__aiMaskReviewIssues = window.__aiMaskReviewIssues.filter(issue => !(
+    String(issue?.slide_id || '') === String(slideId)
+    && identifiers.has(String(issue?.group_id || ''))
+  ));
+  if (window.__aiMaskReviewIssues.length !== before) {
+    window.syncAiMaskReviewIssues?.(window.__aiMaskReviewIssues);
+  }
+}
+
+function toggleMaskGroupLock(idx) {
+  const box = state.canvasState.boxes[idx];
+  if (!box) return;
+  window.pushStep5MaskHistory?.();
+  const locked = String(box.review_status || '').toLowerCase() === 'locked';
+  box.review_status = locked ? 'ai_matched' : 'locked';
+  if (!locked) {
+    clearResolvedAiMaskIssuesForBox(box, getCurrentManifestSlide()?.slide_id);
+  }
+  renderStep5BoxesForm();
+  scheduleStep5Autosave();
+  showToast(locked ? `语块 ${idx + 1} 已解锁，重跑 AI 标注时可更新。` : `语块 ${idx + 1} 已锁定，重跑 AI 标注时不会覆盖。`);
+}
+
 // 渲染右侧的 box 编辑表单列表
 function updateStep5ClearButton() {
   const button = document.getElementById('step5-btn-clear-current');
@@ -886,9 +949,12 @@ function renderStep5BoxesForm() {
     const isPaintTarget = state.canvasState.paintMode && !state.canvasState.eraserMode && idx === state.canvasState.paintingBoxIndex;
     const isEraseTarget = state.canvasState.paintMode && state.canvasState.eraserMode && idx === state.canvasState.paintingBoxIndex;
     const item = document.createElement('div');
-    const blockingIssues = aiMaskIssuesForBox(box, currentSlide?.slide_id)
-      .filter(issue => issue?.severity === 'blocking');
-    item.className = `mask-block-card soft-outline${isSelected ? ' highlight-glow' : ''}${isPaintTarget ? ' paint-active' : ''}${isEraseTarget ? ' erase-active' : ''}${blockingIssues.length ? ' ai-review-blocking' : ''}`;
+    const boxIssues = aiMaskIssuesForBox(box, currentSlide?.slide_id);
+    const blockingIssues = boxIssues.filter(issue => issue?.severity === 'blocking');
+    const warningIssues = boxIssues.filter(issue => issue?.severity !== 'blocking');
+    const isLocked = String(box.review_status || '').toLowerCase() === 'locked';
+    const isSolo = typeof window.getStep5SoloBoxIndex === 'function' && window.getStep5SoloBoxIndex() === idx;
+    item.className = `mask-block-card soft-outline${isSelected ? ' highlight-glow' : ''}${isPaintTarget ? ' paint-active' : ''}${isEraseTarget ? ' erase-active' : ''}${blockingIssues.length ? ' ai-review-blocking' : ''}${isLocked ? ' is-locked' : ''}`;
     item.classList.toggle('has-visible-mask', hasVisibleMaskPixels(box));
     const maskColor = getBoxColor(box, idx);
     item.style.setProperty('--mask-color', maskColor);
@@ -911,7 +977,14 @@ function renderStep5BoxesForm() {
         <span class="mask-block-number">${idx + 1}</span>
         <span class="mask-block-caption">语块 ${idx + 1}</span>
         ${blockingIssues.length ? `<span class="ai-mask-card-issue-badge" title="${escHtml(blockingIssues.map(issue => issue.message || issue.type).join('\n'))}">需修正 · ${blockingIssues.length}</span>` : ''}
+        ${!blockingIssues.length && warningIssues.length ? `<span class="ai-mask-card-issue-badge warning" title="${escHtml(warningIssues.map(issue => issue.message || issue.type).join('\n'))}">需核查 · ${warningIssues.length}</span>` : ''}
         <div class="mask-block-actions">
+          <button class="mask-icon-btn mask-solo-btn${isSolo ? ' active' : ''}" type="button" data-action="solo" title="${isSolo ? '退出独显，显示全部语块' : '仅显示此语块，便于核对边界'}" aria-label="${isSolo ? '退出独显' : '独显此语块'}" aria-pressed="${isSolo ? 'true' : 'false'}">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+          </button>
+          <button class="mask-icon-btn mask-lock-btn${isLocked ? ' active' : ''}" type="button" data-action="lock" title="${isLocked ? '已锁定：点击解锁' : '锁定语块：重跑 AI 标注时不覆盖'}" aria-label="${isLocked ? '解锁语块' : '锁定语块'}" aria-pressed="${isLocked ? 'true' : 'false'}">
+            <svg class="icon" viewBox="0 0 24 24">${isLocked ? '<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path>' : '<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 7.4-2"></path>'}</svg>
+          </button>
           <button class="mask-icon-btn" type="button" data-action="smart" title="智能选区：点选自动生成精确蒙版" aria-label="智能选区">
             <svg class="icon" viewBox="0 0 24 24"><path d="M15 4V2"></path><path d="M15 16v-2"></path><path d="M8 9h2"></path><path d="M20 9h2"></path><path d="M17.8 11.8 19 13"></path><path d="M15 9h.01"></path><path d="M17.8 6.2 19 5"></path><path d="m3 21 9-9"></path><path d="M12.2 6.2 11 5"></path></svg>
           </button>
@@ -940,6 +1013,14 @@ function renderStep5BoxesForm() {
       selectStep5MaskBox(idx);
     });
 
+    item.querySelector('[data-action="solo"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      window.toggleSoloMaskBox?.(idx);
+    });
+    item.querySelector('[data-action="lock"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleMaskGroupLock(idx);
+    });
     item.querySelector('[data-action="smart"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       startSmartSelection(idx);
@@ -1158,4 +1239,6 @@ function focusAiMaskIssue(issue) {
 window.loadStep5Data = loadStep5Data;
 window.renderStep5Workspace = renderStep5Workspace;
 window.focusAiMaskIssue = focusAiMaskIssue;
+window.toggleMaskGroupLock = toggleMaskGroupLock;
+window.clearResolvedAiMaskIssuesForBox = clearResolvedAiMaskIssuesForBox;
 window.getCurrentStep5SlideId = () => String(getCurrentManifestSlide()?.slide_id || '');

@@ -133,6 +133,16 @@ CAPABILITIES = [
         mcp_enabled=False,
     ),
     AgentCapability(
+        id="mask.slide_elements.get", version="1.0", behavior_version="1",
+        status=CapabilityStatus.stable,
+        description="Read CPU-detected atomic foreground elements (bbox and exact row-run RLE) for a slide so clients can perform zero-GPU object-level Mask transfers.",
+        request_model=BaseModel, response_model=BaseModel,
+        agent_api_method="GET",
+        agent_api_path="/api/agent/v1/projects/{project_id}/mask/slides/{slide_id}/elements",
+        mcp_tool_name="ppt_mask_slide_elements_get", cli_command="mask elements",
+        service_ref="mask_manifest_service.get_step5_slide_elements",
+    ),
+    AgentCapability(
         id="mask.smart_selection", version="1.1", behavior_version="2",
         status=CapabilityStatus.stable,
         description="Generate an exact single-object mask from positive/negative points, optional bbox, and/or concept text prompt via SAM 3.1 / SAM 2 backend; returns 503 when no segmentation backend is available.",

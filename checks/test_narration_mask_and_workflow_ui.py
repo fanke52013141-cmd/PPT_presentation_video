@@ -266,8 +266,8 @@ def test_default_step2_prompts_explicitly_forbid_duplicate_narration_binding():
 def test_mask_size_cursor_and_exact_painted_pixel_contracts():
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     mask_editor = (ROOT / "static" / "mask_editor.js").read_text(encoding="utf-8")
-    assert 'id="step5-brush-size" type="range" min="100" max="200" value="140"' in html
-    assert 'id="step5-eraser-size" type="range" min="100" max="200" value="100"' in html
+    assert 'id="step5-brush-size" type="range" min="8" max="200" value="36"' in html
+    assert 'id="step5-eraser-size" type="range" min="8" max="200" value="40"' in html
     assert "toolSize * displayScale" in mask_editor
     assert "getCoalescedEvents" in mask_editor
     assert "scheduleLiveMaskRedraw" in mask_editor

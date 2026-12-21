@@ -261,8 +261,17 @@ function initGlobalEvents() {
   document.getElementById('step5-btn-subtitle-settings')?.addEventListener('click', () => openSubtitleSettingsModal());
   document.getElementById('step5-btn-animation-settings')?.addEventListener('click', () => openAnimationSettingsModal());
   document.getElementById('step5-btn-fullscreen')?.addEventListener('click', () => toggleStep5Fullscreen());
+  document.getElementById('step5-btn-exclusive-paint')?.addEventListener('click', () => window.toggleStep5ExclusivePaint?.());
+  document.getElementById('step5-btn-inline-preview')?.addEventListener('click', () => window.playStep5InlineReveal?.());
+  document.getElementById('step5-btn-undo')?.addEventListener('click', () => window.undoStep5Mask?.());
+  document.getElementById('step5-btn-redo')?.addEventListener('click', () => window.redoStep5Mask?.());
+  document.getElementById('step5-btn-zoom-in')?.addEventListener('click', () => window.step5ZoomBy?.(1.25));
+  document.getElementById('step5-btn-zoom-out')?.addEventListener('click', () => window.step5ZoomBy?.(0.8));
+  document.getElementById('step5-btn-zoom-reset')?.addEventListener('click', () => window.resetStep5Zoom?.());
   document.getElementById('step5-brush-size')?.addEventListener('input', (e) => updateBrushSize(e.target.value));
   document.getElementById('step5-eraser-size')?.addEventListener('input', (e) => updateEraserSize(e.target.value));
+  document.addEventListener('keydown', event => window.maskEditorKeyboardHandler?.(event));
+  document.addEventListener('keyup', event => window.maskEditorKeyupHandler?.(event));
   document.getElementById('step5-btn-confirm-next')?.addEventListener('click', async () => {
     const saved = await saveStep5Masks();
     if (saved) navigateToStep(6);
@@ -380,6 +389,7 @@ function initAnnotationWorkspaceEvents() {
   document.getElementById('annotation-btn-undo')?.addEventListener('click', () => window.undoAnnotationEdit?.());
   document.getElementById('annotation-btn-redo')?.addEventListener('click', () => window.redoAnnotationEdit?.());
   document.getElementById('annotation-btn-preview')?.addEventListener('click', () => window.previewAnnotationAnimation?.());
+  document.getElementById('annotation-btn-apply-all-ready')?.addEventListener('click', () => window.applyAllReadyAnnotationPages?.());
   document.getElementById('annotation-btn-confirm-page')?.addEventListener('click', () => window.confirmAnnotationPage?.());
 
   const canvasFrame = document.getElementById('annotation-canvas-frame');
@@ -402,7 +412,7 @@ function initAnnotationWorkspaceEvents() {
 
   // 关闭标签页前若有未保存编辑,同步给出提示;不依赖 beforeunload 异步写入。
   window.addEventListener('beforeunload', event => {
-    if (window.hasUnsavedAnnotationEdits?.()) {
+    if (window.hasUnsavedAnnotationEdits?.() || window.hasStep5PendingEdits?.()) {
       event.preventDefault();
       event.returnValue = '';
     }

@@ -563,8 +563,9 @@ def _wavefront_fill_region(
 
     f_pad = (fy.astype(np.int64) + 1) * pw + (fx.astype(np.int64) + 1)
     offsets = [dy * pw + dx for dx, dy in nbrs]
+    max_wave_rounds = 64
 
-    while f_pad.size > 0:
+    while f_pad.size > 0 and rounds < max_wave_rounds:
         cand_idx_parts: list[np.ndarray] = []
         cand_lbl_parts: list[np.ndarray] = []
         for off in offsets:
@@ -797,6 +798,14 @@ def _detect_fine_grained_components(
         pale = white & ~bg & (lo < pale_threshold)
     else:
         pale = white & (lo < pale_threshold)
+        # Light paper-grain guard: when outer-background grain puts >12% of the
+        # canvas into pale support, restrict background-connected pale pixels to
+        # a tight 4px anti-alias halo around real ink content so textured decks
+        # finish fast without absorbing background noise.
+        bg_pale = pale & bg
+        if int(np.count_nonzero(bg_pale)) > int(0.12 * h * w):
+            halo = _morph_dilate(content.astype(np.uint8) * 255, np.ones((9, 9), dtype=np.uint8)) > 0
+            pale = (pale & ~bg) | (bg_pale & halo)
     enclosed = white & ~bg
     if edge_ring_support is not None:
         enclosed = enclosed | edge_ring_support

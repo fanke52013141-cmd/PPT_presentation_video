@@ -895,3 +895,79 @@ def update_step5_result(
             db.commit()
     return {"success": True, "built_assets": built_assets, "changed": changed,
             "manifest_sha256": mask_manifest_digest(prepared)}
+
+
+def get_step5_slide_elements(project: Any, slide_id: str) -> Dict[str, Any]:
+    """Return CPU-detected atomic foreground elements for object-level Mask editing.
+
+    Reuses the slide's cached ``auto_mask/auto_elements.json`` when fresh, or
+    lazily runs deterministic CPU detection without calling any vision model or GPU.
+    """
+    from ai_mask_component_detection import detect_elements
+    from ai_mask_config import get_ai_mask_settings
+    from ai_mask_contracts import resolve_mask_source_master
+    from ai_mask_engine import DEFAULT_SETTINGS
+
+    clean_slide_id = str(slide_id or "").strip()
+    if not clean_slide_id or "/" in clean_slide_id or "\\" in clean_slide_id or ".." in clean_slide_id:
+        raise MaskManifestError(400, "无效的页面编号")
+    slide_dir = Path(project.run_dir) / "slides" / clean_slide_id
+    master = slide_dir / "visual_draft.png"
+    image_path = resolve_mask_source_master(master) or master
+    if not image_path or not Path(image_path).exists():
+        raise MaskManifestError(404, "当前页原图不存在")
+
+    merged_settings = {**DEFAULT_SETTINGS, **(get_ai_mask_settings() or {})}
+    payload = detect_elements(Path(image_path), slide_dir, merged_settings)
+    manifest = read_mask_manifest(project)
+    owner_by_element: Dict[str, str] = {}
+    if isinstance(manifest, dict):
+        mslide = next(
+            (s for s in manifest.get("slides", []) if isinstance(s, dict) and str(s.get("slide_id") or "") == clean_slide_id),
+            None,
+        )
+        if isinstance(mslide, dict):
+            for group in mslide.get("groups", []) or []:
+                if not isinstance(group, dict):
+                    continue
+                gid = str(group.get("id") or group.get("group_id") or "")
+                auto_mask = group.get("auto_mask") if isinstance(group.get("auto_mask"), dict) else {}
+                for eid in auto_mask.get("element_ids", []) or []:
+                    if eid and gid:
+                        owner_by_element[str(eid)] = gid
+
+    compact: List[Dict[str, Any]] = []
+    for raw in (payload.get("elements", []) or []) + (payload.get("residual_elements", []) or []):
+        if not isinstance(raw, dict):
+            continue
+        rle = raw.get("mask_rle") if isinstance(raw.get("mask_rle"), dict) else {}
+        runs = rle.get("runs") if isinstance(rle.get("runs"), list) else []
+        if not runs:
+            continue
+        eid = str(raw.get("element_id") or "")
+        bbox = raw.get("raw_bbox") or raw.get("bbox") or {}
+        compact.append({
+            "element_id": eid,
+            "box": {
+                "x": int(round(float(bbox.get("x", 0) or 0))),
+                "y": int(round(float(bbox.get("y", 0) or 0))),
+                "w": max(1, int(round(float(bbox.get("w", 1) or 1)))),
+                "h": max(1, int(round(float(bbox.get("h", 1) or 1)))),
+            },
+            "pixel_count": int(raw.get("mask_pixel_count") or raw.get("area") or 0),
+            "position": str(raw.get("position") or ""),
+            "owner_group_id": owner_by_element.get(eid, ""),
+            "mask_rle": rle,
+        })
+    canvas = payload.get("canvas") if isinstance(payload.get("canvas"), dict) else {}
+    return {
+        "success": True,
+        "slide_id": clean_slide_id,
+        "cache_hit": bool(payload.get("cache_hit", False)),
+        "canvas": {
+            "width": int(canvas.get("width") or 1920),
+            "height": int(canvas.get("height") or 1080),
+        },
+        "element_count": len(compact),
+        "elements": compact,
+    }

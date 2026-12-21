@@ -559,6 +559,16 @@ def snap_grounding_and_masks(
     title_ginfo = next((g for g in group_infos if g["group_id"] in title_group_ids), None)
     if slide.get("show_title") is False:
         title_ginfo = None
+    # On portrait (9:16) or open-canvas slides the title often lives in the mid
+    # canvas rather than the top 220px landscape band. Only activate top-band
+    # snapping when the grounded title itself actually sits in the top band.
+    title_in_top_band = bool(
+        title_ginfo
+        and any(
+            box["y1"] < title_band_y and box["y2"] <= title_band_y * 1.35
+            for box in title_ginfo["boxes"]
+        )
+    )
     header_roles = {"title", "subtitle"}
     header_ids = {
         str(g.get("id") or "") for g in slide.get("visual_groups", []) or []
@@ -567,7 +577,7 @@ def snap_grounding_and_masks(
     header_boxes = [box for group in group_infos if group["group_id"] in header_ids for box in group["boxes"]]
     # A tall or off-band box is insufficient evidence to override the layout rules.
     top_title_anchor = None
-    if title_ginfo and title_ginfo["confidence"] >= 0.85:
+    if title_in_top_band and title_ginfo and title_ginfo["confidence"] >= 0.85:
         top_title_anchor = max(
             (box for box in title_ginfo["boxes"]
              if box["y1"] < title_band_y * 0.65 and box["y2"] <= title_band_y),
@@ -586,7 +596,7 @@ def snap_grounding_and_masks(
     divider_max_h = max(18.0, 32.0 * height / 1080.0)
     divider_min_w = 0.28 * width
     divider_bands: list[tuple[float, float]] = []
-    if title_ginfo is not None:
+    if title_ginfo is not None and title_in_top_band:
         for _bkt, _at in all_atoms:
             _rb = _at.get("raw_bbox") if isinstance(_at.get("raw_bbox"), dict) else _at.get("bbox")
             if not isinstance(_rb, dict):
@@ -645,10 +655,12 @@ def snap_grounding_and_masks(
             if score > 0.0:
                 scored.append((score, r_sam, r_box, ginfo))
 
-        # Check Case B: a touching/nested atom genuinely spans >= 2 groups with
-        # real pixel-level SAM masks. Never slice an intact fine-grained ink
-        # atom using coarse rectangular boxes alone, because a slightly loose
-        # inner card box can intersect an enclosing hollow frame's border.
+        # Check Case B: a touching/nested atom genuinely spans >= 2 groups.
+        # With SAM, split along real pixel masks; without SAM (CPU-only), allow
+        # box-guided splitting ONLY when >= 2 confident, mutually non-nested
+        # group boxes (intersection-over-min-area <= 0.20) jointly cover the
+        # touching atom (e.g., two side-by-side cards sharing a border). This
+        # preserves intact hollow enclosing frames (where nested iomin >> 0.20).
         split_candidates = multi_sam_hits if (has_sam and len(multi_sam_hits) >= 2) else []
         should_split = False
         if len(split_candidates) >= 2:
@@ -664,6 +676,31 @@ def snap_grounding_and_masks(
             )
             if not nested_enclosing_only and second_score >= 0.15:
                 should_split = True
+        elif not has_sam and len(multi_box_hits) >= 2 and atom_px >= max(2500, int(0.015 * width * height)):
+            box_ranked = [
+                (r_box, ginfo)
+                for _, _, r_box, ginfo in scored
+                if r_box >= 0.20 and float(ginfo.get("confidence", 0.0)) >= 0.70 and ginfo.get("union_box")
+            ]
+            box_ranked.sort(key=lambda item: -item[0])
+            if len(box_ranked) >= 2 and box_ranked[0][0] <= 0.82 and box_ranked[1][0] >= 0.22:
+                def _union_iomin(g1: dict[str, Any], g2: dict[str, Any]) -> float:
+                    b1, b2 = g1["union_box"], g2["union_box"]
+                    ix = max(0, min(b1["x2"], b2["x2"]) - max(b1["x1"], b2["x1"]))
+                    iy = max(0, min(b1["y2"], b2["y2"]) - max(b1["y1"], b2["y1"]))
+                    inter = ix * iy
+                    min_area = max(1, min(b1["w"] * b1["h"], b2["w"] * b2["h"]))
+                    return inter / float(min_area)
+
+                non_nested: list[dict[str, Any]] = [box_ranked[0][1]]
+                covered_ratio = box_ranked[0][0]
+                for r_box, cand in box_ranked[1:]:
+                    if all(_union_iomin(cand, existing) <= 0.20 for existing in non_nested):
+                        non_nested.append(cand)
+                        covered_ratio += r_box
+                if len(non_nested) >= 2 and covered_ratio >= 0.65:
+                    split_candidates = non_nested
+                    should_split = True
 
         if should_split:
             atom_mask = rle_to_binary_mask(rle, width, height)
@@ -701,7 +738,7 @@ def snap_grounding_and_masks(
         # a slightly tall content_body VLM box never steals header underlines or
         # title glyphs and triggers ``dynamic_group_owns_title_region_pixels``.
         raw_b = atom.get("raw_bbox") if isinstance(atom.get("raw_bbox"), dict) else atom.get("bbox")
-        if title_ginfo is not None and isinstance(raw_b, dict):
+        if title_ginfo is not None and title_in_top_band and isinstance(raw_b, dict):
             ax1 = float(raw_b.get("x", 0))
             ay1 = float(raw_b.get("y", 0))
             ax2 = ax1 + float(raw_b.get("w", 0))
@@ -831,7 +868,7 @@ def snap_grounding_and_masks(
             "element_ids": eids,
             "assignment_source": ASSIGNMENT_SOURCE_MODEL if has_model else ASSIGNMENT_SOURCE_RULE,
             "element_origins": origins,
-            "confidence": round(max(0.76, ginfo["confidence"]), 4),
+            "confidence": round(max(0.0, min(1.0, float(ginfo["confidence"]))), 4),
             "reason": (
                 "vlm_grounding+sam_pixel_snap"
                 if has_sam

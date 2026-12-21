@@ -13,3 +13,6 @@ numpy>=2.0.0
 
 # DocLayout-YOLO (optional: ONNX CPU layout detection)
 onnxruntime>=1.17.0
+
+# RapidOCR (local char-level OCR fallback when Baidu OCR key is absent)
+rapidocr>=3.0.0

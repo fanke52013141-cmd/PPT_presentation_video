@@ -72,9 +72,15 @@ def agent_digital_human_health(
         health = client.health()
     except Exception as exc:  # unavailable service is a state, not a transport error
         return DigitalHumanHealthResult(available=False, error=str(exc))
+    ls_ready = bool(health.get("latentsync_ready"))
+    mt_ready = bool(health.get("musetalk_ready"))
     return DigitalHumanHealthResult(
         available=True,
-        model_ready=bool(health.get("latentsync_ready")),
+        model_ready=bool(health.get("model_ready") or ls_ready or mt_ready),
+        latentsync_ready=ls_ready,
+        musetalk_ready=mt_ready,
+        available_engines=list(health.get("available_engines") or []),
+        matting_backends=dict(health.get("matting_backends") or {}),
         inference_backend=str(health.get("inference_backend") or ""),
         health=health,
     )

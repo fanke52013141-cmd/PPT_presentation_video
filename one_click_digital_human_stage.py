@@ -66,8 +66,22 @@ def _maybe_init_digital_human_config(project: Any) -> dict[str, Any]:
     if isinstance(pkg_dh, dict):
         if pkg_dh.get("mode") in {"latentsync", "upload"}:
             cfg["mode"] = pkg_dh["mode"]
-        if pkg_dh.get("sync_mode") in {"fast", "standard", "high"}:
-            cfg["sync_mode"] = pkg_dh["sync_mode"]
+        if pkg_dh.get("engine") in {"auto", "musetalk", "latentsync"}:
+            cfg["engine"] = pkg_dh["engine"]
+        sync_aliases = {
+            "fast": "fast",
+            "accurate": "accurate",
+            "detailed": "detailed",
+            "standard": "accurate",
+            "high": "detailed",
+        }
+        mapped_sync = sync_aliases.get(str(pkg_dh.get("sync_mode") or "").strip().lower())
+        if mapped_sync:
+            cfg["sync_mode"] = mapped_sync
+        if pkg_dh.get("shape") in {"circle", "rect", "cutout"}:
+            cfg["shape"] = pkg_dh["shape"]
+        if pkg_dh.get("matting_mode") in {"auto", "chromakey", "ai"}:
+            cfg["matting_mode"] = pkg_dh["matting_mode"]
         avatar_id = str(pkg_dh.get("avatar_id") or "").strip()
         if avatar_id:
             cfg["avatar_id"] = avatar_id
@@ -225,11 +239,14 @@ def _run_digital_human_stage(
 
             raw_prog = (job or {}).get("progress")
             try:
-                frac = max(0.0, min(1.0, float(raw_prog))) if raw_prog is not None else 0.0
+                num = float(raw_prog) if raw_prog is not None else 0.0
+                frac = max(0.0, min(1.0, num / 100.0 if num > 1.0 else num))
             except (TypeError, ValueError):
                 frac = 0.0
+            detail_text = str((job or {}).get("progress_detail") or "").strip()
             stage_label = "数字人排队中" if state in {"queued", "pending", "submitting"} else "数字人口型合成中"
-            report(0.25 + 0.70 * frac, f"{stage_label}（{int(round(frac * 100))}%）")
+            suffix = f" · {detail_text}" if detail_text else f"（{int(round(frac * 100))}%）"
+            report(0.25 + 0.70 * frac, f"{stage_label}{suffix}")
             time.sleep(_DH_POLL_INTERVAL_SEC)
 
     final_readiness = presenter_readiness(project.run_dir)

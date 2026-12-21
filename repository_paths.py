@@ -163,3 +163,31 @@ def latentsync_runtime_paths():
     config = repository / os.environ.get("PPT_DIGITAL_HUMAN_LATENTSYNC_CONFIG", "configs/unet/stage2_512.yaml")
     checkpoint = repository / os.environ.get("PPT_DIGITAL_HUMAN_LATENTSYNC_CKPT", "checkpoints/latentsync_unet.pt")
     return repository, python, config, checkpoint
+
+
+# MuseTalk 1.5 runs in an optional isolated environment for fast small-window lip-sync.
+def musetalk_runtime_paths():
+    from pathlib import Path
+
+    repository = Path(os.environ.get("PPT_DIGITAL_HUMAN_MUSETALK_REPO")
+                      or MUSETALK_REPO).resolve()
+    python = Path(os.environ.get("PPT_DIGITAL_HUMAN_MUSETALK_PYTHON")
+                  or repository / ".venv/Scripts/python.exe").resolve()
+    config = repository / os.environ.get("PPT_DIGITAL_HUMAN_MUSETALK_CONFIG", "models/musetalkV15/musetalk.json")
+    checkpoint = repository / os.environ.get("PPT_DIGITAL_HUMAN_MUSETALK_CKPT", "models/musetalkV15/unet.pth")
+    return repository, python, config, checkpoint
+
+
+# Optional local AI portrait video matting runtimes (RVM / MatAnyone).
+def matting_runtime_paths():
+    from pathlib import Path
+
+    rvm_repo = Path(os.environ.get("PPT_DIGITAL_HUMAN_RVM_REPO")
+                    or os.path.join(PORTRAIT_ASSETS_DIR, "RobustVideoMatting")).resolve()
+    rvm_python = Path(os.environ.get("PPT_DIGITAL_HUMAN_RVM_PYTHON")
+                      or rvm_repo / ".venv/Scripts/python.exe").resolve()
+    matanyone_repo = Path(os.environ.get("PPT_DIGITAL_HUMAN_MATANYONE_REPO")
+                          or os.path.join(PORTRAIT_ASSETS_DIR, "MatAnyone")).resolve()
+    matanyone_python = Path(os.environ.get("PPT_DIGITAL_HUMAN_MATANYONE_PYTHON")
+                            or matanyone_repo / ".venv/Scripts/python.exe").resolve()
+    return rvm_repo, rvm_python, matanyone_repo, matanyone_python

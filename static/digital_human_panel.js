@@ -13,7 +13,9 @@
   function initialState() {
     return {
       config: {
-        enabled: false, mode: "latentsync", shape: "circle", avatar_id: "",
+        enabled: false, mode: "latentsync", engine: "auto", shape: "circle",
+        matting_mode: "auto", matting_color: "auto", matting_similarity: 0.15, matting_blend: 0.08,
+        avatar_id: "",
         circle: { cx: 0.85, cy: 0.76, r: 0.12 },
         video: { ox: 0.65, oy: 0.75, zoom: 1 },
         slides: {},
@@ -143,7 +145,10 @@
         dhState.config = res.config;
         if (!dhState.config.circle) dhState.config.circle = { cx: 0.85, cy: 0.76, r: 0.12 };
         if (!dhState.config.video) dhState.config.video = { ox: 0.65, oy: 0.75, zoom: 1 };
-        if (dhState.config.shape !== "rect") dhState.config.shape = "circle";
+        if (!["circle", "rect", "cutout"].includes(dhState.config.shape)) dhState.config.shape = "circle";
+        if (!["auto", "musetalk", "latentsync"].includes(dhState.config.engine)) dhState.config.engine = "auto";
+        if (!["auto", "chromakey", "ai"].includes(dhState.config.matting_mode)) dhState.config.matting_mode = "auto";
+        if (!dhState.config.matting_color) dhState.config.matting_color = "auto";
       }
       if (res && res.audio_ready) dhState.audioReady = res.audio_ready;
       if (res && res.audio_ready_count !== undefined) dhState.audioReadyCount = res.audio_ready_count;
@@ -185,13 +190,26 @@
     if (enabledEl) enabledEl.checked = !!dhState.config.enabled;
     if (body) body.style.display = dhState.config.enabled ? "" : "none";
     // 形状切换高亮
+    var currentShape = ["circle", "rect", "cutout"].includes(dhState.config.shape) ? dhState.config.shape : "circle";
     document.querySelectorAll("[data-dh-shape]").forEach(function (btn) {
-      var active = btn.getAttribute("data-dh-shape") === (dhState.config.shape || "circle");
+      var active = btn.getAttribute("data-dh-shape") === currentShape;
       btn.classList.toggle("dh-shape-active", active);
       btn.setAttribute("aria-pressed", String(active));
     });
+    var mattingControls = document.getElementById("dh-matting-controls");
+    if (mattingControls) mattingControls.hidden = currentShape !== "cutout";
+    var mattingModeEl = document.getElementById("dh-matting-mode");
+    if (mattingModeEl) mattingModeEl.value = dhState.config.matting_mode || "auto";
+    var mattingColorEl = document.getElementById("dh-matting-color");
+    if (mattingColorEl) {
+      var targetColor = dhState.config.matting_color || "auto";
+      var hasOption = Array.from(mattingColorEl.options).some(opt => opt.value === targetColor);
+      mattingColorEl.value = hasOption ? targetColor : "auto";
+    }
     // 模式选项卡
     updateModeTabs();
+    var engineEl = document.getElementById("dh-engine");
+    if (engineEl) engineEl.value = dhState.config.engine || "auto";
     var quality = document.getElementById("dh-sync-mode");
     if (quality) quality.value = dhState.config.sync_mode || "fast";
     var uploadStart = document.getElementById("dh-upload-start");
@@ -359,9 +377,21 @@
     try {
       var res = await API.get(context.api + "/health", { silent: true });
       if (!isCurrent()) return;
-      el.textContent = res?.latentsync_ready ? "LatentSync 1.6 已就绪"
-        : res ? "对口型服务缺少模型文件" : "对口型服务状态未知";
-      el.className = "dh-service-status " + (res?.latentsync_ready ? "dh-ok" : "dh-warn");
+      var mtReady = !!res?.musetalk_ready;
+      var lsReady = !!res?.latentsync_ready;
+      var anyReady = !!(res?.model_ready || mtReady || lsReady);
+      if (mtReady && lsReady) {
+        el.textContent = "双引擎就绪（MuseTalk 1.5 + LatentSync 1.6）";
+      } else if (mtReady) {
+        el.textContent = "MuseTalk 1.5 已就绪";
+      } else if (lsReady) {
+        el.textContent = "LatentSync 1.6 已就绪";
+      } else if (res?.mock_mode && anyReady) {
+        el.textContent = "对口型服务模拟模式已就绪";
+      } else {
+        el.textContent = res ? "对口型服务缺少模型文件" : "对口型服务状态未知";
+      }
+      el.className = "dh-service-status " + (anyReady ? "dh-ok" : "dh-warn");
     } catch (e) {
       if (!isCurrent()) return;
       el.textContent = "对口型服务未启动，仍可直接上传成品视频";
@@ -466,13 +496,14 @@
       edge.hidden = !clipped;
       canvas.classList.toggle("is-frame-cropped", clipped);
     }
-    var shape = dhState.config.shape === "rect" ? "rect" : "circle";
+    var shape = ["circle", "rect", "cutout"].includes(dhState.config.shape) ? dhState.config.shape : "circle";
     layer.style.left = left + "px";
     layer.style.top = top + "px";
     layer.style.width = D + "px";
     layer.style.height = D + "px";
-    layer.style.clipPath = shape === "rect" ? "none" : "circle(50% at 50% 50%)";
-    layer.style.borderRadius = shape === "rect" ? "0" : "50%";
+    layer.style.clipPath = shape === "circle" ? "circle(50% at 50% 50%)" : "none";
+    layer.style.borderRadius = shape === "circle" ? "50%" : shape === "cutout" ? "8px" : "0";
+    layer.classList.toggle("is-cutout-preview", shape === "cutout");
 
     // 视频在框内 cover 缩放 + 平移（与后端 crop 逻辑一致）
     if (videoEl && dhState.videoSize?.w > 0 && dhState.videoSize?.h > 0) {
@@ -747,8 +778,9 @@
   // ---------------- 位置预设 / 重置（保留函数，按钮已移除） ----------------
 
   function setShape(shape) {
-    dhState.config.shape = shape === "rect" ? "rect" : "circle";
+    dhState.config.shape = ["circle", "rect", "cutout"].includes(shape) ? shape : "circle";
     applyConfigToUI();
+    applyCircleToPreview();
     saveConfig();
   }
 
@@ -882,7 +914,12 @@
       const failed = ["failed", "awaiting_retry", "submission_rejected", "unavailable",
         "stale_source", "stale_audio", "missing", "interrupted", "cancelled"].includes(fst) || !labels[fst];
       var fcls = fst === "done" ? "dh-done" : failed ? "dh-failed" : "dh-busy";
-      const label = labels[fst] || "无法确认任务状态，请重新打开本页";
+      var baseLabel = labels[fst] || "无法确认任务状态，请重新打开本页";
+      var progNum = Number(fullItem.progress);
+      var progDetail = fullItem.progress_detail ? String(fullItem.progress_detail) : "";
+      var label = (fst === "processing" && (Number.isFinite(progNum) && progNum > 0 || progDetail))
+        ? baseLabel + (Number.isFinite(progNum) && progNum > 0 ? " " + Math.round(progNum) + "%" : "") + (progDetail ? " · " + progDetail : "")
+        : baseLabel;
       var chips = '<span class="dh-slide-status-note">整段数字人视频</span>';
       chips += '<div style="margin-top:0.3rem;"><span class="dh-slide-chip ' + fcls + '">' +
                escHtml(label) + '</span></div>';
@@ -915,9 +952,9 @@
   }
 
 
-  function markSlideStatus(slideId, status) {
+  function markSlideStatus(slideId, status, extra) {
     if (!dhState.config.slides) dhState.config.slides = {};
-    dhState.config.slides[slideId] = Object.assign({}, dhState.config.slides[slideId], { status: status });
+    dhState.config.slides[slideId] = Object.assign({}, dhState.config.slides[slideId], extra || {}, { status: status });
     updateAudioStatus();
   }
 
@@ -990,7 +1027,10 @@
           if (Number(job?.retry_after_sec) > 0) {
             retryDelay = Math.min(30000, Number(job.retry_after_sec) * 1000);
           }
-          markSlideStatus(slideId, status === "done" ? "publishing" : status || "processing");
+          markSlideStatus(slideId, status === "done" ? "publishing" : status || "processing", {
+            progress: job?.progress,
+            progress_detail: job?.progress_detail,
+          });
         }
       }
     } catch (e) {
@@ -1176,10 +1216,25 @@
     var tabUpload = document.getElementById("dh-tab-upload");
     if (tabComfyui) tabComfyui.addEventListener("click", function () { switchMode("latentsync"); });
     if (tabUpload) tabUpload.addEventListener("click", function () { switchMode("upload"); });
+    var engineEl = document.getElementById("dh-engine");
+    if (engineEl) engineEl.addEventListener("change", function () {
+      dhState.config.engine = engineEl.value;
+      saveConfig({ engine: engineEl.value });
+    });
     var quality = document.getElementById("dh-sync-mode");
     if (quality) quality.addEventListener("change", function () {
       dhState.config.sync_mode = quality.value;
       saveConfig({ sync_mode: quality.value });
+    });
+    var mattingModeEl = document.getElementById("dh-matting-mode");
+    if (mattingModeEl) mattingModeEl.addEventListener("change", function () {
+      dhState.config.matting_mode = mattingModeEl.value;
+      saveConfig({ matting_mode: mattingModeEl.value });
+    });
+    var mattingColorEl = document.getElementById("dh-matting-color");
+    if (mattingColorEl) mattingColorEl.addEventListener("change", function () {
+      dhState.config.matting_color = mattingColorEl.value;
+      saveConfig({ matting_color: mattingColorEl.value });
     });
     var uploadStart = document.getElementById("dh-upload-start");
     if (uploadStart) uploadStart.addEventListener("change", function () {

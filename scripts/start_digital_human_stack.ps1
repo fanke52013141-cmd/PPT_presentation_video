@@ -1,5 +1,6 @@
 param(
-    [string]$LatentSyncRoot = $env:PPT_DIGITAL_HUMAN_LATENTSYNC_REPO
+    [string]$LatentSyncRoot = $env:PPT_DIGITAL_HUMAN_LATENTSYNC_REPO,
+    [string]$MuseTalkRoot = $env:PPT_DIGITAL_HUMAN_MUSETALK_REPO
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,9 @@ if (-not (Test-Path -LiteralPath $servicePython)) {
 }
 if ($LatentSyncRoot) {
     $env:PPT_DIGITAL_HUMAN_LATENTSYNC_REPO = [IO.Path]::GetFullPath($LatentSyncRoot)
+}
+if ($MuseTalkRoot) {
+    $env:PPT_DIGITAL_HUMAN_MUSETALK_REPO = [IO.Path]::GetFullPath($MuseTalkRoot)
 }
 $port = if ($env:PPT_DIGITAL_HUMAN_PORT) { [int]$env:PPT_DIGITAL_HUMAN_PORT } else { 9001 }
 $logs = Join-Path $repoRoot 'logs'
@@ -32,7 +36,10 @@ do {
 if (-not $health -or $health.service -ne 'digital_human') {
     throw "Digital-human worker startup failed. See $logs."
 }
-if (-not $health.latentsync_ready) {
-    throw ("LatentSync 1.6 is not ready. Missing files: " + ($health.missing_runtime_files -join ', '))
+if (-not $health.model_ready) {
+    throw ("No lip-sync engine is ready. LatentSync missing: " + ($health.missing_runtime_files -join ', ') + " | MuseTalk missing: " + ($health.missing_musetalk_files -join ', '))
 }
-Write-Output "LatentSync 1.6 worker is ready on port $port."
+$engines = @()
+if ($health.musetalk_ready) { $engines += 'MuseTalk 1.5' }
+if ($health.latentsync_ready) { $engines += 'LatentSync 1.6' }
+Write-Output ("Digital-human worker is ready on port $port (" + ($engines -join ' + ') + ").")

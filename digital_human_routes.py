@@ -50,13 +50,21 @@ DIGI_DIRNAME = "digital_human"
 CONFIG_FILENAME = "digital_human.json"
 from digital_human_contracts import (
     DEFAULT_CIRCLE,
+    DIGITAL_HUMAN_ENGINES,
     DIGITAL_HUMAN_MODES,
     InvalidPresenterConfig,
+    MATTING_MODES,
     SHORT_VIDEO_POLICIES,
     SYNC_MODES,
+    WINDOW_SHAPES,
     default_config,
     digital_human_render_config,
     load_config,
+    normalize_engine,
+    normalize_matting_blend,
+    normalize_matting_color,
+    normalize_matting_mode,
+    normalize_matting_similarity,
 )
 from digital_human_source_service import (
     generation_source_fingerprint, presenter_source_stale, presenter_audio_stale, published_audio_hash,
@@ -195,6 +203,10 @@ def update_digital_human_config(project: Project, payload: Dict[str, Any]) -> Di
         raise HTTPException(status_code=422, detail="请选择有效的口型质量档位")
     if "mode" in payload and payload["mode"] not in DIGITAL_HUMAN_MODES:
         raise HTTPException(status_code=400, detail="不支持的数字人模式")
+    if "engine" in payload and payload["engine"] not in DIGITAL_HUMAN_ENGINES:
+        raise HTTPException(status_code=422, detail="请选择有效的对口型引擎（auto / musetalk / latentsync）")
+    if "matting_mode" in payload and payload["matting_mode"] not in MATTING_MODES:
+        raise HTTPException(status_code=422, detail="请选择有效的抠像方式（auto / chromakey / ai）")
     if "upload_short_video_policy" in payload and payload["upload_short_video_policy"] not in SHORT_VIDEO_POLICIES:
         raise HTTPException(status_code=400, detail="短视频处理必须为 reject 或 loop")
     if "upload_start_sec" in payload:
@@ -206,11 +218,20 @@ def update_digital_human_config(project: Project, payload: Dict[str, Any]) -> Di
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="视频起点必须为非负秒数") from exc
         payload = {**payload, "upload_start_sec": start}
-    for key in ("enabled", "mode", "upload_start_sec", "upload_short_video_policy", "shape", "avatar_id", "sync_mode", "position", "border"):
+    for key in (
+        "enabled", "mode", "engine", "upload_start_sec", "upload_short_video_policy",
+        "shape", "matting_mode", "matting_color", "matting_similarity", "matting_blend",
+        "avatar_id", "sync_mode", "position", "border",
+    ):
         if key in payload:
             cfg[key] = payload[key]
-    if cfg.get("shape") not in ("circle", "rect"):
+    if cfg.get("shape") not in WINDOW_SHAPES:
         cfg["shape"] = "circle"
+    cfg["engine"] = normalize_engine(cfg.get("engine"))
+    cfg["matting_mode"] = normalize_matting_mode(cfg.get("matting_mode"))
+    cfg["matting_color"] = normalize_matting_color(cfg.get("matting_color"))
+    cfg["matting_similarity"] = normalize_matting_similarity(cfg.get("matting_similarity"))
+    cfg["matting_blend"] = normalize_matting_blend(cfg.get("matting_blend"))
     if isinstance(payload.get("circle"), dict):
         circle = dict(cfg.get("circle") or DEFAULT_CIRCLE)
         circle.update({k: v for k, v in payload["circle"].items() if k in ("cx", "cy", "r")})
@@ -373,9 +394,14 @@ def get_dh_config(project_id: str, db: Session = Depends(get_db)) -> Dict[str, A
         "config": {
             "enabled": cfg.get("enabled"),
             "mode": cfg.get("mode"),
+            "engine": cfg.get("engine"),
             "upload_start_sec": cfg.get("upload_start_sec"),
             "upload_short_video_policy": cfg.get("upload_short_video_policy"),
             "shape": cfg.get("shape"),
+            "matting_mode": cfg.get("matting_mode"),
+            "matting_color": cfg.get("matting_color"),
+            "matting_similarity": cfg.get("matting_similarity"),
+            "matting_blend": cfg.get("matting_blend"),
             "avatar_id": cfg.get("avatar_id"),
             "sync_mode": cfg.get("sync_mode"),
             "circle": cfg.get("circle"),
@@ -594,16 +620,33 @@ def _submit_dh(project: Project, slide_id: str, payload: Dict[str, Any]) -> Dict
         profile = str(payload.get("sync_mode") or cfg["sync_mode"])
         if profile != cfg["sync_mode"]:
             raise HTTPException(status_code=409, detail="请先保存口型质量档位")
+        engine = normalize_engine(payload.get("engine") or cfg.get("engine"))
+        if engine != normalize_engine(cfg.get("engine")):
+            raise HTTPException(status_code=409, detail="请先保存对口型引擎选择")
         windows = []
+        page_audio_hashes = []
         if slide_id == "full":
             from pipeline_lifecycle import read_json_file
             record = read_json_file(audio.with_suffix(".source.json")) or {}
             from digital_human_audio_service import PRESENTER_RENDER_FPS
+            inputs_by_id = {
+                item.get("slide_id"): str(item.get("sha256") or "")
+                for item in record.get("inputs", [])
+                if isinstance(item, dict)
+            }
             for item in record.get("timeline", []):
                 windows.append((item["end_frame"] - item["start_frame"]) / PRESENTER_RENDER_FPS)
+                sid = item.get("slide_id")
+                src_hash = inputs_by_id.get(sid, "")
+                page_audio_hashes.append(
+                    f"{src_hash}:{item.get('audio_offset_frames', 0)}:{item['end_frame'] - item['start_frame']}"
+                    if src_hash else ""
+                )
+        window_radius = float((cfg.get("circle") or DEFAULT_CIRCLE).get("r", DEFAULT_CIRCLE["r"]))
         return {"avatar_id": avatar, "audio_path": str(audio), "slide_id": slide_id,
-                "page_windows": windows,
-                "backend": "latentsync", "offset_sec": footage_offset(project.run_dir, slide_id),
+                "page_windows": windows, "page_audio_hashes": page_audio_hashes,
+                "backend": engine, "window_radius": window_radius,
+                "offset_sec": footage_offset(project.run_dir, slide_id),
                 "sync_mode": profile}
     try:
         result = submit_presenter_job(project.run_dir, slide_id, PresenterSubmissionDependencies(
@@ -794,11 +837,19 @@ def get_dh_job(
         if not claimed:
             return {"success": True, "job": {**job, "status": "publishing", "video_exists": False, "publication_pending": True}}
         temporary = destination.with_name(f".{destination.stem}-{uuid.uuid4().hex}.tmp.mp4")
+        alpha_temporary = destination.with_name(f".{destination.stem}-{uuid.uuid4().hex}.tmp.alpha.mp4")
+        has_alpha = False
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
             client.download_result(job_id, temporary)
             if not probe_video_metadata(temporary, repo_root=REPO_ROOT):
                 raise ValueError("数字人服务返回的视频无法解码")
+            if job.get("alpha_url") and hasattr(client, "download_alpha"):
+                try:
+                    if client.download_alpha(job_id, alpha_temporary) and probe_video_metadata(alpha_temporary, repo_root=REPO_ROOT):
+                        has_alpha = True
+                except Exception:
+                    logger.warning("Optional alpha matte download failed for job %s", job_id, exc_info=True)
             with project_artifact_lock(project.run_dir):
                 cfg = _load_config(project)
                 item = (cfg.get("slides") or {}).get(slide_id) or {}
@@ -811,6 +862,14 @@ def get_dh_job(
                     return {"success": True, "job": {**job, "stale": True, "video_exists": False}}
                 if (item.get("published") or {}).get("job_id") != job_id or not destination.is_file():
                     _bind_presenter_result(project, cfg, item, job_id, temporary, destination)
+                    from digital_human_matting import alpha_matte_path_for, alpha_matte_seal_path, seal_alpha_matte
+                    alpha_dest = alpha_matte_path_for(destination)
+                    if has_alpha and alpha_temporary.is_file():
+                        os.replace(alpha_temporary, alpha_dest)
+                        seal_alpha_matte(destination, alpha_dest, backend="paired_avatar_matte")
+                    else:
+                        alpha_dest.unlink(missing_ok=True)
+                        alpha_matte_seal_path(destination).unlink(missing_ok=True)
                     try:
                         resolve_impacts(
                             project.run_dir, affected=("digital human media",), slide_ids=(slide_id,),
@@ -827,10 +886,11 @@ def get_dh_job(
                 "publication_error": "数字人视频保存失败，请检查磁盘空间和权限，系统将继续尝试。",
             }}
         finally:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                logger.warning("Could not clean presenter staging file for job %s", job_id, exc_info=True)
+            for cleanup in (temporary, alpha_temporary):
+                try:
+                    cleanup.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not clean presenter staging file for job %s", job_id, exc_info=True)
     return {"success": True, "job": {**job, "status": "done", "video_exists": True, "publication_pending": False}}
 
 
@@ -922,6 +982,10 @@ def compose_dh_slide(
             shape=shape,
             start_sec=cfg.get("upload_start_sec", 0) if use_upload else 0,
             short_video_policy=cfg.get("upload_short_video_policy", "reject") if use_upload else "hold",
+            matting_mode=body.get("matting_mode") or cfg.get("matting_mode"),
+            matting_color=body.get("matting_color") or cfg.get("matting_color"),
+            matting_similarity=body.get("matting_similarity", cfg.get("matting_similarity")),
+            matting_blend=body.get("matting_blend", cfg.get("matting_blend")),
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))

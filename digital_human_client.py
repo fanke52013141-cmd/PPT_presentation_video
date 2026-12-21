@@ -136,6 +136,18 @@ class DigitalHumanClient:
                     target.write(chunk)
         return dest
 
+    def download_alpha(self, job_id: str, dest: str | Path) -> bool:
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with self._client.stream("GET", self._url(f"/jobs/{job_id}/alpha"), timeout=300.0) as resp:
+            if resp.status_code == 404:
+                return False
+            resp.raise_for_status()
+            with dest.open("wb") as target:
+                for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
+                    target.write(chunk)
+        return True
+
     def composite(
         self,
         *,
@@ -149,6 +161,10 @@ class DigitalHumanClient:
         shape: str = "circle",
         start_sec: float = 0,
         short_video_policy: str = "reject",
+        matting_mode: Optional[str] = None,
+        matting_color: Optional[str] = None,
+        matting_similarity: Optional[float] = None,
+        matting_blend: Optional[float] = None,
     ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "digi_video": str(digi_video),
@@ -166,6 +182,14 @@ class DigitalHumanClient:
             payload["border"] = border
         if video:
             payload["video"] = video
+        if matting_mode is not None:
+            payload["matting_mode"] = matting_mode
+        if matting_color is not None:
+            payload["matting_color"] = matting_color
+        if matting_similarity is not None:
+            payload["matting_similarity"] = matting_similarity
+        if matting_blend is not None:
+            payload["matting_blend"] = matting_blend
         resp = self._client.post(
             self._url("/composite"), json=payload, timeout=900.0
         )

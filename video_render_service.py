@@ -1050,6 +1050,10 @@ class VideoRenderService:
                 position=position,
                 start_sec=cfg.get("upload_start_sec", 0) if mode == "upload" else 0,
                 short_video_policy=cfg.get("upload_short_video_policy", "reject") if mode == "upload" else "hold",
+                matting_mode=cfg.get("matting_mode", "auto"),
+                matting_color=cfg.get("matting_color", "auto"),
+                matting_similarity=cfg.get("matting_similarity", 0.15),
+                matting_blend=cfg.get("matting_blend", 0.08),
             )
         except Exception as exc:
             logger.exception(

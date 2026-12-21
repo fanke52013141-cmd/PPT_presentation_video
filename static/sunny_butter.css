@@ -4122,6 +4122,22 @@ html #step-panel-9 .dh-preview-heading {
 }
 html #step-panel-9 .dh-preview-heading .dh-shape-toggle { display: inline-flex; margin: 0 !important; }
 html #step-panel-9 .dh-preview-heading .dh-shape-toggle button { min-width: 64px; }
+html #step-panel-9 .dh-matting-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--sb-line);
+  border-radius: 12px;
+  background: var(--sb-surface-low);
+}
+html #step-panel-9 .dh-matting-controls[hidden] { display: none !important; }
+html #step-panel-9 .dh-matting-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+html #step-panel-9 .dh-matting-field .dh-field-label { margin: 0; font-size: 12px; }
+html #step-panel-9 #dh-circle-layer.is-cutout-preview {
+  outline: 1.5px dashed var(--sb-accent);
+  background: repeating-conic-gradient(var(--sb-surface-low) 0% 25%, var(--sb-surface-lowest) 0% 50%) 50% / 16px 16px;
+}
 html body.workspace-open #workspace-main #step-panel-9 .dh-slider-group {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

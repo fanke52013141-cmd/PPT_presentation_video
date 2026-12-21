@@ -41,7 +41,16 @@ from urllib.parse import urlsplit
 # 复用项目已有的 killable 子进程执行器（超时后终止整个进程树，含孙进程）
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from runtime_support import run_subprocess_killable
-from digital_human_contracts import DEFAULT_CIRCLE, SYNC_MODES
+from digital_human_contracts import (
+    DEFAULT_CIRCLE,
+    DEFAULT_MATTING_BLEND,
+    DEFAULT_MATTING_COLOR,
+    DEFAULT_MATTING_MODE,
+    DEFAULT_MATTING_SIMILARITY,
+    DIGITAL_HUMAN_ENGINES,
+    SMALL_WINDOW_ENGINE_RADIUS_THRESHOLD,
+    SYNC_MODES,
+)
 
 logger = logging.getLogger("PPTStudio.DigitalHuman")
 
@@ -52,6 +61,7 @@ DATA_DIR = Path(
 )
 AVATAR_DIR = DATA_DIR / "avatars"
 JOB_DIR = DATA_DIR / "jobs"
+PAGE_CACHE_DIR = DATA_DIR / "page_cache"
 MAX_AVATAR_BYTES = int(
     os.environ.get("PPT_DIGITAL_HUMAN_MAX_AVATAR_BYTES", str(200 * 1024 * 1024))  # 200MB
 )
@@ -173,6 +183,11 @@ def _shutdown_gracefully(*_args: Any) -> None:
         if active == 0:
             break
         time.sleep(0.1)
+    try:
+        from digital_human_worker_pool import shutdown_all_workers
+        shutdown_all_workers()
+    except Exception:
+        logger.debug("shutdown_all_workers ignored", exc_info=True)
     _log("[shutdown] 所有任务已停止")
 
 
@@ -233,7 +248,7 @@ def _load_persisted_jobs() -> None:
 
 
 # ============================================================
-# LatentSync 就绪检测与推理执行（可插拔）
+# 双引擎就绪检测与智能路由（MuseTalk 1.5 + LatentSync 1.6）
 # ============================================================
 
 
@@ -243,19 +258,121 @@ def latentsync_ready() -> bool:
     return MOCK_MODE or not missing_runtime_files()
 
 
-def _run_real_inference(job, avatar_path, audio_path, output_path) -> None:
-    from digital_human_latentsync import synthesize
+def musetalk_ready() -> bool:
+    from digital_human_musetalk import missing_musetalk_files
 
+    return MOCK_MODE or not missing_musetalk_files()
+
+
+def available_engines() -> list[str]:
+    engines: list[str] = []
+    if musetalk_ready():
+        engines.append("musetalk")
+    if latentsync_ready():
+        engines.append("latentsync")
+    return engines
+
+
+def resolve_inference_engine(
+    requested: str,
+    *,
+    sync_mode: str = "fast",
+    window_radius: float = DEFAULT_CIRCLE["r"],
+) -> str:
+    """Resolve 'auto' / 'musetalk' / 'latentsync' into the concrete runnable backend."""
+    engine = str(requested or "latentsync").strip().lower()
+    mt_ok = musetalk_ready()
+    ls_ok = latentsync_ready()
+
+    if engine == "musetalk":
+        if not mt_ok:
+            raise RuntimeError("MuseTalk 1.5 运行文件未齐备，请检查健康状态或切换引擎")
+        return "musetalk"
+    if engine == "latentsync":
+        if not ls_ok:
+            raise RuntimeError("LatentSync 1.6 运行文件未齐备，请检查健康状态或切换引擎")
+        return "latentsync"
+    if engine == "auto":
+        prefer_fast = (
+            sync_mode == "fast"
+            and float(window_radius) <= SMALL_WINDOW_ENGINE_RADIUS_THRESHOLD
+        )
+        if prefer_fast and mt_ok:
+            return "musetalk"
+        if ls_ok:
+            return "latentsync"
+        if mt_ok:
+            return "musetalk"
+        raise RuntimeError("未检测到就绪的对口型引擎（MuseTalk 1.5 / LatentSync 1.6）")
+    raise ValueError(f"不支持的对口型引擎：{requested}")
+
+
+def _update_job_progress(job_id: str, progress: int, detail: str = "") -> None:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if job is None or job.get("status") != JOB_STATUS_PROCESSING:
+            return
+        job["progress"] = max(0, min(99, int(progress)))
+        if detail:
+            job["progress_detail"] = detail
+        _persist_job(job)
+
+
+def _run_real_inference(job, avatar_path, audio_path, output_path) -> None:
+    from digital_human_matting import valid_alpha_matte
     from scripts.media_tools import resolve_media_tool
 
     _ensure_ffmpeg_in_path()
     ffmpeg = resolve_media_tool("ffmpeg", repo_root=REPO_ROOT)
     if not ffmpeg:
         raise ValueError("FFmpeg 不可用")
+
+    resolved_engine = resolve_inference_engine(
+        job.get("backend", "latentsync"),
+        sync_mode=job.get("sync_mode", "fast"),
+        window_radius=float(job.get("window_radius", DEFAULT_CIRCLE["r"])),
+    )
+    with _jobs_lock:
+        if job["job_id"] in _jobs:
+            _jobs[job["job_id"]]["resolved_backend"] = resolved_engine
+            _persist_job(_jobs[job["job_id"]])
+
+    alpha_footage = valid_alpha_matte(avatar_path)
+    alpha_output = output_path.with_suffix(".alpha.mp4") if alpha_footage is not None else None
+    progress_cb = lambda pct, detail: _update_job_progress(job["job_id"], pct, detail)
+
+    if resolved_engine == "musetalk":
+        from digital_human_musetalk import synthesize as run_engine
+    else:
+        from digital_human_latentsync import synthesize as run_engine
+
     with _latentsync_gpu_lock:
-        synthesize(avatar_path, audio_path, output_path, ffmpeg,
-                   offset_sec=job.get("offset_sec", 0.0), sync_mode=job["sync_mode"],
-                   page_windows=job.get("page_windows", ()))
+        stats = run_engine(
+            avatar_path,
+            audio_path,
+            output_path,
+            ffmpeg,
+            offset_sec=job.get("offset_sec", 0.0),
+            sync_mode=job["sync_mode"],
+            page_windows=job.get("page_windows", ()),
+            page_audio_hashes=job.get("page_audio_hashes", ()),
+            cache_dir=PAGE_CACHE_DIR,
+            on_progress=progress_cb,
+            alpha_footage=alpha_footage,
+            alpha_output=alpha_output,
+        )
+    if alpha_output is not None and alpha_output.is_file():
+        from digital_human_matting import seal_alpha_matte
+        seal_alpha_matte(output_path, alpha_output, backend="paired_avatar_matte")
+        with _jobs_lock:
+            if job["job_id"] in _jobs:
+                _jobs[job["job_id"]]["alpha_path"] = str(alpha_output)
+                _jobs[job["job_id"]]["alpha_url"] = f"/api/digital-human/jobs/{job['job_id']}/alpha"
+                _jobs[job["job_id"]]["stats"] = stats
+    elif stats:
+        with _jobs_lock:
+            if job["job_id"] in _jobs:
+                _jobs[job["job_id"]]["stats"] = stats
 
 
 def _run_mock_inference(
@@ -316,8 +433,13 @@ def _execute_job(job_id: str) -> None:
         _persist_job(job)
 
     try:
-        if not latentsync_ready():
-            raise RuntimeError("LatentSync 1.6 运行文件未齐备")
+        requested_backend = str(job.get("backend") or "latentsync")
+        if not MOCK_MODE:
+            resolve_inference_engine(
+                requested_backend,
+                sync_mode=str(job.get("sync_mode") or "fast"),
+                window_radius=float(job.get("window_radius", DEFAULT_CIRCLE["r"])),
+            )
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if MOCK_MODE:
             _run_mock_inference(job, avatar_path, audio_path, output_path)
@@ -328,6 +450,7 @@ def _execute_job(job_id: str) -> None:
             job["status"] = JOB_STATUS_DONE
             job["error"] = None
             job["progress"] = 100
+            job["progress_detail"] = "生成完成"
             job["finished_at"] = _now()
             job["result_url"] = (
                 f"/api/digital-human/jobs/{job_id}/result"
@@ -451,17 +574,27 @@ def composite_circle(
     shape: str = "circle",
     start_sec: float = 0,
     short_video_policy: str = "reject",
+    matting_mode: str = DEFAULT_MATTING_MODE,
+    matting_color: str = DEFAULT_MATTING_COLOR,
+    matting_similarity: float = DEFAULT_MATTING_SIMILARITY,
+    matting_blend: float = DEFAULT_MATTING_BLEND,
 ) -> Dict[str, Any]:
-    """把 digi_video 裁剪成圆形/矩形窗口并叠加到 base_video 上。
+    """把 digi_video 裁剪成圆形/矩形窗口或透明人像抠像并叠加到 base_video 上。
 
     circle: {cx, cy, r}，归一化坐标（0~1，圆心相对页面宽/高，r 相对页面短边）。
     video: {ox, oy, zoom} 视频与框的相对位置：
         - ox/oy ∈ [0,1]：窗口显示的是视频的哪个子区域（0=左/上边，0.5=居中，1=右/下边）
         - zoom：视频额外放大倍数（默认 1.0 = cover 填满窗口）
-    shape: "circle" | "rect" 窗口形状。
+    shape: "circle" | "rect" | "cutout" 窗口形状（cutout = 无边框透明抠像半身讲师）。
     position: {x, y} 叠加位置（像素）；省略时由 cx,cy 推导（窗口中心对齐）。
     """
-    shape = "rect" if str(shape).lower() in ("rect", "rectangle", "square") else "circle"
+    raw_shape = str(shape).lower()
+    if raw_shape in ("rect", "rectangle", "square"):
+        shape = "rect"
+    elif raw_shape in ("cutout", "transparent", "matting"):
+        shape = "cutout"
+    else:
+        shape = "circle"
     digi_size = _probe_video_size(digi_video)
     from digital_human_source_service import PRESENTER_ISSUE_MESSAGES, upload_timing_issue
 
@@ -499,6 +632,7 @@ def composite_circle(
     use_fast_mask = os.environ.get("PPT_STUDIO_DIGITAL_HUMAN_FAST_MASK", "1").strip() != "0"
     mask_png_path: Optional[Path] = None
     extra_inputs: list[str] = []
+    matting_meta: dict[str, Any] = {}
 
     # Explicit scale and exact crop avoid chroma rounding of edge offsets.
     base_digi = (
@@ -507,6 +641,37 @@ def composite_circle(
     )
     if shape == "rect":
         digi_filter = f"{base_digi},format=yuv420p[digi]"
+    elif shape == "cutout":
+        from digital_human_matting import build_cutout_filter, prepare_alpha_matte, valid_alpha_matte
+        from scripts.media_tools import resolve_media_tool
+
+        _ensure_ffmpeg_in_path()
+        ffmpeg_bin = resolve_media_tool("ffmpeg", repo_root=REPO_ROOT) or "ffmpeg"
+        alpha_video: Optional[Path] = None
+        if matting_mode in ("auto", "ai"):
+            alpha_video = valid_alpha_matte(digi_video)
+            if alpha_video is None and matting_mode == "ai":
+                alpha_video = prepare_alpha_matte(digi_video, ffmpeg_bin)
+        alpha_idx: Optional[int] = None
+        if alpha_video is not None:
+            alpha_idx = 2 if base_video is not None else 1
+            extra_inputs = (["-stream_loop", "-1"] if short_video_policy == "loop" else [])
+            extra_inputs += ["-ss", str(start_sec), "-i", str(alpha_video)]
+        digi_filter, matting_meta = build_cutout_filter(
+            base_digi_chain=base_digi,
+            scaled_w=scaled_w,
+            scaled_h=scaled_h,
+            crop_x=crop_x,
+            crop_y=crop_y,
+            diameter=diameter,
+            digi_video=digi_video,
+            ffmpeg=ffmpeg_bin,
+            matting_mode=matting_mode,
+            matting_color=matting_color,
+            matting_similarity=matting_similarity,
+            matting_blend=matting_blend,
+            alpha_input_index=alpha_idx,
+        )
     elif use_fast_mask:
         mask_png_path = _build_static_circle_mask_png(
             diameter,
@@ -534,7 +699,8 @@ def composite_circle(
 
     def _build_composite_cmd(enc_args: list[str], audio_args: list[str]) -> list[str]:
         if base_video is not None:
-            fc = f"{digi_filter};[1:v][digi]overlay={x}:{y}[v]"
+            overlay_opts = ":format=auto" if shape == "cutout" else ""
+            fc = f"{digi_filter};[1:v][digi]overlay={x}:{y}{overlay_opts}[v]"
             return [
                 "ffmpeg", "-y", *presenter_input, "-i", str(base_video), *extra_inputs,
                 "-filter_complex", fc, "-map", "[v]", "-map", "1:a?",
@@ -592,6 +758,8 @@ def composite_circle(
         "position": {"x": x, "y": y},
         "base_size": base_size,
         "video": {**crop_config, "crop": [crop_x, crop_y]},
+        "shape": shape,
+        **matting_meta,
     }
 
 
@@ -645,16 +813,30 @@ def health() -> Dict[str, Any]:
         )
         total_job_count = len(_jobs)
     from digital_human_latentsync import missing_runtime_files
+    from digital_human_matting import available_matting_backends
+    from digital_human_musetalk import missing_musetalk_files
 
-    ready = latentsync_ready()
+    ls_ready = latentsync_ready()
+    mt_ready = musetalk_ready()
+    ready = ls_ready or mt_ready
+    engines = available_engines()
+    backend_label = (
+        "mock" if MOCK_MODE
+        else "+".join(engines) if engines
+        else "unavailable"
+    )
     return {
         "success": True,
         "service": "digital_human",
         "model_ready": ready,
-        "latentsync_ready": ready and not MOCK_MODE,
+        "latentsync_ready": ls_ready and not MOCK_MODE,
+        "musetalk_ready": mt_ready and not MOCK_MODE,
+        "available_engines": [] if MOCK_MODE else engines,
         "missing_runtime_files": missing_runtime_files(),
+        "missing_musetalk_files": missing_musetalk_files(),
+        "matting_backends": available_matting_backends(),
         "mock_mode": MOCK_MODE,
-        "inference_backend": "mock" if MOCK_MODE else "latentsync",
+        "inference_backend": backend_label,
         "data_dir": str(DATA_DIR),
         # 只统计队列中仍在运行的任务；历史完成/失败任务单独暴露总数。
         "active_jobs": active_job_count,
@@ -714,8 +896,15 @@ def upload_avatar(
             normalized.replace(target)
     except (ValueError, TimeoutError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    has_alpha = False
+    if os.environ.get("PPT_DIGITAL_HUMAN_AUTO_MATTING", "1").strip() != "0":
+        try:
+            from digital_human_matting import prepare_alpha_matte
+            has_alpha = prepare_alpha_matte(target, ffmpeg) is not None
+        except Exception as exc:
+            logger.warning("Optional one-time avatar matting skipped: %s", exc)
     return {"success": True, "avatar_id": avatar_id, "name": name,
-            "filename": filename, "duration": duration,
+            "filename": filename, "duration": duration, "has_alpha": has_alpha,
             "url": f"/api/digital-human/avatars/{avatar_id}/video"}
 
 
@@ -809,8 +998,15 @@ def create_job(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"音频不存在: {audio_path}")
 
     import math
-    if payload.get("backend", "latentsync") != "latentsync":
-        raise HTTPException(status_code=422, detail="数字人生成只支持 LatentSync 1.6")
+    requested_backend = str(payload.get("backend") or "latentsync").strip().lower()
+    if requested_backend not in DIGITAL_HUMAN_ENGINES:
+        raise HTTPException(status_code=422, detail="数字人生成仅支持 auto / musetalk / latentsync 引擎")
+    try:
+        window_radius = float(payload.get("window_radius", DEFAULT_CIRCLE["r"]))
+        if not math.isfinite(window_radius) or window_radius <= 0:
+            window_radius = DEFAULT_CIRCLE["r"]
+    except (ValueError, TypeError):
+        window_radius = DEFAULT_CIRCLE["r"]
     try:
         offset_sec = float(payload.get("offset_sec", 0))
         if not math.isfinite(offset_sec) or offset_sec < 0:
@@ -823,10 +1019,22 @@ def create_job(payload: Dict[str, Any]) -> Dict[str, Any]:
         for value in raw_windows
     ):
         raise HTTPException(status_code=422, detail="无效的逐页音频时长")
+    raw_hashes = payload.get("page_audio_hashes", [])
+    if not isinstance(raw_hashes, list) or len(raw_hashes) > 500 or any(
+        not isinstance(value, str) for value in raw_hashes
+    ):
+        raise HTTPException(status_code=422, detail="无效的逐页音频指纹")
     if avatar_path.suffix.lower() != ".mp4":
         raise HTTPException(status_code=422, detail="请重新上传 MP4 或 MOV 实拍底片")
-    if not latentsync_ready():
-        raise HTTPException(status_code=503, detail="LatentSync 1.6 运行文件未齐备，请检查健康状态")
+    if not MOCK_MODE:
+        try:
+            resolve_inference_engine(
+                requested_backend,
+                sync_mode=sync_mode,
+                window_radius=window_radius,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     with _jobs_lock:
         existing_result = replay()
@@ -854,11 +1062,15 @@ def create_job(payload: Dict[str, Any]) -> Dict[str, Any]:
             "avatar_path": str(avatar_path),
             "audio_path": str(audio_path),
             "slide_id": slide_id,
+            "backend": requested_backend,
+            "window_radius": window_radius,
             "sync_mode": sync_mode,
             "offset_sec": offset_sec,
             "page_windows": raw_windows,
+            "page_audio_hashes": raw_hashes,
             "status": JOB_STATUS_QUEUED,
             "progress": 0,
+            "progress_detail": "排队中",
             "output_path": str(output_path),
             "created_at": _now(),
         }
@@ -916,9 +1128,13 @@ def get_job(job_id: str) -> Dict[str, Any]:
         "job_id": job_id,
         "status": job.get("status"),
         "progress": job.get("progress"),
+        "progress_detail": job.get("progress_detail"),
         "slide_id": job.get("slide_id"),
+        "backend": job.get("resolved_backend") or job.get("backend"),
         "error": job.get("error"),
         "result_url": job.get("result_url"),
+        "alpha_url": job.get("alpha_url"),
+        "stats": job.get("stats"),
         "engine_prompt_id": job.get("engine_prompt_id"),
         "recoverable": job.get("status") == JOB_STATUS_WAITING_EXTERNAL,
         "created_at": job.get("created_at"),
@@ -937,6 +1153,21 @@ def job_result(job_id: str) -> FileResponse:
     path = Path(job.get("output_path") or "")
     if not path.exists():
         raise HTTPException(status_code=404, detail="结果文件不存在")
+    return FileResponse(str(path), media_type="video/mp4")
+
+
+@app.get("/api/digital-human/jobs/{job_id}/alpha")
+def job_alpha_result(job_id: str) -> FileResponse:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if job.get("status") != JOB_STATUS_DONE:
+        raise HTTPException(status_code=409, detail="任务尚未完成")
+    raw_alpha = job.get("alpha_path") or ""
+    path = Path(raw_alpha) if raw_alpha else Path(job.get("output_path") or "").with_suffix(".alpha.mp4")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="透明通道文件不存在")
     return FileResponse(str(path), media_type="video/mp4")
 
 
@@ -981,6 +1212,10 @@ def composite(payload: Dict[str, Any]) -> Dict[str, Any]:
             shape=shape,
             start_sec=payload.get("start_sec", 0),
             short_video_policy=payload.get("short_video_policy", "reject"),
+            matting_mode=str(payload.get("matting_mode") or DEFAULT_MATTING_MODE),
+            matting_color=str(payload.get("matting_color") or DEFAULT_MATTING_COLOR),
+            matting_similarity=float(payload.get("matting_similarity", DEFAULT_MATTING_SIMILARITY)),
+            matting_blend=float(payload.get("matting_blend", DEFAULT_MATTING_BLEND)),
         )
     except PresenterTimingError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1004,7 +1239,11 @@ def main() -> None:
         logger.info("Using ffmpeg tools: %s", ffmpeg_dir)
     port = int(os.environ.get("PPT_DIGITAL_HUMAN_PORT", "9001"))
     _log("Digital Human service starting on 127.0.0.1:", port)
-    _log("  mock_mode:", MOCK_MODE, "| latentsync_ready:", latentsync_ready())
+    _log(
+        "  mock_mode:", MOCK_MODE,
+        "| musetalk_ready:", musetalk_ready(),
+        "| latentsync_ready:", latentsync_ready(),
+    )
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
 
 

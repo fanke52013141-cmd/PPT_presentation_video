@@ -158,3 +158,19 @@ Agent API 4.0.0 使用 `latentsync` 和 `upload` 两个模式。实拍底片仍�
 - 后台按项目和账号恢复并发布已有任务，页面断线继续查询原任务；发布失败显示可恢复状态并重试。数字人任务记录无法写入时拒绝提交，避免产生无法恢复的未知任务。
 - Agent API 4.4.0 已同步相关能力行为版本、发现文档和覆盖审查。隔离 FFmpeg 测试验证页首延迟、动画延长和音频时间线失效；完整 pytest 为 2238 通过、9 跳过，统一快速检查通过。
 - **待验收**：尚未使用真实 LatentSync 模型与多页项目完整导出，检查实际右下角小窗、跨页口型、同步与耗时。更新后需重启 PPT Studio 主服务和数字人服务，再重新导出整课旁白及生成数字人视频。
+
+## 2026-12-21 P0 / P1 / P2 工程与能力升级（Agent API 5.8.0）
+
+- **P0 管线提速与稳定性升级**（`digital_human_pipeline.py`、`digital_human_worker_pool.py`、`scripts/latentsync_worker.py`）：
+  1. **常驻 GPU 推理 Worker**：通过 stdin/stdout JSONL 协议常驻加载 UNet/VAE/Whisper，消除每页 5 GB 模型冷启动；空闲默认 300 秒（`PPT_DIGITAL_HUMAN_WORKER_IDLE_SEC`）自动卸载释放显存；异常或禁用（`PPT_DIGITAL_HUMAN_PERSISTENT_WORKER=0`）自动回退单次推理。
+  2. **页级内容寻址增量缓存**：单页片段落盘缓存于 `data/digital_human/page_cache/`（上限 `PPT_DIGITAL_HUMAN_PAGE_CACHE_MAX_MB`，默认 4096 MB）；按页边界先 `atrim` 后重采样并结合 `audio_full.source.json` 单页音频指纹，修改单页旁白时未变页直接命中缓存。
+  3. **静音段直通原生底片**：`detect_speech_intervals()` 自动识别纯静音页、页首/页尾及长停顿，直通清晰闭合嘴型实拍底片，仅对有声片段（两端保留 0.16s 过渡余量）跑对口型推理（可用 `PPT_DIGITAL_HUMAN_SILENCE_BYPASS=0` 关闭）。
+  4. **乒乓无缝循环（Ping-Pong）**：课程长于底片时平滑正放→倒放循环，消除 `-stream_loop -1` 尾到头跳帧。
+  5. **逐页真实进度 & 320k 整段音频 & 一键生成修复**：修复了 `one_click_digital_human_stage.py` 对 `accurate` / `detailed` 口型档位及百分比进度的处理。
+- **P1 双引擎智能路由（MuseTalk 1.5 + LatentSync 1.6）**（`digital_human_musetalk.py`、`scripts/musetalk_worker.py`）：
+  - 新增 `engine` 配置（`auto` / `musetalk` / `latentsync`，默认 `auto`）：小窗（`r <= 0.22`）+ 极速档优先走 4–8 GB 显存的 **MuseTalk 1.5**，大窗或高清/细致档走 **LatentSync 1.6**；单机只装其一时自动路由到已就绪引擎。
+  - 环境变量：`PPT_DIGITAL_HUMAN_MUSETALK_REPO`（默认 `D:/PPT_Studio_Assets/MuseTalk`）、`PPT_DIGITAL_HUMAN_MUSETALK_PYTHON`、`PPT_DIGITAL_HUMAN_MUSETALK_CONFIG`、`PPT_DIGITAL_HUMAN_MUSETALK_CKPT`；启动脚本 `scripts/start_digital_human_stack.ps1` 支持同时传入 `-LatentSyncRoot` 与 `-MuseTalkRoot`。
+- **P2 一次抠像与透明无边框半身讲师**（`digital_human_matting.py`）：
+  - 窗口形状新增 `cutout`（`圆形 / 矩形 / 透明抠像`），支持 `matting_mode`（`auto` / `chromakey` / `ai`）、`matting_color`（`auto` 自动识别首帧边缘或 `#RRGGBB`）、`matting_similarity`、`matting_blend`。
+  - **零显存即用**：绿幕/蓝幕自动启用 FFmpeg `chromakey` + `despill` 去溢色，纯白/纯灰墙面启用 `colorkey`。
+  - **一次 AI 抠像永久复用**：若本地部署了 RobustVideoMatting（`PPT_DIGITAL_HUMAN_RVM_REPO`）或安装了 `rembg`，上传底片时自动一次性生成并校验 `<avatar>.alpha.mp4`，推理时同步乒乓裁切为 `digi_full.alpha.mp4`，合成直接 `alphamerge`。

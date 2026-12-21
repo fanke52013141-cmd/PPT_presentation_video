@@ -731,6 +731,12 @@
                       <input type="file" id="dh-comfyui-avatar-file" accept=".mp4,.mov,video/mp4,video/quicktime" aria-describedby="dh-comfyui-avatar-status">
                     </label>
                     <span id="dh-comfyui-avatar-status" class="dh-drag-hint" role="status">未上传底片</span>
+                    <label for="dh-engine" class="dh-field-label">对口型引擎</label>
+                    <select id="dh-engine">
+                      <option value="auto">智能双引擎（小窗极速 / 大窗高清）</option>
+                      <option value="musetalk">极速引擎 · MuseTalk 1.5（省显存近实时）</option>
+                      <option value="latentsync">高清引擎 · LatentSync 1.6（512 扩散精修）</option>
+                    </select>
                     <label for="dh-sync-mode" class="dh-field-label">口型质量</label>
                     <select id="dh-sync-mode">
                       <option value="fast">极速（12 步）</option>
@@ -769,6 +775,26 @@
                     <div class="dh-shape-toggle">
                       <button type="button" data-dh-shape="circle" class="dh-shape-active">圆形</button>
                       <button type="button" data-dh-shape="rect">矩形</button>
+                      <button type="button" data-dh-shape="cutout">透明抠像</button>
+                    </div>
+                  </div>
+                  <div id="dh-matting-controls" class="dh-matting-controls" hidden>
+                    <div class="dh-matting-field">
+                      <label for="dh-matting-mode" class="dh-field-label">抠像方式</label>
+                      <select id="dh-matting-mode">
+                        <option value="auto">智能抠像（优先 AI 通道 / 自动识色）</option>
+                        <option value="chromakey">绿幕 / 纯色实时抠图（零显存）</option>
+                        <option value="ai">AI 人像视频抠像（一次生成复用）</option>
+                      </select>
+                    </div>
+                    <div class="dh-matting-field">
+                      <label for="dh-matting-color" class="dh-field-label">背景色</label>
+                      <select id="dh-matting-color">
+                        <option value="auto">自动识别底片背景</option>
+                        <option value="#00FF00">绿幕（#00FF00）</option>
+                        <option value="#0000FF">蓝幕（#0000FF）</option>
+                        <option value="#FFFFFF">纯白墙（#FFFFFF）</option>
+                      </select>
                     </div>
                   </div>
                   <div id="dh-video-ref-box" class="dh-video-ref-box" style="display:none;">

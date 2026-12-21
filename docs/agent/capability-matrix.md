@@ -1,7 +1,7 @@
 # Agent Capability Matrix
 
-- **Agent API Version**: 5.7.0
-- **Contract Hash**: `fbb116afd609255b`
+- **Agent API Version**: 5.8.0
+- **Contract Hash**: `c660a37ec9c55c6e`
 - **Total Capabilities**: 276
 
 This document is auto-generated from `agent_contract/capabilities.py`.
@@ -36,10 +36,10 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `artifacts.list` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/artifacts` | `ppt_artifacts_list` | Yes | `artifacts list` | `database.ArtifactRecord` | No | No |
 | `artifact.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/artifacts/{artifact_id}` | `ppt_artifact_get` | Yes | `artifact get` | `database.ArtifactRecord` | No | No |
 | `diagnostics` | 1.0 | stable | GET | `/api/agent/v1/diagnostics` | `ppt_diagnostics` | Yes | `diagnostics` | `agent_api.routes.get_diagnostics` | No | No |
-| `digital_human.config.get` | 1.5 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_get` | Yes | `digital-human config` | `digital_human_routes.router` | No | No |
-| `digital_human.config.update` | 1.5 | stable | PATCH | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_update` | Yes | `digital-human config --set` | `digital_human_routes.router` | No | No |
-| `digital_human.health` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/health` | `ppt_digital_human_health` | Yes | `digital-human health` | `digital_human_client.get_digital_human_client` | No | No |
-| `digital_human.generate` | 2.1 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/generate-full` | `ppt_digital_human_generate` | Yes | `digital-human generate` | `digital_human_routes.generate_dh_full` | Yes | No |
+| `digital_human.config.get` | 1.6 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_get` | Yes | `digital-human config` | `digital_human_routes.router` | No | No |
+| `digital_human.config.update` | 1.6 | stable | PATCH | `/api/agent/v1/projects/{project_id}/digital-human/config` | `ppt_digital_human_config_update` | Yes | `digital-human config --set` | `digital_human_routes.router` | No | No |
+| `digital_human.health` | 1.3 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/health` | `ppt_digital_human_health` | Yes | `digital-human health` | `digital_human_client.get_digital_human_client` | No | No |
+| `digital_human.generate` | 2.2 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/generate-full` | `ppt_digital_human_generate` | Yes | `digital-human generate` | `digital_human_routes.generate_dh_full` | Yes | No |
 | `project.delete` | 1.1 | stable | DELETE | `/api/agent/v1/projects/{project_id}` | `ppt_project_delete` | Yes | `project delete` | `project_service.ProjectService.delete` | No | Yes |
 | `checkpoint.list` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/checkpoints` | `ppt_checkpoint_list` | Yes | `checkpoint list` | `agent_api.routes.agent_list_checkpoints` | No | No |
 | `image.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/slides/{slide_id}/image` | `ppt_image_get` | No | `image get` | `image_workflow_service.get_slide_image_file` | No | No |
@@ -199,10 +199,10 @@ Do not edit manually — run `python scripts/generate_agent_contracts.py`.
 | `annotation.editor_ink.get` | 1.2 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/editor-inks/{annotation_id}/{stroke_index}` | `ppt_annotation_editor_ink_get` | No | `annotation editor-ink` | `annotation_service.AnnotationService.annotation_editor_ink` | No | No |
 | `annotation.ink.get` | 1.1 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/inks/{build_id}/{annotation_id}/{stroke_index}/{frame_index}` | `ppt_annotation_ink_get` | No | `annotation ink` | `annotation_service.AnnotationService.annotation_asset` | No | No |
 | `annotation.preview.download` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/annotations/slides/{slide_id}/export-previews/{token}` | `ppt_annotation_preview_download` | No | `annotation preview` | `annotation_service preview_exports` | No | No |
-| `digital_human.slide.generate` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/generate` | `ppt_digital_human_slide_generate` | Yes | `digital-human generate-slide` | `digital_human_routes.generate_dh` | Yes | No |
-| `digital_human.jobs.get` | 1.3 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/jobs/{job_id}` | `ppt_digital_human_jobs_get` | Yes | `digital-human job` | `digital_human_routes.get_dh_job` | No | No |
+| `digital_human.slide.generate` | 1.2 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/generate` | `ppt_digital_human_slide_generate` | Yes | `digital-human generate-slide` | `digital_human_routes.generate_dh` | Yes | No |
+| `digital_human.jobs.get` | 1.4 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/jobs/{job_id}` | `ppt_digital_human_jobs_get` | Yes | `digital-human job` | `digital_human_routes.get_dh_job` | No | No |
 | `digital_human.slide_video.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/video` | `ppt_digital_human_slide_video_get` | No | `digital-human slide-video` | `digital_human_routes.get_dh_slide_video` | No | No |
-| `digital_human.slide.compose` | 1.0 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/compose` | `ppt_digital_human_slide_compose` | Yes | `digital-human compose` | `digital_human_routes.compose_dh_slide` | Yes | No |
+| `digital_human.slide.compose` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/compose` | `ppt_digital_human_slide_compose` | Yes | `digital-human compose` | `digital_human_routes.compose_dh_slide` | Yes | No |
 | `digital_human.composite_video.get` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/slides/{slide_id}/composite-video` | `ppt_digital_human_composite_video_get` | No | `digital-human composite-video` | `digital_human_routes.get_dh_composite_video` | No | No |
 | `digital_human.audio.export` | 1.1 | stable | POST | `/api/agent/v1/projects/{project_id}/digital-human/export-audio` | `ppt_digital_human_audio_export` | Yes | `digital-human export-audio` | `digital_human_routes.export_full_audio` | Yes | No |
 | `digital_human.audio.file` | 1.0 | stable | GET | `/api/agent/v1/projects/{project_id}/digital-human/export-audio/content` | `ppt_digital_human_audio_file` | No | `digital-human audio` | `digital_human_routes.get_full_audio` | No | No |
@@ -327,10 +327,10 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_artifacts_list` — List registered project artifacts with exact per-artifact resource URIs, never substituting the latest output. Hashes are computed by artifact.get.
 - `ppt_artifact_get` — Get exact artifact metadata, controlled download path and current SHA-256. Hash is null when its file is unavailable; no arbitrary file paths are accepted.
 - `ppt_diagnostics` — Get system diagnostics including API version, capabilities, and health checks.
-- `ppt_digital_human_config_get` — Read presenter settings, per-slide outputs, and narration readiness.
-- `ppt_digital_human_config_update` — Configure live footage with LatentSync 1.6 or direct presenter-video upload. Only supplied fields change.
-- `ppt_digital_human_health` — Check presenter worker availability and the LatentSync 1.6 runtime files.
-- `ppt_digital_human_generate` — Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.
+- `ppt_digital_human_config_get` — Read presenter settings (including dual-engine and transparent cutout matting options), per-slide outputs, and narration readiness.
+- `ppt_digital_human_config_update` — Configure live footage with dual-engine lip-sync (auto / MuseTalk 1.5 / LatentSync 1.6), direct presenter-video upload, or transparent cutout matting. Only supplied fields change.
+- `ppt_digital_human_health` — Check presenter worker availability, MuseTalk 1.5 / LatentSync 1.6 readiness, and local matting backends.
+- `ppt_digital_human_generate` — Submit a dual-engine (auto / MuseTalk 1.5 / LatentSync 1.6) lip-sync job with persistent worker, per-page cache, silence bypass, and ping-pong footage looping.
 - `ppt_project_delete` — Delete a project and derived artifacts with revision checking and account-scoped replay. Active production prevents deletion. Stale records may be removed only when both recorded and current project directories are absent.
 - `ppt_checkpoint_list` — List the pipeline checkpoints available for a project.
 - `ppt_article_settings_get` — Read the global article-generation System Content prompt.
@@ -462,9 +462,9 @@ The registry contributes **233** stable capability tools, plus the fixed search/
 - `ppt_annotation_jobs_get` — Read one scoped job. Check outcome and page_outcomes; retry_slide_ids and review_slide_ids distinguish failed work from unresolved suggestions that need review.
 - `ppt_annotation_jobs_cancel` — Request cancellation of one annotation job at a safe boundary.
 - `ppt_annotation_preview_export` — Export a slide annotation preview using confirmed, validated ink only. Reuse the configured local render browser; an unavailable render environment returns 503 without fetching another browser. Returns a download token plus omitted draft count when nonzero.
-- `ppt_digital_human_slide_generate` — Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.
-- `ppt_digital_human_jobs_get` — Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal. done requires a published media file; awaiting_retry allows explicit same-key retry. stale marks a result built from changed footage, quality or audio inputs.
-- `ppt_digital_human_slide_compose` — Compose the slide video with the digital-human presenter overlay.
+- `ppt_digital_human_slide_generate` — Generate one slide from confirmed narration and the selected live footage via MuseTalk 1.5 or LatentSync 1.6 (with paged cache, silence bypass, ping-pong looping and persistent worker).
+- `ppt_digital_human_jobs_get` — Read one digital-human generation job by id, including real per-page progress and paired alpha-matte download. waiting_external, publishing, publication_failed and submission_unknown are non-terminal. done requires a published media file; awaiting_retry allows explicit same-key retry. stale marks a result built from changed footage, engine, quality or audio inputs.
+- `ppt_digital_human_slide_compose` — Compose the slide video with the digital-human presenter overlay (circle, rect, or borderless transparent cutout via paired alpha matte or chromakey/colorkey).
 - `ppt_digital_human_audio_export` — Export only current, complete narration with verified voice settings. Default: video timeline; align_to_video=false uses fixed gaps unsuitable for presenter generation.
 - `ppt_digital_human_avatars_list` — List uploaded digital-human avatars.
 - `ppt_course_tree_get` — Read the full course/chapter/project tree.

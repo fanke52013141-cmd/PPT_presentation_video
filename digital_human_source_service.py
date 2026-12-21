@@ -62,9 +62,12 @@ def save_motion_video(run_dir: str | Path, content: bytes) -> bool:
 def generation_source_fingerprint(run_dir: str | Path, config: dict, *, slide_id: str = "full") -> str:
     if config.get("mode") != "latentsync":
         return ""
+    from digital_human_contracts import normalize_engine
+
     avatar = config.get("avatar_id")
     digest = project_avatars(run_dir).get(avatar)
-    payload = ["latentsync-1.6", avatar, digest, config.get("sync_mode"), footage_offset(run_dir, slide_id)]
+    engine = normalize_engine(config.get("engine"))
+    payload = ["lipsync-v2", engine, avatar, digest, config.get("sync_mode"), footage_offset(run_dir, slide_id)]
     return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
 

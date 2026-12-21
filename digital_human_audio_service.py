@@ -149,7 +149,7 @@ def export_full_audio(run_dir, ids, audio_files, output, *, gap, ffmpeg, run_com
         listing = directory / "concat.txt"
         listing.write_text("\n".join("file '" + str(p).replace("\\", "/").replace("'", "'\\''") + "'" for p in sequence), encoding="utf-8")
         candidate = directory / "full.mp3"
-        execute([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c:a", "libmp3lame", "-b:a", "192k", str(candidate)], 900)
+        execute([ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c:a", "libmp3lame", "-b:a", "320k", str(candidate)], 900)
         duration = probe(candidate)
         if duration is None or not math.isfinite(duration) or duration <= 0:
             raise RuntimeError("导出的整段音频无法解码")

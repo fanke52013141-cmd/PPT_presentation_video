@@ -82,13 +82,20 @@ def test_config_patch_schema_is_discoverable(api):
     patch = schema["$defs"]["DigitalHumanConfigPatch"]
     properties = patch["properties"]
     expected = {
-        "enabled", "mode", "upload_start_sec",
-        "upload_short_video_policy", "shape", "avatar_id", "sync_mode",
+        "enabled", "mode", "engine", "upload_start_sec",
+        "upload_short_video_policy", "shape", "matting_mode", "matting_color",
+        "matting_similarity", "matting_blend", "avatar_id", "sync_mode",
         "position", "border", "circle", "video",
     }
     assert expected <= set(properties)
     assert schema["$defs"][_def_name(properties["mode"])]["enum"] == [
         "latentsync", "upload",
+    ]
+    assert schema["$defs"][_def_name(properties["engine"])]["enum"] == [
+        "auto", "musetalk", "latentsync",
+    ]
+    assert schema["$defs"][_def_name(properties["matting_mode"])]["enum"] == [
+        "auto", "chromakey", "ai",
     ]
     assert schema["$defs"][_def_name(properties["upload_short_video_policy"])]["enum"] == ["reject", "loop"]
     assert properties["enabled"]["description"]
@@ -106,20 +113,31 @@ def test_config_patch_roundtrip_and_typed_validation(api):
         "config": {
             "enabled": True,
             "mode": "latentsync",
+            "engine": "musetalk",
+            "shape": "cutout",
+            "matting_mode": "chromakey",
+            "matting_color": "#00FF00",
             "upload_start_sec": 1.5,
             "upload_short_video_policy": "loop",
         },
     })
     assert updated.status_code == 200, updated.text
     assert updated.json()["config"]["mode"] == "latentsync"
+    assert updated.json()["config"]["engine"] == "musetalk"
+    assert updated.json()["config"]["shape"] == "cutout"
 
     fetched = invoke(api, "digital_human.config.get", {"project_id": project_id}).json()["config"]
     assert fetched["enabled"] is True
     assert fetched["mode"] == "latentsync"
+    assert fetched["engine"] == "musetalk"
+    assert fetched["shape"] == "cutout"
+    assert fetched["matting_mode"] == "chromakey"
+    assert fetched["matting_color"] == "#00FF00"
     assert fetched["upload_start_sec"] == 1.5
     assert fetched["upload_short_video_policy"] == "loop"
 
-    for invalid in ({"mode": "nope"}, {"motion_source": "nope"},
+    for invalid in ({"mode": "nope"}, {"engine": "nope"}, {"matting_mode": "nope"},
+                    {"motion_source": "nope"},
                     {"upload_short_video_policy": "stretch"}, {"upload_start_sec": -1},
                     {"unexpected_field": True}):
         response = invoke(api, "digital_human.config.update",

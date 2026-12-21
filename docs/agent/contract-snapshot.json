@@ -1,5 +1,5 @@
 {
-  "agent_api_version": "5.7.0",
+  "agent_api_version": "5.8.0",
   "capabilities": [
     {
       "behavior_version": "8",
@@ -3930,7 +3930,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "10",
+      "behavior_version": "11",
       "bindings": {
         "project_id": "path"
       },
@@ -3939,8 +3939,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "15e1f5ce92131799eb3d936b",
-      "description": "Read presenter settings, per-slide outputs, and narration readiness.",
+      "contract_revision": "59a1aae52bc829afbbae3d73",
+      "description": "Read presenter settings (including dual-engine and transparent cutout matting options), per-slide outputs, and narration readiness.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.config.get",
@@ -4024,6 +4024,29 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "engine": {
+                "$ref": "#/$defs/DigitalHumanEngine",
+                "default": "auto"
+              },
+              "matting_blend": {
+                "default": 0.08,
+                "title": "Matting Blend",
+                "type": "number"
+              },
+              "matting_color": {
+                "default": "auto",
+                "title": "Matting Color",
+                "type": "string"
+              },
+              "matting_mode": {
+                "$ref": "#/$defs/DigitalHumanMattingMode",
+                "default": "auto"
+              },
+              "matting_similarity": {
+                "default": 0.15,
+                "title": "Matting Similarity",
+                "type": "number"
+              },
               "mode": {
                 "$ref": "#/$defs/DigitalHumanMode",
                 "default": "latentsync"
@@ -4066,6 +4089,26 @@
             },
             "title": "DigitalHumanConfigView",
             "type": "object"
+          },
+          "DigitalHumanEngine": {
+            "description": "Lip-sync inference engine selection for live-footage mode.",
+            "enum": [
+              "auto",
+              "musetalk",
+              "latentsync"
+            ],
+            "title": "DigitalHumanEngine",
+            "type": "string"
+          },
+          "DigitalHumanMattingMode": {
+            "description": "Background removal strategy when presenter window shape is 'cutout'.",
+            "enum": [
+              "auto",
+              "chromakey",
+              "ai"
+            ],
+            "title": "DigitalHumanMattingMode",
+            "type": "string"
           },
           "DigitalHumanMode": {
             "description": "Supported presenter modes (single source for Web and Agent schema).",
@@ -4239,10 +4282,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.5"
+      "version": "1.6"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "10",
       "bindings": {
         "config": "body",
         "project_id": "path"
@@ -4252,8 +4295,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "e9a06f8baa236e352a095e9c",
-      "description": "Configure live footage with LatentSync 1.6 or direct presenter-video upload. Only supplied fields change.",
+      "contract_revision": "9f2c3e715e4a6f27cb2c606e",
+      "description": "Configure live footage with dual-engine lip-sync (auto / MuseTalk 1.5 / LatentSync 1.6), direct presenter-video upload, or transparent cutout matting. Only supplied fields change.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.config.update",
@@ -4344,6 +4387,73 @@
                 "description": "是否启用数字人讲解；短视频/成品视频模式下同样需要开启才会合成",
                 "title": "Enabled"
               },
+              "engine": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/DigitalHumanEngine"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "对口型引擎：auto=小窗极速优先 MuseTalk 1.5、大窗/精修优先 LatentSync 1.6；musetalk=极速引擎；latentsync=512 扩散高清引擎"
+              },
+              "matting_blend": {
+                "anyOf": [
+                  {
+                    "maximum": 0.3,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "色键边缘羽化（0.0–0.30，默认 0.08）",
+                "title": "Matting Blend"
+              },
+              "matting_color": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "抠像背景色：auto（自动识别首帧边缘）或 #RRGGBB（如 #00FF00 绿幕、#FFFFFF 纯白墙）",
+                "title": "Matting Color"
+              },
+              "matting_mode": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/DigitalHumanMattingMode"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "透明抠像方式（仅 shape=cutout 生效）：auto=优先已生成 AI 透明通道否则自动识色抠图；chromakey=绿幕/纯色实时抠图；ai=本地 AI 视频抠像（RVM/rembg）"
+              },
+              "matting_similarity": {
+                "anyOf": [
+                  {
+                    "maximum": 0.5,
+                    "minimum": 0.05,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "色键抠图容差（0.05–0.50，默认 0.15）",
+                "title": "Matting Similarity"
+              },
               "mode": {
                 "anyOf": [
                   {
@@ -4380,7 +4490,7 @@
                   }
                 ],
                 "default": null,
-                "description": "窗口形状 circle | rect；非法值由服务端归一为 circle（与 Web 一致）",
+                "description": "窗口形状 circle | rect | cutout（透明抠像半身讲师）；非法值由服务端归一为 circle（与 Web 一致）",
                 "title": "Shape"
               },
               "sync_mode": {
@@ -4436,6 +4546,26 @@
             },
             "title": "DigitalHumanConfigPatch",
             "type": "object"
+          },
+          "DigitalHumanEngine": {
+            "description": "Lip-sync inference engine selection for live-footage mode.",
+            "enum": [
+              "auto",
+              "musetalk",
+              "latentsync"
+            ],
+            "title": "DigitalHumanEngine",
+            "type": "string"
+          },
+          "DigitalHumanMattingMode": {
+            "description": "Background removal strategy when presenter window shape is 'cutout'.",
+            "enum": [
+              "auto",
+              "chromakey",
+              "ai"
+            ],
+            "title": "DigitalHumanMattingMode",
+            "type": "string"
           },
           "DigitalHumanMode": {
             "description": "Supported presenter modes (single source for Web and Agent schema).",
@@ -4570,6 +4700,29 @@
                 "title": "Enabled",
                 "type": "boolean"
               },
+              "engine": {
+                "$ref": "#/$defs/DigitalHumanEngine",
+                "default": "auto"
+              },
+              "matting_blend": {
+                "default": 0.08,
+                "title": "Matting Blend",
+                "type": "number"
+              },
+              "matting_color": {
+                "default": "auto",
+                "title": "Matting Color",
+                "type": "string"
+              },
+              "matting_mode": {
+                "$ref": "#/$defs/DigitalHumanMattingMode",
+                "default": "auto"
+              },
+              "matting_similarity": {
+                "default": 0.15,
+                "title": "Matting Similarity",
+                "type": "number"
+              },
               "mode": {
                 "$ref": "#/$defs/DigitalHumanMode",
                 "default": "latentsync"
@@ -4612,6 +4765,26 @@
             },
             "title": "DigitalHumanConfigView",
             "type": "object"
+          },
+          "DigitalHumanEngine": {
+            "description": "Lip-sync inference engine selection for live-footage mode.",
+            "enum": [
+              "auto",
+              "musetalk",
+              "latentsync"
+            ],
+            "title": "DigitalHumanEngine",
+            "type": "string"
+          },
+          "DigitalHumanMattingMode": {
+            "description": "Background removal strategy when presenter window shape is 'cutout'.",
+            "enum": [
+              "auto",
+              "chromakey",
+              "ai"
+            ],
+            "title": "DigitalHumanMattingMode",
+            "type": "string"
           },
           "DigitalHumanMode": {
             "description": "Supported presenter modes (single source for Web and Agent schema).",
@@ -4785,10 +4958,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.5"
+      "version": "1.6"
     },
     {
-      "behavior_version": "7",
+      "behavior_version": "8",
       "bindings": {
         "project_id": "path"
       },
@@ -4797,8 +4970,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "08bf1baa2726e9f02a54f422",
-      "description": "Check presenter worker availability and the LatentSync 1.6 runtime files.",
+      "contract_revision": "2a6876e2c4f93ac7da6e4095",
+      "description": "Check presenter worker availability, MuseTalk 1.5 / LatentSync 1.6 readiness, and local matting backends.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.health",
@@ -4826,12 +4999,20 @@
       "mcp_tool": "ppt_digital_human_health",
       "method": "GET",
       "output_schema": {
-        "description": "Digital-human service health, including the portrait pipeline readiness.",
+        "description": "Digital-human service health, including dual-engine and matting readiness.",
         "properties": {
           "available": {
             "default": true,
             "title": "Available",
             "type": "boolean"
+          },
+          "available_engines": {
+            "description": "当前已就绪的对口型引擎列表",
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Engines",
+            "type": "array"
           },
           "error": {
             "default": "",
@@ -4850,10 +5031,30 @@
             "title": "Inference Backend",
             "type": "string"
           },
+          "latentsync_ready": {
+            "default": false,
+            "description": "LatentSync 1.6 高清引擎是否就绪",
+            "title": "Latentsync Ready",
+            "type": "boolean"
+          },
+          "matting_backends": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "本地可用抠像后端状态（chromakey / rvm / matanyone / rembg）",
+            "title": "Matting Backends",
+            "type": "object"
+          },
           "model_ready": {
             "default": false,
-            "description": "LatentSync 1.6 运行文件是否齐备",
+            "description": "至少一个对口型引擎（MuseTalk 1.5 / LatentSync 1.6）运行文件齐备",
             "title": "Model Ready",
+            "type": "boolean"
+          },
+          "musetalk_ready": {
+            "default": false,
+            "description": "MuseTalk 1.5 极速引擎是否就绪",
+            "title": "Musetalk Ready",
             "type": "boolean"
           }
         },
@@ -4865,10 +5066,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.2"
+      "version": "1.3"
     },
     {
-      "behavior_version": "12",
+      "behavior_version": "13",
       "bindings": {
         "project_id": "path"
       },
@@ -4877,8 +5078,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "688c5a919f05c3fbc1f57ac2",
-      "description": "Submit a LatentSync 1.6 job from selected live footage and current exported confirmed narration.",
+      "contract_revision": "d9ef0f2b9c357900d19ba278",
+      "description": "Submit a dual-engine (auto / MuseTalk 1.5 / LatentSync 1.6) lip-sync job with persistent worker, per-page cache, silence bypass, and ping-pong footage looping.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.generate",
@@ -4915,7 +5116,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "2.1"
+      "version": "2.2"
     },
     {
       "behavior_version": "5",
@@ -15891,7 +16092,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "9",
+      "behavior_version": "10",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -15902,8 +16103,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "b80f39843e30f8a5cedf1251",
-      "description": "Generate one slide from confirmed narration and the selected live footage via LatentSync 1.6.",
+      "contract_revision": "baeb2c169dd38c5244f10323",
+      "description": "Generate one slide from confirmed narration and the selected live footage via MuseTalk 1.5 or LatentSync 1.6 (with paged cache, silence bypass, ping-pong looping and persistent worker).",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.slide.generate",
@@ -15960,10 +16161,10 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.1"
+      "version": "1.2"
     },
     {
-      "behavior_version": "8",
+      "behavior_version": "9",
       "bindings": {
         "job_id": "path",
         "project_id": "path"
@@ -15973,8 +16174,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "494bd62442ec8e7e323ccc5c",
-      "description": "Read one digital-human generation job by id. waiting_external, publishing, publication_failed and submission_unknown are non-terminal. done requires a published media file; awaiting_retry allows explicit same-key retry. stale marks a result built from changed footage, quality or audio inputs.",
+      "contract_revision": "57fbe3dff6c8032abbca4bf6",
+      "description": "Read one digital-human generation job by id, including real per-page progress and paired alpha-matte download. waiting_external, publishing, publication_failed and submission_unknown are non-terminal. done requires a published media file; awaiting_retry allows explicit same-key retry. stale marks a result built from changed footage, engine, quality or audio inputs.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.jobs.get",
@@ -16017,7 +16218,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.3"
+      "version": "1.4"
     },
     {
       "behavior_version": "1",
@@ -16077,7 +16278,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "2",
+      "behavior_version": "3",
       "bindings": {
         "payload": "body",
         "project_id": "path",
@@ -16088,8 +16289,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "2e8bb78a054207db5b547ed6",
-      "description": "Compose the slide video with the digital-human presenter overlay.",
+      "contract_revision": "9ad6bbc665f3b149775b6384",
+      "description": "Compose the slide video with the digital-human presenter overlay (circle, rect, or borderless transparent cutout via paired alpha matte or chromakey/colorkey).",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.slide.compose",
@@ -16138,7 +16339,7 @@
       ],
       "response_kind": "json",
       "status": "stable",
-      "version": "1.0"
+      "version": "1.1"
     },
     {
       "behavior_version": "1",
@@ -16413,7 +16614,7 @@
       "version": "1.0"
     },
     {
-      "behavior_version": "4",
+      "behavior_version": "5",
       "bindings": {
         "project_id": "path"
       },
@@ -16422,8 +16623,8 @@
         "expected_revision_supported": false,
         "resource_scope": null
       },
-      "contract_revision": "f4c79f3855a586215aa79da2",
-      "description": "Upload one digital-human live-action MP4/MOV footage (multipart/form-data).",
+      "contract_revision": "9ea4f3faca1471bddc67515c",
+      "description": "Upload one digital-human live-action MP4/MOV footage (multipart/form-data); normalizes to 25fps and optionally precomputes a reusable alpha matte when a local AI matting runtime is installed.",
       "destructive": false,
       "domain": "digital_human",
       "id": "digital_human.avatars.upload",
@@ -20664,5 +20865,5 @@
       "version": "1.0"
     }
   ],
-  "contract_hash": "fbb116afd609255b"
+  "contract_hash": "c660a37ec9c55c6e"
 }
